@@ -14,6 +14,7 @@
 #include "game/GameRenderer.hpp"
 #include "game/OrganismInspector.hpp"
 #include "game/TerrainMesh.hpp"
+#include "harness/FeedbagHarness.hpp"
 #include "platform/InputFrame.hpp"
 #include "platform/SdlPlatform.hpp"
 #include "sim/BarrenWorld.hpp"
@@ -152,9 +153,9 @@ int runVisualApp(const CliArgs& args) {
   game::TerrainMesh mesh = game::buildTerrainMesh(world.heightmap(), kWorldCellSize);
   trace.step("mesh");
   seedPopulation(cells, config, world, kWorldCellSize, kTerrainHeightScale);
-  if (args.feedbagOracle) {
-    cells.installFeedbagReproductionOracle(world, kWorldCellSize, kTerrainHeightScale,
-                                           world.tickCount());
+  harness::FeedbagHarness feedbag;
+  if (args.feedbag) {
+    feedbag.attachFirstCamper(cells);
   }
   trace.step("seed");
 
@@ -257,6 +258,9 @@ int runVisualApp(const CliArgs& args) {
                           seedArchetypeLabel(config.archetype))) {
       std::cout << "Debug session log: " << sessionDebugLogPath(platform.basePath()) << " every "
                 << args.debugIntervalMs << "ms\n";
+      if (!feedbag.empty()) {
+        debugLogPtr->setTrackedOrganismId(feedbag.organismIds().front());
+      }
     } else {
       std::cerr << "WARNING: could not open debug session log\n";
       debugLogPtr.reset();
@@ -310,9 +314,12 @@ int runVisualApp(const CliArgs& args) {
       SimConfig regenConfig = config;
       regenConfig.seed = visualSeed;
       seedPopulation(cells, regenConfig, world, kWorldCellSize, kTerrainHeightScale);
-      if (args.feedbagOracle) {
-        cells.installFeedbagReproductionOracle(world, kWorldCellSize, kTerrainHeightScale,
-                                               world.tickCount());
+      feedbag.clear();
+      if (args.feedbag) {
+        feedbag.attachFirstCamper(cells);
+        if (debugLogPtr && !feedbag.empty()) {
+          debugLogPtr->setTrackedOrganismId(feedbag.organismIds().front());
+        }
       }
       centerCameraOnPopulation(camera, cells);
       std::cout << "Regenerated world seed=" << visualSeed << '\n';
@@ -371,6 +378,7 @@ int runVisualApp(const CliArgs& args) {
         const float sun = dayCycle.sunIntensity(world.tickCount());
         const int rainPopulation = cells.liveCamperCount();
         energon.tick(world, sun, kWorldCellSize, kTerrainHeightScale, rainPopulation);
+        feedbag.supply(cells, energon, kWorldCellSize, world.tickCount());
         cells.tick(world, energon, kWorldCellSize, kTerrainHeightScale, sun);
         if (debugLogPtr) {
           debugLogPtr->onSimTick(world.tickCount(), world, energon, cells, sun);
@@ -458,10 +466,12 @@ int runVisualApp(const CliArgs& args) {
           game::pickOrganismAtScreen(cells.organisms(), camera, viewW, viewH, pickMouseX, pickMouseY);
       if (hoveredId != 0) {
         if (const Organism* hovered = cells.findById(hoveredId)) {
-          diag.hoveredCellSummary = game::formatOrganismHoverSummary(*hovered);
+          const char* harnessTag = feedbag.feeds(hoveredId) ? " [feedbag]" : "";
+          diag.hoveredCellSummary = game::formatOrganismHoverSummary(*hovered) + harnessTag;
           if (uiReady) {
-            inspector.draw(game::formatOrganismArchitectureLabel(*hovered, world.tickCount()), viewW,
-                           viewH);
+            inspector.draw(game::formatOrganismArchitectureLabel(*hovered, world.tickCount()) +
+                               harnessTag,
+                           viewW, viewH);
           }
         }
       } else {

@@ -28,6 +28,9 @@ std::size_t hubStoreCapBytes(const Organism& organism);
 std::size_t stemStoreCapBytes(const Organism& organism);
 std::size_t nodeStoreNominalCap(const Organism& organism, const SkeletonNode& node);
 std::size_t nodeStoreReserveBytes(const SkeletonNode& node);
+// The C hub's own floor: what its stem layer (mini-C) needs to survive the next tick.
+// Everything above it is exportable; how much is exported is the stem equilibrium + duty.
+std::size_t computerOwnSurvivalFloorBytes();
 
 void initStemNodeStore(SkeletonNode& node, std::size_t storageBytes);
 void initPeripheralNodeStore(SkeletonNode& node, std::size_t storageBytes,

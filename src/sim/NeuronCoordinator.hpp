@@ -44,4 +44,11 @@ float computeOrganismFamineUnit(const Organism& organism, std::uint64_t simTick)
 
 float coordinatorMinDutyForNeuron(NeuronType neuron);
 
+// Stem-cell state signal: the mini-C's own observed byte (fuel + sense drive). Every neuron
+// secretes this same byte on every outbound axon; it is not addressed or decoded per receiver.
+std::uint8_t stemStateSignalByte(const Organism& organism, const SkeletonNode& node);
+
+// Writes the node's stem state byte to all of its live outbound axons.
+void emitStemStateSignal(Organism& organism, SkeletonNode& node, std::uint64_t simTick);
+
 }  // namespace evolab

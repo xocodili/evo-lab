@@ -16,6 +16,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <vector>
 
 namespace {
@@ -40,6 +41,40 @@ bool findWetWorldSite(const evolab::BarrenWorld& world, float cellSize, float& w
     }
   }
   return false;
+}
+
+// Wet site with the most clearance from dry land / world edge (perceptor treats land ahead as a
+// threat, which would confound a feeding test).
+bool findOpenWaterSite(const evolab::BarrenWorld& world, float cellSize, float& wx, float& wz) {
+  const float half = worldHalfExtent(world, cellSize);
+  float best = 0.0f;
+  bool found = false;
+  for (float x = -half; x <= half; x += evolab::kWorldCellSize) {
+    for (float z = -half; z <= half; z += evolab::kWorldCellSize) {
+      if (!world.isWetWorld(x, z, cellSize)) {
+        continue;
+      }
+      float minHit = 1.0e9f;
+      for (int i = 0; i < 16; ++i) {
+        const float angle = static_cast<float>(i) * 6.2831853f / 16.0f;
+        for (float r = cellSize * 0.5f; r < 30.0f; r += cellSize * 0.5f) {
+          const float px = x + std::sin(angle) * r;
+          const float pz = z + std::cos(angle) * r;
+          if (std::abs(px) > half || std::abs(pz) > half || !world.isWetWorld(px, pz, cellSize)) {
+            minHit = std::min(minHit, r);
+            break;
+          }
+        }
+      }
+      if (minHit > best) {
+        best = minHit;
+        wx = x;
+        wz = z;
+        found = true;
+      }
+    }
+  }
+  return found;
 }
 
 evolab::EnergonBlob makeWetFoodBlob(float x, float z, std::uint8_t dataByte) {
@@ -489,8 +524,7 @@ TEST_CASE("satiety ramp: continuous feeding increases hub toward expulsion thres
   evolab::BarrenWorld world(13, 64);
   float wetX = 0.0f;
   float wetZ = 0.0f;
-  REQUIRE(findWetWorldSite(world, evolab::kWorldCellSize, wetX, wetZ));
-
+  REQUIRE(findOpenWaterSite(world, evolab::kWorldCellSize, wetX, wetZ));
   evolab::EnergonField energon = makeFoodWellField(13);
   evolab::Organism organism = evolab::makeCamperOrganism(
       1, wetX, wetZ, 1.0f, evolab::kTicksPerStemCellDay, 0, evolab::kWorldCellSize);
@@ -502,7 +536,7 @@ TEST_CASE("satiety ramp: continuous feeding increases hub toward expulsion thres
   REQUIRE(mouth != nullptr);
   evolab::SkeletonNode* computer = organism.findNode(evolab::kCampRootNodeId);
   REQUIRE(computer != nullptr);
-  computer->store.assign(evolab::kComputerHubReserveBytes, 0);
+  computer->store.assign(evolab::kTicksPerStemCellDay / 4u, 0);  // quarter-day start
 
   const std::size_t hubStart = organism.computerHubFuelBytes();
   constexpr int kRampTicks = 4000;

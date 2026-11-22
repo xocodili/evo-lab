@@ -4,6 +4,7 @@
 #include "sim/CellConstants.hpp"
 #include "sim/Chaos.hpp"
 #include "sim/EnergonString.hpp"
+#include "sim/NeuronCoordinator.hpp"
 #include "sim/NeuronFuel.hpp"
 #include "sim/NeuronSignal.hpp"
 #include "sim/OrganismNeuron.hpp"
@@ -23,17 +24,10 @@ namespace {
 
 std::size_t stemNodeEquilibriumReserve(const SkeletonNode& node) {
   if (node.neuron == NeuronType::Computer) {
-    return kComputerHubReserveBytes;
+    return computerOwnSurvivalFloorBytes();
   }
   if (node.neuron == NeuronType::Mouth) {
     return kMouthConveyReserveBytes;
-  }
-  return 0;
-}
-
-std::size_t stemNodeEquilibriumSlack(const SkeletonNode& node) {
-  if (node.neuron == NeuronType::Computer) {
-    return kComputerHubConservationSlackBytes;
   }
   return 0;
 }
@@ -215,7 +209,9 @@ std::uint32_t campLocomotionFuelBytes(const Organism& organism) {
 namespace {
 
 bool campBodyDistress(const Organism& organism) {
-  if (computerHubFuelBytes(organism) < kComputerHubReserveBytes) {
+  // Distress = a real deficit: hub can't cover its own next basal, or a neuron in basal
+  // arrears. Not a fraction of hub capacity (a part-full hub is not in distress).
+  if (computerHubFuelBytes(organism) < computerOwnSurvivalFloorBytes()) {
     return true;
   }
   for (const SkeletonNode& node : organism.nodes) {
@@ -223,7 +219,7 @@ bool campBodyDistress(const Organism& organism) {
       return true;
     }
   }
-  return hubFuelConfidence(computerHubFuelBytes(organism)) < 3u;
+  return false;
 }
 
 bool campBodyMateReady(const Organism& organism, std::uint64_t simTick) {
@@ -250,16 +246,12 @@ bool campBodyMateReady(const Organism& organism, std::uint64_t simTick) {
   if (campLocomotionFuelBytes(organism) < kActuatorStrokeCostPerTick) {
     return false;
   }
-  if (organism.lastPerceptFocusKind == PerceptFocusKind::Threat &&
-      organism.lastPerceptConfidence < kNeuronConfidenceNeutral) {
-    return false;
-  }
   const std::uint64_t age =
       simTick > organism.createdAtTick ? simTick - organism.createdAtTick : 0u;
   if (age < kMateMinAgeTicks) {
     return false;
   }
-  return computerHubFuelBytes(organism) >= kComputerHubReserveBytes + kCloacaVentCostMate;
+  return computerHubFuelBytes(organism) >= computerOwnSurvivalFloorBytes() + kCloacaVentCostMate;
 }
 
 }  // namespace
@@ -464,7 +456,7 @@ void consumeFuelBack(std::vector<std::uint8_t>& storage, std::size_t count) {
 }
 
 std::size_t stemHubVitalSpendFloorBytes() {
-  return kComputerHubReserveBytes + kComputerHubConservationSlackBytes;
+  return computerOwnSurvivalFloorBytes();
 }
 
 bool stemHubHasVitalSpendRoom(const Organism& organism, std::size_t bytes) {
@@ -500,18 +492,9 @@ bool tryPayStemBasalCost(Organism& organism, SkeletonNode& node) {
     return true;
   }
 
-  if (organism.isCamper() && node.neuron != NeuronType::Computer &&
-      node.neuron != NeuronType::None &&
-      tryConsumeHubVitalFuel(organism, kStemCellBasalCostPerTick)) {
-    return true;
-  }
-
-  if (organism.feedbagOracle) {
-    SkeletonNode* root = organism.findNode(organism.rootNodeId);
-    if (root != nullptr && tryConsumeNodeFuel(*root, kStemCellBasalCostPerTick)) {
-      return true;
-    }
-  }
+  // No hub basal subsidy for P/M/A (DESIGN-NOTES §2.12, decided 2026-08-27): a peripheral
+  // neuron pays basal from its own wallet, refilled only by axon conveyance. Grace ticks absorb
+  // same-tick ordering (viability runs before conveyance).
 
   if (node.neuron == NeuronType::Mouth && !organism.isCamper() &&
       computerHubFuelBytes(organism) >= kStemCellBasalCostPerTick) {
@@ -537,6 +520,8 @@ void creditStemFreshEnergon(Organism& organism, SkeletonNode& node, std::uint8_t
         hubStorePush(organism, byte);
       } else if (node.store.size() < peripheralStoreCapBytes(organism)) {
         neuronStorePush(organism, node, byte);
+      } else {
+        ++organism.freshBytesDiscardedTotal;
       }
       continue;
     }
@@ -661,15 +646,12 @@ float stemNodeEquilibriumExportScale(const Organism& organism, const SkeletonNod
   params.priorBytes = node.storeBytesPriorTick;
   params.cap = nodeStoreNominalCap(organism, node);
   params.reserveBytes = stemNodeEquilibriumReserve(node);
-  params.slackBytes = stemNodeEquilibriumSlack(node);
+  params.slackBytes = 0;
   params.drainToleranceBytes = kStemEquilibriumDrainToleranceBytes;
   params.exportStartUnit = organism.equilibriumExportStartUnit;
   params.exportFullUnit = confidenceToUnit(kComputerSatiationConfidence);
 
   if (node.neuron == NeuronType::Computer) {
-    if (campMouthAteThisTick(organism)) {
-      return 0.0f;
-    }
     return stemHubDispatchExportScale(params);
   }
 
@@ -688,69 +670,24 @@ void emitCampPreAdvectSignals(Organism& organism, std::uint64_t simTick) {
   if (!organismUsesCampNeuronPhases(organism)) {
     return;
   }
-
-  static constexpr NeuronType kMouthAllowedDst[] = {NeuronType::Perceptor, NeuronType::Actuator,
-                                                   NeuronType::Computer};
   for (SkeletonNode& node : organism.nodes) {
-    if (!node.alive || node.neuron != NeuronType::Mouth) {
-      continue;
-    }
-    for (NeuralAxon& axon : organism.neuralAxons) {
-      if (axon.srcNodeId != node.id) {
-        continue;
-      }
-      const SkeletonNode* dst = organism.findNode(axon.dstNodeId);
-      if (dst == nullptr || !dst->alive || axon.uncappedNodeId == axon.dstNodeId ||
-          axon.uncappedNodeId == axon.srcNodeId) {
-        continue;
-      }
-      bool allowed = false;
-      for (NeuronType allowedDst : kMouthAllowedDst) {
-        if (dst->neuron == allowedDst) {
-          allowed = true;
-          break;
-        }
-      }
-      if (!allowed) {
-        continue;
-      }
-      const std::uint8_t confidence = mouthOutboundConfidenceForDst(node, dst->neuron);
-      if (!isNeuronConfidenceByte(confidence)) {
-        continue;
-      }
-      writeAxonConfidence(axon, confidence, simTick);
-      node.lastEmittedByte = confidence;
+    if (node.alive &&
+        (node.neuron == NeuronType::Mouth || node.neuron == NeuronType::Computer)) {
+      emitStemStateSignal(organism, node, simTick);
     }
   }
-
-  const SkeletonNode* computer = findNeuronNode(organism, NeuronType::Computer);
-  if (computer == nullptr) {
-    return;
-  }
-  static constexpr NeuronType kComputerAllowedDst[] = {NeuronType::Perceptor, NeuronType::Actuator,
-                                                       NeuronType::Mouth};
-  emitOutboundConfidence(organism, computer->id,
-                         hubFuelConfidence(computerHubFuelBytes(organism)), simTick,
-                         kComputerAllowedDst, std::size(kComputerAllowedDst));
 }
 
 void emitCampActuatorSignals(Organism& organism, std::uint64_t simTick) {
   if (!organismUsesCampNeuronPhases(organism)) {
     return;
   }
-
-  const SkeletonNode* actuator = findNeuronNode(organism, NeuronType::Actuator);
+  SkeletonNode* actuator = findNeuronNode(organism, NeuronType::Actuator);
   if (actuator == nullptr) {
     return;
   }
-
-  const std::uint8_t confidence =
-      actuatorActivityConfidence(organism.lastStrokePaid, organism.lastStrokeBytesPaid);
-  organism.lastActuatorOutboundSignal = confidence;
-
-  static constexpr NeuronType kAllowedDst[] = {NeuronType::Mouth, NeuronType::Perceptor};
-  emitOutboundConfidence(organism, actuator->id, confidence, simTick, kAllowedDst,
-                         std::size(kAllowedDst));
+  emitStemStateSignal(organism, *actuator, simTick);
+  organism.lastActuatorOutboundSignal = actuator->lastEmittedByte;
 }
 
 }  // namespace evolab

@@ -41,8 +41,7 @@ TEST_CASE("stem equilibrium keeps export open on idle metabolic surplus drop", "
   params.currentBytes = 57588;
   params.priorBytes = 57594;
   params.cap = 345600;
-  params.reserveBytes = evolab::kComputerHubReserveBytes;
-  params.slackBytes = evolab::kComputerHubConservationSlackBytes;
+  params.reserveBytes = evolab::computerOwnSurvivalFloorBytes();
   params.exportStartUnit = 0.55f;
   params.exportFullUnit = evolab::confidenceToUnit(evolab::kComputerSatiationConfidence);
 
@@ -52,8 +51,7 @@ TEST_CASE("stem equilibrium keeps export open on idle metabolic surplus drop", "
 TEST_CASE("stem hub surplus drain gate ignores vital floor band shrink", "[stem][equilibrium]") {
   evolab::StemEquilibriumParams params;
   params.cap = 345600;
-  params.reserveBytes = evolab::kComputerHubReserveBytes;
-  params.slackBytes = evolab::kComputerHubConservationSlackBytes;
+  params.reserveBytes = evolab::computerOwnSurvivalFloorBytes();
   params.exportStartUnit = 0.55f;
   params.exportFullUnit = evolab::confidenceToUnit(evolab::kComputerSatiationConfidence);
 
@@ -72,8 +70,7 @@ TEST_CASE("stem hub dispatch allows minimum export below ramp knee when stable",
   params.currentBytes = 180000;
   params.priorBytes = 180000;
   params.cap = 345600;
-  params.reserveBytes = evolab::kComputerHubReserveBytes;
-  params.slackBytes = evolab::kComputerHubConservationSlackBytes;
+  params.reserveBytes = evolab::computerOwnSurvivalFloorBytes();
   params.exportStartUnit = 0.55f;
   params.exportFullUnit = evolab::confidenceToUnit(evolab::kComputerSatiationConfidence);
 
@@ -86,8 +83,7 @@ TEST_CASE("stem equilibrium allows minimum export below ramp knee when stable", 
   params.currentBytes = 180000;
   params.priorBytes = 180000;
   params.cap = 345600;
-  params.reserveBytes = evolab::kComputerHubReserveBytes;
-  params.slackBytes = evolab::kComputerHubConservationSlackBytes;
+  params.reserveBytes = evolab::computerOwnSurvivalFloorBytes();
   params.exportStartUnit = 0.55f;
   params.exportFullUnit = evolab::confidenceToUnit(evolab::kComputerSatiationConfidence);
 
@@ -150,7 +146,7 @@ TEST_CASE("stem vital operational cost draws from hub when mouth wallet empty",
   REQUIRE(camper.computerHubFuelBytes() == hubBefore - evolab::kBiteCost);
 }
 
-TEST_CASE("stem vital basal draws from hub for empty camp peripherals", "[stem][vital]") {
+TEST_CASE("empty camp peripheral cannot pay basal from the hub", "[stem][vital]") {
   evolab::Organism camper =
       evolab::makeCamperOrganism(18, 0.0f, 0.0f, 1.0f, evolab::kTicksPerStemCellDay, 0, 1.0f);
   evolab::assignComputerHubFuel(camper, evolab::kComputerHubStoreMaxBytes, 1);
@@ -159,10 +155,11 @@ TEST_CASE("stem vital basal draws from hub for empty camp peripherals", "[stem][
   REQUIRE(perceptor != nullptr);
   perceptor->store.clear();
 
+  // No hub basal subsidy (DESIGN-NOTES §2.12): fuel reaches P/M/A only by axon conveyance.
   const std::size_t hubBefore = camper.computerHubFuelBytes();
-  REQUIRE(evolab::tryPayStemBasalCost(camper, *perceptor));
+  REQUIRE_FALSE(evolab::tryPayStemBasalCost(camper, *perceptor));
   REQUIRE(perceptor->store.empty());
-  REQUIRE(camper.computerHubFuelBytes() == hubBefore - evolab::kStemCellBasalCostPerTick);
+  REQUIRE(camper.computerHubFuelBytes() == hubBefore);
 }
 
 TEST_CASE("mini-C dispatch respects zero hub surplus export scale", "[stem][vital][coordinator]") {

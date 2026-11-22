@@ -41,12 +41,10 @@ struct AggregatedPerceptSignals {
   float perceptorSalience = 0.0f;
   bool perceptorLocked = false;
   PerceptFocusKind focusKind = PerceptFocusKind::None;
-  float focusBearing = 0.0f;
-  float gazeHeading = 0.0f;
 };
 
-// Fuse inbound perceptor axons: trust-weighted valence, lock/kind from dominance, bearing from
-// the strongest contributing P node.
+// Fuse inbound perceptor axons: trust-weighted valence, lock/kind decoded from the delivered
+// bytes only (the receiver never reads the sender's internal state).
 AggregatedPerceptSignals aggregatePerceptorInboundSignals(const Organism& organism,
                                                           std::uint32_t dstNodeId,
                                                           std::uint64_t simTick,
@@ -77,12 +75,6 @@ bool inboundAxonTickEligible(NeuronType srcType, std::uint64_t receivedTick, std
                              bool requireAlignedTick);
 
 float turnToward(float current, float target, float maxStep);
-
-// Emit 0–7 confidence on outbound axons from srcNodeId. When allowedDst is non-null, only
-// deliver to destinations whose NeuronType appears in [allowedDst, allowedDst + allowedCount).
-void emitOutboundConfidence(Organism& organism, std::uint32_t srcNodeId, std::uint8_t confidence,
-                            std::uint64_t simTick, const NeuronType* allowedDst = nullptr,
-                            std::size_t allowedCount = 0);
 
 inline NeuralAxon makeDevelopmentalAxon(std::uint32_t srcId, std::uint32_t dstId) {
   NeuralAxon axon;

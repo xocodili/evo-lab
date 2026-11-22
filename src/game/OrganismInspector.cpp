@@ -160,7 +160,7 @@ std::string formatOrganismArchitectureLabel(const Organism& organism, std::uint6
     }
     std::snprintf(buffer, sizeof(buffer),
                   "Camper #%u\n"
-                  "Type: CAMP %s%s%s\n"
+                  "Type: CAMP %s%s\n"
                   "Nodes: %zu  Links: %zu  Axons: %zu\n"
                   "Heading: %.0f deg  senseR: %.2f cells  wallet caps P×%.2f C×%.2f\n"
                   "Energon (tick %llu):\n"
@@ -168,8 +168,8 @@ std::string formatOrganismArchitectureLabel(const Organism& organism, std::uint6
                   "  M [mouth]:  %zu B  chew %u/32  %s  ate: %s  drive: %.0f%%  inhibit: %s\n"
                   "  C [hub]:    %zu/%zu B  surplus %zu  vent: %s  match: %.0f%%  dispatch: %.0f%%\n"
                   "  A [motor]:  %zu B  %s\n"
-                  "Focus (last tick):\n"
-                  "  kind: %s  confidence: %u/7  bearing: %+.0f deg  range: %.0f%%\n"
+                  "Perceptor (last tick):\n"
+                  "  intensity: %.0f%%  state: %u/7\n"
                   "Signals (analog 0-7, last tick):\n"
                   "  P->M: %s  P->A: %s\n"
                   "  M->P: %s  A->P: %s  M->A: %s  A->M: %s\n"
@@ -177,7 +177,6 @@ std::string formatOrganismArchitectureLabel(const Organism& organism, std::uint6
                   "Land-adjacent: %s  %s",
                   organism.id, genotype.c_str(),
                   organism.isCamper() ? "" : " freak",
-                  organism.feedbagOracle ? " (feedbag reproduction oracle)" : "",
                   organism.nodes.size(), organism.links.size(), organism.neuralAxons.size(),
                   organism.heading * 180.0f / 3.14159265f, organism.senseRadiusFactor,
                   organism.peripheralStoreCapFactor, organism.hubStoreCapFactor,
@@ -197,10 +196,8 @@ std::string formatOrganismArchitectureLabel(const Organism& organism, std::uint6
                   organism.computerFeedGain * 100.0f,
                   actuatorNode != nullptr ? actuatorNode->store.size() : 0,
                   actuatorNode != nullptr && actuatorNode->alive ? "alive" : "dead",
-                  perceptFocusKindLabel(organism.lastPerceptFocusKind),
-                  static_cast<unsigned>(organism.lastPerceptConfidence),
-                  organism.lastPerceptBearing * 180.0f / 3.14159265f,
-                  organism.lastPerceptRange * 100.0f, pToMRecv, pToARecv, mToPRecv, aToPRecv,
+                  organism.lastPerceptIntensity * 100.0f,
+                  static_cast<unsigned>(organism.lastPerceptConfidence), pToMRecv, pToARecv, mToPRecv, aToPRecv,
                   mToARecv, aToMRecv,
                   organism.lastStrokePaid ? "paid" : "skipped", organism.lastStrokeBytesPaid,
                   organism.lastActuatorNetDrive * 100.0f,
@@ -318,9 +315,8 @@ std::string formatOrganismHoverSummary(const Organism& organism) {
                     static_cast<unsigned>(organism.lastPerceptConfidence));
     }
     std::snprintf(buffer, sizeof(buffer),
-                  "Hover: Camper #%u %s%s%s P %zu M %zu C %zu A %zu sense %s",
+                  "Hover: Camper #%u %s%s P %zu M %zu C %zu A %zu sense %s",
                   organism.id, genotype.c_str(), organism.isCamper() ? "" : " freak",
-                  organism.feedbagOracle ? " [feedbag oracle]" : "",
                   perceptorNode != nullptr ? perceptorNode->store.size() : 0,
                   mouthNode != nullptr ? mouthNode->store.size() : 0,
                   organism.computerHubFuelBytes(),

@@ -13,7 +13,6 @@
 #include "sim/EnergonConveyance.hpp"
 #include "sim/NeuronSignal.hpp"
 #include "sim/OrganismHgt.hpp"
-#include "sim/OrganismFeedbagOracle.hpp"
 #include "sim/OrganismParthenogenesis.hpp"
 #include "sim/Organism.hpp"
 #include "sim/TideAdvection.hpp"
@@ -250,19 +249,23 @@ void CellPopulation::seedCampers(const BarrenWorld& world, float cellSize, float
       });
 }
 
-void CellPopulation::installFeedbagReproductionOracle(const BarrenWorld& world, float cellSize,
-                                                      float heightScale,
-                                                      std::uint64_t simTick) {
-  (void)world;
-  (void)cellSize;
-  (void)heightScale;
-  for (Organism& organism : organisms_) {
-    if (!organism.alive || !organism.isCamper() || organism.feedbagOracle) {
-      continue;
-    }
-    ::evolab::installFeedbagReproductionOracle(organism, simTick);
-    return;
+bool CellPopulation::seedCamperAt(const BarrenWorld& world, float cellSize, float heightScale,
+                                  float wx, float wz, std::uint64_t seed) {
+  if (!world.isWetWorld(wx, wz, cellSize)) {
+    return false;
   }
+  std::mt19937 rng = chaosSpawnRng(seed, kChaosSaltCamper);
+  const WaterColumn column = sampleWaterColumn(world, wx, wz, cellSize, heightScale);
+  const float wy = column.surfaceY + chaosJitterFloat(kSpawnSurfaceYOffset, rng);
+  const float spawnYaw = chaosSpawnHeading(rng);
+  Organism organism = makeCamperOrganism(nextId_++, wx, wz, wy, chaosInitialStorage(rng),
+                                         world.tickCount(), nominalBoneLength(cellSize), spawnYaw);
+  organism.finalizeSpawn(rng);
+  initializeArticulatedSpawnPose(organism, world, cellSize, heightScale, organism.heading);
+  organism.landAdjacent =
+      organismLandAdjacent(world, organism.rootWorldX(), organism.rootWorldZ(), cellSize);
+  organisms_.push_back(std::move(organism));
+  return true;
 }
 
 void CellPopulation::tick(const BarrenWorld& world, EnergonField& energon, float cellSize,
@@ -270,19 +273,10 @@ void CellPopulation::tick(const BarrenWorld& world, EnergonField& energon, float
   const float halfExtent = worldHalfExtent(world, cellSize);
   energon.prepareSpatialQueries(cellSize, halfExtent, world);
   for (Organism& organism : organisms_) {
-    if (organism.feedbagOracle) {
-      continue;
-    }
     organism.perceive(world, energon, cellSize, halfExtent, organisms_, world.tickCount(),
                       sunIntensity);
   }
   for (Organism& organism : organisms_) {
-    tickFeedbagOracleHooks(organism, energon, cellSize);
-  }
-  for (Organism& organism : organisms_) {
-    if (organism.feedbagOracle) {
-      continue;
-    }
     energon.applyMouthStickiness({organism}, cellSize);
   }
   energon.syncMouthAttachments(organisms_, world, cellSize, heightScale);
@@ -309,19 +303,15 @@ void CellPopulation::tick(const BarrenWorld& world, EnergonField& energon, float
     runOrganismPreAdvectHooks(organism, tickCtx);
   }
   for (Organism& organism : organisms_) {
-    if (!organism.feedbagOracle) {
-      tickCoordinatorPhase(organism, world.tickCount());
-    }
+    tickCoordinatorPhase(organism, world.tickCount());
   }
   for (Organism& organism : organisms_) {
-    if (!organism.feedbagOracle && organismUsesCampNeuronPhases(organism)) {
+    if (organismUsesCampNeuronPhases(organism)) {
       tickComputerPhase(organism, energon, world.tickCount());
     }
   }
   for (Organism& organism : organisms_) {
-    if (!organism.feedbagOracle) {
-      organism.advectRoot(world, energon, cellSize, heightScale, halfExtent);
-    }
+    organism.advectRoot(world, energon, cellSize, heightScale, halfExtent);
   }
   energon.syncMouthAttachments(organisms_, world, cellSize, heightScale);
   energon.pruneMouthAnchors(organisms_, cellSize);
@@ -332,7 +322,7 @@ void CellPopulation::tick(const BarrenWorld& world, EnergonField& energon, float
     organism.tickNeuronViability(energon);
   }
   for (Organism& organism : organisms_) {
-    if (organism.feedbagOracle || !organismUsesCampNeuronPhases(organism)) {
+    if (!organismUsesCampNeuronPhases(organism)) {
       continue;
     }
     for (SkeletonNode& node : organism.nodes) {
@@ -419,6 +409,15 @@ CellPopulationStats CellPopulation::stats() const {
 
 const Organism* CellPopulation::findById(std::uint32_t id) const {
   for (const Organism& organism : organisms_) {
+    if (organism.id == id) {
+      return &organism;
+    }
+  }
+  return nullptr;
+}
+
+Organism* CellPopulation::findById(std::uint32_t id) {
+  for (Organism& organism : organisms_) {
     if (organism.id == id) {
       return &organism;
     }

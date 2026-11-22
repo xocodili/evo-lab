@@ -113,6 +113,8 @@ TEST_CASE("returned axon bytes dissipate at mouth without field spam", "[energon
   }
   perceptor->storeBytesPriorTick = perceptor->store.size();
   organism.equilibriumExportStartUnit = 0.45f;
+  // Isolate the P->M return path: hub at its own survival floor has nothing to dispatch.
+  evolab::assignComputerHubFuel(organism, evolab::computerOwnSurvivalFloorBytes(), 2);
 
   const std::size_t mouthBefore = mouth->store.size();
   const int blobsBefore = field.activeCount();

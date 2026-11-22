@@ -99,118 +99,30 @@ evolab::Organism makeWetCamper(float wx, float wz) {
   return organism;
 }
 
-void primeMateReady(evolab::Organism& organism, std::uint64_t simTick) {
-  evolab::assignComputerHubFuel(organism, evolab::kComputerHubStoreMaxBytes, 1);
-  organism.createdAtTick = 0;
-  evolab::SkeletonNode* mouth = organism.findNode(2);
-  evolab::SkeletonNode* perceptor = organism.findNode(1);
-  evolab::SkeletonNode* actuator = organism.findNode(4);
-  REQUIRE(mouth != nullptr);
-  REQUIRE(perceptor != nullptr);
-  REQUIRE(actuator != nullptr);
-  mouth->store.assign(evolab::kNeuronStoreMaxBytes, 1);
-  perceptor->store.assign(evolab::kPerceptorScanCostPerTick + 4, 1);
-  actuator->store.assign(evolab::kActuatorStrokeCostPerTick + 4, 1);
-  REQUIRE(evolab::campMateReadyPredicate(organism, simTick));
-}
-
 }  // namespace
 
-TEST_CASE("perceptor locks mate on red cloaca when mate-ready", "[cloaca][perceptor]") {
+TEST_CASE("perceptor reads cloaca energon as intensity like any energon", "[cloaca][perceptor]") {
   evolab::BarrenWorld world(31, 32);
   float wetX = 0.0f;
   float wetZ = 0.0f;
   const float senseRadius = evolab::kWorldCellSize * evolab::kPerceptorSenseRadiusFactor;
   REQUIRE(findOpenWaterSite(world, evolab::kWorldCellSize, 0.0f, senseRadius, wetX, wetZ));
-
-  evolab::EnergonField energon(1, {});
-  evolab::Organism organism = makeWetCamper(wetX, wetZ);
-  organism.updateKinematics(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale);
-  const std::uint64_t simTick = evolab::kMateMinAgeTicks + 10;
-  primeMateReady(organism, simTick);
-
-  evolab::SkeletonNode* perceptor = organism.findNode(1);
-  REQUIRE(perceptor != nullptr);
-
-  const float aheadZ = perceptor->worldZ + evolab::kWorldCellSize * 2.0f;
-  energon.injectBlob(makeCloacaBlob(evolab::CloacaBand::Mate, perceptor->worldX, aheadZ));
-
   const float half = worldHalfExtent(world, evolab::kWorldCellSize);
-  organism.perceive(world, energon, evolab::kWorldCellSize, half, {organism}, simTick, 1.0f);
-  REQUIRE(organism.lastPerceptFocusKind == evolab::PerceptFocusKind::Mate);
-}
 
-TEST_CASE("perceptor ignores red cloaca when not mate-ready", "[cloaca][perceptor]") {
-  evolab::BarrenWorld world(31, 32);
-  float wetX = 0.0f;
-  float wetZ = 0.0f;
-  const float senseRadius = evolab::kWorldCellSize * evolab::kPerceptorSenseRadiusFactor;
-  REQUIRE(findOpenWaterSite(world, evolab::kWorldCellSize, 0.0f, senseRadius, wetX, wetZ));
-
-  evolab::EnergonField energon(1, {});
-  evolab::Organism organism = makeWetCamper(wetX, wetZ);
-  organism.updateKinematics(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale);
-  evolab::SkeletonNode* perceptor = organism.findNode(1);
-  REQUIRE(perceptor != nullptr);
-  perceptor->store.assign(evolab::kPerceptorScanCostPerTick + 2, 1);
-
-  const float aheadZ = perceptor->worldZ + evolab::kWorldCellSize * 2.0f;
-  energon.injectBlob(makeCloacaBlob(evolab::CloacaBand::Mate, perceptor->worldX, aheadZ));
-
-  const float half = worldHalfExtent(world, evolab::kWorldCellSize);
-  organism.perceive(world, energon, evolab::kWorldCellSize, half, {organism}, 1, 1.0f);
-  REQUIRE(organism.lastPerceptFocusKind != evolab::PerceptFocusKind::Mate);
-}
-
-TEST_CASE("perceptor reads blue cloaca as food when hungry", "[cloaca][perceptor]") {
-  evolab::BarrenWorld world(31, 32);
-  float wetX = 0.0f;
-  float wetZ = 0.0f;
-  const float senseRadius = evolab::kWorldCellSize * evolab::kPerceptorSenseRadiusFactor;
-  REQUIRE(findOpenWaterSite(world, evolab::kWorldCellSize, 0.0f, senseRadius, wetX, wetZ));
-
-  evolab::EnergonField energon(1, {});
-  evolab::Organism organism = makeWetCamper(wetX, wetZ);
-  organism.updateKinematics(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale);
-  evolab::SkeletonNode* mouth = organism.findNode(2);
-  evolab::SkeletonNode* perceptor = organism.findNode(1);
-  REQUIRE(mouth != nullptr);
-  REQUIRE(perceptor != nullptr);
-  mouth->store.clear();
-  perceptor->store.assign(evolab::kPerceptorScanCostPerTick + 2, 1);
-
-  evolab::NeuralAxon* mouthToPerceptor = organism.findNeuralAxon(2, 1);
-  REQUIRE(mouthToPerceptor != nullptr);
-  mouthToPerceptor->lastReceived.valid = true;
-  mouthToPerceptor->lastReceived.byte = 0;
-  mouthToPerceptor->lastReceived.tick = 0;
-
-  const float aheadZ = perceptor->worldZ + evolab::kWorldCellSize * 2.0f;
-  energon.injectBlob(makeCloacaBlob(evolab::CloacaBand::Distress, perceptor->worldX, aheadZ));
-
-  const float half = worldHalfExtent(world, evolab::kWorldCellSize);
-  organism.perceive(world, energon, evolab::kWorldCellSize, half, {organism}, 1, 1.0f);
-  REQUIRE(organism.lastPerceptFocusKind == evolab::PerceptFocusKind::Food);
-}
-
-TEST_CASE("perceptor ignores green baseline cloaca trails", "[cloaca][perceptor]") {
-  evolab::BarrenWorld world(31, 32);
-  float wetX = 0.0f;
-  float wetZ = 0.0f;
-  const float senseRadius = evolab::kWorldCellSize * evolab::kPerceptorSenseRadiusFactor;
-  REQUIRE(findOpenWaterSite(world, evolab::kWorldCellSize, 0.0f, senseRadius, wetX, wetZ));
-
-  evolab::EnergonField energon(1, {});
-  evolab::Organism organism = makeWetCamper(wetX, wetZ);
-  organism.updateKinematics(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale);
-  evolab::SkeletonNode* perceptor = organism.findNode(1);
-  REQUIRE(perceptor != nullptr);
-  perceptor->store.assign(evolab::kPerceptorScanCostPerTick + 2, 1);
-
-  const float aheadZ = perceptor->worldZ + evolab::kWorldCellSize * 2.0f;
-  energon.injectBlob(makeCloacaBlob(evolab::CloacaBand::Baseline, perceptor->worldX, aheadZ));
-
-  const float half = worldHalfExtent(world, evolab::kWorldCellSize);
-  organism.perceive(world, energon, evolab::kWorldCellSize, half, {organism}, 1, 1.0f);
-  REQUIRE(organism.lastPerceptFocusKind == evolab::PerceptFocusKind::None);
+  for (evolab::CloacaBand band : {evolab::CloacaBand::Distress, evolab::CloacaBand::Baseline,
+                                  evolab::CloacaBand::Mate}) {
+    evolab::EnergonField energon(1, {});
+    evolab::Organism organism = makeWetCamper(wetX, wetZ);
+    organism.updateKinematics(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale);
+    evolab::SkeletonNode* perceptor = organism.findNode(1);
+    REQUIRE(perceptor != nullptr);
+    perceptor->store.assign(evolab::kPerceptorScanCostPerTick +
+                                evolab::kPerceptorTransductionCostPerTick + 2,
+                            1);
+    const float aheadZ = perceptor->worldZ + evolab::kWorldCellSize * 2.0f;
+    energon.injectBlob(makeCloacaBlob(band, perceptor->worldX, aheadZ));
+    organism.perceive(world, energon, evolab::kWorldCellSize, half, {organism}, 1, 1.0f);
+    // No classification: a vent is energon in the cone, whatever its band.
+    REQUIRE(organism.lastPerceptIntensity > 0.0f);
+  }
 }

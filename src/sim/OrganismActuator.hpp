@@ -18,14 +18,7 @@ struct ActuatorInteroception {
   float perceptorSalience = 0.0f;
   bool perceptorLocked = false;
   PerceptFocusKind focusKind = PerceptFocusKind::None;
-  float focusBearing = 0.0f;
-  float gazeHeading = 0.0f;
   float mouthTasteApproach = 0.0f;
-  float mouthTasteBearing = 0.0f;
-  float mouthTasteGradient = 0.0f;
-  bool mouthTasteSymmetricAmbiguity = false;
-  // Temporal Δ of M→A satiation byte (unit space); A ignores absolute satiation level.
-  float mouthSignalDelta = 0.0f;
   // Proprioceptive fuel state (local wallet + body IMF reachable for stroke).
   float actuatorFuelUnit = 0.0f;
   float locomotionFuelUnit = 0.0f;
@@ -35,7 +28,6 @@ struct ActuatorInteroception {
 struct MotorIntent {
   float netDrive = 0.0f;
   std::uint32_t strokeBytes = 0;
-  float turnRateScale = 0.0f;
   float tumbleRateScale = 1.0f;
   bool motorSuppressed = false;
 };
@@ -62,14 +54,9 @@ void seedActuatorLocomotionFuelInteroception(ActuatorInteroception& interoceptio
 MotorIntent computeCampMotorIntent(const ActuatorInteroception& interoception,
                                   float coordinatorDutyScale = 1.0f);
 
-// P food/threat focus lock suppresses tumble; M taste steers via latch but does not anchor.
+// Strong inbound P valence (decoded from the delivered byte) suppresses tumble.
 bool campLocomotionAnchored(const ActuatorInteroception& interoception);
 
-void applyCampChemotaxisSteering(Organism& organism, const ActuatorInteroception& interoception,
-                                 const MotorIntent& intent);
-
-// Store M→A satiation sample for next tick's gradient (after advect).
-void commitActuatorMouthInboundPrior(Organism& organism, const ActuatorInteroception& interoception,
-                                     std::uint64_t simTick);
-
+// Actuator receptor: resistance r/(1+r), r = actual / intended stroke displacement.
+float actuatorResistanceReading(float actualDisplacement, float intendedDisplacement);
 }  // namespace evolab

@@ -29,6 +29,7 @@ add_library(evolab_sim STATIC
   sim/Organism.cpp
   sim/OrganismDetail.cpp
   sim/OrganismActuator.cpp
+  sim/EnergonReceptor.cpp
   sim/OrganismMouth.cpp
   sim/OrganismNeuron.cpp
   sim/OrganismPerceptor.cpp
@@ -53,7 +54,6 @@ add_library(evolab_sim STATIC
   sim/WorldBinding.cpp
   sim/StemBinding.cpp
   sim/OrganismParthenogenesis.cpp
-  sim/OrganismFeedbagOracle.cpp
   sim/CellPopulation.cpp
   sim/SessionDebugLog.cpp
   sim/CampTraceLog.cpp
@@ -65,6 +65,14 @@ add_library(evolab_sim STATIC
 target_include_directories(evolab_sim PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(evolab_sim PUBLIC evolab_engine)
 
+# Experiment harnesses (e.g. the feedbag food supply). Depends on the sim; the sim never
+# depends on it.
+add_library(evolab_harness STATIC
+  harness/FeedbagHarness.cpp
+)
+target_include_directories(evolab_harness PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(evolab_harness PUBLIC evolab_sim)
+
 add_executable(evo-lab
   app/main.cpp
   app/CliArgs.cpp
@@ -72,7 +80,7 @@ add_executable(evo-lab
   app/StartupTrace.cpp
   app/VisualApp.cpp
 )
-target_link_libraries(evo-lab PRIVATE evolab_sim evolab_game evolab_engine evolab_platform)
+target_link_libraries(evo-lab PRIVATE evolab_harness evolab_sim evolab_game evolab_engine evolab_platform)
 
 add_custom_command(
   TARGET evo-lab POST_BUILD

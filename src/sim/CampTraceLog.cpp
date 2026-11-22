@@ -102,7 +102,7 @@ void CampTraceLog::recordTick(std::uint64_t simTick, const Organism& organism, f
        << " sat=" << intero.satiation << " hub_sat=" << intero.hubSatiation
        << " m_conf=" << intero.mouthConfidence << " drive=" << intent.netDrive
        << " stroke_req=" << intent.strokeBytes << " inhib=" << (intent.motorSuppressed ? 1 : 0)
-       << " turn=" << intent.turnRateScale << " tumble=" << intent.tumbleRateScale
+       << " tumble=" << intent.tumbleRateScale
        << " stroke=" << (organism.lastStrokePaid ? 1 : 0)
        << " stroke_paid=" << organism.lastStrokeBytesPaid << " in_water="
        << (organism.lastInWater ? 1 : 0) << " disp=" << organism.lastDisplacement

@@ -28,8 +28,8 @@ struct CliArgs {
   // Session debug log interval in milliseconds (0 = disabled). Writes evo-lab.session.log.
   int debugIntervalMs = 0;
 
-  // Install feedbag reproduction oracle on first camper (dev/demo mode).
-  bool feedbagOracle = false;
+  // Feedbag harness: keep food at the first camper's mouth (dev/demo). External to the camper.
+  bool feedbag = false;
 
   // Billboards-only organism draw; cap energon pillars for readability.
   bool renderDebug = false;

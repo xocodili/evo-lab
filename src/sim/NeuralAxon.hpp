@@ -38,8 +38,27 @@ struct NeuralAxon {
   std::uint8_t uncappedNeuronTypeRaw = 0;
   std::uint16_t transitArrearsTicks = 0;
 
+  // Short-term plasticity (Tsodyks-Markram): the axon carries "what was". Genes are heritable.
+  float stpUse = kAxonStpUseSeed;
+  float stpRecoveryTicks = kAxonStpRecoveryTicksSeed;
+  float stpFacilitationTicks = kAxonStpFacilitationTicksSeed;
+  // State (not inherited): available resource x, facilitation u, last transmit.
+  float stpResource = 1.0f;
+  float stpFacilitation = kAxonStpUseSeed;
+  float stpLastEfficacy = 1.0f;
+  std::uint64_t stpLastTick = 0;
+  bool stpPrimed = false;
+
   NeuralAxon() { trustBelieveByConfidence.fill(kTrustBaseline); }
 };
+
+// Clear short-term state to rest (x = 1, u = U). Genes are kept.
+void resetAxonShortTermState(NeuralAxon& axon);
+// Jitter the heritable short-term genes (entropy at birth / development).
+void jitterAxonShortTermGenes(NeuralAxon& axon, std::mt19937& rng);
+// Pass one sent byte through the axon's short-term dynamics; returns the delivered byte.
+std::uint8_t transmitThroughShortTermPlasticity(NeuralAxon& axon, std::uint8_t sentByte,
+                                                std::uint64_t simTick);
 
 bool axonIsDangling(const NeuralAxon& axon);
 bool axonEndpointLive(const Organism& organism, const NeuralAxon& axon, bool isSrc);

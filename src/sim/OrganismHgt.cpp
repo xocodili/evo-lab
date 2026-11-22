@@ -124,6 +124,7 @@ NeuralAxon cloneAxonMotif(const NeuralAxon& stub, std::uint32_t newSrc, std::uin
   edge.pendingSend = {};
   edge.lastReceived = {};
   edge.lastSentByte = 0;
+  resetAxonShortTermState(edge);
   return edge;
 }
 

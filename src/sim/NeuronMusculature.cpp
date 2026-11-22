@@ -3,6 +3,7 @@
 #include "sim/CampTopology.hpp"
 #include "sim/CellConstants.hpp"
 #include "sim/NeuralAxon.hpp"
+#include "sim/NeuronCoordinator.hpp"
 #include "sim/NeuronSignal.hpp"
 
 #include <algorithm>
@@ -16,7 +17,7 @@ float outboundNeuronDrive(const Organism& organism, const SkeletonNode& node) {
   if (!node.alive) {
     return 0.0f;
   }
-  return confidenceToUnit(encodeNeuronOutboundConfidence(organism, node.neuron, node));
+  return confidenceToUnit(stemStateSignalByte(organism, node));
 }
 
 float inboundAxonDrive(const Organism& organism, const NeuralAxon& axon, std::uint32_t listenerId) {

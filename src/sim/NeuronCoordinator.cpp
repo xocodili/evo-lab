@@ -27,11 +27,16 @@ float nodeFuelUnit(const Organism& organism, const SkeletonNode& node) {
 float nodeSenseDrive(const Organism& organism, const SkeletonNode& node) {
   switch (node.neuron) {
     case NeuronType::Mouth:
-      return clamp01(node.mouthTasteSalience + std::max(0.0f, node.mouthTasteGradient) * 0.35f);
-    case NeuronType::Perceptor:
-      return clamp01(node.focusSalience * (node.focusLocked ? 1.0f : 0.65f));
+      return clamp01(node.mouthTasteSalience);
+    case NeuronType::Perceptor: {
+      // Analog: perceived light and energon intensity both raise the perceptor's state; the
+      // balance is heritable (light + food > dark + food > dark, nothing).
+      const float lightWeight = clamp01(organism.perceptorLightWeight);
+      const float lightUnit = confidenceToUnit(node.perceptDiurnalConfidence);
+      return clamp01(lightWeight * lightUnit + (1.0f - lightWeight) * node.perceptIntensity);
+    }
     case NeuronType::Actuator:
-      return organism.lastStrokePaid ? 1.0f : kCoordinatorBaselineDutyScale;
+      return clamp01(node.actuatorResistance);
     case NeuronType::Computer:
       return clamp01(node.lastComputerMatchScore);
     case NeuronType::None:
@@ -41,9 +46,11 @@ float nodeSenseDrive(const Organism& organism, const SkeletonNode& node) {
   }
 }
 
-std::uint8_t encodeCoordinatorObserved(const CoordinatorInteroception& interoception) {
-  const float combined =
-      clamp01(interoception.fuelUnit * 0.55f + interoception.senseDrive * 0.45f);
+std::uint8_t encodeCoordinatorObserved(const Organism& organism,
+                                       const CoordinatorInteroception& interoception) {
+  const float fuelWeight = clamp01(organism.stemStateFuelWeight);
+  const float combined = clamp01(interoception.fuelUnit * fuelWeight +
+                                 interoception.senseDrive * (1.0f - fuelWeight));
   return static_cast<std::uint8_t>(std::lround(combined * static_cast<float>(kNeuronConfidenceMax)));
 }
 
@@ -73,12 +80,7 @@ float organismFieldFoodUnit(const Organism& organism) {
     if (node.neuron == NeuronType::Mouth) {
       best = std::max(best, clamp01(node.mouthTasteSalience));
     } else if (node.neuron == NeuronType::Perceptor) {
-      if (node.focusKind == PerceptFocusKind::Food) {
-        best = std::max(best, clamp01(node.focusSalience));
-      }
-      if (node.perceptPriorFoodSalienceValid) {
-        best = std::max(best, clamp01(node.perceptPriorFoodSalience));
-      }
+      best = std::max(best, clamp01(node.perceptIntensity));
     }
   }
   return best;
@@ -93,9 +95,8 @@ float nodeEffectiveFamine(const Organism& organism, const SkeletonNode& node) {
   float famine = organism.famineUnit;
   if (node.neuron == NeuronType::Mouth) {
     famine *= (1.0f - clamp01(node.mouthTasteSalience));
-  } else if (node.neuron == NeuronType::Perceptor && node.focusKind == PerceptFocusKind::Food &&
-             node.focusLocked) {
-    famine *= (1.0f - clamp01(node.focusSalience));
+  } else if (node.neuron == NeuronType::Perceptor) {
+    famine *= (1.0f - clamp01(node.perceptIntensity));
   }
   return clamp01(famine);
 }
@@ -104,7 +105,7 @@ float computeNodeDutyScale(SkeletonNode& node, const Organism& organism,
                            CoordinatorInteroception& outInteroception) {
   outInteroception.fuelUnit = nodeFuelUnit(organism, node);
   outInteroception.senseDrive = nodeSenseDrive(organism, node);
-  outInteroception.observedByte = encodeCoordinatorObserved(outInteroception);
+  outInteroception.observedByte = encodeCoordinatorObserved(organism, outInteroception);
   outInteroception.patternMatch =
       neuronConfidenceMatchUnit(outInteroception.observedByte, node.coordinatorRegister[0]);
 
@@ -216,7 +217,7 @@ CoordinatorInteroception gatherCoordinatorInteroception(const Organism& organism
   CoordinatorInteroception interoception;
   interoception.fuelUnit = nodeFuelUnit(organism, node);
   interoception.senseDrive = nodeSenseDrive(organism, node);
-  interoception.observedByte = encodeCoordinatorObserved(interoception);
+  interoception.observedByte = encodeCoordinatorObserved(organism, interoception);
   interoception.patternMatch =
       neuronConfidenceMatchUnit(interoception.observedByte, node.coordinatorRegister[0]);
   interoception.excitation =
@@ -224,6 +225,32 @@ CoordinatorInteroception gatherCoordinatorInteroception(const Organism& organism
               interoception.senseDrive * kCoordinatorExcitationGain + interoception.fuelUnit * 0.25f);
   interoception.delta = interoception.excitation - node.coordinatorPriorExcitation;
   return interoception;
+}
+
+std::uint8_t stemStateSignalByte(const Organism& organism, const SkeletonNode& node) {
+  CoordinatorInteroception interoception;
+  interoception.fuelUnit = nodeFuelUnit(organism, node);
+  interoception.senseDrive = nodeSenseDrive(organism, node);
+  return encodeCoordinatorObserved(organism, interoception);
+}
+
+void emitStemStateSignal(Organism& organism, SkeletonNode& node, std::uint64_t simTick) {
+  if (!node.alive) {
+    return;
+  }
+  const std::uint8_t byte = stemStateSignalByte(organism, node);
+  for (NeuralAxon& axon : organism.neuralAxons) {
+    if (axon.srcNodeId != node.id || axon.uncappedNodeId == axon.dstNodeId ||
+        axon.uncappedNodeId == axon.srcNodeId) {
+      continue;
+    }
+    const SkeletonNode* dst = organism.findNode(axon.dstNodeId);
+    if (dst == nullptr || !dst->alive) {
+      continue;
+    }
+    writeAxonConfidence(axon, byte, simTick);
+  }
+  node.lastEmittedByte = byte;
 }
 
 void initCoordinatorNodeRegister(SkeletonNode& node) {

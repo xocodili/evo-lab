@@ -4,6 +4,7 @@
 #include "sim/NeuronCoordinator.hpp"
 #include "sim/NeuronFuel.hpp"
 #include "sim/NeuronSignal.hpp"
+#include "sim/NeuronStem.hpp"
 #include "sim/Organism.hpp"
 #include "sim/OrganismActuator.hpp"
 #include "sim/OrganismComputer.hpp"
@@ -77,17 +78,6 @@ TEST_CASE("recursive mini-C throttles full C dispatch after coordinator tick", "
   REQUIRE(computer->computerFeedGain < unthrottled);
 }
 
-TEST_CASE("symmetric mouth taste marks ambiguity for tumble bias", "[coordinator][chemotaxis]") {
-  const float salience = 0.6f;
-  const float temporalDelta = 0.0f;
-  const float avgVectorMagSq = 0.01f;
-  const bool symmetricAmbiguity =
-      salience >= evolab::kMouthTasteSalienceFloor &&
-      avgVectorMagSq <= evolab::kMouthTasteSymmetryVectorEpsilonSq &&
-      std::abs(temporalDelta) <= evolab::kOrganismCampReflexMinValence;
-  REQUIRE(symmetricAmbiguity);
-}
-
 TEST_CASE("famine stress lowers duty when hub empty and field barren", "[coordinator][famine][regulation]") {
   evolab::Organism camper =
       evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, evolab::kTicksPerStemCellDay, 0,
@@ -99,13 +89,9 @@ TEST_CASE("famine stress lowers duty when hub empty and field barren", "[coordin
   for (evolab::SkeletonNode& node : camper.nodes) {
     if (node.neuron == evolab::NeuronType::Mouth) {
       node.mouthTasteSalience = 0.0f;
-      node.mouthTasteGradient = 0.0f;
     }
     if (node.neuron == evolab::NeuronType::Perceptor) {
-      node.focusKind = evolab::PerceptFocusKind::None;
-      node.focusLocked = false;
-      node.focusSalience = 0.0f;
-      node.perceptPriorFoodSalienceValid = false;
+      node.perceptIntensity = 0.0f;
     }
   }
 
@@ -133,17 +119,24 @@ TEST_CASE("feast suppresses famine when hub and field food are abundant", "[coor
   REQUIRE(camper.famineUnit == Catch::Approx(0.0f));
 }
 
-TEST_CASE("computer outbound reflects famine abundance", "[coordinator][famine]") {
+TEST_CASE("computer emits one stem state byte on every outbound axon", "[coordinator][signal]") {
   evolab::Organism camper =
       evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 120, 0, evolab::kWorldCellSize);
-  const evolab::SkeletonNode* computer = camper.findNode(evolab::kCampComputerId);
+  evolab::SkeletonNode* computer = camper.findNode(evolab::kCampComputerId);
   REQUIRE(computer != nullptr);
-  camper.famineUnit = 0.9f;
-  camper.famineConfidence = evolab::famineAbundanceConfidence(camper.famineUnit);
 
-  const std::uint8_t outbound =
-      evolab::encodeNeuronOutboundConfidence(camper, evolab::NeuronType::Computer, *computer);
-  REQUIRE(static_cast<int>(outbound) <= 1);
+  evolab::emitCampPreAdvectSignals(camper, 7);
+  const std::uint8_t stateByte = evolab::stemStateSignalByte(camper, *computer);
+  int outbound = 0;
+  for (const evolab::NeuralAxon& axon : camper.neuralAxons) {
+    if (axon.srcNodeId != computer->id) {
+      continue;
+    }
+    ++outbound;
+    REQUIRE(axon.lastReceived.valid);
+    REQUIRE(static_cast<int>(axon.lastReceived.byte) == static_cast<int>(stateByte));
+  }
+  REQUIRE(outbound > 0);
 }
 
 TEST_CASE("actuator motor intent scales with coordinator duty", "[coordinator][famine]") {

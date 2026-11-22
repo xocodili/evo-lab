@@ -10,6 +10,9 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "harness/FeedbagHarness.hpp"
+#include "support/ReproductiveParentFixture.hpp"
+
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -18,6 +21,7 @@ namespace {
 
 void runLoggedSession(const std::string& logDirectory, int ticks, int debugIntervalMs) {
   evolab::BarrenWorld world(42, 64);
+  evolab_test::advanceWorldForAgedParent(world);
   evolab::DayCycle dayCycle(evolab::kVisualDayCyclePeriodTicks);
   evolab::EnergonConfig energonConfig;
   energonConfig.populationScaledRain = true;
@@ -26,17 +30,27 @@ void runLoggedSession(const std::string& logDirectory, int ticks, int debugInter
   evolab::EnergonField energon(42, energonConfig);
   evolab::CellPopulation cells;
   cells.seedCampers(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale, 60, 42);
-  cells.installFeedbagReproductionOracle(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale,
-                                         world.tickCount());
+  // The feedbag harness only supplies food; the test fixture primes that camper so it gives
+  // birth straight away.
+  evolab::harness::FeedbagHarness feedbag;
+  const std::uint32_t fedId = feedbag.attachFirstCamper(cells);
+  REQUIRE(fedId != 0);
+  evolab_test::primeCamperForReproduction(*cells.findById(fedId), world);
 
   evolab::SessionDebugLog log;
   REQUIRE(log.open(logDirectory, debugIntervalMs, 42, "camper"));
+  log.setTrackedOrganismId(fedId);
+  // Session-start snapshot before the first population tick, so seed ids are known before any
+  // birth (the primed parent can give birth on the first tick).
+  log.onSimTick(world.tickCount(), world, energon, cells,
+                dayCycle.sunIntensity(world.tickCount()));
 
   for (int tick = 0; tick < ticks; ++tick) {
     world.tick();
     const float sun = dayCycle.sunIntensity(world.tickCount());
     energon.tick(world, sun, evolab::kWorldCellSize, evolab::kTerrainHeightScale,
                  static_cast<int>(cells.organisms().size()));
+    feedbag.supply(cells, energon, evolab::kWorldCellSize, world.tickCount());
     cells.tick(world, energon, evolab::kWorldCellSize, evolab::kTerrainHeightScale, sun);
     log.onSimTick(world.tickCount(), world, energon, cells, sun);
   }
@@ -54,13 +68,14 @@ TEST_CASE("session debug log records oracle birth", "[debug][session]") {
   const std::string logPath = evolab::sessionDebugLogPath(logDirectory);
   std::filesystem::remove(logPath);
 
-  runLoggedSession(logDirectory, 400, 100);
-
+  runLoggedSession(logDirectory, evolab_test::kTicksToFirstEligibleBirth + 100, 100);
   const evolab::SessionDebugSummary analyzed = evolab::analyzeSessionDebugLog(logPath);
   REQUIRE(analyzed.ok);
   REQUIRE(analyzed.birthsDetected >= 1);
   REQUIRE(analyzed.firstBirthTick > 0);
-  REQUIRE(analyzed.firstBirthTick <= 200);
+  REQUIRE(analyzed.firstBirthTick <=
+          evolab::kParthenogenesisMinAgeTicks +
+              static_cast<std::uint64_t>(evolab_test::kTicksToFirstEligibleBirth));
   REQUIRE(analyzed.maxPopulation >= 61);
   REQUIRE(analyzed.firstChildId >= 61);
 

@@ -103,44 +103,32 @@ struct SkeletonNode {
   float mouthDietCloacaBaselineEma = 0.0f;
   float mouthDietCloacaMateEma = 0.0f;
 
-  // Extra-oral taste buds: omnidirectional food sampling + temporal gradient (Berg analogue).
+  // Extra-oral taste receptor (M): omnidirectional energon intensity around the mouth (0-1).
+  // No peak, no bearing; change over time is carried by the outbound axons.
   float mouthTasteSalience = 0.0f;
-  float mouthTasteBearing = 0.0f;
-  float mouthTastePriorSalience = 0.0f;
-  float mouthTasteGradient = 0.0f;
-  bool mouthTasteSampleValid = false;
-  bool mouthTastePriorValid = false;
-  // True when weighted taste vectors cancel (equidistant food ring — Berg / choice bias analogue).
-  bool mouthTasteSymmetricAmbiguity = false;
-  // Fixated coarse-grid sniff target (steer toward latch; P lock handles exploitation).
-  bool mouthTasteLatchValid = false;
-  float mouthTasteLatchWorldX = 0.0f;
-  float mouthTasteLatchWorldZ = 0.0f;
-  float mouthTasteLatchPeakBytes = 0.0f;
-  std::uint64_t mouthTasteLatchTick = 0;
 
   std::uint8_t lastEmittedByte = 0;
 
-  // Local perceptor focus (valid when neuron == Perceptor).
+  // Perceptor (P) receptor: one shaded cone along the gaze. Valid when neuron == Perceptor.
   float gazeHeading = 0.0f;
-  PerceptFocusKind focusKind = PerceptFocusKind::None;
-  float focusBearing = 0.0f;
-  float focusRange = 1.0f;
-  float focusSalience = 0.0f;
-  bool focusLocked = false;
+  // Energon intensity inside the cone (0-1). No target, bearing, range or lock.
+  float perceptIntensity = 0.0f;
+  // Last emitted stem-state byte (telemetry / musculature).
   std::uint8_t perceptConfidence = 0;
-  // Ambient photoreception sample (0–7); outbound on P→M/C axons each paid scan.
+  // Ambient light sample (0-7).
   std::uint8_t perceptDiurnalConfidence = 0;
   float perceptSunIntensity = 0.0f;
-  // Prior paid-scan best food Go/NoGo score (temporal chemotaxis gradient).
-  float perceptPriorFoodSalience = 0.0f;
-  bool perceptPriorFoodSalienceValid = false;
+  // Actuator (A) receptor: resistance, r/(1+r) with r = actual / intended stroke displacement.
+  // 0.5 = moved as intended, > 0.5 = carried (with the tide), < 0.5 = held back.
+  float actuatorResistance = 0.5f;
 
   // Consecutive ticks basal cost could not be paid from this neuron's fuel pool.
   std::uint16_t basalArrearsTicks = 0;
 
   // Prior-tick store bytes for Black Queen equilibrium (stop sharing while draining).
   std::size_t storeBytesPriorTick = 0;
+  // Telemetry: cumulative energon bytes delivered into this node by axon conveyance.
+  std::uint64_t conveyInBytesTotal = 0;
   // Last computed export scale for this node (0 = retain, 1 = full surplus dispatch).
   float equilibriumExportScale = 0.0f;
 
@@ -230,6 +218,9 @@ public:
   float hubStoreCapFactor = kDefaultHubStoreCapFactor;
   // Heritable Black Queen export threshold (fill unit above which surplus may leave the node).
   float equilibriumExportStartUnit = kStemEquilibriumExportStartUnit;
+  // Heritable stem-state weights (fuel vs sense in the stem byte; light vs focus in P's sense).
+  float stemStateFuelWeight = kStemStateFuelWeightSeed;
+  float perceptorLightWeight = kPerceptorLightWeightSeed;
 
   // Heritable cloaca palette tiers (cool distress, mid baseline, warm mate; jittered at spawn).
   std::uint8_t cloacaDistressByte = kEnergonPaletteDistress;
@@ -246,17 +237,12 @@ public:
   std::uint32_t lastStrokeBytesFromActuatorStore = 0;
   bool lastActuatorInhibited = false;
   float lastActuatorNetDrive = 0.0f;
-  float actuatorMouthInboundPriorUnit = 0.0f;
-  bool actuatorMouthInboundPriorValid = false;
   ActuatorInteroception lastActuatorInteroception;
   MotorIntent lastMotorIntent;
   float lastMouthBiteDrive = 0.0f;
   bool lastMouthFeedSuppressed = false;
   bool lastMouthHadFoodContact = false;
   float lastMouthTasteSalience = 0.0f;
-  float lastMouthTasteGradient = 0.0f;
-  float lastMouthTasteBearing = 0.0f;
-  bool lastMouthTasteSymmetricAmbiguity = false;
   std::uint8_t lastActuatorOutboundSignal = 0;
   bool lastInWater = false;
   float lastTideDelta = 0.0f;
@@ -272,7 +258,6 @@ public:
   std::uint32_t offspringSpawnedCount = 0;
   std::uint64_t parthenogenesisCelebrationStartTick = 0;
   float parthenogenesisBirthHeading = 0.0f;
-  bool feedbagOracle = false;
   bool disableTideAdvection = false;
   // Nursery harness: freeze stroke/tumble so babies graze in place (no drift, no crawl).
   bool disableNurseryLocomotion = false;
@@ -283,13 +268,11 @@ public:
   // Heritable stem assembly: locus inventory + hub bind records (see docs/WORLD-BINDING-GRAMMAR.md).
   StemAssemblyPlan stemAssembly;
 
-  // Proprioception (P neuron): mirror of primary perceptor focus (inspector / debug).
+  // Mirror of the primary perceptor's receptor (inspector / debug).
   std::uint8_t lastPerceptConfidence = 0;
   std::uint8_t lastPerceptDiurnalConfidence = 0;
   float lastPerceptSunIntensity = 0.0f;
-  PerceptFocusKind lastPerceptFocusKind = PerceptFocusKind::None;
-  float lastPerceptBearing = 0.0f;
-  float lastPerceptRange = 0.0f;
+  float lastPerceptIntensity = 0.0f;
   bool lastPerceptScanPaid = false;
   std::uint32_t lastPerceptBytesPaid = 0;
 
@@ -307,6 +290,8 @@ public:
   std::size_t hubBytesPriorTick = 0;
   float hubConservationExportScale = 0.0f;
   bool lastHubSignalExpelledThisTick = false;
+  // Telemetry: cumulative fresh (bitten) bytes that found no room in hub or mouth and were lost.
+  std::uint64_t freshBytesDiscardedTotal = 0;
   CloacaBand lastCloacaBandExpelled = CloacaBand::None;
   std::uint32_t computerNodeId = 0;
 

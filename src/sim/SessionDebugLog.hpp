@@ -19,7 +19,8 @@ struct SessionDebugSummary {
   int birthsDetected = 0;
   std::uint64_t firstBirthTick = 0;
   std::uint32_t firstChildId = 0;
-  int oracleId = 0;
+  // Organism the caller asked to track in detail (e.g. the one a harness feeds); 0 = none.
+  std::uint32_t trackedId = 0;
   bool ok = false;
 };
 
@@ -32,7 +33,8 @@ public:
   bool open(const std::string& directory, int intervalMs, std::uint64_t seed,
             const char* archetypeLabel);
   void close();
-
+  // Write a detailed record for this organism in every snapshot (e.g. a harness-fed camper).
+  void setTrackedOrganismId(std::uint32_t organismId) { trackedId_ = organismId; }
   bool active() const { return out_.is_open(); }
 
   int intervalMs() const { return intervalMs_; }
@@ -48,7 +50,7 @@ public:
 private:
   void writeSnapshot(std::uint64_t simTick, const BarrenWorld& world, const EnergonField& energon,
                      const CellPopulation& cells, float sunIntensity, const char* eventLabel);
-  void writeOrganismRecord(const Organism& organism, bool oracleDetail);
+  void writeOrganismRecord(const Organism& organism, bool detail);
 
   std::ofstream out_;
   std::string path_;
@@ -60,7 +62,7 @@ private:
   int birthsDetected_ = 0;
   std::uint64_t firstBirthTick_ = 0;
   std::uint32_t firstChildId_ = 0;
-  int oracleId_ = 0;
+  std::uint32_t trackedId_ = 0;
   std::uint32_t maxSeedId_ = 0;
   std::unordered_map<std::uint32_t, std::uint32_t> offspringSeen_;
   bool headerWritten_ = false;

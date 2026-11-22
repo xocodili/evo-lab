@@ -43,11 +43,6 @@ float approachContribution(std::uint8_t confidenceByte, float weight, float gain
   return valence * weight * gain;
 }
 
-float mouthSignalGradientDrive(float mouthSignalDelta) {
-  // Rising satiation (positive Δ) trims crawl; falling satiation (negative Δ) restores it.
-  return clamp01(-mouthSignalDelta * kActuatorMouthSignalGradientGain);
-}
-
 }  // namespace
 
 void seedActuatorLocomotionFuelInteroception(ActuatorInteroception& interoception,
@@ -73,18 +68,12 @@ ActuatorInteroception gatherActuatorInteroception(const Organism& organism,
   prior.perceptorLocked = percept.perceptorLocked;
   prior.perceptorSalience = percept.perceptorSalience;
   prior.focusKind = percept.focusKind;
-  prior.focusBearing = percept.focusBearing;
-  prior.gazeHeading = percept.gazeHeading;
-
   const float mouthSignalGain =
       (prior.perceptorLocked && prior.perceptorSalience >= kOrganismCampReflexMinValence)
           ? kMouthTasteSignalGain * kMouthTasteVestigialGainWhenPerceptorLocked
           : kMouthTasteSignalGain;
 
   float bestMSteerScore = 0.0f;
-  float mouthInboundUnit = 0.0f;
-  bool haveMouthInbound = false;
-
   forEachInboundAxon(organism, actuatorId, simTick, true, [&](const InboundAxon& inbound) {
     if (!isNeuronConfidenceByte(inbound.axon.lastReceived.byte)) {
       return;
@@ -97,12 +86,7 @@ ActuatorInteroception gatherActuatorInteroception(const Organism& organism,
       if (bite > bestMSteerScore) {
         bestMSteerScore = bite;
         prior.mouthTasteApproach = bite;
-        prior.mouthTasteBearing = inbound.src.mouthTasteBearing;
-        prior.mouthTasteGradient = inbound.src.mouthTasteGradient;
-        prior.mouthTasteSymmetricAmbiguity = inbound.src.mouthTasteSymmetricAmbiguity;
       }
-      mouthInboundUnit = confidenceToUnit(inbound.axon.lastReceived.byte);
-      haveMouthInbound = true;
     } else if (inbound.src.neuron == NeuronType::Computer) {
       const float rawLevel = confidenceToUnit(inbound.axon.lastReceived.byte);
       const float level = rawLevel * inbound.weight;
@@ -110,12 +94,6 @@ ActuatorInteroception gatherActuatorInteroception(const Organism& organism,
       prior.satiation = std::max(prior.satiation, level);
     }
   });
-
-  if (haveMouthInbound) {
-    if (organism.actuatorMouthInboundPriorValid) {
-      prior.mouthSignalDelta = mouthInboundUnit - organism.actuatorMouthInboundPriorUnit;
-    }
-  }
 
   if (const SkeletonNode* mouth = findFirstNeuronNode(organism, NeuronType::Mouth, true)) {
     prior.mouthConfidence = confidenceToUnit(mouthFuelConfidence(*mouth));
@@ -148,24 +126,13 @@ bool campLocomotionAnchored(const ActuatorInteroception& interoception) {
   return false;
 }
 
-void commitActuatorMouthInboundPrior(Organism& organism, const ActuatorInteroception& interoception,
-                                     std::uint64_t simTick) {
-  const SkeletonNode* actuator = findFirstNeuronNode(organism, NeuronType::Actuator, true);
-  if (actuator == nullptr) {
-    return;
+float actuatorResistanceReading(float actualDisplacement, float intendedDisplacement) {
+  if (intendedDisplacement <= 1.0e-6f) {
+    return 0.5f;
   }
-  forEachInboundAxon(organism, actuator->id, simTick, true, [&](const InboundAxon& inbound) {
-    if (inbound.src.neuron != NeuronType::Mouth ||
-        !isNeuronConfidenceByte(inbound.axon.lastReceived.byte)) {
-      return;
-    }
-    organism.actuatorMouthInboundPriorUnit =
-        confidenceToUnit(inbound.axon.lastReceived.byte);
-    organism.actuatorMouthInboundPriorValid = true;
-  });
-  (void)interoception;
+  const float ratio = std::max(actualDisplacement, 0.0f) / intendedDisplacement;
+  return ratio / (1.0f + ratio);
 }
-
 MotorIntent computeCampMotorIntent(const ActuatorInteroception& interoception,
                                   float coordinatorDutyScale) {
   MotorIntent intent;
@@ -177,32 +144,20 @@ MotorIntent computeCampMotorIntent(const ActuatorInteroception& interoception,
   const float fleeNoGo = campLocomotionFleeNoGo(interoception.flee);
   const float hunger = campHungerFromMouthUnit(interoception.mouthConfidence);
   const float go = campActuatorGo(interoception, hunger);
-  const float gradientGo = mouthSignalGradientDrive(interoception.mouthSignalDelta);
-
-  intent.netDrive = clamp01(go - hubNoGo - fleeNoGo + gradientGo * 0.35f);
-
-  intent.turnRateScale =
-      std::max(interoception.approach, interoception.flee) *
-      perceptorGain(interoception.perceptorLocked, interoception.perceptorSalience);
-
+  intent.netDrive = clamp01(go - hubNoGo - fleeNoGo);
   if (campLocomotionAnchored(interoception)) {
     intent.tumbleRateScale = 0.0f;
   } else {
     intent.tumbleRateScale =
-        clamp01(1.0f - interoception.approach * 0.65f + interoception.flee * 0.45f +
-                std::max(0.0f, interoception.mouthSignalDelta) * 0.2f);
+        clamp01(1.0f - interoception.approach * 0.65f + interoception.flee * 0.45f);
     intent.tumbleRateScale = clamp01(intent.tumbleRateScale * duty);
-    if (interoception.mouthTasteSymmetricAmbiguity) {
-      intent.tumbleRateScale =
-          clamp01(intent.tumbleRateScale * kMouthTasteSymmetryTumbleBoost);
-    }
   }
 
   const bool hubBrakeActive = interoception.hubSatiation >= hubBrake;
 
   const float maxBytes = static_cast<float>(kActuatorStrokeCostPerTick);
   const float energyFactor = clamp01(interoception.locomotionFuelUnit);
-  float crawlDrive = clamp01((intent.netDrive + gradientGo * hunger) * duty);
+  float crawlDrive = clamp01(intent.netDrive * duty);
   if (interoception.mouthTasteApproach > kOrganismCampReflexMinValence) {
     crawlDrive = std::max(crawlDrive, hunger * std::max(interoception.mouthTasteApproach,
                                                         kActuatorBaselineCrawlDrive));
@@ -223,47 +178,6 @@ MotorIntent computeCampMotorIntent(const ActuatorInteroception& interoception,
       intent.strokeBytes == 0 && interoception.locomotionFuelBytes > 0 && hubBrakeActive;
 
   return intent;
-}
-
-namespace {
-
-void steerBodyTowardTarget(Organism& organism, float targetHeading, float turnRate) {
-  applyCampBodyYawSteering(organism, targetHeading, turnRate);
-}
-
-}  // namespace
-
-void applyCampChemotaxisSteering(Organism& organism, const ActuatorInteroception& interoception,
-                                 const MotorIntent& intent) {
-  const bool flee = interoception.flee > interoception.approach;
-  const float drive = flee ? interoception.flee : interoception.approach;
-  const float fleeOffset = flee ? 3.14159265f : 0.0f;
-
-  if (interoception.perceptorLocked && intent.turnRateScale >= kOrganismCampReflexMinValence &&
-      drive >= kOrganismCampReflexMinValence) {
-    const float targetHeading =
-        normalizeAngle(interoception.gazeHeading + interoception.focusBearing + fleeOffset);
-    steerBodyTowardTarget(organism, targetHeading, intent.turnRateScale);
-  }
-
-  if (interoception.mouthTasteApproach > kOrganismCampReflexMinValence) {
-    const bool perceptorAnchored =
-        interoception.perceptorLocked &&
-        (interoception.approach > kOrganismCampReflexMinValence ||
-         interoception.flee > kOrganismCampReflexMinValence);
-    const float mouthTurnScale =
-        perceptorAnchored ? kMouthTasteVestigialTurnScale : 1.0f;
-    const float blendDenom =
-        std::max(interoception.approach + interoception.mouthTasteApproach, 1.0e-4f);
-    const float mouthTurnWeight = interoception.mouthTasteApproach / blendDenom;
-    const float tasteTurn =
-        clamp01((interoception.mouthTasteApproach * kMouthTasteTurnGain +
-                 std::max(0.0f, interoception.mouthTasteGradient) * 0.15f) *
-                mouthTurnWeight * mouthTurnScale);
-    const float targetHeading = normalizeAngle(campLocomotionBodyYaw(organism) +
-                                               interoception.mouthTasteBearing + fleeOffset);
-    steerBodyTowardTarget(organism, targetHeading, tasteTurn);
-  }
 }
 
 }  // namespace evolab

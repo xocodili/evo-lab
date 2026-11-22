@@ -44,7 +44,7 @@ std::size_t peripheralStoreCapBytes(const Organism& organism) {
 std::size_t hubStoreCapBytes(const Organism& organism) {
   const auto cap = static_cast<std::size_t>(std::lround(
       static_cast<float>(kComputerHubStoreMaxBytes) * organism.hubStoreCapFactor));
-  return std::max<std::size_t>(kComputerHubReserveBytes, cap);
+  return std::max<std::size_t>(computerOwnSurvivalFloorBytes(), cap);
 }
 
 std::size_t stemStoreCapBytes(const Organism& organism) {
@@ -64,10 +64,12 @@ std::size_t nodeStoreNominalCap(const Organism& organism, const SkeletonNode& no
 
 std::size_t nodeStoreReserveBytes(const SkeletonNode& node) {
   if (node.neuron == NeuronType::Computer) {
-    return kComputerHubReserveBytes;
+    return computerOwnSurvivalFloorBytes();
   }
   return 0;
 }
+
+std::size_t computerOwnSurvivalFloorBytes() { return kStemCellBasalCostPerTick; }
 
 void initStemNodeStore(SkeletonNode& node, std::size_t storageBytes) {
   const std::size_t bytes =

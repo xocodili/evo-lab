@@ -110,7 +110,7 @@ void consumeFuelBack(std::vector<std::uint8_t>& storage, std::size_t count);
 
 // --- Vital metabolism (stem core; all neuron types) ------------------------
 
-// Bytes the C hub must retain before vital draw (reserve + conservation slack).
+// Bytes the C hub must retain before vital draw (its own survival floor).
 std::size_t stemHubVitalSpendFloorBytes();
 
 bool stemHubHasVitalSpendRoom(const Organism& organism, std::size_t bytes);

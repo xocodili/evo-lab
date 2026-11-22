@@ -520,8 +520,6 @@ void tickActuatorOrganism(Organism& organism, const BarrenWorld& world, float ce
     organism.lastActuatorInhibited = motorIntent.motorSuppressed;
 
     if (!organism.disableNurseryLocomotion) {
-      applyCampChemotaxisSteering(organism, interoception, motorIntent);
-
       const bool anchored = campLocomotionAnchored(interoception);
       const float effectiveTumbleRate =
           organism.tumbleRateFactor * kActuatorTumbleRate * motorIntent.tumbleRateScale;
@@ -564,13 +562,8 @@ void tickActuatorOrganism(Organism& organism, const BarrenWorld& world, float ce
     const float thrustX = std::sin(campLocomotionBodyYaw(organism)) * mechanicalThrust;
     const float thrustZ = std::cos(campLocomotionBodyYaw(organism)) * mechanicalThrust;
     if (organism.usesArticulatedLocomotion()) {
-      float thrustHeading = campLocomotionBodyYaw(organism);
-      if (organism.isCamper() && interoception.perceptorLocked &&
-          interoception.focusKind == PerceptFocusKind::Threat &&
-          interoception.flee > interoception.approach) {
-        thrustHeading = normalizeAngle(interoception.gazeHeading + interoception.focusBearing +
-                                       3.14159265f);
-      }
+      // Thrust runs along the body axis; there is no target bearing to steer by.
+      const float thrustHeading = campLocomotionBodyYaw(organism);
       queueCampStrokeImpulse(organism, motorNode->id, mechanicalThrust, thrustHeading,
                              clamp01(organism.lastActuatorNetDrive));
       if (organism.isCamper()) {
@@ -613,11 +606,6 @@ void tickActuatorOrganism(Organism& organism, const BarrenWorld& world, float ce
   }
 
   evolab::emitCampActuatorSignals(organism, simTick);
-
-  if (organism.isCamper()) {
-    commitActuatorMouthInboundPrior(organism, interoception, simTick);
-  }
-
   if (!organism.isCamper()) {
     const float dx = root->worldX - startX;
     const float dz = root->worldZ - startZ;
@@ -640,6 +628,13 @@ void finalizeCampActuatorProprioception(Organism& organism, std::uint64_t simTic
 
   if (!organism.campActuatorProprio.pending) {
     return;
+  }
+
+  // Actuator receptor: how far the body actually went for the stroke it paid for (efference
+  // copy). Read next tick through the stem state byte.
+  if (SkeletonNode* actuator = organism.findNode(organism.campActuatorProprio.actuatorId)) {
+    actuator->actuatorResistance =
+        actuatorResistanceReading(organism.lastDisplacement, organism.lastMechanicalThrust);
   }
 
   applyCampActuatorTrustLearning(organism, organism.campActuatorProprio.actuatorId,

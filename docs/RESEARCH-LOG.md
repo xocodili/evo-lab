@@ -368,3 +368,118 @@ R1 spec: [PARTHENOGENESIS.md](PARTHENOGENESIS.md) — two-layer entropy (structu
 **Render fix (only):** Torpedo MPCA chains skip the heading chevron; mouth sprite + chain links carry direction. Hub-star morphologies unchanged. **Kinematics/longboat work deferred** — to be designed together before any sim changes.
 
 **Next session — kinematics (longboat, not worm):** Discuss first; no drive-by constant retunes. See [KINEMATICS.md](KINEMATICS.md) / [KINEMATICS-PHYSICS-DESIGN.md](KINEMATICS-PHYSICS-DESIGN.md).
+
+### 2026-11-22 — Energon plumbing: single-camper tests, routing fixes, feedbag reduced to food only
+
+**Why:** A single-camper trace showed the hub almost never dispatched under Bigmouth, P went blind while feeding, the hub vented distress every tick, and the in-tank feedbag oracle bypassed conveyance, the computer phase, perception and movement while refilling the hub every tick, so it hid all of it.
+
+**Fixes (no constants changed):**
+- **Hub dispatch every tick.** Removed the "no hub dispatch on bite ticks" gate (in `conveyFromComputerHub` and the hub's equilibrium export scale). Metabolism no longer waits on the mouth.
+- **No hub basal subsidy** for P/M/A (restores the 2026-08-27 decision, DESIGN-NOTES §2.12). Peripherals are fuelled only by axon conveyance. Paul's call: dispatch-only, early peripheral deaths accepted as un-evolved behaviour.
+- **Distress = real deficit** (hub below reserve, or basal arrears). Dropped the "hub below 3/7 of cap" clause that made every normally fed camper vent blue each tick.
+- **Satiety as a signal:** the mouth now reads the hub's C→M byte (believe-trust weighted) and the same replete gate the actuator uses on C→A withholds the bite. Other bite-drive terms stay advisory.
+- **P→M carries the spatial percept**, not the diurnal light level. The mouth decodes P→M as approach/threat, so darkness was read as "threat, flee" and feeding stopped at night. P→C keeps the diurnal channel.
+- **Feedbag oracle = food at the mouth only.** All behavioural `feedbagOracle` branches removed (perceive/coordinator/computer/advect/conveyance skips, basal special case, hub refill, hub cap raise, axon prep, age-120 birth, wet-check and spawn-probe bypasses). The flag is now a label for logs/inspector.
+- **Telemetry:** `SkeletonNode::conveyInBytesTotal` (bytes delivered by conveyance), `Organism::freshBytesDiscardedTotal` (bitten bytes with no room, previously lost silently). `CellPopulation::findById` (mutable) and `seedCamperAt` for test fixtures.
+
+**New tests (`[plumbing]`, `test_single_camper_plumbing.cpp`):** one baseline camper in deepest open water, food supplied by an external harness that only touches the energon field. (1) food always available; (2) food 300 on / 300 off, offset from day/night. Gates are plumbing only: mouth ingests; hub→P/M/A conveyance runs while feeding and while food is absent; P scans while feeding; C→M satiety byte arrives ≥90% of ticks; no distress vent without a deficit. Survival and efficiency are reported, not gated.
+
+**What the plumbing tests show (seed 42, Linux build):**
+- Always-on: 5,399 chomps; hub 57.6k → 353k; but P and A receive only ~4k bytes and die around tick 905 next to a full hub (computer dispatch gain ≈ 0.03 is the remaining bottleneck). C→M satiety arrives every tick but, weighted by untrained believe-trust, never reaches the replete brake: 755k chewed bytes discarded (now counted).
+- Half-on: conveyance to P/M/A continues in the off-phase (3.2k / 13.6k / 3.5k bytes), P keeps scanning; first neuron loss ~tick 1,856.
+
+**Test status after this change (Linux GCC build; confirm on MinGW):**
+- Tier 1: 6 failures. 5 pre-existing Bigmouth knock-ons (mouth conveyance reserve = mouth cap = 32 B, so M→A operational conveyance can never fire; skeleton chomp test; stem-equilibrium mouth export; feed-trust growth). Fixing them needs a decision on `kMouthConveyReserveBytes` (protected constant). Plus `single camper chemotaxis toward eternal cornucopia`: its 9 earlier "bites" were the camper eating its own distress-vent bytes; with distress fixed it never reaches the food (drifts 1.4 → 11 units away).
+- Tier 2: 4 nursery failures, identical on the pre-change commit.
+- Tier 3 marathon: oracle-birth assertions removed (oracle no longer preloads/gives birth at 120). Seed survivors 26/59 against the ≥30 gate (31/59 before) — the cost of removing the hub subsidy. Gate left as is for Paul to decide.
+- Tests that encoded the subsidy or the oracle shortcuts were updated: subsidy tests now assert no subsidy; reproduction tests prime an aged parent via `tests/support/ReproductiveParentFixture.hpp`.
+
+**Open (Paul):** computer dispatch gain vs peripheral need; mouth reserve/cap pairing; marathon survival gate; whether satiety should reach the brake before trust is learned.
+
+### 2026-11-22 (b) — Feedbag moved out of the camper into an external harness
+
+**Why:** Paul: the feedbag must be strippable without touching camper code. A label flag on `Organism` and hooks in `CellPopulation` still coupled the two.
+
+**Change (no constants changed, behaviour identical — plumbing-test numbers unchanged):**
+- New `src/harness/` library (`evolab_harness`, links `evolab_sim`; the sim never links back). `evolab::harness::FeedbagHarness` holds the fed organism ids and a `FoodSchedule` (on/off/offset ticks); `supply(population, field, cellSize, tick)` is called by the caller *before* `CellPopulation::tick` and only injects one chomp-sized wet blob at the mouth when none is in contact range.
+- Removed from the sim: `src/sim/OrganismFeedbagOracle.*`, `Organism::feedbagOracle`, `CellPopulation::installFeedbagReproductionOracle` and its tick hook, the oracle print in parthenogenesis, the inspector `[feedbag]` label.
+- `SessionDebugLog` tracks a generic organism (`setTrackedOrganismId`, record field `tracked=`, summary `tracked_id`), set after `open()`.
+- App: `--feedbag` (alias `--feedbag-oracle`) attaches the harness to the first camper; `VisualApp` and the headless smoke drive `supply()` and add the `[feedbag]` label in the app layer.
+- Tests (marathon, locomotion diagnostic, debug session, plumbing) use the harness. Marathon seed survivors 24/59 (was 26) — trajectory shift from food injection now running before the tick; gate ≥30 still unmet, left for Paul.
+
+**Leftovers (Paul):** `kFeedbagOracleParthenogenesisMinAgeTicks` in `CellConstants.hpp` is now unused (protected file, removal needs approval). `test_regulation_satiety.cpp` and `test_cornucopia_chemotaxis.cpp` still carry their own test-local feedbag pipelines that prime camper axons; candidates to migrate to `evolab::harness`.
+
+### 2026-11-22 (c) — Computer hub floor = its own survival need (fixed reserve removed)
+
+**Why:** Paul: the computer is the stem cell's own regulator scaled up to the organism. Its mini-C guards its own survival; whatever that needs is the floor, everything above is free for export. The fixed 21,600 B reserve + 3,600 B slack (25,200 B, below which the hub exported nothing) was an authored policy, not regulation. Approved removal in conversation.
+
+**Change:**
+- Removed `kComputerHubReserveBytes` and `kComputerHubConservationSlackBytes` (and the unused `kFeedbagOracleParthenogenesisMinAgeTicks`; `kParthenogenesisMinAgeTicks = 600` still gates every organism) from `CellConstants.hpp`.
+- New `computerOwnSurvivalFloorBytes()` (`NeuronFuel`) = one tick of the hub cell's basal. Used as the hub's stem-equilibrium reserve (slack 0), the vital-spend floor, the dispatch reserve NoGo, distress ("hub can't cover its next basal"), and the mate/baseline vent affordability gates.
+- How much the hub actually exports is still the existing stem equilibrium (heritable `equilibriumExportStartUnit` knee, direction factor) × mini-C duty × dispatch match — all inherited, none hand-set per behaviour.
+- Tests: stem-equilibrium params use the new floor; `returned axon bytes dissipate at mouth` now empties the hub so it tests only the P→M return path; two test setups that used the reserve as a starting fill now say "quarter-day start" explicitly.
+
+**Results (Linux GCC, seed 42):**
+- Plumbing always-on: camper survives all 5,400 ticks intact (was: P/A dead ~tick 905). Conveyance into P/M/A 21k/20k/24k B (was ~4k). Discarded chewed bytes 81k (was 755k); satiety now blocks 454 bites.
+- Plumbing half-on: survives intact (first neuron loss was ~tick 1,856). Off-phase conveyance 9.4k/7.4k/9.5k B.
+- Tier 1: 6 failures, all pre-existing (5 Bigmouth/mouth-reserve knock-ons + cornucopia chemotaxis). Tier 2 nursery: 4 failures, same as baseline. Smoke OK.
+- Tier 3 marathon: **passes** — seed survivors 31/59 (gate ≥30; was 24/59).
+
+**Open (Paul):** peripheral → C signals should combine each neuron's external percept with its own interoception (mini-C fuel/gear); P→C currently carries only diurnal light, A→C only stroke activity. `computeComputerFeedGain` still subtracts a "replete" NoGo (a fuller hub dispatches less) — worth a look under the regulator-of-need framing.
+
+### 2026-11-22 (d) — One generic stem-state signal on every axon
+
+**Why:** Paul: a neuron's signal is a blind secretion of its own internal state, not a message addressed to a receiver. C doesn't need to know whether it is hearing from P, M or A; it learns what the bytes mean (Chinese-room). Sending different bytes down different axons is itself encoding, so every axon carries the same thing. Literature: signalling starts as leaked metabolic state (Prindle et al. 2015, *Nature*), runs on generic secretory machinery (Burkhardt et al. 2011, *PNAS*), is paracrine before synaptic (Moroz 2021; Najle et al. 2023, *Cell*), and its first targeted use serves feeding (Musser et al. 2021, *Science*; Senatore et al. 2017, *J Exp Biol*).
+
+**Change:**
+- `stemStateSignalByte(organism, node)` (`NeuronCoordinator`): the mini-C's existing observed byte (`encodeCoordinatorObserved`: own fuel unit + sense drive). Specialisation enters only through each type's sense drive (P focus salience, M taste, A stroke, C match score).
+- `emitStemStateSignal` writes that byte to every live outbound axon of the node (no per-destination allow-lists). Mouth, computer, perceptor and actuator emitters all use it. Energon route weights and musculature drive read the same byte.
+- Removed per-type encoders: `mouthOutboundConfidence` (+ diet gag/palatable modulation), `mouthTasteApproachConfidence`, `mouthOutboundConfidenceForDst`, `perceptorOutboundConfidenceForDst`, `mouthEnergonDispatchConfidence`, `actuatorActivityConfidence`, `encodeNeuronOutboundConfidence`, `emitOutboundConfidence`. Inspector role label is "stem state" for all types.
+- Receivers are unchanged (their existing decoders now read state bytes, as residual connections).
+
+**Results (Linux GCC, seed 42):**
+- Plumbing: both tests pass; camper survives 5,400 ticks intact in both. Always-on: conveyance P/M/A 22k/22k/24k B, 0 bytes discarded, but 0 satiety-blocked bites (C→M now carries C's state, which never trips the mouth's replete brake). Half-on: hub ends 93k (was 274k).
+- Tier 3 marathon: passes, seed survivors 36/59 (was 31/59).
+- Tier 1: 7 failures = the 6 known + `chemotaxis slews heading toward off-axis food via P interoception` (heading turns away). Expected: the actuator decodes P→A as approach/threat valence, and a state byte has no sign. Not fixed (it's an authored decoder; steering is now an evolutionary target). Tier 2: same 4 nursery failures. Smoke OK.
+
+**Open (Paul):** diet EMAs are still recorded but no longer read; `kMouthDietGagDistressThreshold` and `kMouthDietPalatableSunfallThreshold` are now unused (protected file). Daylight no longer reaches any signal (P's sense drive is focus salience only). Receiver-side decoders (A and M reading P→A/M as valence, M reading C→M as satiety) are the next authored layer to revisit.
+
+### 2026-11-22 (e) — Light in the perceptor's state; unused diet constants removed
+
+- P's sense drive (and so its stem-state byte) is now the mean of perceived light and focus salience: analog, light + food > dark + food > dark with nothing (Paul).
+- Removed `kMouthDietGagDistressThreshold` and `kMouthDietPalatableSunfallThreshold` (unused since 2026-11-22 d). Diet EMAs are still recorded, unread.
+- Tests (Linux): tier 1 back to the 6 known failures — the chemotaxis slew test passes again, but only because daylight lifts P's byte above neutral, which the actuator's decoder reads as "approach"; it is not evidence of real chemotaxis. Plumbing passes (both survive intact). Marathon passes, seed survivors 35/59. Nursery unchanged (4).
+
+### 2026-11-22 (f) — The axon carries the delta: short-term plasticity, heritable
+
+**Why:** Paul: the delta ("what was vs what is") belongs on the axon, not in each receiving neuron (no per-receiver memory that multiplies with topology). Literature: short-term depression/facilitation make a synapse's output depend on its recent history (Tsodyks & Markram 1997, *PNAS*); depression passes changes and compresses steady input (Abbott et al. 1997, *Science*); depression/facilitation act as temporal filters (Fortune & Rose 2001; Zucker & Regehr 2002). Benchmark: *E. coli* compares its last ~1 s against the previous ~3 s (Segall, Block & Berg 1986, *PNAS*).
+
+**Change:**
+- `NeuralAxon` genes `stpUse` (U), `stpRecoveryTicks` (τ_D), `stpFacilitationTicks` (τ_F); state `stpResource` (x), `stpFacilitation` (u). Full Tsodyks–Markram form: depression alone cannot mutate into facilitation, so τ_F is present but seeded vestigial (0.25 ticks, ~2% carry-over), which makes the seed behave as pure depression.
+- `writeAxonConfidence` passes each sent byte through `transmitThroughShortTermPlasticity`: delivered = sent × u·x/U (1 at rest, <1 depressed, >1 facilitated, clamped to 0–7). `lastSentByte` keeps the raw byte. Receivers are unchanged and store nothing.
+- Heritable: axon genes jittered at development and birth, state reset (HGT clones reset state). Organism genes `stemStateFuelWeight` (replaces the 0.55/0.45 split) and `perceptorLightWeight` (replaces the 0.5 mean), jittered at spawn and birth.
+- Seeds (approved 2026-11-22): τ_D = 32 ticks (~one world cell of travel at the measured gen-0 speed, 0.034 units/tick); U = 1/τ_D so a full-on sender settles near half efficacy (U = 0.5 at per-tick transmission would silence steady input); weights 0.5.
+- New `[axon][stp]` plumbing tests: rest is transparent; steady input is depressed but not silenced; a rise overshoots the settled level; silence recovers; seed facilitation is vestigial and a long τ_F facilitates; genes jitter and state resets.
+- Steering-dependent tests suspended under the hidden tag `[.steering]` (6 tests: chemotaxis slew, cornucopia chemotaxis, 4 cornucopia nursery runs).
+
+**Results (Linux GCC, seed 42):** tier 1: 5 failures, all the known Bigmouth/mouth-reserve set. Nursery passes. Plumbing passes (both intact for 5,400 ticks; satiety now blocks 281 bites in always-on; half-on hub ends at 38k and is draining). Marathon passes, seed survivors 35/59. Smoke OK.
+
+**Next (Paul approved in principle):** perceptor drops its focus (target, bearing, range, lock) for a single analog intensity in its cone; mouth taste becomes total energon at the mouth; actuator reads resistance (intended vs actual displacement).
+
+### 2026-11-22 (g) — Receptors standardised: one analog reading per cell, no focus
+
+**Why:** Paul: focus is an emergent property of topology, not a capacity of one cell. A single receptor cannot produce a bearing (Fraenkel & Gunn klinotaxis vs tropotaxis; Nilsson 2009 class 2 "directional photoreception"; *Platynereis* eyespot spiralling, Jékely et al. 2008; *Euglena*; *C. elegans* pirouette + weathervane, Iino & Yoshida 2009). Each cell reports one analog reading; the axons (2026-11-22 f) turn it into "what was vs what is".
+
+**Change:**
+- New `energonReceptorIntensity` (`EnergonReceptor`): sum of blob bytes in a cone, linearly attenuated with distance, saturating in chomp units (1 − e^(−bytes/chomp)). Optional dissolved-only reading for taste.
+- **P:** one intensity in its shaded cone along the gaze (radius still shrinks at night) plus ambient light. Removed: candidate scans of energon/organisms/dry-land blocks, kind classification (food/mate/threat), bearing, range, lock, noise, the hunger-biased salience prior, the food-salience temporal gradient, P's decoding of M/A bytes. Paid scan unchanged.
+- **M:** taste = dissolved energon intensity around the mouth (omnidirectional). Removed: taste peak, latch, switch cost, hysteresis, bearing, symmetry-ambiguity, temporal gradient.
+- **A:** receptor = resistance r/(1+r), r = actual displacement / mechanical thrust of the stroke it paid for (efference copy); held between strokes, read next tick. Replaces "stroke paid ? 1 : baseline".
+- Steering by bearing removed (P focus bearing, M taste bearing, threat-flee thrust heading). Thrust runs along the body axis; turning comes only from the heritable tumble, modulated by the receivers' existing byte decodes. Receivers no longer read the sender's internal fields (`focusBearing`, `mouthTasteBearing`, `focusLocked`): bytes only. A's receiver-side M→A delta memory removed (the axon does it).
+- Perceptor trust learning keyed on "sensed energon" instead of "locked on food". Mate-readiness no longer checks a perceived threat.
+- Tests: removed tests of the deleted authored behaviours (taste latch/symmetry/gradient/grid weights, perceptor threat/mate/food classification, temporal gradient, M→A satiation gradient, bearing slew). New: taste reads nothing without dissolved energon; closer food tastes stronger; cloaca vents read as intensity regardless of band; P reads energon ahead as intensity. Plumbing tests now also gate: P and M receptors read the supplied food; A's resistance moves.
+
+**Results (Linux GCC, seed 42):** tier 1: the 5 known Bigmouth failures only. Nursery passes. Plumbing passes (both intact 5,400 ticks; always-on: P sensed 4,575 ticks, M 2,546, A resistance 0.03–0.98). Marathon passes, seed survivors 34/59, first organic offspring alive at the end (offspringAlive=1). Smoke OK. The 5 suspended `[.steering]` tests fail as expected.
+
+**Open (Paul):** 28 constants in `CellConstants.hpp` are now unused (P focus/noise, mouth taste latch/symmetry/gain set, a few older ones) and `EnergonTasteSensory` (the taste grid) is no longer read by the mouth — deletion needs approval.
+- Follow-up (Paul approved): the 28 unused constants removed from `CellConstants.hpp` (orphaned comments with them). Linux tier 1 unchanged (5 known); Windows MinGW Release build clean. `EnergonTasteSensory` (taste grid) is still built but unread — pending.

@@ -153,6 +153,48 @@ void transitionAxonsOnNeuronDeath(Organism& organism, const SkeletonNode& deadNo
   }
 }
 
+void resetAxonShortTermState(NeuralAxon& axon) {
+  axon.stpResource = 1.0f;
+  axon.stpFacilitation = axon.stpUse;
+  axon.stpLastEfficacy = 1.0f;
+  axon.stpLastTick = 0;
+  axon.stpPrimed = false;
+}
+
+void jitterAxonShortTermGenes(NeuralAxon& axon, std::mt19937& rng) {
+  axon.stpUse = std::clamp(chaosJitterFloat(axon.stpUse, rng), 1.0e-4f, 1.0f);
+  axon.stpRecoveryTicks = std::max(chaosJitterFloat(axon.stpRecoveryTicks, rng), 1.0e-2f);
+  axon.stpFacilitationTicks = std::max(chaosJitterFloat(axon.stpFacilitationTicks, rng), 1.0e-2f);
+  resetAxonShortTermState(axon);
+}
+
+std::uint8_t transmitThroughShortTermPlasticity(NeuralAxon& axon, std::uint8_t sentByte,
+                                                std::uint64_t simTick) {
+  const float use = std::max(axon.stpUse, 1.0e-4f);
+  const float elapsed =
+      axon.stpPrimed && simTick > axon.stpLastTick ? static_cast<float>(simTick - axon.stpLastTick)
+                                                   : (axon.stpPrimed ? 0.0f : 1.0e6f);
+  // Recover toward rest since the last transmission: x -> 1, u -> U.
+  const float recoverD = std::exp(-elapsed / std::max(axon.stpRecoveryTicks, 1.0e-2f));
+  const float recoverF = std::exp(-elapsed / std::max(axon.stpFacilitationTicks, 1.0e-2f));
+  const float x = 1.0f - (1.0f - axon.stpResource) * recoverD;
+  const float u = use + (axon.stpFacilitation - use) * recoverF;
+
+  // Efficacy is release relative to rest (u x / U): 1 at rest, < 1 depressed, > 1 facilitated.
+  const float efficacy = u * x / use;
+  const float activity = confidenceToUnit(sentByte);
+  const float delivered = std::clamp(static_cast<float>(sentByte) * efficacy, 0.0f,
+                                     static_cast<float>(kNeuronConfidenceMax));
+
+  // Use: release depletes resource; activity facilitates the next release.
+  axon.stpResource = std::clamp(x - u * x * activity, 0.0f, 1.0f);
+  axon.stpFacilitation = std::clamp(u + use * (1.0f - u) * activity, 0.0f, 1.0f);
+  axon.stpLastEfficacy = efficacy;
+  axon.stpLastTick = simTick;
+  axon.stpPrimed = true;
+  return static_cast<std::uint8_t>(std::lround(delivered));
+}
+
 void initializeDevelopmentalAxonTrust(NeuralAxon& axon, std::mt19937& rng) {
   for (std::uint16_t& trust : axon.trustBelieveByConfidence) {
     trust = chaosJitterTrust(kTrustBaseline, rng);
@@ -160,6 +202,10 @@ void initializeDevelopmentalAxonTrust(NeuralAxon& axon, std::mt19937& rng) {
   axon.trustFeed = chaosJitterTrust(kTrustMin, rng);
   axon.etaSignal = chaosJitterFloat(kDefaultNeuralAxonEta, rng);
   axon.etaEnergy = chaosJitterFloat(kDefaultNeuralAxonEta, rng);
+  axon.stpUse = kAxonStpUseSeed;
+  axon.stpRecoveryTicks = kAxonStpRecoveryTicksSeed;
+  axon.stpFacilitationTicks = kAxonStpFacilitationTicksSeed;
+  jitterAxonShortTermGenes(axon, rng);
 }
 
 }  // namespace evolab

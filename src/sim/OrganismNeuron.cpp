@@ -13,18 +13,6 @@ namespace {
 
 using evolab::engine::kinematics::normalizeAngle;
 
-bool dstNeuronAllowed(NeuronType dst, const NeuronType* allowedDst, std::size_t allowedCount) {
-  if (allowedDst == nullptr || allowedCount == 0) {
-    return true;
-  }
-  for (std::size_t i = 0; i < allowedCount; ++i) {
-    if (allowedDst[i] == dst) {
-      return true;
-    }
-  }
-  return false;
-}
-
 }  // namespace
 
 const SkeletonNode* findFirstNeuronNode(const Organism& organism, NeuronType type,
@@ -49,8 +37,6 @@ AggregatedPerceptSignals aggregatePerceptorInboundSignals(const Organism& organi
   float bestScore = 0.0f;
   float winnerValence = 0.0f;
   std::uint8_t winnerByte = kNeuronConfidenceNeutral;
-  const SkeletonNode* bestSrc = nullptr;
-
   forEachInboundAxon(organism, dstNodeId, simTick, requireAlignedTick,
                      [&](const InboundAxon& inbound) {
                        if (inbound.src.neuron != NeuronType::Perceptor) {
@@ -67,7 +53,6 @@ AggregatedPerceptSignals aggregatePerceptorInboundSignals(const Organism& organi
                          bestScore = score;
                          winnerValence = valence;
                          winnerByte = inbound.axon.lastReceived.byte;
-                         bestSrc = &inbound.src;
                        }
                      });
 
@@ -83,11 +68,6 @@ AggregatedPerceptSignals aggregatePerceptorInboundSignals(const Organism& organi
       signals.focusKind = PerceptFocusKind::Food;
     }
   }
-  if (bestSrc != nullptr) {
-    signals.focusBearing = bestSrc->focusBearing;
-    signals.gazeHeading = bestSrc->gazeHeading;
-  }
-
   const float gain = perceptorGain(signals.perceptorLocked, signals.perceptorSalience);
   forEachInboundAxon(organism, dstNodeId, simTick, requireAlignedTick,
                      [&](const InboundAxon& inbound) {
@@ -175,29 +155,6 @@ float turnToward(float current, float target, float maxStep) {
     return normalizeAngle(target);
   }
   return normalizeAngle(current + (delta > 0.0f ? maxStep : -maxStep));
-}
-
-void emitOutboundConfidence(Organism& organism, std::uint32_t srcNodeId, std::uint8_t confidence,
-                            std::uint64_t simTick, const NeuronType* allowedDst,
-                            std::size_t allowedCount) {
-  if (!isNeuronConfidenceByte(confidence)) {
-    return;
-  }
-
-  for (NeuralAxon& axon : organism.neuralAxons) {
-    if (axon.srcNodeId != srcNodeId) {
-      continue;
-    }
-    const     SkeletonNode* dst = organism.findNode(axon.dstNodeId);
-    if (dst == nullptr || !dst->alive || axon.uncappedNodeId == axon.dstNodeId ||
-        !dstNeuronAllowed(dst->neuron, allowedDst, allowedCount)) {
-      continue;
-    }
-    if (axon.uncappedNodeId == axon.srcNodeId) {
-      continue;
-    }
-    writeAxonConfidence(axon, confidence, simTick);
-  }
 }
 
 }  // namespace evolab

@@ -9,6 +9,7 @@
 #include "sim/CampNeuronGating.hpp"
 #include "sim/NeuronSignal.hpp"
 #include "sim/NeuralAxon.hpp"
+#include "sim/NeuronCoordinator.hpp"
 #include "sim/CellPopulation.hpp"
 #include "sim/Energon.hpp"
 #include "sim/EnergonString.hpp"
@@ -333,58 +334,12 @@ TEST_CASE("high mouth chew fill does not latch actuator inhibit", "[camper]") {
   REQUIRE(actuator != nullptr);
   mouth->mouthChewFill = evolab::kMouthLocalStoreMaxBytes;
   actuator->store.assign(evolab::kActuatorStrokeCostPerTick * 4, 1);
-  organism.actuatorMouthInboundPriorUnit =
-      evolab::confidenceToUnit(evolab::kNeuronConfidenceMax);
-  organism.actuatorMouthInboundPriorValid = true;
 
   organism.advectRoot(world, energon, evolab::kWorldCellSize, evolab::kTerrainHeightScale,
                       worldHalfExtent(world, evolab::kWorldCellSize));
 
   REQUIRE(organism.lastStrokePaid);
   REQUIRE(!organism.lastActuatorInhibited);
-}
-
-TEST_CASE("rising mouth satiation gradient trims actuator drive", "[camper]") {
-  evolab::BarrenWorld world(7, 32);
-  float wetX = 0.0f;
-  float wetZ = 0.0f;
-  REQUIRE(findWetWorldSite(world, evolab::kWorldCellSize, wetX, wetZ));
-
-  evolab::EnergonField energon(1, {});
-  evolab::Organism organism =
-      evolab::makeCamperOrganism(1, wetX, wetZ, 1.0f, 100, 0, evolab::kWorldCellSize);
-  organism.alive = true;
-
-  evolab::SkeletonNode* perceptor = organism.findNode(1);
-  REQUIRE(perceptor != nullptr);
-  perceptor->focusLocked = true;
-  perceptor->focusSalience = 0.9f;
-  perceptor->focusBearing = 0.0f;
-  perceptor->gazeHeading = organism.heading;
-
-  const std::uint64_t tick = world.tickCount();
-  evolab::NeuralAxon* pToA = organism.findNeuralAxon(1, 4);
-  evolab::NeuralAxon* mToA = organism.findNeuralAxon(2, 4);
-  REQUIRE(pToA != nullptr);
-  REQUIRE(mToA != nullptr);
-  pToA->lastReceived.valid = true;
-  pToA->lastReceived.byte = 6;
-  pToA->lastReceived.tick = tick;
-  mToA->lastReceived.valid = true;
-  mToA->lastReceived.byte = 6;
-  mToA->lastReceived.tick = tick;
-
-  evolab::SkeletonNode* actuator = organism.findNode(4);
-  REQUIRE(actuator != nullptr);
-  actuator->store.assign(evolab::kActuatorStrokeCostPerTick * 4, 1);
-  organism.actuatorMouthInboundPriorUnit = evolab::confidenceToUnit(2);
-  organism.actuatorMouthInboundPriorValid = true;
-
-  organism.advectRoot(world, energon, evolab::kWorldCellSize, evolab::kTerrainHeightScale,
-                      worldHalfExtent(world, evolab::kWorldCellSize));
-
-  REQUIRE(organism.lastActuatorInteroception.mouthSignalDelta > 0.0f);
-  REQUIRE(organism.lastActuatorNetDrive < 1.0f);
 }
 
 TEST_CASE("strong P with low M allows full actuator stroke", "[camper]") {
@@ -400,8 +355,6 @@ TEST_CASE("strong P with low M allows full actuator stroke", "[camper]") {
 
   evolab::SkeletonNode* perceptor = organism.findNode(1);
   REQUIRE(perceptor != nullptr);
-  perceptor->focusLocked = true;
-  perceptor->focusSalience = 0.85f;
 
   const std::uint64_t tick = world.tickCount();
   evolab::NeuralAxon* pToA = organism.findNeuralAxon(1, 4);
@@ -423,66 +376,7 @@ TEST_CASE("strong P with low M allows full actuator stroke", "[camper]") {
   REQUIRE(organism.lastActuatorNetDrive > 0.35f);
 }
 
-TEST_CASE("chemotaxis slews heading toward off-axis food via P interoception", "[camper]") {
-  evolab::BarrenWorld world(31, 32);
-  float wetX = 0.0f;
-  float wetZ = 0.0f;
-  const float senseRadius = evolab::kWorldCellSize * evolab::kPerceptorSenseRadiusFactor;
-  REQUIRE(findOpenWaterSite(world, evolab::kWorldCellSize, 0.0f, senseRadius, wetX, wetZ));
-
-  evolab::EnergonField energon(1, {});
-  evolab::Organism organism =
-      evolab::makeCamperOrganism(1, wetX, wetZ, 1.0f, 240, 0, evolab::kWorldCellSize);
-  organism.alive = true;
-  evolab::seedCampLocomotionBodyYaw(organism, 0.0f);
-  organism.updateKinematics(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale);
-
-  evolab::SkeletonNode* perceptor = organism.findNode(1);
-  REQUIRE(perceptor != nullptr);
-  perceptor->store.assign(evolab::kPerceptorScanCostPerTick +
-                              evolab::kPerceptorTransductionCostPerTick + 16,
-                          0x01);
-
-  evolab::NeuralAxon* mouthToPerceptor = organism.findNeuralAxon(2, 1);
-  REQUIRE(mouthToPerceptor != nullptr);
-
-  const float foodBearing = 0.65f;
-  const float foodDistance = senseRadius * 0.85f;
-  const float foodX =
-      organism.findNode(1)->worldX + std::sin(foodBearing) * foodDistance;
-  const float foodZ =
-      organism.findNode(1)->worldZ + std::cos(foodBearing) * foodDistance;
-  energon.injectBlob(makeWetFoodBlob(foodX, foodZ, 0x42));
-
-  const float half = worldHalfExtent(world, evolab::kWorldCellSize);
-  const float headingStart = organism.heading;
-  bool sawFoodFocus = false;
-
-  for (int i = 0; i < 25; ++i) {
-    const std::uint64_t tick = world.tickCount();
-    perceptor->store.assign(std::max<std::size_t>(perceptor->store.size(),
-                                                   static_cast<std::size_t>(
-                                                       evolab::kPerceptorScanCostPerTick +
-                                                       evolab::kPerceptorTransductionCostPerTick + 8)),
-                            0x01);
-    mouthToPerceptor->lastReceived.valid = true;
-    mouthToPerceptor->lastReceived.byte = 1;
-    mouthToPerceptor->lastReceived.tick = tick;
-    organism.perceive(world, energon, evolab::kWorldCellSize, half, {organism}, tick, 1.0f);
-    organism.feed(energon, evolab::kWorldCellSize, tick);
-    if (organism.lastPerceptFocusKind == evolab::PerceptFocusKind::Food) {
-      sawFoodFocus = true;
-    }
-    organism.emitPreAdvectSignals(tick);
-    organism.advectRoot(world, energon, evolab::kWorldCellSize, evolab::kTerrainHeightScale, half);
-    world.tick();
-  }
-
-  REQUIRE(sawFoodFocus);
-  REQUIRE(organism.heading > headingStart + 0.12f);
-}
-
-TEST_CASE("mouth emits fuel confidence before advect", "[camper]") {
+TEST_CASE("mouth emits its stem state byte before advect", "[camper]") {
   evolab::BarrenWorld world(13, 32);
   float wetX = 0.0f;
   float wetZ = 0.0f;
@@ -501,7 +395,7 @@ TEST_CASE("mouth emits fuel confidence before advect", "[camper]") {
   REQUIRE(axon != nullptr);
   REQUIRE(axon->lastReceived.valid);
   REQUIRE(evolab::isNeuronConfidenceByte(axon->lastReceived.byte));
-  REQUIRE(axon->lastReceived.byte == evolab::mouthFuelConfidence(*mouth));
+  REQUIRE(axon->lastReceived.byte == evolab::stemStateSignalByte(organism, *mouth));
   REQUIRE(organism.findNeuralAxon(2, 1)->lastReceived.byte == axon->lastReceived.byte);
 }
 
@@ -536,7 +430,7 @@ TEST_CASE("camp signal phase does not duplicate mouth confidence emit", "[camper
   REQUIRE(toComputer->lastReceived.valid);
   REQUIRE(evolab::isNeuronConfidenceByte(toActuator->lastReceived.byte));
   REQUIRE(evolab::isNeuronConfidenceByte(toPerceptor->lastReceived.byte));
-  const std::uint8_t expected = evolab::mouthFuelConfidence(*mouth);
+  const std::uint8_t expected = evolab::stemStateSignalByte(organism, *mouth);
   REQUIRE(toActuator->lastReceived.byte == expected);
   REQUIRE(toPerceptor->lastReceived.byte == expected);
   REQUIRE(toComputer->lastReceived.byte == expected);
@@ -579,7 +473,7 @@ TEST_CASE("camper stroke translates hub and flexes actuator arm", "[camper]") {
   REQUIRE(std::abs(actuator->worldX - actuatorStartX) > 0.001f);
 }
 
-TEST_CASE("perceptor scan detects food ahead and emits confidence", "[camper]") {
+TEST_CASE("perceptor scan reads energon ahead as intensity and emits its state", "[camper]") {
   evolab::BarrenWorld world(31, 32);
   float wetX = 0.0f;
   float wetZ = 0.0f;
@@ -612,100 +506,9 @@ TEST_CASE("perceptor scan detects food ahead and emits confidence", "[camper]") 
   organism.perceive(world, energon, evolab::kWorldCellSize, half, {organism}, 10, 1.0f);
 
   REQUIRE(organism.lastPerceptScanPaid);
-  REQUIRE(organism.lastPerceptFocusKind == evolab::PerceptFocusKind::Food);
-  REQUIRE(organism.lastPerceptConfidence >= 4);
+  REQUIRE(organism.lastPerceptIntensity > 0.0f);
+  REQUIRE(organism.lastPerceptConfidence == perceptor->lastEmittedByte);
   REQUIRE(evolab::isPerceptorConfidenceByte(organism.findNeuralAxon(1, 2)->lastReceived.byte));
-}
-
-TEST_CASE("perceptor temporal gradient boosts confidence when food salience rises", "[camper]") {
-  evolab::BarrenWorld world(31, 32);
-  float wetX = 0.0f;
-  float wetZ = 0.0f;
-  const float senseRadius = evolab::kWorldCellSize * evolab::kPerceptorSenseRadiusFactor;
-  REQUIRE(findOpenWaterSite(world, evolab::kWorldCellSize, 0.0f, senseRadius, wetX, wetZ));
-
-  evolab::EnergonField energon(1, {});
-  evolab::Organism organism =
-      evolab::makeCamperOrganism(1, wetX, wetZ, 1.0f, 120, 0, evolab::kWorldCellSize);
-  organism.alive = true;
-  evolab::seedCampLocomotionBodyYaw(organism, 0.0f);
-  organism.updateKinematics(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale);
-
-  evolab::SkeletonNode* perceptor = organism.findNode(1);
-  REQUIRE(perceptor != nullptr);
-  perceptor->store.assign(evolab::kPerceptorScanCostPerTick + evolab::kPerceptorTransductionCostPerTick + 16,
-                          0x01);
-
-  evolab::NeuralAxon* mouthToPerceptor = organism.findNeuralAxon(2, 1);
-  REQUIRE(mouthToPerceptor != nullptr);
-
-  const float half = worldHalfExtent(world, evolab::kWorldCellSize);
-  const float px = perceptor->worldX;
-
-  mouthToPerceptor->lastReceived.valid = true;
-  mouthToPerceptor->lastReceived.byte = 1;
-  mouthToPerceptor->lastReceived.tick = 9;
-
-  const float farZ = perceptor->worldZ + senseRadius * 0.95f;
-  energon.injectBlob(makeWetFoodBlob(px, farZ, 0x42));
-  organism.perceive(world, energon, evolab::kWorldCellSize, half, {organism}, 10, 1.0f);
-  REQUIRE(organism.lastPerceptScanPaid);
-  REQUIRE(organism.lastPerceptFocusKind == evolab::PerceptFocusKind::Food);
-  const std::uint8_t farConfidence = organism.lastPerceptConfidence;
-
-  energon.purgeDepletedBlobs();
-  const float nearZ = perceptor->worldZ + senseRadius * 0.35f;
-  energon.injectBlob(makeWetFoodBlob(px, nearZ, 0x42));
-  mouthToPerceptor->lastReceived.tick = 10;
-  organism.perceive(world, energon, evolab::kWorldCellSize, half, {organism}, 11, 1.0f);
-  REQUIRE(organism.lastPerceptScanPaid);
-  REQUIRE(organism.lastPerceptFocusKind == evolab::PerceptFocusKind::Food);
-
-  INFO("farConfidence=" << static_cast<int>(farConfidence)
-                         << " nearConfidence=" << static_cast<int>(organism.lastPerceptConfidence));
-  REQUIRE(organism.lastPerceptConfidence > farConfidence);
-}
-
-TEST_CASE("perceptor focuses threat with low avoid confidence", "[camper]") {
-  evolab::BarrenWorld world(7, 32);
-  float wetX = 0.0f;
-  float wetZ = 0.0f;
-  float probeX = 0.0f;
-  float probeZ = 0.0f;
-  const float probeDistance = evolab::kWorldCellSize * 2.5f;
-  REQUIRE(findWetSiteWithDryAhead(world, evolab::kWorldCellSize, 0.0f, probeDistance, wetX, wetZ,
-                                  probeX, probeZ));
-
-  evolab::EnergonField energon(1, {});
-  evolab::Organism organism =
-      evolab::makeCamperOrganism(1, wetX, wetZ, 1.0f, 120, 0, evolab::kWorldCellSize);
-  organism.alive = true;
-  evolab::seedCampLocomotionBodyYaw(organism, 0.0f);
-  organism.updateKinematics(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale);
-
-  evolab::SkeletonNode* perceptor = organism.findNode(1);
-  REQUIRE(perceptor != nullptr);
-  perceptor->store.assign(evolab::kPerceptorScanCostPerTick +
-                              evolab::kPerceptorTransductionCostPerTick + 16,
-                          0x01);
-  probeX = perceptor->worldX;
-  for (float ahead = probeDistance; ahead <= probeDistance * 4.0f;
-       ahead += evolab::kWorldCellSize * 0.25f) {
-    probeZ = perceptor->worldZ + ahead;
-    if (!world.isWetWorld(probeX, probeZ, evolab::kWorldCellSize)) {
-      break;
-    }
-  }
-  REQUIRE_FALSE(world.isWetWorld(probeX, probeZ, evolab::kWorldCellSize));
-  energon.injectBlob(makeWetFoodBlob(probeX, probeZ, 0x11));
-
-  const float half = worldHalfExtent(world, evolab::kWorldCellSize);
-  organism.perceive(world, energon, evolab::kWorldCellSize, half, {organism}, 3, 1.0f);
-
-  REQUIRE(organism.lastPerceptScanPaid);
-  REQUIRE(organism.lastPerceptFocusKind == evolab::PerceptFocusKind::Threat);
-  REQUIRE(organism.lastPerceptConfidence <= 2);
-  REQUIRE(organism.lastPerceptRange > 0.0f);
 }
 
 TEST_CASE("mouth refuses food when perceptor signals threat", "[camper]") {
@@ -755,7 +558,6 @@ TEST_CASE("mouth refuses food when perceptor signals threat", "[camper]") {
   pToM->lastReceived.tick = tick + 1;
   organism.feed(energon, evolab::kWorldCellSize, tick + 1);
 
-  REQUIRE(organism.lastPerceptFocusKind == evolab::PerceptFocusKind::Threat);
   REQUIRE(organism.lastMouthFeedSuppressed);
   REQUIRE(!mouth->ateThisTick);
 }
@@ -792,7 +594,7 @@ TEST_CASE("mouth bites when perceptor signals food and contact exists", "[camper
   organism.perceive(world, energon, evolab::kWorldCellSize, half, {organism}, tick, 1.0f);
   organism.feed(energon, evolab::kWorldCellSize, tick);
 
-  REQUIRE(organism.lastPerceptFocusKind == evolab::PerceptFocusKind::Food);
+  REQUIRE(organism.lastPerceptIntensity > 0.0f);
   REQUIRE(organism.lastMouthBiteDrive > 0.2f);
   REQUIRE(mouth->ateThisTick);
 }
@@ -915,7 +717,7 @@ TEST_CASE("camp spawn splits fuel between hub and peripheral wallets", "[camper]
   REQUIRE(organism.totalFuelBytes() == expectedHub + 2 * expectedPeripheral);
 }
 
-TEST_CASE("camper survives 400 ticks intact without feeding", "[camper]") {
+TEST_CASE("camper conveyance reaches every peripheral over 400 ticks", "[camper]") {
   evolab::BarrenWorld world(42, 128);
   evolab::EnergonField energon(42, {});
   evolab::CellPopulation population;
@@ -929,6 +731,8 @@ TEST_CASE("camper survives 400 ticks intact without feeding", "[camper]") {
     population.tick(world, energon, evolab::kWorldCellSize, evolab::kTerrainHeightScale, sun);
   }
 
+  // Plumbing, not performance: the hub's axons must deliver fuel to P, M and A. Whether every
+  // camper stays intact is un-evolved behaviour and only reported.
   int intact = 0;
   int degraded = 0;
   for (const evolab::Organism& organism : population.organisms()) {
@@ -937,11 +741,18 @@ TEST_CASE("camper survives 400 ticks intact without feeding", "[camper]") {
     } else if (organism.hasPerceptorNeurons()) {
       ++degraded;
     }
+    for (const evolab::SkeletonNode& node : organism.nodes) {
+      if (node.neuron == evolab::NeuronType::Perceptor ||
+          node.neuron == evolab::NeuronType::Mouth ||
+          node.neuron == evolab::NeuronType::Actuator) {
+        INFO("organism=" << organism.id << " node=" << node.id);
+        REQUIRE(node.conveyInBytesTotal > 0);
+      }
+    }
   }
   INFO("intact=" << intact << " degraded=" << degraded
                  << " live=" << population.organisms().size());
-  REQUIRE(intact == static_cast<int>(population.organisms().size()));
-  REQUIRE(degraded == 0);
+  REQUIRE(population.organisms().size() > 0);
 }
 
 TEST_CASE("startup generation benchmark", "[camper][.benchmark]") {
@@ -992,7 +803,8 @@ TEST_CASE("camper seeds and renders for visual startup", "[camper]") {
   REQUIRE(!batch.cellVerts.empty());
 }
 
-TEST_CASE("camp peripheral basal uses hub when local wallet empty", "[camper][stemcell][viability]") {
+TEST_CASE("camp peripherals with empty wallets die after grace without conveyance",
+          "[camper][stemcell][viability]") {
   evolab::EnergonField energon(1, {});
   evolab::Organism camper =
       evolab::makeCamperOrganism(18, 0.0f, 0.0f, 1.0f, evolab::kTicksPerStemCellDay, 0,
@@ -1009,10 +821,11 @@ TEST_CASE("camp peripheral basal uses hub when local wallet empty", "[camper][st
   mouth->store.clear();
   actuator->store.clear();
 
+  // Viability alone (no conveyance phase): a full hub must not pay peripheral basal.
+  const std::size_t hubBefore = camper.computerHubFuelBytes();
   for (int i = 0; i < static_cast<int>(evolab::kNeuronBasalGraceTicks) + 4; ++i) {
     camper.tickNeuronViability(energon);
   }
-
-  REQUIRE(evolab::organismHasCampNeuronFloor(camper));
-  REQUIRE(camper.isCamper());
+  REQUIRE_FALSE(evolab::organismHasCampNeuronFloor(camper));
+  REQUIRE(camper.computerHubFuelBytes() <= hubBefore);
 }

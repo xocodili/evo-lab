@@ -55,42 +55,11 @@ TEST_CASE("mouth fuel confidence maps store fill to 0-7", "[neuron_signal]") {
   REQUIRE(evolab::mouthFuelConfidence(mouth) == evolab::kNeuronConfidenceMax);
 }
 
-TEST_CASE("mouth outbound caps low on distress-heavy diet despite full store", "[neuron_signal]") {
-  evolab::SkeletonNode mouth;
-  mouth.neuron = evolab::NeuronType::Mouth;
-  mouth.store.resize(evolab::kNeuronConfidenceFullFuelBytes);
-
-  for (int i = 0; i < 24; ++i) {
-    evolab::recordMouthDietBite(mouth, evolab::EnergonOrigin::Cloaca, evolab::CloacaBand::Distress);
-    evolab::creditMouthChew(mouth, evolab::kMouthLocalStoreMaxBytes);
+TEST_CASE("every neuron type carries the same stem state label", "[neuron_signal]") {
+  for (evolab::NeuronType type : {evolab::NeuronType::Perceptor, evolab::NeuronType::Mouth,
+                                  evolab::NeuronType::Computer, evolab::NeuronType::Actuator}) {
+    REQUIRE(std::string(evolab::neuronConfidenceRoleLabel(type)) == "stem state");
   }
-
-  REQUIRE(evolab::mouthFuelConfidence(mouth) == evolab::kNeuronConfidenceMax);
-  REQUIRE(evolab::mouthOutboundConfidence(mouth) <= 2);
-}
-
-TEST_CASE("mouth outbound matches fuel when no diet history", "[neuron_signal]") {
-  evolab::SkeletonNode mouth;
-  mouth.neuron = evolab::NeuronType::Mouth;
-  mouth.store.resize(evolab::kMouthLocalStoreMaxBytes);
-  mouth.mouthChewFill = evolab::kMouthLocalStoreMaxBytes;
-  REQUIRE(evolab::mouthOutboundConfidence(mouth) == evolab::mouthFuelConfidence(mouth));
-}
-
-TEST_CASE("actuator activity confidence scales with stroke payment", "[neuron_signal]") {
-  REQUIRE(evolab::actuatorActivityConfidence(false, 0) == 0);
-  REQUIRE(evolab::actuatorActivityConfidence(true, 0) == 0);
-  REQUIRE(evolab::actuatorActivityConfidence(true, evolab::kActuatorStrokeCostPerTick) ==
-          evolab::kNeuronConfidenceMax);
-}
-
-TEST_CASE("neuron confidence role labels describe analog semantics", "[neuron_signal]") {
-  REQUIRE(std::string(evolab::neuronConfidenceRoleLabel(evolab::NeuronType::Perceptor)) ==
-          "approach/avoid");
-  REQUIRE(std::string(evolab::neuronConfidenceRoleLabel(evolab::NeuronType::Mouth)) ==
-          "fuel/diet satiation");
-  REQUIRE(std::string(evolab::neuronConfidenceRoleLabel(evolab::NeuronType::Actuator)) ==
-          "flagella activity");
 }
 
 TEST_CASE("shared neuron interoception helpers decode P valence and gain", "[neuron_signal]") {

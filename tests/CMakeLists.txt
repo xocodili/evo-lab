@@ -48,9 +48,13 @@ add_executable(evo-lab-tests
   unit/test_tide_advection.cpp
   unit/test_hydrology.cpp
   unit/test_water_column.cpp
+  unit/test_single_camper_plumbing.cpp
+  unit/test_axon_short_term.cpp
 )
 
-target_link_libraries(evo-lab-tests PRIVATE evolab_sim evolab_game evolab_engine Catch2::Catch2WithMain)
+target_include_directories(evo-lab-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+
+target_link_libraries(evo-lab-tests PRIVATE evolab_harness evolab_sim evolab_game evolab_engine Catch2::Catch2WithMain)
 
 if(WIN32)
   target_link_libraries(evo-lab-tests PRIVATE opengl32 imm32 version setupapi winmm)

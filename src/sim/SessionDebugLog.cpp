@@ -24,20 +24,6 @@ std::uint32_t nodeStoreBytes(const Organism& organism, NeuronType type) {
   return 0;
 }
 
-const char* focusKindLabel(PerceptFocusKind kind) {
-  switch (kind) {
-    case PerceptFocusKind::Food:
-      return "food";
-    case PerceptFocusKind::Mate:
-      return "mate";
-    case PerceptFocusKind::Threat:
-      return "threat";
-    case PerceptFocusKind::None:
-    default:
-      return "none";
-  }
-}
-
 void appendEscaped(std::ostream& out, const std::string& text) {
   out << '"';
   for (char ch : text) {
@@ -68,7 +54,7 @@ bool SessionDebugLog::open(const std::string& directory, int intervalMs, std::ui
   birthsDetected_ = 0;
   firstBirthTick_ = 0;
   firstChildId_ = 0;
-  oracleId_ = 0;
+  trackedId_ = 0;
   maxSeedId_ = 0;
   offspringSeen_.clear();
   headerWritten_ = false;
@@ -97,20 +83,20 @@ void SessionDebugLog::close() {
   }
 }
 
-void SessionDebugLog::writeOrganismRecord(const Organism& organism, bool oracleDetail) {
-  if (!oracleDetail) {
+void SessionDebugLog::writeOrganismRecord(const Organism& organism, bool detail) {
+  if (!detail) {
     return;
   }
 
   out_ << "  org id=" << organism.id << " alive=" << (organism.alive ? 1 : 0)
-       << " oracle=" << (organism.feedbagOracle ? 1 : 0)
+       << " tracked=" << (trackedId_ != 0 && organism.id == trackedId_ ? 1 : 0)
        << " total=" << organism.totalFuelBytes() << " hub=" << organism.computerHubFuelBytes()
        << " P=" << nodeStoreBytes(organism, NeuronType::Perceptor)
        << " M=" << nodeStoreBytes(organism, NeuronType::Mouth)
        << " A=" << nodeStoreBytes(organism, NeuronType::Actuator) << " heading="
        << std::fixed << std::setprecision(3) << organism.heading << " offspring="
        << organism.offspringSpawnedCount << " celebration=" << organism.parthenogenesisCelebrationStartTick
-       << " focus=" << focusKindLabel(organism.lastPerceptFocusKind)
+       << " p_intensity=" << organism.lastPerceptIntensity
        << " percept=" << static_cast<int>(organism.lastPerceptConfidence) << "/7"
        << " stroke=" << (organism.lastStrokePaid ? 1 : 0) << " disp="
        << organism.lastDisplacement << " root=(" << organism.rootWorldX() << ','
@@ -139,8 +125,7 @@ void SessionDebugLog::writeSnapshot(std::uint64_t simTick, const BarrenWorld& wo
        << " energon_bytes=" << energonStats.totalBytes << '\n';
 
   for (const Organism& organism : cells.organisms()) {
-    if (organism.feedbagOracle) {
-      oracleId_ = static_cast<int>(organism.id);
+    if (trackedId_ != 0 && organism.id == trackedId_) {
       writeOrganismRecord(organism, true);
     } else if (organism.offspringSpawnedCount == 0 && organism.createdAtTick > 0 &&
                simTick - organism.createdAtTick < static_cast<std::uint64_t>(intervalTicks_)) {
@@ -208,12 +193,12 @@ SessionDebugSummary SessionDebugLog::finalize() {
   summary.birthsDetected = birthsDetected_;
   summary.firstBirthTick = firstBirthTick_;
   summary.firstChildId = firstChildId_;
-  summary.oracleId = oracleId_;
+  summary.trackedId = trackedId_;
 
   if (out_) {
     out_ << "# session_end max_pop=" << maxPopulation_ << " births=" << birthsDetected_
          << " first_birth_tick=" << firstBirthTick_ << " first_child_id=" << firstChildId_
-         << " oracle_id=" << oracleId_ << '\n';
+         << " tracked_id=" << trackedId_ << '\n';
     out_.flush();
     close();
   }
@@ -246,7 +231,7 @@ SessionDebugSummary analyzeSessionDebugLog(const std::string& path) {
       parseField("births", summary.birthsDetected);
       parseField("first_birth_tick", summary.firstBirthTick);
       parseField("first_child_id", summary.firstChildId);
-      parseField("oracle_id", summary.oracleId);
+      parseField("tracked_id", summary.trackedId);
       continue;
     }
 

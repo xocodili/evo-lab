@@ -233,7 +233,7 @@ TEST_CASE("distressed computer expels blue cloaca alarm", "[camp][computer][cloa
   evolab::EnergonField field(1, {});
   evolab::Organism organism =
       evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 120, 0, 1.0f);
-  evolab::assignComputerHubFuel(organism, evolab::kComputerHubReserveBytes + 5, 1);
+  evolab::assignComputerHubFuel(organism, evolab::kTicksPerStemCellDay / 4u, 1);
   organism.findNode(1)->basalArrearsTicks = 1;
 
   evolab::tickComputerPhase(organism, field, 1);

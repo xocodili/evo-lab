@@ -3,6 +3,7 @@
 #include "sim/CellConstants.hpp"
 #include "sim/Energon.hpp"
 #include "sim/NeuralAxon.hpp"
+#include "sim/NeuronCoordinator.hpp"
 #include "sim/NeuronSignal.hpp"
 #include "sim/Organism.hpp"
 #include "sim/OrganismPerceptor.hpp"
@@ -17,18 +18,7 @@ TEST_CASE("diurnal light confidence tracks sun intensity", "[perceptor][diurnal]
           Catch::Approx(static_cast<int>(evolab::kNeuronConfidenceMax / 2)).margin(1));
 }
 
-TEST_CASE("perceptor routes focus to A and diurnal to M/C", "[perceptor][diurnal]") {
-  evolab::SkeletonNode perceptor;
-  perceptor.neuron = evolab::NeuronType::Perceptor;
-  perceptor.perceptConfidence = 6;
-  perceptor.perceptDiurnalConfidence = 2;
-
-  REQUIRE(evolab::perceptorOutboundConfidenceForDst(perceptor, evolab::NeuronType::Actuator) == 6);
-  REQUIRE(evolab::perceptorOutboundConfidenceForDst(perceptor, evolab::NeuronType::Mouth) == 2);
-  REQUIRE(evolab::perceptorOutboundConfidenceForDst(perceptor, evolab::NeuronType::Computer) == 2);
-}
-
-TEST_CASE("paid P scan emits diurnal on P to M axon", "[perceptor][diurnal]") {
+TEST_CASE("paid P scan emits the same stem state byte on every P axon", "[perceptor][diurnal]") {
   evolab::BarrenWorld world(3, 32);
   evolab::EnergonField energon(1, {});
   evolab::Organism camper =
@@ -47,18 +37,15 @@ TEST_CASE("paid P scan emits diurnal on P to M axon", "[perceptor][diurnal]") {
           evolab::diurnalLightConfidence(noon));
   REQUIRE(camper.lastPerceptSunIntensity == Catch::Approx(noon));
 
-  const evolab::NeuralAxon* pToM = camper.findNeuralAxon(evolab::kCampPerceptorId, evolab::kCampMouthId);
-  REQUIRE(pToM != nullptr);
-  REQUIRE(pToM->lastReceived.valid);
-  REQUIRE(static_cast<int>(pToM->lastReceived.byte) ==
-          static_cast<int>(camper.lastPerceptDiurnalConfidence));
-
-  const evolab::NeuralAxon* pToA =
-      camper.findNeuralAxon(evolab::kCampPerceptorId, evolab::kCampActuatorId);
-  REQUIRE(pToA != nullptr);
-  REQUIRE(pToA->lastReceived.valid);
-  REQUIRE(static_cast<int>(pToA->lastReceived.byte) ==
-          static_cast<int>(camper.lastPerceptConfidence));
+  const std::uint8_t stateByte = evolab::stemStateSignalByte(camper, *perceptor);
+  REQUIRE(perceptor->lastEmittedByte == stateByte);
+  for (std::uint32_t dstId :
+       {evolab::kCampComputerId, evolab::kCampMouthId, evolab::kCampActuatorId}) {
+    const evolab::NeuralAxon* axon = camper.findNeuralAxon(evolab::kCampPerceptorId, dstId);
+    REQUIRE(axon != nullptr);
+    REQUIRE(axon->lastReceived.valid);
+    REQUIRE(static_cast<int>(axon->lastReceived.byte) == static_cast<int>(stateByte));
+  }
 }
 
 TEST_CASE("deep torpor skips paid scan but keeps diurnal signal", "[perceptor][diurnal][torpor]") {

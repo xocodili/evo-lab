@@ -36,9 +36,10 @@ public:
                              std::uint64_t seed);
   void seedCampers(const BarrenWorld& world, float cellSize, float heightScale, int count,
                 std::uint64_t seed);
-  void installFeedbagReproductionOracle(const BarrenWorld& world, float cellSize,
-                                        float heightScale, std::uint64_t simTick);
-
+  // Add one baseline camper at an explicit wet site (same construction as seedCampers).
+  // Returns false if the site is dry.
+  bool seedCamperAt(const BarrenWorld& world, float cellSize, float heightScale, float wx,
+                    float wz, std::uint64_t seed);
   void tick(const BarrenWorld& world, EnergonField& energon, float cellSize, float heightScale,
             float sunIntensity = 1.0f);
 
@@ -47,6 +48,7 @@ public:
   CellPopulationStats stats() const;
 
   const Organism* findById(std::uint32_t id) const;
+  Organism* findById(std::uint32_t id);
 
 private:
   void seedOnWetTerrain(const BarrenWorld& world, float cellSize, float heightScale, int count,

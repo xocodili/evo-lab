@@ -1,3 +1,4 @@
+#include "harness/FeedbagHarness.hpp"
 #include "sim/BarrenWorld.hpp"
 #include "sim/CampTopology.hpp"
 #include "sim/CellConstants.hpp"
@@ -139,11 +140,11 @@ struct TankRunResult {
   int seedOrganicBirthCount = 0;
 };
 
-float averageLiveCamperFamine(const evolab::CellPopulation& cells) {
+float averageLiveCamperFamine(const evolab::CellPopulation& cells, const evolab::harness::FeedbagHarness& feedbag) {
   float sum = 0.0f;
   int count = 0;
   for (const evolab::Organism& organism : cells.organisms()) {
-    if (!organism.alive || !organism.isCamper() || organism.feedbagOracle) {
+    if (!organism.alive || !organism.isCamper() || feedbag.feeds(organism.id)) {
       continue;
     }
     sum += organism.famineUnit;
@@ -152,11 +153,12 @@ float averageLiveCamperFamine(const evolab::CellPopulation& cells) {
   return count > 0 ? sum / static_cast<float>(count) : 0.0f;
 }
 
-float averageLiveCamperCoordinatorDuty(const evolab::CellPopulation& cells) {
+float averageLiveCamperCoordinatorDuty(const evolab::CellPopulation& cells,
+                                        const evolab::harness::FeedbagHarness& feedbag) {
   float sum = 0.0f;
   int count = 0;
   for (const evolab::Organism& organism : cells.organisms()) {
-    if (!organism.alive || !organism.isCamper() || organism.feedbagOracle) {
+    if (!organism.alive || !organism.isCamper() || feedbag.feeds(organism.id)) {
       continue;
     }
     sum += organism.coordinatorMinNodeDuty;
@@ -176,8 +178,8 @@ struct CamperFuelLedger {
   std::uint64_t eatHubDropTicks = 0;
 };
 
-const char* camperCohortLabel(const evolab::Organism& organism) {
-  if (organism.feedbagOracle) {
+const char* camperCohortLabel(const evolab::Organism& organism, const evolab::harness::FeedbagHarness& feedbag) {
+  if (feedbag.feeds(organism.id)) {
     return "feedbag";
   }
   if (organism.createdAtTick != 0) {
@@ -210,7 +212,7 @@ void writeFuelLedgerHeader(std::ostream& out) {
 }
 
 void logCamperFuelTick(std::ostream& out, int tick, float sun, const evolab::Organism& organism,
-                       CamperFuelLedger& ledger) {
+                       CamperFuelLedger& ledger, const evolab::harness::FeedbagHarness& feedbag) {
   if (!organism.alive || !organism.isCamper()) {
     return;
   }
@@ -246,7 +248,7 @@ void logCamperFuelTick(std::ostream& out, int tick, float sun, const evolab::Org
 
   const std::uint32_t chewFill = mouth != nullptr ? mouth->mouthChewFill : 0;
 
-  out << tick << '\t' << sun << '\t' << organism.id << '\t' << camperCohortLabel(organism) << '\t'
+  out << tick << '\t' << sun << '\t' << organism.id << '\t' << camperCohortLabel(organism, feedbag) << '\t'
       << (ate ? 1 : 0) << '\t' << ledger.cumBites << '\t' << hub << '\t' << hubDelta << '\t'
       << mouthBytes << '\t' << mouthDelta << '\t' << chewFill << '\t' << organism.totalFuelBytes()
       << '\t' << organism.famineUnit << '\t' << (organism.lastHubSignalExpelledThisTick ? 1 : 0)
@@ -271,10 +273,10 @@ struct PopFuelSnapshot {
 
 PopFuelSnapshot snapshotPopulationFuel(
     const evolab::CellPopulation& cells,
-    std::unordered_map<std::uint32_t, CamperFuelLedger>& ledgers) {
+    std::unordered_map<std::uint32_t, CamperFuelLedger>& ledgers, const evolab::harness::FeedbagHarness& feedbag) {
   PopFuelSnapshot snap;
   for (const evolab::Organism& organism : cells.organisms()) {
-    if (!organism.alive || !organism.isCamper() || organism.feedbagOracle) {
+    if (!organism.alive || !organism.isCamper() || feedbag.feeds(organism.id)) {
       continue;
     }
     ++snap.alive;
@@ -292,10 +294,11 @@ PopFuelSnapshot snapshotPopulationFuel(
   return snap;
 }
 
-std::vector<SeedSpawnRecord> captureSeedCohort(const evolab::CellPopulation& cells) {
+std::vector<SeedSpawnRecord> captureSeedCohort(const evolab::CellPopulation& cells,
+                                               const evolab::harness::FeedbagHarness& feedbag) {
   std::vector<SeedSpawnRecord> records;
   for (const evolab::Organism& organism : cells.organisms()) {
-    if (organism.feedbagOracle || !organism.isCamper() || organism.createdAtTick != 0) {
+    if (feedbag.feeds(organism.id) || !organism.isCamper() || organism.createdAtTick != 0) {
       continue;
     }
     SeedSpawnRecord record;
@@ -309,12 +312,12 @@ std::vector<SeedSpawnRecord> captureSeedCohort(const evolab::CellPopulation& cel
 }
 
 SpawnLuckSummary analyzeSeedLuck(const evolab::CellPopulation& cells,
-                                 const std::vector<SeedSpawnRecord>& seeds) {
+                                 const std::vector<SeedSpawnRecord>& seeds, const evolab::harness::FeedbagHarness& feedbag) {
   SpawnLuckSummary summary;
   summary.seedCohort = static_cast<int>(seeds.size());
   std::unordered_map<std::uint32_t, bool> aliveById;
   for (const evolab::Organism& organism : cells.organisms()) {
-    if (!organism.alive || !organism.isCamper() || organism.feedbagOracle) {
+    if (!organism.alive || !organism.isCamper() || feedbag.feeds(organism.id)) {
       continue;
     }
     aliveById[organism.id] = true;
@@ -371,14 +374,15 @@ evolab::CellPopulationStats runVisualSessionStats(int tickCount) {
   evolab::CellPopulation cells;
   cells.seedCampers(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale, config.camperCount,
                  config.seed);
-  cells.installFeedbagReproductionOracle(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale,
-                                       world.tickCount());
+  evolab::harness::FeedbagHarness feedbag;
+  feedbag.attachFirstCamper(cells);
 
   for (int tick = 0; tick < tickCount; ++tick) {
     world.tick();
     const float sun = dayCycle.sunIntensity(world.tickCount());
     energon.tick(world, sun, evolab::kWorldCellSize, evolab::kTerrainHeightScale,
                  cells.liveCamperCount());
+    feedbag.supply(cells, energon, evolab::kWorldCellSize, world.tickCount());
     cells.tick(world, energon, evolab::kWorldCellSize, evolab::kTerrainHeightScale, sun);
   }
   return cells.stats();
@@ -394,10 +398,10 @@ TankRunResult runTankSimulation(int tickCount, int sampleInterval,
   evolab::CellPopulation cells;
   cells.seedCampers(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale, config.camperCount,
                  config.seed);
-  cells.installFeedbagReproductionOracle(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale,
-                                       world.tickCount());
+  evolab::harness::FeedbagHarness feedbag;
+  feedbag.attachFirstCamper(cells);
 
-  const std::vector<SeedSpawnRecord> seedCohort = captureSeedCohort(cells);
+  const std::vector<SeedSpawnRecord> seedCohort = captureSeedCohort(cells, feedbag);
   TankRunResult result;
   result.tickCount = tickCount;
   result.aliveStart = countAliveCampers(cells);
@@ -440,10 +444,11 @@ TankRunResult runTankSimulation(int tickCount, int sampleInterval,
     }
     const int rainPop = cells.liveCamperCount();
     energon.tick(world, sun, evolab::kWorldCellSize, evolab::kTerrainHeightScale, rainPop);
+    feedbag.supply(cells, energon, evolab::kWorldCellSize, world.tickCount());
     cells.tick(world, energon, evolab::kWorldCellSize, evolab::kTerrainHeightScale, sun);
 
     for (const evolab::Organism& organism : cells.organisms()) {
-      if (!organism.alive || !organism.isCamper() || organism.feedbagOracle) {
+      if (!organism.alive || !organism.isCamper() || feedbag.feeds(organism.id)) {
         continue;
       }
       ++result.camperTickSamples;
@@ -456,7 +461,7 @@ TankRunResult runTankSimulation(int tickCount, int sampleInterval,
     }
 
     for (const evolab::Organism& organism : cells.organisms()) {
-      if (organism.feedbagOracle) {
+      if (feedbag.feeds(organism.id)) {
         result.feedbagOffspringCount = organism.offspringSpawnedCount;
         if (result.firstBirthTick == 0 &&
             organism.offspringSpawnedCount > prevFeedbagOffspring) {
@@ -475,7 +480,7 @@ TankRunResult runTankSimulation(int tickCount, int sampleInterval,
     }
 
     for (const evolab::Organism& organism : cells.organisms()) {
-      if (organism.feedbagOracle) {
+      if (feedbag.feeds(organism.id)) {
         continue;
       }
       const std::uint32_t prevCount = prevSeedOffspring[organism.id];
@@ -494,7 +499,7 @@ TankRunResult runTankSimulation(int tickCount, int sampleInterval,
 
     if (fuelLog) {
       for (const evolab::Organism& organism : cells.organisms()) {
-        logCamperFuelTick(*fuelLog, tick + 1, sun, organism, fuelLedgers[organism.id]);
+        logCamperFuelTick(*fuelLog, tick + 1, sun, organism, fuelLedgers[organism.id], feedbag);
       }
       fuelLog->flush();
     }
@@ -503,8 +508,8 @@ TankRunResult runTankSimulation(int tickCount, int sampleInterval,
     const evolab::EnergonSunfallTickStats& sunStats = energon.lastSunfallTickStats();
     const int wetEdibleBytes = stats.wetEdibleBytes;
     const int alive = countAliveCampers(cells);
-    const float avgFamine = averageLiveCamperFamine(cells);
-    const float avgDuty = averageLiveCamperCoordinatorDuty(cells);
+    const float avgFamine = averageLiveCamperFamine(cells, feedbag);
+    const float avgDuty = averageLiveCamperCoordinatorDuty(cells, feedbag);
 
     result.aliveMin = std::min(result.aliveMin, alive);
     result.maxDry = std::max(result.maxDry, stats.groundedDry);
@@ -527,7 +532,7 @@ TankRunResult runTankSimulation(int tickCount, int sampleInterval,
     }
 
     if (tick == 0 || tick + 1 == tickCount || (tick + 1) % sampleInterval == 0) {
-      const PopFuelSnapshot fuelSnap = snapshotPopulationFuel(cells, fuelLedgers);
+      const PopFuelSnapshot fuelSnap = snapshotPopulationFuel(cells, fuelLedgers, feedbag);
       totalEatHubDropTicks = fuelSnap.eatHubDropTicks;
 
       TankSample sample;
@@ -572,7 +577,7 @@ TankRunResult runTankSimulation(int tickCount, int sampleInterval,
       const CamperFuelLedger& ledger = it->second;
       const std::size_t hubMin =
           ledger.hubMin == std::numeric_limits<std::size_t>::max() ? 0 : ledger.hubMin;
-      *fuelLog << organism.id << '\t' << camperCohortLabel(organism) << '\t' << ledger.cumBites
+      *fuelLog << organism.id << '\t' << camperCohortLabel(organism, feedbag) << '\t' << ledger.cumBites
                << '\t' << ledger.hubPeak << '\t' << hubMin << '\t' << ledger.eatHubDropTicks
                << '\t' << ledger.cumHubVentTicks << '\t' << (organism.alive ? "alive" : "dead")
                << '\n';
@@ -610,7 +615,7 @@ TankRunResult runTankSimulation(int tickCount, int sampleInterval,
                                      ? static_cast<float>(result.cumulativeSpawns) /
                                            static_cast<float>(result.daylightTicks)
                                      : 0.0f;
-  result.spawnLuck = analyzeSeedLuck(cells, seedCohort);
+  result.spawnLuck = analyzeSeedLuck(cells, seedCohort, feedbag);
   int feedbagAlive = 0;
   int offspringAlive = 0;
   int seedOrganicOffspringAlive = 0;
@@ -618,7 +623,7 @@ TankRunResult runTankSimulation(int tickCount, int sampleInterval,
     if (!organism.alive || !organism.isCamper()) {
       continue;
     }
-    if (organism.feedbagOracle) {
+    if (feedbag.feeds(organism.id)) {
       ++feedbagAlive;
     } else if (organism.createdAtTick != 0) {
       ++offspringAlive;
@@ -748,8 +753,8 @@ CycleDiagnosticResult runCycleDiagnostic(int startTick, int cycleTicks) {
   evolab::EnergonField energon(config.seed, ec);
   evolab::CellPopulation cells;
   cells.seedCampers(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale, config.camperCount, config.seed);
-  cells.installFeedbagReproductionOracle(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale,
-                                       world.tickCount());
+  evolab::harness::FeedbagHarness feedbag;
+  feedbag.attachFirstCamper(cells);
 
   float prevSun = 0.0f;
   std::vector<CycleDiagnostic> dawnSamples;
@@ -762,6 +767,7 @@ CycleDiagnosticResult runCycleDiagnostic(int startTick, int cycleTicks) {
     const float sun = dayCycle.sunIntensity(world.tickCount());
     energon.tick(world, sun, evolab::kWorldCellSize, evolab::kTerrainHeightScale,
                  cells.liveCamperCount());
+    feedbag.supply(cells, energon, evolab::kWorldCellSize, world.tickCount());
     cells.tick(world, energon, evolab::kWorldCellSize, evolab::kTerrainHeightScale, sun);
     if (tick < startTick) {
       prevSun = sun;
@@ -889,14 +895,15 @@ TEST_CASE("visual session retains P M A neurons on seeded campers at tick 600",
   evolab::CellPopulation cells;
   cells.seedCampers(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale, config.camperCount,
                  config.seed);
-  cells.installFeedbagReproductionOracle(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale,
-                                       world.tickCount());
+  evolab::harness::FeedbagHarness feedbag;
+  feedbag.attachFirstCamper(cells);
 
   for (int tick = 0; tick < 600; ++tick) {
     world.tick();
     const float sun = dayCycle.sunIntensity(world.tickCount());
     energon.tick(world, sun, evolab::kWorldCellSize, evolab::kTerrainHeightScale,
                  cells.liveCamperCount());
+    feedbag.supply(cells, energon, evolab::kWorldCellSize, world.tickCount());
     cells.tick(world, energon, evolab::kWorldCellSize, evolab::kTerrainHeightScale, sun);
   }
 
@@ -904,7 +911,7 @@ TEST_CASE("visual session retains P M A neurons on seeded campers at tick 600",
   int seedTorpedoOk = 0;
   int seedCohort = 0;
   for (const evolab::Organism& organism : cells.organisms()) {
-    if (!organism.alive || organism.feedbagOracle || organism.createdAtTick != 0) {
+    if (!organism.alive || feedbag.feeds(organism.id) || organism.createdAtTick != 0) {
       continue;
     }
     ++seedCohort;
@@ -929,12 +936,9 @@ TEST_CASE("visual tank marathon measures sunfall availability over 6000 ticks",
                                                  "tank_marathon_fuel.log");
   logTankRun("TANK_MARATHON", result);
   requireTankGateInvariants(result);
-  REQUIRE(result.firstBirthTick > 0);
-  REQUIRE(result.firstBirthTick <= evolab::kFeedbagOracleParthenogenesisMinAgeTicks + 5);
-  REQUIRE(result.firstBirthParentId == 1);
-  REQUIRE(result.feedbagOffspringCount >= 1);
+  // The feedbag oracle is a food supply only (no hub preload, no early-birth rule), so births
+  // are no longer guaranteed by tick ~125; first birth and offspring are reported in the log line.
   REQUIRE(result.spawnLuck.seedSurvivors >= 30);
-  REQUIRE(result.spawnLuck.offspringAlive >= 1);
   // Hub may drop on eat ticks when strokes draw from hub vital (locomotion) as well as vent/dispatch.
   // Bigmouth chomps (32 B) raise same-tick hub draw vs pre-byte bites; ~20k ticks is current baseline.
   REQUIRE(result.totalEatHubDropTicks < 25000);

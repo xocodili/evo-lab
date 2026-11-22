@@ -17,31 +17,21 @@ void seedLocomotionFuel(evolab::ActuatorInteroception& interoception, std::uint3
 
 }  // namespace
 
-TEST_CASE("camp locomotion anchored on P food lock without bearing window", "[camp][tumble]") {
+TEST_CASE("camp locomotion anchored on strong decoded P approach", "[camp][tumble]") {
   evolab::ActuatorInteroception interoception;
   interoception.perceptorLocked = true;
   interoception.focusKind = evolab::PerceptFocusKind::Food;
   interoception.approach = 0.5f;
-  interoception.focusBearing = 1.2f;
   REQUIRE(evolab::campLocomotionAnchored(interoception));
 }
 
-TEST_CASE("M taste steers but does not anchor locomotion", "[camp][tumble]") {
+TEST_CASE("M taste does not anchor locomotion", "[camp][tumble]") {
   evolab::ActuatorInteroception interoception;
   interoception.mouthTasteApproach = 0.4f;
-  interoception.mouthTasteBearing = 0.9f;
-  interoception.mouthTasteSymmetricAmbiguity = false;
   REQUIRE_FALSE(evolab::campLocomotionAnchored(interoception));
   seedLocomotionFuel(interoception);
   const evolab::MotorIntent intent = evolab::computeCampMotorIntent(interoception);
   REQUIRE(intent.tumbleRateScale > 0.0f);
-}
-
-TEST_CASE("symmetric M taste is not an energon anchor", "[camp][tumble]") {
-  evolab::ActuatorInteroception interoception;
-  interoception.mouthTasteApproach = 0.4f;
-  interoception.mouthTasteSymmetricAmbiguity = true;
-  REQUIRE_FALSE(evolab::campLocomotionAnchored(interoception));
 }
 
 TEST_CASE("flat interoception allows tumble scaling", "[camp][tumble]") {

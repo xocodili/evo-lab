@@ -137,7 +137,7 @@ TEST_CASE("prediction error byte maps outcome to 0-7 gradient", "[neuron_trust]"
           -static_cast<int>(evolab::kTrustLearnStep));
 }
 
-TEST_CASE("perceptor trust strengthens M satiation byte when full and not food locked",
+TEST_CASE("perceptor trust strengthens M satiation byte when full and nothing sensed",
           "[neuron_trust]") {
   evolab::Organism organism = evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 100, 0, 1.0f);
   organism.alive = true;
@@ -153,15 +153,13 @@ TEST_CASE("perceptor trust strengthens M satiation byte when full and not food l
 
   evolab::PerceptorTrustEvent event;
   event.scanPaid = true;
-  event.hadFoodCandidate = true;
-  event.focusLocked = false;
-  event.focusKind = evolab::PerceptFocusKind::None;
+  event.sensedEnergon = false;
 
   evolab::applyCampPerceptorTrustLearning(organism, 1, event, 5);
   REQUIRE(mToP->trustBelieveByConfidence[6] == before + evolab::kTrustLearnStep);
 }
 
-TEST_CASE("perceptor trust weakens M satiation byte when full but food locked", "[neuron_trust]") {
+TEST_CASE("perceptor trust weakens M satiation byte when full but energon sensed", "[neuron_trust]") {
   evolab::Organism organism = evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 100, 0, 1.0f);
   organism.alive = true;
 
@@ -175,9 +173,7 @@ TEST_CASE("perceptor trust weakens M satiation byte when full but food locked", 
 
   evolab::PerceptorTrustEvent event;
   event.scanPaid = true;
-  event.hadFoodCandidate = true;
-  event.focusLocked = true;
-  event.focusKind = evolab::PerceptFocusKind::Food;
+  event.sensedEnergon = true;
 
   evolab::applyCampPerceptorTrustLearning(organism, 1, event, 10);
   REQUIRE(mToP->trustBelieveByConfidence[6] == evolab::kTrustBaseline - evolab::kTrustLearnStep);

@@ -4,6 +4,7 @@
 #include "sim/CellConstants.hpp"
 #include "sim/EnergonInformation.hpp"
 #include "sim/NeuralAxon.hpp"
+#include "sim/NeuronCoordinator.hpp"
 #include "sim/NeuronFuel.hpp"
 #include "sim/NeuronSignal.hpp"
 #include "sim/NeuronTrust.hpp"
@@ -29,18 +30,7 @@ struct OutboundRoute {
 };
 
 std::uint8_t routeSignalByte(const Organism& organism, const SkeletonNode& src) {
-  switch (src.neuron) {
-    case NeuronType::Mouth:
-      return mouthFuelConfidence(src);
-    case NeuronType::Perceptor:
-      return src.perceptConfidence;
-    case NeuronType::Actuator:
-      return organism.lastActuatorOutboundSignal;
-    case NeuronType::Computer:
-      return hubFuelConfidence(computerHubFuelBytes(organism));
-    default:
-      return kNeuronConfidenceNeutral;
-  }
+  return stemStateSignalByte(organism, src);
 }
 
 float computerDispatchWeight(const SkeletonNode& computer, NeuronType dstType) {
@@ -92,9 +82,7 @@ int collectOutboundRoutes(Organism& organism, const SkeletonNode& src, OutboundR
     if (dst == nullptr || !dst->alive) {
       continue;
     }
-    const std::uint8_t signalByte =
-        src.neuron == NeuronType::Mouth ? mouthEnergonDispatchConfidence(organism, src, dst->neuron)
-                                        : routeSignalByte(organism, src);
+    const std::uint8_t signalByte = routeSignalByte(organism, src);
     const float weight = feedRouteWeight(organism, axon, src, *dst, signalByte);
     if (weight <= 0.0f) {
       continue;
@@ -171,6 +159,7 @@ int conveyAlongAxon(Organism& organism, NeuralAxon& axon, SkeletonNode& src, Ske
   }
 
   if (deliverable > 0) {
+    dst.conveyInBytesTotal += static_cast<std::uint64_t>(deliverable);
     applyFeedTrustFromTransfer(axon, deliverable, simTick, organism.id);
   }
   return deliverable;
@@ -234,6 +223,7 @@ int conveyAlongAxonFromHub(Organism& organism, NeuralAxon& axon, SkeletonNode& s
   }
 
   if (deliverable > 0) {
+    dst.conveyInBytesTotal += static_cast<std::uint64_t>(deliverable);
     applyFeedTrustFromTransfer(axon, deliverable, simTick, organism.id);
   }
   (void)src;
@@ -348,9 +338,7 @@ void conveyFromComputerHub(Organism& organism, SkeletonNode& computer, std::uint
   if (computer.computerFeedGain <= 1.0e-4f) {
     return;
   }
-  if (campMouthAteThisTick(organism)) {
-    return;
-  }
+  // Hub dispatch runs every tick: metabolism does not wait on whether the mouth ate.
 
   const std::size_t rawSurplus = hubStoreSurplus(organism);
   if (rawSurplus == 0) {

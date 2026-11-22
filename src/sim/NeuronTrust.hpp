@@ -24,9 +24,8 @@ struct MouthTrustEvent {
 
 struct PerceptorTrustEvent {
   bool scanPaid = false;
-  bool hadFoodCandidate = false;
-  bool focusLocked = false;
-  PerceptFocusKind focusKind = PerceptFocusKind::None;
+  // The receptor read some energon in its cone this scan.
+  bool sensedEnergon = false;
   std::uint8_t confidence = 0;
 };
 

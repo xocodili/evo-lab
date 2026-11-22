@@ -270,10 +270,7 @@ float campBodySpanWorld(const Organism& organism) {
 }
 
 float perceptorFocusArcHeading(const SkeletonNode& perceptor, const Organism& organism) {
-  float heading = perceptor.gazeHeading;
-  if (perceptor.focusLocked) {
-    heading = engine::kinematics::normalizeAngle(heading + perceptor.focusBearing);
-  }
+  const float heading = perceptor.gazeHeading;
   if (!organismUsesCampNeuronPhases(organism)) {
     return campRenderBodyYaw(organism);
   }
@@ -679,8 +676,9 @@ OrganismDrawBatch buildOrganismDrawBatch(const std::vector<Organism>& organisms,
         } else if (node.neuron == NeuronType::Perceptor) {
           const float senseR = perceptorDiagnosticSenseRadius(cellSize, organism);
           const float arcHeading = perceptorFocusArcHeading(node, organism);
-          const float arcAlpha = node.focusLocked ? 0.62f : 0.38f;
-          const float arcG = node.focusLocked ? 0.98f : 0.72f;
+          // Brighter arc = more energon in the cone.
+          const float arcAlpha = 0.38f + 0.24f * node.perceptIntensity;
+          const float arcG = 0.72f + 0.26f * node.perceptIntensity;
           appendPerceptorFocusArc(batch.cellVerts, vx, vz, diagY + 0.01f, arcHeading,
                                   kPerceptorFocusHalfAngle, senseR, lineWidth, 0.35f, arcG, 0.78f,
                                   arcAlpha);

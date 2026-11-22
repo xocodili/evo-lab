@@ -1,5 +1,7 @@
 #include "app/SmokeTest.hpp"
 
+#include "harness/FeedbagHarness.hpp"
+
 #include "sim/BarrenWorld.hpp"
 #include "sim/CellConstants.hpp"
 #include "sim/CellPopulation.hpp"
@@ -88,8 +90,9 @@ int runHeadlessDebugSession(const CliArgs& args) {
   CellPopulation cells;
 
   seedPopulation(cells, config, world, kWorldCellSize, kTerrainHeightScale);
-  cells.installFeedbagReproductionOracle(world, kWorldCellSize, kTerrainHeightScale,
-                                         world.tickCount());
+  // Debug sessions always run one harness-fed camper so the log has a well-fed reference.
+  harness::FeedbagHarness feedbag;
+  const std::uint32_t fedId = feedbag.attachFirstCamper(cells);
 
   SessionDebugLog log;
   const std::string logPath = sessionDebugLogPath(".");
@@ -97,6 +100,7 @@ int runHeadlessDebugSession(const CliArgs& args) {
     std::cerr << "debug session fail: could not open " << logPath << '\n';
     return 1;
   }
+  log.setTrackedOrganismId(fedId);
 
   std::cout << "debug session: logging to " << logPath << " every " << args.debugIntervalMs
             << "ms (" << log.intervalMs() << ")\n";
@@ -114,6 +118,7 @@ int runHeadlessDebugSession(const CliArgs& args) {
     const float sun = dayCycle.sunIntensity(world.tickCount());
     const int rainPopulation = static_cast<int>(cells.organisms().size());
     energon.tick(world, sun, kWorldCellSize, kTerrainHeightScale, rainPopulation);
+    feedbag.supply(cells, energon, kWorldCellSize, world.tickCount());
     cells.tick(world, energon, kWorldCellSize, kTerrainHeightScale, sun);
     log.onSimTick(world.tickCount(), world, energon, cells, sun);
 
@@ -136,7 +141,7 @@ int runHeadlessDebugSession(const CliArgs& args) {
   std::cout << "debug session summary: ticks=" << args.frames << " max_pop="
             << summary.maxPopulation << " births=" << summary.birthsDetected
             << " first_birth_tick=" << summary.firstBirthTick
-            << " first_child_id=" << summary.firstChildId << " oracle_id=" << summary.oracleId
+            << " first_child_id=" << summary.firstChildId << " tracked_id=" << summary.trackedId
             << '\n';
 
   if (config.archetype == SeedArchetype::Camper && summary.birthsDetected == 0 &&

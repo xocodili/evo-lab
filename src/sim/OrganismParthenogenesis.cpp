@@ -2,7 +2,6 @@
 #include "sim/OrganismParthenogenesis.hpp"
 #include "sim/OrganismComputer.hpp"
 #include "sim/NeuronCoordinator.hpp"
-#include "sim/OrganismFeedbagOracle.hpp"
 #include "sim/Organism.hpp"
 
 #include "sim/Chaos.hpp"
@@ -21,7 +20,6 @@
 #include "engine/kinematics/Math.hpp"
 
 #include <algorithm>
-#include <iostream>
 #include <cmath>
 #include <random>
 #include <vector>
@@ -110,6 +108,7 @@ void jitterAxonGate2(NeuralAxon& axon, std::mt19937& rng) {
   axon.trustFeed = chaosJitterTrust(axon.trustFeed, rng);
   axon.etaSignal = chaosJitterFloat(axon.etaSignal, rng);
   axon.etaEnergy = chaosJitterFloat(axon.etaEnergy, rng);
+  jitterAxonShortTermGenes(axon, rng);
   axon.pendingSend = {};
   axon.lastReceived = {};
   axon.lastSentByte = 0;
@@ -132,6 +131,10 @@ void jitterOrganismGate2(Organism& organism, const Organism& parent, std::mt1993
   organism.equilibriumExportStartUnit =
       std::clamp(chaosJitterFloat(parent.equilibriumExportStartUnit, rng),
                  kStemEquilibriumExportStartMin, kStemEquilibriumExportStartMax);
+  organism.stemStateFuelWeight =
+      std::clamp(chaosJitterFloat(parent.stemStateFuelWeight, rng), 0.0f, 1.0f);
+  organism.perceptorLightWeight =
+      std::clamp(chaosJitterFloat(parent.perceptorLightWeight, rng), 0.0f, 1.0f);
   organism.cloacaDistressByte = parent.cloacaDistressByte;
   organism.cloacaBaselineByte = parent.cloacaBaselineByte;
   organism.cloacaMateByte = parent.cloacaMateByte;
@@ -755,25 +758,8 @@ bool trySpawnPoseAtHeading(const Organism& parent, float heading, const BarrenWo
 
 bool findSpawnPose(const Organism& parent, const BarrenWorld& world, float cellSize,
                    float heightScale, std::uint64_t simTick, float& wx, float& wz, float& wy) {
-  if (trySpawnPoseAtHeading(parent, parent.heading, world, cellSize, heightScale, simTick, wx, wz,
-                            wy)) {
-    return true;
-  }
-  if (!parent.feedbagOracle) {
-    return false;
-  }
-  constexpr int kHeadingProbes = 8;
-  for (int probe = 1; probe < kHeadingProbes; ++probe) {
-    const float heading =
-        parent.heading + static_cast<float>(probe) * kTwoPi / static_cast<float>(kHeadingProbes);
-    if (trySpawnPoseAtHeading(parent, heading, world, cellSize, heightScale, simTick, wx, wz, wy)) {
-      return true;
-    }
-  }
-  wx = parent.rootWorldX();
-  wz = parent.rootWorldZ();
-  wy = parent.rootWorldY();
-  return true;
+  return trySpawnPoseAtHeading(parent, parent.heading, world, cellSize, heightScale, simTick, wx,
+                               wz, wy);
 }
 
 void abortSpend(Organism& parent, ParthenogenesisResult& result, std::uint32_t bytesSpent,
@@ -880,9 +866,7 @@ bool eligibleForParthenogenesis(const Organism& organism, const BarrenWorld& wor
   if (!organism.alive || !organismHasCampNeuronFloor(organism)) {
     return false;
   }
-  if (simTick < organism.createdAtTick +
-                 (organism.feedbagOracle ? kFeedbagOracleParthenogenesisMinAgeTicks
-                                        : kParthenogenesisMinAgeTicks)) {
+  if (simTick < organism.createdAtTick + kParthenogenesisMinAgeTicks) {
     return false;
   }
   if (!campGenotypeValid(organism)) {
@@ -898,8 +882,7 @@ bool eligibleForParthenogenesis(const Organism& organism, const BarrenWorld& wor
   if (computerHubFuelBytes(organism) < estimateParthenogenesisRequiredHubBytes()) {
     return false;
   }
-  if (!organism.feedbagOracle &&
-      !world.isWetWorld(organism.rootWorldX(), organism.rootWorldZ(), cellSize)) {
+  if (!world.isWetWorld(organism.rootWorldX(), organism.rootWorldZ(), cellSize)) {
     return false;
   }
   return true;
@@ -1001,11 +984,6 @@ ParthenogenesisResult attemptParthenogenesis(Organism& parent, const BarrenWorld
   parent.lastParthenogenesisSuccessTick = simTick;
   parent.parthenogenesisCelebrationStartTick = simTick;
   parent.parthenogenesisBirthHeading = parent.heading;
-
-  if (parent.feedbagOracle) {
-    std::cout << "[parthenogenesis] feedbag oracle id=" << parent.id << " spawned child id="
-              << childId << " at tick=" << simTick << " bytesSpent=" << bytesSpent << '\n';
-  }
 
   result.spawned = true;
   result.aborted = false;

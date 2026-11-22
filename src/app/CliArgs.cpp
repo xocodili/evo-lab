@@ -140,8 +140,8 @@ CliArgs parseCliArgs(int argc, char** argv) {
         throw std::runtime_error("Missing value for --debug");
       }
       args.debugIntervalMs = parseDebugIntervalMs(argv[++i]);
-    } else if (arg == "--feedbag-oracle") {
-      args.feedbagOracle = true;
+    } else if (arg == "--feedbag" || arg == "--feedbag-oracle") {
+      args.feedbag = true;
     } else if (arg == "--render-debug") {
       args.renderDebug = true;
     } else {
@@ -168,7 +168,7 @@ void printHelp() {
             << "  --sim-hz N           Fixed simulation rate (default: 60)\n"
             << "  --max-fps N          Cap visual frame rate (default: 60; 0 = uncapped)\n"
             << "  --debug MS           Session debug log interval (evo-lab.session.log)\n"
-            << "  --feedbag-oracle     Enable feedbag reproduction oracle on first camper\n"
+            << "  --feedbag            Feedbag harness: keep food at the first camper's mouth\n"
             << "  --render-debug       Billboards-only campers; cap energon draw for clarity\n"
             << "  --exit               Exit after headless run (for smoke tests)\n"
             << "  --version            Print version and exit\n"

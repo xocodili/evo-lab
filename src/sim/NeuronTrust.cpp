@@ -140,17 +140,11 @@ float perceptorOutcomeForMouthByte(const PerceptorTrustEvent& event, std::uint8_
   const bool mouthFull = satiation >= brake;
 
   if (mouthFull) {
-    if (event.focusLocked && event.focusKind == PerceptFocusKind::Food) {
-      return -1.0f;
-    }
-    return 1.0f;
+    return event.sensedEnergon ? -1.0f : 1.0f;
   }
 
-  if (satiation < 0.35f && event.hadFoodCandidate) {
-    if (event.focusLocked && event.focusKind == PerceptFocusKind::Food) {
-      return 1.0f;
-    }
-    return -0.5f;
+  if (satiation < 0.35f && event.sensedEnergon) {
+    return 1.0f;
   }
 
   return 0.0f;
@@ -166,7 +160,7 @@ float perceptorOutcomeForActuatorByte(const PerceptorTrustEvent& event, std::uin
     return 0.0f;
   }
 
-  if (!event.focusLocked || event.focusKind != PerceptFocusKind::Food) {
+  if (!event.sensedEnergon) {
     return 0.5f;
   }
 

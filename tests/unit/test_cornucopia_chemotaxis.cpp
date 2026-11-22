@@ -728,7 +728,9 @@ TEST_CASE("cornucopia energon never depletes when bitten", "[camper][cornucopia]
   REQUIRE(energon.blobs().front().cornucopia);
 }
 
-TEST_CASE("single camper chemotaxis toward eternal cornucopia", "[camper][cornucopia]") {
+// Suspended 2026-11-22 (Paul): steering is an evolutionary target, not authored behaviour.
+// Re-enable once the perceptor/actuator delta pipeline lands (RESEARCH-LOG 2026-11-22 f).
+TEST_CASE("single camper chemotaxis toward eternal cornucopia", "[.steering][camper][cornucopia]") {
   evolab::BarrenWorld world = makeNurseryWorld(31, 32);
   evolab::EnergonField energon(42, cornucopiaFieldConfig());
   evolab::Organism camper =
@@ -759,8 +761,10 @@ TEST_CASE("single camper chemotaxis toward eternal cornucopia", "[camper][cornuc
   REQUIRE(metrics.strokesPaid > 0);
 }
 
+// Suspended 2026-11-22 (Paul): steering is an evolutionary target, not authored behaviour.
+// Re-enable once the perceptor/actuator delta pipeline lands (RESEARCH-LOG 2026-11-22 f).
 TEST_CASE("nursery camper random facing homes on cornucopia via mouth taste",
-          "[camper][cornucopia][nursery][blind][long]") {
+          "[.steering][camper][cornucopia][blind][long]") {
   constexpr float foodBearing = 0.55f;
   constexpr std::uint64_t kBlindFacingSeed = 0xB1ADFACE42u;
   const float senseRadius = evolab::kWorldCellSize * evolab::kPerceptorSenseRadiusFactor;
@@ -809,7 +813,9 @@ TEST_CASE("nursery camper random facing homes on cornucopia via mouth taste",
   REQUIRE(metrics.hubPeak >= hubSatiationThresholdBytes() / 4u);
 }
 
-TEST_CASE("nursery camper crawl eat puke without split", "[camper][cornucopia][nursery][drift][long]") {
+// Suspended 2026-11-22 (Paul): steering is an evolutionary target, not authored behaviour.
+// Re-enable once the perceptor/actuator delta pipeline lands (RESEARCH-LOG 2026-11-22 f).
+TEST_CASE("nursery camper crawl eat puke without split", "[.steering][camper][cornucopia][drift][long]") {
   evolab::BarrenWorld world = makeNurseryWorld(31, 32);
   evolab::EnergonField energon(43, cornucopiaFieldConfig());
   evolab::Organism camper =
@@ -841,8 +847,10 @@ TEST_CASE("nursery camper crawl eat puke without split", "[camper][cornucopia][n
   REQUIRE(energon.blobs().front().cornucopia);
 }
 
+// Suspended 2026-11-22 (Paul): steering is an evolutionary target, not authored behaviour.
+// Re-enable once the perceptor/actuator delta pipeline lands (RESEARCH-LOG 2026-11-22 f).
 TEST_CASE("nursery camper crawl eat puke reproduce and teenager survives",
-          "[camper][cornucopia][nursery][parthenogenesis][drift][long]") {
+          "[.steering][camper][cornucopia][parthenogenesis][drift][long]") {
   evolab::BarrenWorld world = makeNurseryWorld(31, 32);
   evolab::EnergonField energon(43, cornucopiaFieldConfig());
   evolab::Organism camper =
@@ -885,11 +893,12 @@ TEST_CASE("nursery camper crawl eat puke reproduce and teenager survives",
   REQUIRE(metrics.teenagerAlive);
   REQUIRE(metrics.teenagerAgeTicks >= evolab::kParthenogenesisMinAgeTicks);
   REQUIRE(totalOrganismFuel(teenager) > 0);
-  REQUIRE_FALSE(teenager.feedbagOracle);
   REQUIRE(energon.blobs().front().cornucopia);
 }
 
-TEST_CASE("nursery camper full up till puke and split", "[camper][cornucopia][nursery][drift][long]") {
+// Suspended 2026-11-22 (Paul): steering is an evolutionary target, not authored behaviour.
+// Re-enable once the perceptor/actuator delta pipeline lands (RESEARCH-LOG 2026-11-22 f).
+TEST_CASE("nursery camper full up till puke and split", "[.steering][camper][cornucopia][drift][long]") {
   evolab::BarrenWorld world = makeNurseryWorld(31, 32);
   evolab::EnergonField energon(43, cornucopiaFieldConfig());
   evolab::Organism camper =

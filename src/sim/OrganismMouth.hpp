@@ -15,11 +15,13 @@ struct MouthInteroception {
   float flee = 0.0f;
   float localSatiation = 0.0f;
   float actuatorActivity = 0.0f;
+  // Hub satiety as signalled on C→M (0–1, believe-trust weighted). Satiety is a signal from
+  // the rest of the body, not a reading of the mouth's own buffer.
+  float hubSatiation = 0.0f;
   float perceptorSalience = 0.0f;
   bool perceptorLocked = false;
   PerceptFocusKind focusKind = PerceptFocusKind::None;
   float tasteSalience = 0.0f;
-  float tasteGradient = 0.0f;
   bool mouthChewPaused = false;
 };
 

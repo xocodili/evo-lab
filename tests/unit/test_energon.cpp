@@ -553,7 +553,6 @@ TEST_CASE("mouth taste salience does not expand sticky discovery radius", "[ener
   evolab::SkeletonNode* mouth = camper.findNode(evolab::kCampMouthId);
   REQUIRE(mouth != nullptr);
 
-  mouth->mouthTasteSampleValid = true;
   mouth->mouthTasteSalience = 1.0f;
   camper.lastMouthTasteSalience = 1.0f;
 

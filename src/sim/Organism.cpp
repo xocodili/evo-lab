@@ -172,9 +172,7 @@ void Organism::transferEnergy(EnergonField& field, float cellSize, std::uint64_t
   }
 
   if (organismUsesCampNeuronPhases(*this) && hasNeuralAxons()) {
-    if (!feedbagOracle) {
-      conveyCampEnergon(*this, field, simTick);
-    }
+    conveyCampEnergon(*this, field, simTick);
     return;
   }
 
@@ -330,6 +328,8 @@ void Organism::finalizeSpawn(std::mt19937& rng) {
   equilibriumExportStartUnit =
       std::clamp(chaosJitterFloat(kStemEquilibriumExportStartUnit, rng),
                  kStemEquilibriumExportStartMin, kStemEquilibriumExportStartMax);
+  stemStateFuelWeight = std::clamp(chaosJitterFloat(kStemStateFuelWeightSeed, rng), 0.0f, 1.0f);
+  perceptorLightWeight = std::clamp(chaosJitterFloat(kPerceptorLightWeightSeed, rng), 0.0f, 1.0f);
   jitterCloacaPaletteBytes(*this, rng);
 
   for (SkeletonLink& link : links) {

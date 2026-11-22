@@ -1,3 +1,4 @@
+#include "harness/FeedbagHarness.hpp"
 #include "sim/BarrenWorld.hpp"
 #include "sim/CampTopology.hpp"
 #include "sim/CellPopulation.hpp"
@@ -36,6 +37,7 @@ struct VisualTankHarness {
   evolab::DayCycle dayCycle;
   evolab::EnergonField energon;
   evolab::CellPopulation cells;
+  evolab::harness::FeedbagHarness feedbag;
 
   explicit VisualTankHarness(std::uint64_t seed = 42, bool installFeedbag = false)
       : config(),
@@ -47,8 +49,7 @@ struct VisualTankHarness {
     cells.seedCampers(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale, config.camperCount,
                    config.seed);
     if (installFeedbag) {
-      cells.installFeedbagReproductionOracle(world, evolab::kWorldCellSize,
-                                             evolab::kTerrainHeightScale, world.tickCount());
+      feedbag.attachFirstCamper(cells);
     }
   }
 
@@ -58,6 +59,7 @@ struct VisualTankHarness {
       const float sun = dayCycle.sunIntensity(world.tickCount());
       energon.tick(world, sun, evolab::kWorldCellSize, evolab::kTerrainHeightScale,
                    cells.liveCamperCount());
+      feedbag.supply(cells, energon, evolab::kWorldCellSize, world.tickCount());
       cells.tick(world, energon, evolab::kWorldCellSize, evolab::kTerrainHeightScale, sun);
     }
   }
@@ -67,7 +69,7 @@ struct LocomotionSample {
   int ticks = 0;
   int strokeTicks = 0;
   int inhibitedTicks = 0;
-  int lockedFoodTicks = 0;
+  int sensedEnergonTicks = 0;
   int zeroActuatorFuelTicks = 0;
   int hubRepleteTicks = 0;
   float displacementSum = 0.0f;
@@ -97,7 +99,7 @@ TEST_CASE("visual tank locomotion diagnostic over 600 ticks", "[diagnostic][loco
   harness.tick(600);
 
   for (const evolab::Organism& organism : harness.cells.organisms()) {
-    if (!organism.alive || !organism.isCamper() || organism.feedbagOracle ||
+    if (!organism.alive || !organism.isCamper() || harness.feedbag.feeds(organism.id) ||
         organism.createdAtTick != 0) {
       continue;
     }
@@ -110,9 +112,8 @@ TEST_CASE("visual tank locomotion diagnostic over 600 ticks", "[diagnostic][loco
     }
     const evolab::SkeletonNode* perceptor =
         evolab::findNeuronNode(organism, evolab::NeuronType::Perceptor, true);
-    if (perceptor != nullptr && perceptor->focusLocked &&
-        organism.lastPerceptFocusKind == evolab::PerceptFocusKind::Food) {
-      ++sample.lockedFoodTicks;
+    if (perceptor != nullptr && perceptor->perceptIntensity > 0.0f) {
+      ++sample.sensedEnergonTicks;
     }
     const evolab::SkeletonNode* actuator =
         evolab::findNeuronNode(organism, evolab::NeuronType::Actuator, true);
@@ -175,9 +176,9 @@ TEST_CASE("visual tank locomotion diagnostic over 600 ticks", "[diagnostic][loco
                                    ? static_cast<float>(sample.inhibitedTicks) /
                                          static_cast<float>(sample.ticks)
                                    : 0.0f)
-                           << " lockedFoodRate="
+                           << " sensedEnergonRate="
                            << (sample.ticks > 0
-                                   ? static_cast<float>(sample.lockedFoodTicks) /
+                                   ? static_cast<float>(sample.sensedEnergonTicks) /
                                          static_cast<float>(sample.ticks)
                                    : 0.0f)
                            << " zeroActuatorFuelRate=" << zeroActuatorFuelRate
@@ -393,7 +394,7 @@ TEST_CASE("visual session campers stay drawable with feedbag oracle at tick 200"
   int collapsed = 0;
   int spawned = 0;
   for (const evolab::Organism& organism : harness.cells.organisms()) {
-    if (!organism.alive || organism.feedbagOracle) {
+    if (!organism.alive || harness.feedbag.feeds(organism.id)) {
       continue;
     }
     if (organism.createdAtTick > 0) {
@@ -465,7 +466,7 @@ TEST_CASE("seeded campers drawable with startup camera at tick 200",
   int inFrustum = 0;
   int exploded = 0;
   for (const evolab::Organism& organism : harness.cells.organisms()) {
-    if (!organism.alive || organism.feedbagOracle) {
+    if (!organism.alive || harness.feedbag.feeds(organism.id)) {
       continue;
     }
     const float rx = organism.rootWorldX();
@@ -528,7 +529,7 @@ TEST_CASE("seeded campers drawable with startup camera at tick 600",
   int collapsed = 0;
   int exploded = 0;
   for (const evolab::Organism& organism : harness.cells.organisms()) {
-    if (!organism.alive || organism.feedbagOracle) {
+    if (!organism.alive || harness.feedbag.feeds(organism.id)) {
       continue;
     }
     const float rx = organism.rootWorldX();
@@ -630,7 +631,7 @@ TEST_CASE("fk render poses keep draw batch non-empty with world option",
   float maxRootDelta = 0.0f;
   int poseChecked = 0;
   for (const evolab::Organism& organism : harness.cells.organisms()) {
-    if (!organism.alive || organism.feedbagOracle) {
+    if (!organism.alive || harness.feedbag.feeds(organism.id)) {
       continue;
     }
     evolab::Organism::RenderNodePoseMap poses;

@@ -57,26 +57,20 @@ inline constexpr std::uint8_t kMouthChewResumeActuatorConfidence = 3u;
 inline constexpr float kMouthChewRefuseMaxApproach = 0.15f;
 // CAMP horror-crawl baseline when hungry and mouth is not signaling satiation.
 inline constexpr float kActuatorBaselineCrawlDrive = 0.35f;
-// A modulates crawl from M satiation Δ (rising satiation trims crawl; falling restores it).
-inline constexpr float kActuatorMouthSignalGradientGain = 0.85f;
 inline constexpr float kMouthBaselineFeedDrive = 0.35f;
 inline constexpr float kMouthFeedIntentMinBite = 0.08f;
 // Mouth diet EMA: postingestive palatability / gag reflex (CTA analogue — see EVOLUTION.md §1.3).
 inline constexpr float kMouthDietEmaAlpha = 0.18f;
-inline constexpr float kMouthDietGagDistressThreshold = 0.55f;
-inline constexpr float kMouthDietPalatableSunfallThreshold = 0.45f;
 // Minimum integrated motor drive (× max stroke bytes) before paying fuel.
 inline constexpr float kActuatorMotorIntentMinStroke = 0.08f;
 // Perceptor world-focus outbound uses the same encoding (0=avoid … 7=approach).
 inline constexpr std::uint8_t kPerceptorConfidenceMax = kNeuronConfidenceMax;
-inline constexpr std::uint8_t kPerceptorConfidenceNeutral = kNeuronConfidenceNeutral;
 // CAMP camper skeleton: legacy Y-star hub arms (dual-computer tests); gen-0 uses torpedo chain.
 inline constexpr float kCamperArmSeparationRad = 2.094395102f;
 inline constexpr float kCampTorpedoForwardSegmentOffset = 0.0f;
 inline constexpr float kCampPerceptorBindAngle = 0.0f;
 inline constexpr float kCampActuatorBindAngle = -kCamperArmSeparationRad;
 inline constexpr float kCampMouthBindAngle = kCamperArmSeparationRad;
-inline constexpr float kCamperLinkJointAngle = 0.0f;
 // Axon-bundle musculature: believe-traffic tension → local yaw delta on each bone.
 inline constexpr float kAxonBundleMaxFlexRad = 0.38f;
 inline constexpr float kAxonBundleFlexGain = 0.34f;
@@ -98,12 +92,9 @@ inline constexpr float kMusclePdDamping = 0.28f;
 inline constexpr int kBoneDistanceConstraintIterations = 16;
 inline constexpr std::size_t kComputerRegisterBytes = 8u;
 inline constexpr std::uint32_t kComputerHubStoreMaxBytes = kStemCellStorageMaxBytes;
-inline constexpr std::uint32_t kComputerHubReserveBytes = kTicksPerStemCellDay / 4u;
 inline constexpr std::uint8_t kComputerSatiationConfidence = 6u;
-inline constexpr std::uint8_t kComputerSignalExpulsionByte = 1u;
 inline constexpr float kComputerMinDispatchGain = 0.15f;
 // Black Queen equilibrium (stem layer): state fill ramp × surplus-direction factor.
-inline constexpr std::uint32_t kComputerHubConservationSlackBytes = 3600u;
 inline constexpr std::uint32_t kComputerHubConservationDrainToleranceBytes = 4u;
 // Extra surplus drawdown a plump store tolerates before throttling export (× fill unit).
 inline constexpr float kStemEquilibriumDirectionFillBudgetGain = 48.0f;
@@ -133,20 +124,9 @@ inline constexpr std::uint32_t kStemEquilibriumDirectionFlatBandBytes =
 // stays at 4× (decoupled from 2×P) so bite/taste overlap does not grow with P. Berg & Purcell
 // run-and-tumble bias is body-length scaled (Gardiner & Atema 2010; Hueter et al. 2004 JEB).
 inline constexpr float kPerceptorSenseRadiusFactor = 4.0f;
-inline constexpr float kPerceptorFocusLockThreshold = 0.05f;
-inline constexpr float kPerceptorFocusReleaseThreshold = 0.02f;
-// Berg-style run bias: outbound confidence nudged by Δ food Go/NoGo score vs prior paid scan.
-inline constexpr float kPerceptTemporalGradientGain = 4.0f;
 inline constexpr float kOrganismCampChemotaxisAdaptRad = 0.35f;
-inline constexpr float kOrganismCampFoodTumbleBearingRad = 0.25f;
-inline constexpr float kPerceptorRangeSalienceFloor = 0.25f;
-// Diurnal transduction: night shrinks effective radius and inflates perceptual noise.
+// Diurnal transduction: night shrinks the receptor's effective radius.
 inline constexpr float kPerceptDiurnalRadiusFloor = 0.35f;
-inline constexpr float kPerceptNoiseBearingRad = 0.05f;
-inline constexpr float kPerceptNightChaosGain = 2.5f;
-inline constexpr float kPerceptFalseNegativeNightRate = 0.12f;
-// Ambient photoreception mapped to believe bytes 0=night, 7=noon (P→M/C world-clock channel).
-inline constexpr float kPerceptDiurnalNeutralSun = 0.05f;
 // Deep famine: skip expensive P field scans (prior-tick famineUnit); diurnal signal still free.
 inline constexpr float kCoordinatorDeepTorporFamineThreshold = 0.72f;
 inline constexpr float kTorporScanSkipMaxProbability = 0.85f;
@@ -175,9 +155,19 @@ inline constexpr std::uint32_t kParthenogenesisDeletionSurcharge = 432u;
 inline constexpr std::uint32_t kParthenogenesisInsertionSurcharge = 4'320u;
 inline constexpr float kParthenogenesisSpawnOffsetFactor = 0.8f;
 inline constexpr std::uint32_t kParthenogenesisCelebrationTicks = 180u;
-inline constexpr std::uint32_t kFeedbagOracleParthenogenesisMinAgeTicks = 120u;
 inline constexpr std::uint32_t kParthenogenesisRefractoryTicks = 3600u;
 inline constexpr float kNeuralAxonMinGateScale = 0.05f;
+// Axon short-term plasticity seeds (Tsodyks-Markram; heritable per axon, jittered at birth).
+// Recovery ~ one world cell of travel at gen-0 speed (~0.034 units/tick measured 2026-11-22).
+inline constexpr float kAxonStpRecoveryTicksSeed = 32.0f;
+// Use fraction balanced against recovery: a full-on sender settles near half efficacy.
+inline constexpr float kAxonStpUseSeed = 1.0f / kAxonStpRecoveryTicksSeed;
+// Vestigial facilitation: ~2% carry-over per tick, so the seed behaves as pure depression.
+inline constexpr float kAxonStpFacilitationTicksSeed = 0.25f;
+// Stem state byte: heritable weight of own fuel vs sense drive (rest = sense).
+inline constexpr float kStemStateFuelWeightSeed = 0.5f;
+// Perceptor sense drive: heritable weight of perceived light vs focus salience.
+inline constexpr float kPerceptorLightWeightSeed = 0.5f;
 // XZ overlap radius as a fraction of world cell size (strict bite / chew contact).
 inline constexpr float kMouthContactRadiusFactor = 0.65f;
 // Short-range adhesion analogue (van der Waals, mucus, pili): discovery, prune, and chew
@@ -187,25 +177,10 @@ inline constexpr float kMouthStickyRadiusFactor = 0.75f;
 // Extra-oral taste buds: omnidirectional chemo sampling at the mouth (barbel / olfaction
 // analogue). Medium reach — fixed 4× cellSize (was 2×P when P was 2×; decoupled for ram nose).
 inline constexpr float kMouthTasteRadiusFactor = 4.0f * 1.33f;
-inline constexpr float kMouthTasteSalienceFloor = 0.25f;
-// Berg-style temporal ΔC bias on run/tumble when P has no lock.
-inline constexpr float kMouthTasteTemporalGain = 3.0f;
-inline constexpr float kMouthTasteTumbleSuppressGain = 0.55f;
-inline constexpr float kMouthTasteApproachGain = 0.45f;
-inline constexpr float kMouthTasteTurnGain = 0.35f;
 // Vestigial M→A believe gain — evolved weaker than P; dominance emerges via trust × valence.
 inline constexpr float kMouthTasteSignalGain = 0.32f;
 // Pineal-analogue vestigial gain when P is locked (lateral eyes dominate).
 inline constexpr float kMouthTasteVestigialGainWhenPerceptorLocked = 0.18f;
-inline constexpr float kMouthTasteVestigialTurnScale = 0.22f;
-// When omnidirectional taste vectors cancel (symmetric food ring), resultant bearing is ambiguous.
-inline constexpr float kMouthTasteSymmetryVectorEpsilonSq = 0.04f;
-inline constexpr float kMouthTasteSymmetryTumbleBoost = 1.75f;
-// Taste attention latch: hold one coarse-grid peak until eaten, depleted, P handover, or timeout.
-inline constexpr std::uint32_t kMouthTasteLatchSwitchCostBytes = 1u;
-inline constexpr float kMouthTastePeakHysteresisFraction = 0.15f;
-inline constexpr float kMouthTasteLatchQuitMassFraction = 0.12f;
-inline constexpr std::uint32_t kMouthTasteLatchMaxTicks = 1200u;
 // Coarse taste grid byte weights (sunfall ≫ distress blue — cannibal cue when nothing better).
 inline constexpr float kMouthTasteSunfallGridWeight = 1.0f;
 inline constexpr float kMouthTasteFragmentGridWeight = 0.85f;
@@ -251,8 +226,6 @@ inline constexpr float kOrganismMaxTurnPerTick = 0.22f;
 inline constexpr float kOrganismFoodSnapTurnMultiplier = 3.0f;
 // Sense wet food within this many cell sizes of root / mouth anchors.
 inline constexpr float kOrganismFoodSenseRadiusFactor = 3.5f;
-// Blend toward food bearing when sensed but not yet in bite range.
-inline constexpr float kOrganismFoodHeadingWeight = 0.7f;
 
 // Actuator (flagellar) stroke — active IMF work on top of basal (1 B/tick).
 // Stroke batch (2 B) is the locomotion slice; gross chew (9 B) is the feedbag slice — net 8 ≈ crawl duty.
@@ -274,8 +247,6 @@ inline constexpr std::uint32_t kActuatorCrawlCostPerTick =
 inline constexpr std::uint16_t kTrustBaseline = 256;
 inline constexpr std::uint16_t kTrustMin = 85;
 inline constexpr std::uint16_t kTrustMax = 426;
-inline constexpr std::uint16_t kNeuralAxonDefaultTrust = kTrustBaseline;
-inline constexpr std::uint16_t kNeuralAxonMinTrustFeed = kTrustMin;
 // Three-factor believe-trust nudge per qualifying outcome (fixed-point step).
 inline constexpr std::uint16_t kTrustLearnStep = 6u;
 

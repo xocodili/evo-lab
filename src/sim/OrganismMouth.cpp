@@ -1,6 +1,5 @@
 #include "sim/OrganismMouth.hpp"
 
-#include "engine/kinematics/Math.hpp"
 
 #include "sim/CampLocomotionBody.hpp"
 #include "sim/CampNeuronGating.hpp"
@@ -11,7 +10,7 @@
 
 #include "sim/EnergonString.hpp"
 
-#include "sim/EnergonTasteSensory.hpp"
+#include "sim/EnergonReceptor.hpp"
 
 #include "sim/NeuralAxon.hpp"
 
@@ -37,170 +36,12 @@ namespace {
 
 
 
-using evolab::engine::kinematics::normalizeAngle;
-
-
-
-float tasteSalienceFromDistance(float dist, float tasteRadius) {
-  if (tasteRadius <= 1.0e-6f) {
-    return 0.0f;
-  }
-  const float range01 = clamp01(dist / tasteRadius);
-  return std::max(kMouthTasteSalienceFloor, 1.0f - range01 * 0.75f);
+// Taste receptor: total energon intensity around the mouth (omnidirectional, no peak/bearing).
+void sampleMouthTaste(SkeletonNode& mouth, const EnergonField& energon, float tasteRadius) {
+  mouth.mouthTasteSalience =
+      energonReceptorIntensity(energon, mouth.worldX, mouth.worldZ, tasteRadius, 0.0f, 3.14159265f,
+                               true);
 }
-
-bool organismPerceptorFoodLocked(const Organism& organism) {
-  for (const SkeletonNode& node : organism.nodes) {
-    if (node.alive && node.neuron == NeuronType::Perceptor && node.focusLocked &&
-        node.focusKind == PerceptFocusKind::Food) {
-      return true;
-    }
-  }
-  return false;
-}
-
-void clearMouthTasteLatch(SkeletonNode& mouth) {
-  mouth.mouthTasteLatchValid = false;
-  mouth.mouthTasteLatchWorldX = 0.0f;
-  mouth.mouthTasteLatchWorldZ = 0.0f;
-  mouth.mouthTasteLatchPeakBytes = 0.0f;
-  mouth.mouthTasteLatchTick = 0;
-}
-
-bool tryPayLatchSwitchCost(SkeletonNode& mouth) {
-  if (mouth.store.size() < kMouthTasteLatchSwitchCostBytes) {
-    return false;
-  }
-  neuronConsumeBack(mouth, kMouthTasteLatchSwitchCostBytes);
-  return true;
-}
-
-void setMouthTasteLatch(SkeletonNode& mouth, const EnergonTasteSensoryPeak& peak,
-                        std::uint64_t simTick) {
-  mouth.mouthTasteLatchValid = true;
-  mouth.mouthTasteLatchWorldX = peak.worldX;
-  mouth.mouthTasteLatchWorldZ = peak.worldZ;
-  mouth.mouthTasteLatchPeakBytes = peak.cellBytes;
-  mouth.mouthTasteLatchTick = simTick;
-}
-
-EnergonTasteSensoryPeak peakFromLatch(const EnergonField& energon, const SkeletonNode& mouth) {
-  EnergonTasteSensoryPeak latched;
-  if (!mouth.mouthTasteLatchValid) {
-    return latched;
-  }
-  latched.worldX = mouth.mouthTasteLatchWorldX;
-  latched.worldZ = mouth.mouthTasteLatchWorldZ;
-  latched.cellBytes = energon.queryTasteCellBytes(latched.worldX, latched.worldZ);
-  latched.valid = latched.cellBytes > 1.0e-4f;
-  return latched;
-}
-
-void applyMouthTasteOutputs(SkeletonNode& mouth, const EnergonField& energon, float mouthX,
-                            float mouthZ, float heading, float tasteRadius,
-                            const EnergonTasteSensoryPeak& activePeak) {
-  if (!activePeak.valid || activePeak.cellBytes <= 1.0e-4f) {
-    mouth.mouthTasteSymmetricAmbiguity = false;
-    if (mouth.mouthTastePriorValid) {
-      mouth.mouthTasteGradient = 0.0f - mouth.mouthTastePriorSalience;
-    } else {
-      mouth.mouthTasteGradient = 0.0f;
-    }
-    mouth.mouthTasteSalience = 0.0f;
-    mouth.mouthTasteBearing = 0.0f;
-    mouth.mouthTasteSampleValid = false;
-    mouth.mouthTastePriorSalience = 0.0f;
-    mouth.mouthTastePriorValid = false;
-    return;
-  }
-
-  const float dx = activePeak.worldX - mouthX;
-  const float dz = activePeak.worldZ - mouthZ;
-  const float dist = std::sqrt(dx * dx + dz * dz);
-  const float salience = tasteSalienceFromDistance(dist, tasteRadius);
-  const float bearing = std::atan2(activePeak.worldX - mouthX, activePeak.worldZ - mouthZ);
-
-  if (mouth.mouthTastePriorValid) {
-    mouth.mouthTasteGradient = salience - mouth.mouthTastePriorSalience;
-  } else {
-    mouth.mouthTasteGradient = 0.0f;
-  }
-
-  const float avgVectorMagSq =
-      energon.queryTasteResultantMagSq(mouthX, mouthZ, tasteRadius);
-  mouth.mouthTasteSymmetricAmbiguity =
-      salience >= kMouthTasteSalienceFloor &&
-      avgVectorMagSq <= kMouthTasteSymmetryVectorEpsilonSq &&
-      std::abs(mouth.mouthTasteGradient) <= kOrganismCampReflexMinValence;
-
-  mouth.mouthTasteSalience = clamp01(salience);
-  mouth.mouthTasteBearing = normalizeAngle(bearing - heading);
-  mouth.mouthTasteSampleValid = true;
-  mouth.mouthTastePriorSalience = salience;
-  mouth.mouthTastePriorValid = true;
-}
-
-void sampleMouthTaste(SkeletonNode& mouth, const Organism& organism, const EnergonField& energon,
-                      float mouthX, float mouthZ, float heading, float tasteRadius,
-                      std::uint64_t simTick) {
-  const EnergonTasteSensoryPeak challenger =
-      energon.queryTasteSensoryPeak(mouthX, mouthZ, tasteRadius);
-
-  if (mouth.mouthTasteLatchValid) {
-    const float latchedMass =
-        energon.queryTasteCellBytes(mouth.mouthTasteLatchWorldX, mouth.mouthTasteLatchWorldZ);
-    const float quitMass =
-        mouth.mouthTasteLatchPeakBytes * kMouthTasteLatchQuitMassFraction;
-    const bool massGone = latchedMass <= quitMass;
-    const bool timedOut =
-        simTick > mouth.mouthTasteLatchTick &&
-        simTick - mouth.mouthTasteLatchTick > kMouthTasteLatchMaxTicks;
-    if (massGone || timedOut || organismPerceptorFoodLocked(organism) || mouth.ateThisTick) {
-      clearMouthTasteLatch(mouth);
-    }
-  }
-
-  EnergonTasteSensoryPeak activePeak = challenger;
-
-  if (mouth.mouthTasteLatchValid) {
-    EnergonTasteSensoryPeak latched = peakFromLatch(energon, mouth);
-    if (!latched.valid) {
-      clearMouthTasteLatch(mouth);
-    } else {
-      activePeak = latched;
-      if (challenger.valid &&
-          challenger.cellBytes >
-              latched.cellBytes * (1.0f + kMouthTastePeakHysteresisFraction)) {
-        if (tryPayLatchSwitchCost(mouth)) {
-          setMouthTasteLatch(mouth, challenger, simTick);
-          activePeak = challenger;
-        }
-      }
-    }
-  } else if (challenger.valid && challenger.cellBytes > 1.0e-4f) {
-    const float dx = challenger.worldX - mouthX;
-    const float dz = challenger.worldZ - mouthZ;
-    const float dist = std::sqrt(dx * dx + dz * dz);
-    const float acquireSalience = tasteSalienceFromDistance(dist, tasteRadius);
-    const float avgVectorMagSq =
-        energon.queryTasteResultantMagSq(mouthX, mouthZ, tasteRadius);
-    const bool symmetric =
-        acquireSalience >= kMouthTasteSalienceFloor &&
-        avgVectorMagSq <= kMouthTasteSymmetryVectorEpsilonSq;
-    if (!symmetric && acquireSalience >= kOrganismCampReflexMinValence) {
-      setMouthTasteLatch(mouth, challenger, simTick);
-      activePeak = challenger;
-    }
-  }
-
-  applyMouthTasteOutputs(mouth, energon, mouthX, mouthZ, heading, tasteRadius, activePeak);
-
-  if (mouth.mouthTasteSymmetricAmbiguity && mouth.mouthTasteLatchValid) {
-    clearMouthTasteLatch(mouth);
-  }
-}
-
-
 
 }  // namespace
 
@@ -215,8 +56,6 @@ MouthInteroception gatherMouthInteroception(const Organism& organism, std::uint3
   prior.localSatiation = confidenceToUnit(mouthFuelConfidence(mouth));
 
   prior.tasteSalience = mouth.mouthTasteSalience;
-
-  prior.tasteGradient = mouth.mouthTasteGradient;
 
   prior.mouthChewPaused = mouth.mouthChewPaused;
 
@@ -252,6 +91,10 @@ MouthInteroception gatherMouthInteroception(const Organism& organism, std::uint3
 
       prior.actuatorActivity = std::max(prior.actuatorActivity, rawLevel * inbound.weight);
 
+    } else if (inbound.src.neuron == NeuronType::Computer) {
+
+      prior.hubSatiation = std::max(prior.hubSatiation, rawLevel * inbound.weight);
+
     }
 
   });
@@ -259,6 +102,8 @@ MouthInteroception gatherMouthInteroception(const Organism& organism, std::uint3
 
 
   prior.actuatorActivity = clamp01(prior.actuatorActivity);
+
+  prior.hubSatiation = clamp01(prior.hubSatiation);
 
   return prior;
 
@@ -314,17 +159,8 @@ FeedIntent computeCampFeedIntent(const MouthInteroception& interoception) {
 
     go = hunger * interoception.approach;
 
-  } else if (interoception.tasteSalience > kOrganismCampReflexMinValence ||
-
-             interoception.tasteGradient > 0.0f) {
-
-    const float tasteDrive =
-
-        clamp01(interoception.tasteSalience * 0.65f +
-
-                std::max(0.0f, interoception.tasteGradient) * kMouthTasteTemporalGain * 0.35f);
-
-    go = hunger * std::max(kMouthBaselineFeedDrive, tasteDrive);
+  } else if (interoception.tasteSalience > kOrganismCampReflexMinValence) {
+    go = hunger * std::max(kMouthBaselineFeedDrive, interoception.tasteSalience);
 
   } else if (!interoception.perceptorLocked ||
 
@@ -346,7 +182,11 @@ FeedIntent computeCampFeedIntent(const MouthInteroception& interoception) {
 
 
 
-  intent.biteDrive = clamp01(go - chewNoGo - fleeNoGo - activityNoGo);
+  // Same replete gate the actuator applies to C→A: satiety arrives as a signal from the hub.
+
+  const float hubNoGo = campHubRepleteNoGo(interoception.hubSatiation);
+
+  intent.biteDrive = clamp01(go - chewNoGo - fleeNoGo - activityNoGo - hubNoGo);
 
 
 
@@ -356,9 +196,7 @@ FeedIntent computeCampFeedIntent(const MouthInteroception& interoception) {
 
   const bool tasteGuided =
 
-      !foodGuided && (interoception.tasteSalience > kOrganismCampReflexMinValence ||
-
-                      interoception.tasteGradient > 0.0f);
+      !foodGuided && interoception.tasteSalience > kOrganismCampReflexMinValence;
 
   const float foodApproach = foodGuided ? interoception.approach : 0.0f;
 
@@ -372,9 +210,13 @@ FeedIntent computeCampFeedIntent(const MouthInteroception& interoception) {
 
   } else {
 
-    intent.allowFoodBite = true;
+    // Satiety is a signal: when the hub reports replete on C→M (believe-trust weighted), the
 
-    intent.feedSuppressed = intent.biteDrive < kMouthFeedIntentMinBite;
+    // mouth stops biting. Other drive terms stay advisory until evolution tunes them.
+
+    intent.allowFoodBite = hubNoGo <= 0.0f;
+
+    intent.feedSuppressed = !intent.allowFoodBite || intent.biteDrive < kMouthFeedIntentMinBite;
 
   }
 
@@ -388,15 +230,13 @@ FeedIntent computeCampFeedIntent(const MouthInteroception& interoception) {
 
 void runMouthTastePhase(Organism& organism, const EnergonField& energon, float cellSize,
                         std::uint64_t simTick) {
+  (void)simTick;
   if (!organism.alive || !organism.isCamper()) {
     return;
   }
 
   const float tasteRadius = cellSize * kMouthTasteRadiusFactor;
   organism.lastMouthTasteSalience = 0.0f;
-  organism.lastMouthTasteGradient = 0.0f;
-  organism.lastMouthTasteBearing = 0.0f;
-  organism.lastMouthTasteSymmetricAmbiguity = false;
 
   for (SkeletonNode& node : organism.nodes) {
 
@@ -406,24 +246,9 @@ void runMouthTastePhase(Organism& organism, const EnergonField& energon, float c
 
     }
 
-    sampleMouthTaste(node, organism, energon, node.worldX, node.worldZ,
-                     campLocomotionBodyYaw(organism),
-                     tasteRadius, simTick);
-
-    organism.lastMouthTasteSalience = std::max(organism.lastMouthTasteSalience, node.mouthTasteSalience);
-
-    organism.lastMouthTasteGradient = std::max(organism.lastMouthTasteGradient, node.mouthTasteGradient);
-
-    if (node.mouthTasteSampleValid &&
-
-        node.mouthTasteSalience >= organism.lastMouthTasteSalience - 1.0e-4f) {
-
-      organism.lastMouthTasteBearing = node.mouthTasteBearing;
-
-      organism.lastMouthTasteSymmetricAmbiguity = node.mouthTasteSymmetricAmbiguity;
-
-    }
-
+    sampleMouthTaste(node, energon, tasteRadius);
+    organism.lastMouthTasteSalience =
+        std::max(organism.lastMouthTasteSalience, node.mouthTasteSalience);
   }
 
 }

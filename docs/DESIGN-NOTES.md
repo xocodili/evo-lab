@@ -167,7 +167,7 @@ At spawn, CAMP developmental axons use believe baseline **100%** and feed baseli
 
 ### 2.7 CAMP energon conveyance (Phase 2.x — shipped)
 
-Directed **axon feed** with **η loss on payload**, **believe + feed gating**, and **M-only field ingress**. Hub surplus dispatches from **`bodyStorage`** when above `kComputerHubReserveBytes`.
+Directed **axon feed** with **η loss on payload**, **believe + feed gating**, and **M-only field ingress**. Hub surplus dispatches from **`bodyStorage`** above the hub's own survival floor (`computerOwnSurvivalFloorBytes()` = one tick of its basal; fixed reserve removed 2026-11-22).
 
 **Modules:** `NeuronStem.hpp/cpp` (vital + surplus metabolism), `NeuronFuel.hpp/cpp`, `EnergonConveyance.hpp/cpp` (`conveyCampEnergon`).
 
@@ -178,7 +178,7 @@ All P/M/C/A neurons extend the same stem substrate:
 | Layer | Role | Examples |
 |-------|------|----------|
 | **Vital** | Keep nodes alive above hub reserve | basal 1 B/tick, empty-string mastication tax, fresh bite → hub, hub vital draw for empty P/M/A |
-| **Surplus** | Black Queen export ramps | `equilibriumExportScale`, bite-tick hub silence (`eqC=0`) |
+| **Surplus** | Black Queen export ramps | `equilibriumExportScale` (hub dispatch runs every tick; the bite-tick silence was removed 2026-11-22) |
 | **Neuron extension** | Type-specific behaviour | P scan, M feed intent, C dispatch register, A stroke |
 
 Surplus scales refresh at three tick points: post-digest, pre-computer, pre-conveyance.
@@ -216,7 +216,7 @@ Called from `Organism::transferEnergy` after metabolism/viability:
 perceive → feed → digest+computer → preAdvect → advect → metabolise → viability → convey → signal → prune
 ```
 
-Each tick, **two passes** over **M → C → P → A**. Hub surplus = `bodyStorage` above `kComputerHubReserveBytes`. Hop applies `η_energy` payload loss; feed-trust nudge on successful delivery.
+Each tick, **two passes** over **M → C → P → A**. Hub surplus = `bodyStorage` above the hub's own survival floor (`computerOwnSurvivalFloorBytes()`). Hop applies `η_energy` payload loss; feed-trust nudge on successful delivery.
 
 ### 2.6 Actuator camper (Phase 2.x — shipped; mouths shelved in visual app)
 

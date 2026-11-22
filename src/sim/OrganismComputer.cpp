@@ -104,7 +104,7 @@ void seedComputerProprioInteroception(const Organism& organism, std::uint64_t si
   prior.hubFuelUnit =
       clamp01(static_cast<float>(prior.hubFuelBytes) / static_cast<float>(hubCap));
   prior.hubSatiationUnit = confidenceToUnit(hubFuelConfidence(prior.hubFuelBytes));
-  prior.hubAtReserveFloor = prior.hubFuelBytes <= kComputerHubReserveBytes;
+  prior.hubAtReserveFloor = prior.hubFuelBytes <= computerOwnSurvivalFloorBytes();
   prior.conservationExportScale = organism.hubConservationExportScale;
   CampBodyInteroception body;
   gatherCampBodyInteroception(organism, simTick, body);
@@ -112,7 +112,7 @@ void seedComputerProprioInteroception(const Organism& organism, std::uint64_t si
   prior.mateReady = body.mateReady;
   prior.distressVentAffordable = prior.hubFuelBytes >= kCloacaVentCostDistress;
   prior.baselineVentAffordable =
-      prior.hubFuelBytes >= kComputerHubReserveBytes + kCloacaVentCostBaseline;
+      prior.hubFuelBytes >= computerOwnSurvivalFloorBytes() + kCloacaVentCostBaseline;
 }
 
 ComputerInteroception gatherComputerInteroception(const Organism& organism,

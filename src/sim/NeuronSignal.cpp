@@ -105,16 +105,6 @@ float& mouthDietEmaForCategory(SkeletonNode& mouth, MouthDietCategory category) 
   }
 }
 
-float mouthDietShare(const SkeletonNode& mouth, float SkeletonNode::*field) {
-  const float total = mouth.mouthDietSunfallEma + mouth.mouthDietFragmentEma +
-                      mouth.mouthDietCloacaDistressEma + mouth.mouthDietCloacaBaselineEma +
-                      mouth.mouthDietCloacaMateEma;
-  if (total <= 1.0e-6f) {
-    return 0.0f;
-  }
-  return std::clamp(mouth.*field / total, 0.0f, 1.0f);
-}
-
 }  // namespace
 
 void recordMouthDietBite(SkeletonNode& mouth, EnergonOrigin origin, CloacaBand cloacaBand) {
@@ -123,100 +113,10 @@ void recordMouthDietBite(SkeletonNode& mouth, EnergonOrigin origin, CloacaBand c
   ema = (1.0f - kMouthDietEmaAlpha) * ema + kMouthDietEmaAlpha;
 }
 
-std::uint8_t mouthOutboundConfidence(const SkeletonNode& mouth) {
-  const std::uint8_t fuel = mouthFuelConfidence(mouth);
-  const float distressShare = mouthDietShare(mouth, &SkeletonNode::mouthDietCloacaDistressEma);
-  const float sunfallShare = mouthDietShare(mouth, &SkeletonNode::mouthDietSunfallEma);
-  const float mateShare = mouthDietShare(mouth, &SkeletonNode::mouthDietCloacaMateEma);
-  const float hasDiet = mouth.mouthDietSunfallEma + mouth.mouthDietFragmentEma +
-                        mouth.mouthDietCloacaDistressEma + mouth.mouthDietCloacaBaselineEma +
-                        mouth.mouthDietCloacaMateEma;
-
-  if (hasDiet <= 1.0e-6f) {
-    return fuel;
-  }
-
-  // Conditioned taste aversion analogue: distress-heavy diet triggers gag reflex (low outbound).
-  if (distressShare >= kMouthDietGagDistressThreshold) {
-    return static_cast<std::uint8_t>(std::min(fuel, static_cast<std::uint8_t>(2)));
-  }
-
-  float unit = confidenceToUnit(fuel);
-
-  if (sunfallShare >= kMouthDietPalatableSunfallThreshold) {
-    unit = std::min(1.0f, unit + 0.12f);
-  } else if (mateShare > 0.5f && sunfallShare < 0.2f) {
-    // Mate-band cloaca is a signal, not palatable food — dampen satiation broadcast.
-    unit = std::max(0.0f, unit - 0.18f);
-  } else {
-    unit = std::clamp(unit * (1.0f - distressShare * 0.75f), 0.0f, 1.0f);
-  }
-
-  return static_cast<std::uint8_t>(
-      std::lround(std::clamp(unit, 0.0f, 1.0f) * static_cast<float>(kNeuronConfidenceMax)));
-}
-
-std::uint8_t mouthTasteApproachConfidence(const SkeletonNode& mouth) {
-  if (!mouth.mouthTasteSampleValid && mouth.mouthTasteSalience <= 1.0e-4f) {
-    return kNeuronConfidenceNeutral;
-  }
-
-  const float hunger = campHungerFromMouthUnit(confidenceToUnit(mouthFuelConfidence(mouth)));
-  if (hunger <= kOrganismCampReflexMinValence) {
-    return kNeuronConfidenceNeutral;
-  }
-
-  const float tasteUnit =
-      std::clamp(mouth.mouthTasteSalience * 0.55f +
-                     std::max(0.0f, mouth.mouthTasteGradient) * kMouthTasteTemporalGain * 0.45f,
-                 0.0f, 1.0f);
-  const float outbound = kNeuronConfidenceNeutral +
-                         tasteUnit * static_cast<float>(kNeuronConfidenceMax - kNeuronConfidenceNeutral);
-  return static_cast<std::uint8_t>(std::lround(std::clamp(outbound, 0.0f,
-                                                         static_cast<float>(kNeuronConfidenceMax))));
-}
-
-std::uint8_t mouthOutboundConfidenceForDst(const SkeletonNode& mouth, NeuronType dst) {
-  if (dst == NeuronType::Actuator) {
-    const std::uint8_t taste = mouthTasteApproachConfidence(mouth);
-    if (taste > kNeuronConfidenceNeutral) {
-      return taste;
-    }
-  }
-  return mouthOutboundConfidence(mouth);
-}
-
 std::uint8_t diurnalLightConfidence(float sunIntensity) {
   const float sun = std::clamp(sunIntensity, 0.0f, 1.0f);
   return static_cast<std::uint8_t>(
       std::lround(sun * static_cast<float>(kNeuronConfidenceMax)));
-}
-
-std::uint8_t perceptorOutboundConfidenceForDst(const SkeletonNode& perceptor, NeuronType dst) {
-  switch (dst) {
-    case NeuronType::Actuator:
-      return perceptor.perceptConfidence;
-    case NeuronType::Mouth:
-    case NeuronType::Computer:
-      return perceptor.perceptDiurnalConfidence;
-    default:
-      return perceptor.perceptConfidence;
-  }
-}
-
-std::uint8_t mouthEnergonDispatchConfidence(const Organism& organism, const SkeletonNode& mouth,
-                                            NeuronType dst) {
-  const std::size_t cap = peripheralStoreCapBytes(organism);
-  const std::size_t walletBytes = std::min(mouth.store.size(), cap);
-  const std::uint8_t walletConf = fuelStoreToConfidence(walletBytes, static_cast<std::uint32_t>(cap));
-  if (dst == NeuronType::Actuator) {
-    const std::uint8_t taste = mouthTasteApproachConfidence(mouth);
-    if (taste > kNeuronConfidenceNeutral) {
-      return static_cast<std::uint8_t>(
-          std::max(static_cast<int>(walletConf), static_cast<int>(taste)));
-    }
-  }
-  return walletConf;
 }
 
 std::uint8_t hubFuelConfidence(std::size_t hubBytes, std::uint32_t fullBytes) {
@@ -226,36 +126,6 @@ std::uint8_t hubFuelConfidence(std::size_t hubBytes, std::uint32_t fullBytes) {
 std::uint8_t famineAbundanceConfidence(float famineUnit) {
   return static_cast<std::uint8_t>(std::lround(
       std::clamp(1.0f - famineUnit, 0.0f, 1.0f) * static_cast<float>(kNeuronConfidenceMax)));
-}
-
-std::uint8_t encodeNeuronOutboundConfidence(const Organism& organism, NeuronType type,
-                                            const SkeletonNode& node) {
-  switch (type) {
-    case NeuronType::Mouth:
-      return mouthOutboundConfidence(node);
-    case NeuronType::Perceptor:
-      return node.perceptConfidence;
-    case NeuronType::Actuator:
-      return actuatorActivityConfidence(organism.lastStrokePaid, organism.lastStrokeBytesPaid);
-    case NeuronType::Computer: {
-      const std::uint8_t hub = hubFuelConfidence(
-          computerHubFuelBytes(organism), static_cast<std::uint32_t>(hubStoreCapBytes(organism)));
-      const std::uint8_t abundance = famineAbundanceConfidence(organism.famineUnit);
-      return static_cast<std::uint8_t>(std::min(static_cast<int>(hub), static_cast<int>(abundance)));
-    }
-    default:
-      return kNeuronConfidenceNeutral;
-  }
-}
-
-std::uint8_t actuatorActivityConfidence(bool strokePaid, std::uint32_t strokeBytesPaid) {
-  if (!strokePaid || strokeBytesPaid == 0) {
-    return 0;
-  }
-  const float activity = std::clamp(static_cast<float>(strokeBytesPaid) /
-                                        static_cast<float>(kActuatorStrokeCostPerTick),
-                                    0.0f, 1.0f);
-  return static_cast<std::uint8_t>(std::lround(activity * static_cast<float>(kNeuronConfidenceMax)));
 }
 
 std::uint8_t predictionErrorByte(float outcome, float expected) {
@@ -285,23 +155,13 @@ void writeAxonConfidence(NeuralAxon& axon, std::uint8_t confidence, std::uint64_
   }
   axon.lastSentByte = confidence;
   axon.lastReceived.valid = true;
-  axon.lastReceived.byte = confidence;
+  axon.lastReceived.byte = transmitThroughShortTermPlasticity(axon, confidence, simTick);
   axon.lastReceived.tick = simTick;
 }
 
 const char* neuronConfidenceRoleLabel(NeuronType source) {
-  switch (source) {
-    case NeuronType::Perceptor:
-      return "approach/avoid";
-    case NeuronType::Mouth:
-      return "fuel/diet satiation";
-    case NeuronType::Actuator:
-      return "flagella activity";
-    case NeuronType::Computer:
-      return "hub/satiation";
-    default:
-      return "confidence";
-  }
+  (void)source;
+  return "stem state";
 }
 
 }  // namespace evolab
