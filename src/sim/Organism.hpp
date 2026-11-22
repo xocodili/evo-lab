@@ -390,7 +390,7 @@ public:
   bool hasActuatorNeurons() const;
   bool hasLiveActuatorNeurons() const;
   bool hasLiveFunctionalNeurons() const;
-  bool isCampNom() const;
+  bool isCamper() const;
 
   void runDigestAndComputer(EnergonField& field, std::uint64_t simTick);
 
@@ -420,7 +420,7 @@ Organism makeUndifferentiatedOrganism(std::uint32_t id, float wx, float wz, floa
 Organism makeActuatorOrganism(std::uint32_t id, float wx, float wz, float wy,
                               std::size_t storageBytes, std::uint64_t createdAtTick);
 
-Organism makeCampNomOrganism(std::uint32_t id, float wx, float wz, float wy, std::size_t storageBytes,
+Organism makeCamperOrganism(std::uint32_t id, float wx, float wz, float wy, std::size_t storageBytes,
                              std::uint64_t createdAtTick, float boneLength,
                              float spawnWorldYaw = 0.0f);
 

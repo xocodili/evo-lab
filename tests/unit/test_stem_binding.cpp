@@ -15,10 +15,10 @@
 #include <cmath>
 
 TEST_CASE("default camp stem assembly yields canonical torpedo chain", "[stembinding]") {
-  evolab::Organism organism = evolab::makeCampNomOrganism(
+  evolab::Organism organism = evolab::makeCamperOrganism(
       1, 0.0f, 0.0f, 1.0f, evolab::kStemCellStorageMaxBytes, 0, evolab::kWorldCellSize);
 
-  REQUIRE(organism.isCampNom());
+  REQUIRE(organism.isCamper());
   REQUIRE(evolab::organismUsesStemBindRecords(organism));
   REQUIRE(evolab::stemBindStepCount(organism) == evolab::kCampTorpedoChainSegmentCount);
   REQUIRE(evolab::organismHasCampTorpedoChain(organism));
@@ -54,7 +54,7 @@ TEST_CASE("parthenogenesis replays inherited stem bind steps", "[stembinding][pa
     }
   }
 
-  evolab::Organism parent = evolab::makeCampNomOrganism(
+  evolab::Organism parent = evolab::makeCamperOrganism(
       1, wx, wz, 1.0f, evolab::kStemCellStorageMaxBytes, 0, evolab::kWorldCellSize);
   parent.alive = true;
   parent.createdAtTick = 0;
@@ -82,7 +82,7 @@ TEST_CASE("parthenogenesis replays inherited stem bind steps", "[stembinding][pa
 
 TEST_CASE("high structural rate yields morphological freaks with stem geometry",
           "[stembinding][parthenogenesis][freak]") {
-  evolab::Organism parent = evolab::makeCampNomOrganism(
+  evolab::Organism parent = evolab::makeCamperOrganism(
       1, 0.0f, 0.0f, 1.0f, evolab::kStemCellStorageMaxBytes, 0, evolab::kWorldCellSize);
   parent.alive = true;
   parent.heading = 0.2f;

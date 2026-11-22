@@ -13,8 +13,8 @@ enum class WaterBand {
   OpenDeep,   // deep open water (free surface still at top)
 };
 
-// Where a Nom prefers to sit vertically when wet (phenotype can override later).
-enum class NomHabitat {
+// Where a camper prefers to sit vertically when wet (phenotype can override later).
+enum class CamperHabitat {
   Surface,  // default swimmers — ride the tide at the free surface
   Benthic,  // bottom-dwellers — snap to seabed
   Shallow,  // under-surface mid-shelf
@@ -34,9 +34,9 @@ inline constexpr float kWaterBandBenthicMaxDepth = 2.0f;
 inline constexpr float kWaterBandShallowMaxDepth = 6.0f;
 inline constexpr float kWaterBandPelagicMaxDepth = 18.0f;
 
-inline constexpr float kNomSurfaceClearance = 0.12f;
-inline constexpr float kNomBenthicClearance = 0.08f;
-inline constexpr float kNomDryClearance = 0.05f;
+inline constexpr float kCamperSurfaceClearance = 0.12f;
+inline constexpr float kCamperBenthicClearance = 0.08f;
+inline constexpr float kCamperDryClearance = 0.05f;
 inline constexpr float kEnergonSurfaceClearance = 0.05f;
 
 inline constexpr float kShallowPlacementBlend = 0.35f;
@@ -45,6 +45,6 @@ inline constexpr float kPelagicPlacementBlend = 0.65f;
 WaterBand classifyWaterBand(float depth);
 WaterColumn sampleWaterColumn(const BarrenWorld& world, float wx, float wz, float cellSize,
                               float heightScale);
-float placementY(const WaterColumn& column, NomHabitat habitat);
+float placementY(const WaterColumn& column, CamperHabitat habitat);
 
 }  // namespace evolab

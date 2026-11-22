@@ -7,3 +7,13 @@ video-frames/
 .vscode/
 compile_commands.json
 .video_frames
+
+# run output (tests write fuel logs to the working directory; run them from build/)
+*.log
+*.err
+out.txt
+err.txt
+run-log*.txt
+headless-log.txt
+launch-err.txt
+startup.trace

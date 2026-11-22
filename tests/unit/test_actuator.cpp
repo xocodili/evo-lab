@@ -91,7 +91,7 @@ TEST_CASE("actuator without fuel skips stroke but still senses tide delta", "[ac
   REQUIRE(organism.lastIntendedThrust == 0.0f);
 }
 
-TEST_CASE("actuator nom dies on full tick loop with no mouth to refuel", "[actuator]") {
+TEST_CASE("actuator camper dies on full tick loop with no mouth to refuel", "[actuator]") {
   evolab::BarrenWorld world(3, 32);
   evolab::EnergonField energon(1, {});
   evolab::CellPopulation population;

@@ -30,7 +30,7 @@ TEST_CASE("axon hop cooling lowers byte value without dropping count at eta 1", 
 TEST_CASE("conveyance hop applies thermal cooling to delivered bytes", "[energon][information]") {
   evolab::EnergonField field(1, {});
   evolab::Organism organism =
-      evolab::makeCampNomOrganism(1, 0.0f, 0.0f, 1.0f, 100, 0, 1.0f);
+      evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 100, 0, 1.0f);
   organism.alive = true;
 
   evolab::SkeletonNode* mouth = organism.findNode(2);

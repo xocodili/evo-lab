@@ -115,7 +115,7 @@ std::uint32_t perceptorScanPaymentBytes(const Organism& organism, const Skeleton
   if (transductionDue) {
     bytesDue += kPerceptorTransductionCostPerTick;
   }
-  if (organism.isCampNom() && perceptor.coordinatorDutyScale < kCoordinatorMaxDutyScale - 1.0e-4f) {
+  if (organism.isCamper() && perceptor.coordinatorDutyScale < kCoordinatorMaxDutyScale - 1.0e-4f) {
     bytesDue = std::max<std::uint32_t>(
         1u, static_cast<std::uint32_t>(std::lround(static_cast<float>(bytesDue) *
                                                      perceptor.coordinatorDutyScale)));
@@ -945,7 +945,7 @@ bool emitTorporDiurnalOnly(Organism& organism, SkeletonNode& perceptor, float su
 
                            std::uint64_t simTick, std::mt19937& rng) {
 
-  if (!organism.isCampNom() ||
+  if (!organism.isCamper() ||
 
       organism.famineUnit < kCoordinatorDeepTorporFamineThreshold) {
 
@@ -1008,7 +1008,7 @@ void runPerceptorForNode(Organism& organism, SkeletonNode& perceptor, const Barr
 
       chaosSpawnRng(simTick, static_cast<std::uint64_t>(organism.id) ^
 
-                                (static_cast<std::uint64_t>(perceptor.id) << 16) ^ kChaosSaltNom);
+                                (static_cast<std::uint64_t>(perceptor.id) << 16) ^ kChaosSaltCamper);
 
 
 

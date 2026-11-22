@@ -64,7 +64,7 @@ TEST_CASE("anchored interoception zeroes tumble rate scale", "[camp][tumble]") {
 TEST_CASE("tumble phenotype jitters at spawn", "[camp][tumble]") {
   std::mt19937 rng(5150);
   evolab::Organism organism =
-      evolab::makeCampNomOrganism(1, 0.0f, 0.0f, 1.0f, 100, 0, 1.0f);
+      evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 100, 0, 1.0f);
   organism.finalizeSpawn(rng);
   const bool rateMoved =
       organism.tumbleRateFactor != evolab::kDefaultTumbleRateFactor;

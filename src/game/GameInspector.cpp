@@ -5,8 +5,8 @@ namespace evolab::game {
 namespace {
 
 const char* kInspectSizeTemplate =
-    "Nom #99999\n"
-    "Type: CAMP Nom\n"
+    "Camper #99999\n"
+    "Type: CAMP camper\n"
     "Nodes: 4  Links: 3  Axons: 12\n"
     "Heading: 999 deg\n"
     "Energon (tick 9999999999):\n"

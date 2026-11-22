@@ -388,7 +388,7 @@ FeedIntent computeCampFeedIntent(const MouthInteroception& interoception) {
 
 void runMouthTastePhase(Organism& organism, const EnergonField& energon, float cellSize,
                         std::uint64_t simTick) {
-  if (!organism.alive || !organism.isCampNom()) {
+  if (!organism.alive || !organism.isCamper()) {
     return;
   }
 

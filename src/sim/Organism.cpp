@@ -300,7 +300,7 @@ bool Organism::hasActuatorNeurons() const {
   return actuatorCount() > 0;
 }
 
-bool Organism::isCampNom() const {
+bool Organism::isCamper() const {
   return organismHasCampTopology(*this);
 }
 
@@ -338,7 +338,7 @@ void Organism::finalizeSpawn(std::mt19937& rng) {
     link.energyEta = chaosJitterFloat(link.energyEta, rng);
   }
 
-  if (isCampNom()) {
+  if (isCamper()) {
     for (SkeletonNode& node : nodes) {
       if (node.neuron == NeuronType::Computer) {
         for (std::size_t i = 0; i < 7; ++i) {

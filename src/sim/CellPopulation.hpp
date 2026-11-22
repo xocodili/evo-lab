@@ -16,8 +16,8 @@ struct CellPopulationStats {
   int liveCells = 0;
   int organisms = 0;
   int stemCells = 0;
-  int campNomOrganisms = 0;
-  int degradedNomOrganisms = 0;
+  int camperOrganisms = 0;
+  int degradedCamperOrganisms = 0;
   int mouthOrganisms = 0;
   int mouthNeurons = 0;
   int actuatorOrganisms = 0;
@@ -34,7 +34,7 @@ public:
                           std::uint64_t seed, int mouthsPerOrganism = 1);
   void seedActuatorOrganisms(const BarrenWorld& world, float cellSize, float heightScale, int count,
                              std::uint64_t seed);
-  void seedNoms(const BarrenWorld& world, float cellSize, float heightScale, int count,
+  void seedCampers(const BarrenWorld& world, float cellSize, float heightScale, int count,
                 std::uint64_t seed);
   void installFeedbagReproductionOracle(const BarrenWorld& world, float cellSize,
                                         float heightScale, std::uint64_t simTick);
@@ -43,7 +43,7 @@ public:
             float sunIntensity = 1.0f);
 
   const std::vector<Organism>& organisms() const { return organisms_; }
-  int liveCampNomCount() const;
+  int liveCamperCount() const;
   CellPopulationStats stats() const;
 
   const Organism* findById(std::uint32_t id) const;

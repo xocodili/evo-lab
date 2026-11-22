@@ -21,12 +21,12 @@
 
 namespace {
 
-evolab::EnergonConfig makeVisualTankEnergonConfig(int nomCount) {
+evolab::EnergonConfig makeVisualTankEnergonConfig(int camperCount) {
   evolab::EnergonConfig config;
   config.populationScaledRain = true;
-  config.rainPopulationBaseline = nomCount;
+  config.rainPopulationBaseline = camperCount;
   config.spawnRateMax = 10.0f;
-  config.maxBlobs = std::max(4000, nomCount * 100);
+  config.maxBlobs = std::max(4000, camperCount * 100);
   return config;
 }
 
@@ -41,10 +41,10 @@ struct VisualTankHarness {
       : config(),
         world(config.seed, config.resolution, evolab::makeTideFromConfig(config)),
         dayCycle(evolab::kVisualDayCyclePeriodTicks),
-        energon(seed, makeVisualTankEnergonConfig(config.nomCount)),
+        energon(seed, makeVisualTankEnergonConfig(config.camperCount)),
         cells() {
     config.seed = seed;
-    cells.seedNoms(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale, config.nomCount,
+    cells.seedCampers(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale, config.camperCount,
                    config.seed);
     if (installFeedbag) {
       cells.installFeedbagReproductionOracle(world, evolab::kWorldCellSize,
@@ -57,7 +57,7 @@ struct VisualTankHarness {
       world.tick();
       const float sun = dayCycle.sunIntensity(world.tickCount());
       energon.tick(world, sun, evolab::kWorldCellSize, evolab::kTerrainHeightScale,
-                   cells.liveCampNomCount());
+                   cells.liveCamperCount());
       cells.tick(world, energon, evolab::kWorldCellSize, evolab::kTerrainHeightScale, sun);
     }
   }
@@ -86,7 +86,7 @@ TEST_CASE("visual tank locomotion diagnostic over 600 ticks", "[diagnostic][loco
   int startCount = 0;
 
   for (const evolab::Organism& organism : harness.cells.organisms()) {
-    if (!organism.alive || !organism.isCampNom() || organism.createdAtTick != 0) {
+    if (!organism.alive || !organism.isCamper() || organism.createdAtTick != 0) {
       continue;
     }
     totalStartX += organism.rootWorldX();
@@ -97,7 +97,7 @@ TEST_CASE("visual tank locomotion diagnostic over 600 ticks", "[diagnostic][loco
   harness.tick(600);
 
   for (const evolab::Organism& organism : harness.cells.organisms()) {
-    if (!organism.alive || !organism.isCampNom() || organism.feedbagOracle ||
+    if (!organism.alive || !organism.isCamper() || organism.feedbagOracle ||
         organism.createdAtTick != 0) {
       continue;
     }
@@ -134,7 +134,7 @@ TEST_CASE("visual tank locomotion diagnostic over 600 ticks", "[diagnostic][loco
   float totalEndZ = 0.0f;
   int endCount = 0;
   for (const evolab::Organism& organism : harness.cells.organisms()) {
-    if (!organism.alive || !organism.isCampNom() || organism.createdAtTick != 0) {
+    if (!organism.alive || !organism.isCamper() || organism.createdAtTick != 0) {
       continue;
     }
     totalEndX += organism.rootWorldX();
@@ -194,15 +194,15 @@ TEST_CASE("visual tank locomotion diagnostic over 600 ticks", "[diagnostic][loco
   REQUIRE(zeroActuatorFuelRate >= 0.0f);
 }
 
-TEST_CASE("single camp nom articulation stays finite after 250 ticks",
-          "[nom][kinematics][finite]") {
+TEST_CASE("single camper articulation stays finite after 250 ticks",
+          "[camper][kinematics][finite]") {
   evolab::SimConfig config;
-  config.nomCount = 1;
+  config.camperCount = 1;
   evolab::BarrenWorld world(config.seed, config.resolution, evolab::makeTideFromConfig(config));
   evolab::DayCycle dayCycle(evolab::kVisualDayCyclePeriodTicks);
-  evolab::EnergonField energon(config.seed, makeVisualTankEnergonConfig(config.nomCount));
+  evolab::EnergonField energon(config.seed, makeVisualTankEnergonConfig(config.camperCount));
   evolab::CellPopulation cells;
-  cells.seedNoms(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale, config.nomCount,
+  cells.seedCampers(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale, config.camperCount,
                  config.seed);
 
   REQUIRE(cells.organisms().size() == 1);
@@ -210,13 +210,13 @@ TEST_CASE("single camp nom articulation stays finite after 250 ticks",
     world.tick();
     const float sun = dayCycle.sunIntensity(world.tickCount());
     energon.tick(world, sun, evolab::kWorldCellSize, evolab::kTerrainHeightScale,
-                 cells.liveCampNomCount());
+                 cells.liveCamperCount());
     cells.tick(world, energon, evolab::kWorldCellSize, evolab::kTerrainHeightScale, sun);
   }
 
   const evolab::Organism& organism = cells.organisms().front();
   REQUIRE(organism.alive);
-  REQUIRE(organism.isCampNom());
+  REQUIRE(organism.isCamper());
   REQUIRE(organismUsesMouthKinematicRoot(organism));
   REQUIRE(organism.rootNodeId == evolab::kCampMouthId);
 
@@ -244,7 +244,7 @@ TEST_CASE("single camp nom articulation stays finite after 250 ticks",
   REQUIRE(minSeg > 0.05f);
 }
 
-TEST_CASE("camp nom draw batch stays non-empty after 250 ticks", "[diagnostic][locomotion][render]") {
+TEST_CASE("camper draw batch stays non-empty after 250 ticks", "[diagnostic][locomotion][render]") {
   VisualTankHarness harness;
   harness.tick(250);
 
@@ -271,7 +271,7 @@ TEST_CASE("camp nom draw batch stays non-empty after 250 ticks", "[diagnostic][l
   REQUIRE(withSprites.cellVerts.size() >= withoutSprites.cellVerts.size());
 }
 
-TEST_CASE("camp nom draw batch stays non-empty after 760 ticks", "[diagnostic][locomotion][render]") {
+TEST_CASE("camper draw batch stays non-empty after 760 ticks", "[diagnostic][locomotion][render]") {
   VisualTankHarness harness;
   harness.tick(760);
 
@@ -326,7 +326,7 @@ TEST_CASE("metabolise does not re-step camp kinematics", "[diagnostic][locomotio
   evolab::BarrenWorld world(42, 32);
   evolab::EnergonField energon(1, {});
   evolab::Organism organism =
-      evolab::makeCampNomOrganism(1, 0.0f, 0.0f, 1.0f, 100, 0, evolab::kWorldCellSize);
+      evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 100, 0, evolab::kWorldCellSize);
   organism.alive = true;
   organism.disableTideAdvection = true;
 
@@ -571,7 +571,7 @@ TEST_CASE("articulated render poses sample all live nodes", "[diagnostic][locomo
   evolab::BarrenWorld world(42, 32);
   evolab::EnergonField energon(1, {});
   evolab::Organism organism =
-      evolab::makeCampNomOrganism(1, 0.0f, 0.0f, 1.0f, 100, 0, evolab::kWorldCellSize);
+      evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 100, 0, evolab::kWorldCellSize);
   organism.alive = true;
   for (int tick = 0; tick < 30; ++tick) {
     organism.advectRoot(world, energon, evolab::kWorldCellSize, evolab::kTerrainHeightScale, 32.0f);

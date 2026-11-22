@@ -66,7 +66,7 @@ void solveChainFk(const KinematicSkeleton& skeleton, std::span<KinematicNodePose
 TEST_CASE("camp birth layout expands torpedo chain from mouth anchor", "[engine][kinematics][birth]") {
   evolab::BarrenWorld world(42, 128, evolab::makeTideFromConfig(evolab::SimConfig{}));
   evolab::Organism organism =
-      evolab::makeCampNomOrganism(1, 0.0f, 0.0f, 1.0f, 100, 0, 1.0f, 0.25f);
+      evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 100, 0, 1.0f, 0.25f);
   evolab::initializeArticulatedSpawnPose(organism, world, evolab::kWorldCellSize,
                                          evolab::kTerrainHeightScale, 0.25f);
 

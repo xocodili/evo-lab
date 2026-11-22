@@ -2,8 +2,8 @@
 
 Consolidated review of architecture, simulation, evolution, engine, and quantum-integration discussions.
 
-**Status:** Phase 2.x Actuator camper + water-column bands — public WIP  
-**Last updated:** 2026-08-27 (CAMP camper + metabolic break-even + M FSA)
+**Status:** Phase 2.x CAMP camper (gen-0 torpedo chain M—P—C—A) + R0 HGT + R1 parthenogenesis — public WIP  
+**Last updated:** 2026-08-27 (CAMP camper + metabolic break-even + M FSA). Status lines reconciled 2026-10-20; for changes after 2026-08-27 see [RESEARCH-LOG.md](RESEARCH-LOG.md).
 
 **Delivery:** Native C++ binary (SDL desktop). Web viewer deferred.
 
@@ -149,7 +149,7 @@ At spawn, CAMP developmental axons use believe baseline **100%** and feed baseli
 
 ### 2.8 Computer neuron (CAMP — shipped, not evolution-ready)
 
-**Topology:** developmental **P(1) → M(2) → C(3) → A(4)** chain; **12 bounded axons** (all pairs among {P,M,C,A}); skeleton links P→M→C→A only.
+**Topology:** developmental **P(1) → M(2) → C(3) → A(4)** chain; **12 bounded axons** (all pairs among {P,M,C,A}). Skeleton (gen-0 since 2026-09-02): colinear **torpedo chain** M—P—C—A, mouth at the nose, actuator at the tail ([RESEARCH-LOG.md](RESEARCH-LOG.md) 2026-09-02 (b)).
 
 **Storage:** P/M/A use small `node.store` wallets (~stem-cell scale); **C hub = `bodyStorage`** (`kComputerHubStoreMaxBytes`). Spawn fuel: **½ hub, ⅙ each peripheral**.
 
@@ -161,7 +161,7 @@ At spawn, CAMP developmental axons use believe baseline **100%** and feed baseli
 
 **Field boundary:** **M only** for environmental energon ingress; internal routing + η loss on axons.
 
-**Modules:** `OrganismComputer.hpp/cpp`, `EnergonConveyance.hpp/cpp` (`conveyCampEnergon`), factory `makeCampNomOrganism`.
+**Modules:** `OrganismComputer.hpp/cpp`, `EnergonConveyance.hpp/cpp` (`conveyCampEnergon`), factory `makeCamperOrganism`.
 
 **Not ready to evolve yet** — register/dispatch are developmental chaos at spawn; no inheritance or mutation path. Reasonable analogue of early integrated metabolism + sparse signaling.
 
@@ -282,7 +282,7 @@ We treat the actuator stroke as a **minimal IMF/PMF analog**, not ATP hydrolysis
 | Two base vertices span a **bone / link** naturally (parent–child strip) | Corner-aligned quads read as blocks, not limbs |
 | Minimal vertices for **directional affordance** (3 vs 4+) | Billboards are fine for **nodes** (spheres-as-quads); poor for **flow** |
 
-**Implementation:** `OrganismDrawer.cpp` — `appendHeadingChevron` (3 verts, forward tip); `appendGroundBoneStrip` (quad strip along each Y-star link). Node markers remain camera-facing quads. The **flux-cap Y-star** skeleton + triangular chevron give a readable “which way it crawls” at low zoom without a full mesh rig.
+**Implementation:** `OrganismDrawer.cpp` — `appendHeadingChevron` (3 verts, forward tip); `appendGroundBoneStrip` (quad strip along each Y-star link). Node markers remain camera-facing quads. The **flux-cap Y-star** skeleton + triangular chevron give a readable “which way it crawls” at low zoom without a full mesh rig. *(Status 2026-09-03: the chevron now applies to legacy hub-star morphologies only; gen-0 torpedo chains skip it and read direction from the mouth sprite and chain links.)*
 
 **Not engine-generic:** The engine FK layer is shape-agnostic; triangle bias is an evo-lab rendering convention tied to tidal crawl and chemotaxis readability.
 
@@ -434,9 +434,9 @@ campers do **not** use a deforming water mesh. Placement is a cheap **category m
 | **Pelagic** | ≤ 18 | Mid column |
 | **OpenDeep** | > 18 | Deep open water (free surface still at top) |
 
-**Module:** `src/sim/WaterColumn.hpp` — `sampleWaterColumn`, `classifyWaterBand`, `placementY(column, NomHabitat)`.
+**Module:** `src/sim/WaterColumn.hpp` — `sampleWaterColumn`, `classifyWaterBand`, `placementY(column, CamperHabitat)`.
 
-| `NomHabitat` | Placement when wet |
+| `CamperHabitat` | Placement when wet |
 |--------------|-------------------|
 | **Surface** (default swimmers, wet energon) | Free surface + clearance — **rides the tide** |
 | **Benthic** | Seabed + clearance |
@@ -454,7 +454,7 @@ Constants: `kWaterBandBenthicMaxDepth`, `kWaterBandShallowMaxDepth`, `kWaterBand
 
 **Organisms (post–Phase 0):** Aquatic **campers** — swim where wet. Stranded on land when exposed: stress/dormancy/death (tune). Kinematic FK on XZ with **water-column placement** for Y. **No land survival** until transitional morphologies are designed.
 
-**Energon (post–Phase 0):** The unified **information–energy** substrate (technical name). Sunfall strings and fragments are **campers** too — they nom nothing, but they get nommed. See §3.5.
+**Energon (post–Phase 0):** The unified **information–energy** substrate (technical name). Sunfall strings and fragments are food, not campers — they eat nothing, but they get eaten. See §3.5.
 
 **Defer:** multi-basin independent water levels; Navier–Stokes; arbitrary file drops.
 
@@ -632,7 +632,7 @@ See **[PARTHENOGENESIS.md](PARTHENOGENESIS.md)** for full R1 spec and **[EVOLUTI
 - Unified energon ledger — abort = bytes spent, no child (no separate stillbirth taxonomy)
 - Grover `{P,M,C,A}` floor at birth collapse
 
-### 4.0 Parthenogenesis energon budget (proposed)
+### 4.0 Parthenogenesis energon budget (R1 shipped 2026-08-28 — implemented costs in [PARTHENOGENESIS.md](PARTHENOGENESIS.md); locus-level duplication such as `[CCAMP]` deferred to R1b)
 
 First reproductive closure is **asexual split** with **variable cost** (see [EVOLUTION.md §4](EVOLUTION.md)). Baseline `[CAMP]` anchor:
 
@@ -743,7 +743,7 @@ Advect → stroke toward heading → increased proximity if mate focus wins comp
 
 | API | Purpose |
 |-----|---------|
-| `chaosSpawnRng(worldSeed, salt)` | Deterministic RNG per spawn class (stem / star-mouth / nom / energon) |
+| `chaosSpawnRng(worldSeed, salt)` | Deterministic RNG per spawn class (stem / star-mouth / camper / energon) |
 | `chaosJitterFloat(baseline, rng)` | ±3% on floats (bone length, η, sky height, fall speed, …) |
 | `chaosJitterTrust(baseline, rng)` | ±3% on trust, clamped to `[kTrustMin, kTrustMax]` |
 | `chaosJitterHeading(heading, rng)` | ±3% of one revolution (additive micro-jitter) |
@@ -762,7 +762,7 @@ build factory (nominal parameters)
 
 Do **not** jitter the same parameter twice (e.g. bone `restLength` pre- and post-factory). Regression test: `bone length receives a single chaos jitter at spawn`.
 
-**Population spawn:** `CellPopulation::seedOnWetTerrain(...)` — shared wet placement, surface Y jitter (`kSpawnSurfaceYOffset`), `finalizeSpawn`, archetype-specific factory callback. Used by stem-cell, star-mouth, nom, and actuator seed paths.
+**Population spawn:** `CellPopulation::seedOnWetTerrain(...)` — shared wet placement, surface Y jitter (`kSpawnSurfaceYOffset`), `finalizeSpawn`, archetype-specific factory callback. Used by stem-cell, star-mouth, camper, and actuator seed paths.
 
 **Where ±3% jitter applies today:**
 
@@ -777,7 +777,7 @@ Do **not** jitter the same parameter twice (e.g. bone `restLength` pre- and post
 
 **Still macro-random (by design):** wet XZ placement, energon byte-count bias distribution, world seed. Large dice first; jitter second.
 
-**Tests:** `tests/unit/test_chaos.cpp`, `[nom]` (legacy tag for camper) spawn trust cases.
+**Tests:** `tests/unit/test_chaos.cpp`, `[camper]` spawn trust cases.
 
 ### 4.5 Fitness (when explicitly needed)
 
@@ -965,7 +965,7 @@ Target **Windows, macOS, Linux** via SDL platform backend. PS5 = future `platfor
 
 | File | Role |
 |------|------|
-| `src/sim/WaterColumn.hpp`, `.cpp` | Depth bands, camper habitat placement (`NomHabitat`), tide-riding Y |
+| `src/sim/WaterColumn.hpp`, `.cpp` | Depth bands, camper habitat placement (`CamperHabitat`), tide-riding Y |
 | `src/sim/Chaos.hpp`, `Chaos.cpp` | ε rates, ±3% jitter, spawn RNG, `chaosInitialStorage` |
 | `src/sim/NeuralAxon.hpp`, `.cpp` | Axon struct, developmental trust init, pruning predicate |
 | `src/sim/Organism.hpp`, `Organism.cpp`, `OrganismDetail.cpp`, `OrganismKinematics.cpp`, `OrganismFactories.cpp` | Skeleton + neural graphs, tick methods split by concern |
@@ -1003,7 +1003,7 @@ Day/night cycle; sunfall byte-strings (1–8 bytes); fall on land/sea; **TTL dec
 
 **2.2 Kinematic mouth organisms ✓:** Star-mouth (Computer hub + rim Mouths); organism yaw; food/tide heading; skeleton FK.
 
-**2.x CAMP camper ✓ (current visual default):** Developmental **P → M → C → A** chain — perceptor scans, mouth feeds, computer digests/dispatches, actuator propels. Universal 0–7 confidence bytes on outbound axons. Visual app seeds ~60 campers (`--archetype nom`, legacy alias for camper).
+**2.x CAMP camper ✓ (current visual default):** Developmental order **P → M → C → A**; gen-0 skeleton is the torpedo chain M—P—C—A (since 2026-09-02) — perceptor scans, mouth feeds, computer digests/dispatches, actuator propels. Universal 0–7 confidence bytes on outbound axons. Visual app seeds ~60 campers (`--archetype camper`).
 
 **2.x Water column ✓:** Band model for camper vertical placement; surface campers ride tide; grounded energon re-snaps each tick.
 
@@ -1134,7 +1134,7 @@ Peer basis for axon **feed** channel economics — complementary to §8.1 (belie
 
 | Term | Meaning |
 |------|---------|
-| **camper** | Collective name for things in the wet layer that exist to **nom** (organisms + energon food) |
+| **camper** | A CAMP organism (Perceptor, Mouth, Computer, Actuator) living in the wet layer; energon is its food |
 | **StemCell** | Undifferentiated life unit (Phase 2.0); base for future P/M/C/A differentiation |
 | **Twin-string** | `(G_seq , G_axon)` genotype encoding—neuron chain + outbound axon targets |
 | **Operational floor** | Static viability predicate (`valid(G)`) before spawn or after mating collapse |
@@ -1159,6 +1159,6 @@ Peer basis for axon **feed** channel economics — complementary to §8.1 (belie
 | **finalizeSpawn** | Single organism hook: developmental axon trust + ±3% jitter on skeleton/heading |
 | **Chaos module** | `Chaos.hpp` — all ε rates, jitter helpers, spawn RNG salts |
 | **Water column** | Depth band + habitat placement at a world XZ sample (`WaterColumn.hpp`) |
-| **NomHabitat** | Preferred vertical zone: Surface, Benthic, Shallow, Pelagic |
+| **CamperHabitat** | Preferred vertical zone: Surface, Benthic, Shallow, Pelagic |
 | **Axon pruning** | Structural removal when both trust channels hit 0 (not inhibition) |
 | **Focus** | Perceptor scan region (direction + width) |

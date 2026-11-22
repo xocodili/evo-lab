@@ -1,6 +1,6 @@
 # World binding grammar — stem assembly physics
 
-**Status:** Shipped (2026-09-02)  
+**Status:** Shipped (2026-09-02). Gen-0 now builds the torpedo chain via `StemChainRecord` (A→C→P→M); the hub-socket Y-star binds below remain for legacy test morphologies.  
 **Code:** `WorldBinding.hpp/.cpp`, `StemBinding.hpp/.cpp`, `Organism.hpp` (`StemAssemblyPlan`)  
 **Companions:** [KINEMATICS.md](KINEMATICS.md), [PARTHENOGENESIS.md](PARTHENOGENESIS.md), [HGT-INSERTION.md](HGT-INSERTION.md)
 
@@ -28,7 +28,7 @@ Constants in `WorldBinding.hpp`:
 | Constant | Value | Role |
 |----------|-------|------|
 | `kWorldHubSocketCount` | **3** | Peripheral arms on hub (P, M, A) |
-| `kWorldHubSocketSeparationRad` | `kCampNomArmSeparationRad` (2π/3) | Slot angular spacing |
+| `kWorldHubSocketSeparationRad` | `kCamperArmSeparationRad` (2π/3) | Slot angular spacing |
 | `kStemGlueLabel` | **1** | Single glue type at this stage — all faces/types share it |
 | `kStemBindCooperativeStrength` | **2** | Minimum cooperating contacts (future multi-tile rules) |
 | `kStemBindAssemblyEpsilonFactor` | **0.01** | Proximity gate for bind attempt |
@@ -67,10 +67,10 @@ Each `StemBindRecord` stores:
 
 - Loci: P(1), M(2), C(3), A(4) — hub C at id 3  
 - Binds: P→slot 0, M→slot 1, A→slot 2  
-- Rest length: `kCampNomBoneLength`  
+- Rest length: `kCamperBoneLength`  
 - Neural graph: 12 developmental axons (all directed pairs) via `closeStemNeuralGraphAmongLoci()`
 
-Gen-0 campers are built by `makeCampNomOrganism()` → `assembleOrganismFromStemPlan(..., defaultCampStemAssemblyPlan(), ...)`.
+Gen-0 campers are built by `makeCamperOrganism()` → `assembleOrganismFromStemPlan(..., defaultCampStemAssemblyPlan(), ...)`.
 
 ---
 
@@ -106,7 +106,7 @@ Stem glue is **not** per-neuron-type genetics; type filtering remains for partne
 
 ## 6. Equivalence to prior factory methodology
 
-The old `makeCampNomOrganism()` factory inlined type→angle wiring. The stem plan reproduces the same observable phenotype:
+The old `makeCamperOrganism()` factory inlined type→angle wiring. The stem plan reproduces the same observable phenotype:
 
 | Invariant | Prior factory | Stem assembly |
 |-----------|---------------|---------------|
@@ -115,8 +115,8 @@ The old `makeCampNomOrganism()` factory inlined type→angle wiring. The stem pl
 | Arm angles | 0°, +120°, −120° vs heading | `hubSocketAngleRad(heading, slot)` |
 | Links | 3 hub binds + optional closing edges | 3 `StemBindRecord` + render edges |
 | Axons | 12 developmental pairs | `closeStemNeuralGraphAmongLoci()` |
-| `isCampNom()` | ✅ | ✅ |
-| Marathon viability @ tick 600 | ≥40 camp nom | ✅ (unchanged thresholds) |
+| `isCamper()` | ✅ | ✅ |
+| Marathon viability @ tick 600 | ≥40 camper | ✅ (unchanged thresholds) |
 
 Fuel wallet layout is unchanged (`endowCampNodes` / hub-first camp storage). Peripheral stores remain capped at `kNeuronStoreMaxBytes` — total endowment is conserved in the hub.
 
@@ -129,7 +129,7 @@ Fuel wallet layout is unchanged (`endowCampNodes` / hub-first camp storage). Per
 | `[stembinding]` | Default plan geometry, slot angles vs legacy constants, parthenogenesis bind replay, freak morphology |
 | `[parthenogenesis][birth_rub]` | Wealthy parent spawn cost + faithful camp child |
 | `[hgt]` | Dock rules with stem glue + open-end type |
-| `[marathon][viability]` | 600-tick session retains camp nom morphology |
+| `[marathon][viability]` | 600-tick session retains camper morphology |
 | `[ultra-marathon]` | 18000-tick energon / spawn luck gates |
 | `[maxathon]` | 64000-tick original seed survivor census |
 

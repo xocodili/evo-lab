@@ -10,14 +10,14 @@ namespace evolab {
 
 SeedArchetype parseSeedArchetype(const char* text) {
   if (text == nullptr) {
-    return SeedArchetype::Nom;
+    return SeedArchetype::Camper;
   }
   std::string value(text);
   for (char& ch : value) {
     ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
   }
-  if (value == "nom" || value == "camp") {
-    return SeedArchetype::Nom;
+  if (value == "camper" || value == "camp") {
+    return SeedArchetype::Camper;
   }
   if (value == "stem" || value == "stemcell") {
     return SeedArchetype::StemCell;
@@ -25,13 +25,13 @@ SeedArchetype parseSeedArchetype(const char* text) {
   if (value == "actuator" || value == "a") {
     return SeedArchetype::Actuator;
   }
-  return SeedArchetype::Nom;
+  return SeedArchetype::Camper;
 }
 
 const char* seedArchetypeLabel(SeedArchetype archetype) {
   switch (archetype) {
-    case SeedArchetype::Nom:
-      return "CAMP Nom";
+    case SeedArchetype::Camper:
+      return "CAMP camper";
     case SeedArchetype::StemCell:
       return "StemCell";
     case SeedArchetype::Actuator:

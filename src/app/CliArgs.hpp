@@ -17,8 +17,8 @@ struct CliArgs {
   int resolution = 128;
   int frames = 120;
 
-  SeedArchetype archetype = SeedArchetype::Nom;
-  int nomCount = 60;
+  SeedArchetype archetype = SeedArchetype::Camper;
+  int camperCount = 60;
   float tidePeriodTicks = 0.0f;
   int designWidth = 1280;
   int designHeight = 720;
@@ -28,7 +28,7 @@ struct CliArgs {
   // Session debug log interval in milliseconds (0 = disabled). Writes evo-lab.session.log.
   int debugIntervalMs = 0;
 
-  // Install feedbag reproduction oracle on first camp nom (dev/demo mode).
+  // Install feedbag reproduction oracle on first camper (dev/demo mode).
   bool feedbagOracle = false;
 
   // Billboards-only organism draw; cap energon pillars for readability.

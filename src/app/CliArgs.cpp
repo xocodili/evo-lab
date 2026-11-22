@@ -64,7 +64,7 @@ SimConfig simConfigFromCli(const CliArgs& args) {
   config.seed = args.seed;
   config.resolution = args.resolution;
   config.archetype = args.archetype;
-  config.nomCount = args.nomCount;
+  config.camperCount = args.camperCount;
   config.tidePeriodTicks = args.tidePeriodTicks;
   config.designWidth = args.designWidth;
   config.designHeight = args.designHeight;
@@ -105,11 +105,11 @@ CliArgs parseCliArgs(int argc, char** argv) {
         throw std::runtime_error("Missing value for --archetype");
       }
       args.archetype = parseSeedArchetype(argv[++i]);
-    } else if (arg == "--nom-count") {
+    } else if (arg == "--camper-count") {
       if (i + 1 >= argc) {
-        throw std::runtime_error("Missing value for --nom-count");
+        throw std::runtime_error("Missing value for --camper-count");
       }
-      args.nomCount = parsePositiveInt(argv[++i], "--nom-count");
+      args.camperCount = parsePositiveInt(argv[++i], "--camper-count");
     } else if (arg == "--tide-period") {
       if (i + 1 >= argc) {
         throw std::runtime_error("Missing value for --tide-period");
@@ -160,15 +160,15 @@ void printHelp() {
             << "  --frames N           Simulation ticks to run (default: 120)\n"
             << "  --seed N             World seed (default: 42)\n"
             << "  --resolution N       Heightmap resolution (default: 128)\n"
-            << "  --archetype NAME     nom | stem | actuator (default: nom)\n"
-            << "  --nom-count N        Organisms to seed (default: 60)\n"
+            << "  --archetype NAME     camper | stem | actuator (default: camper)\n"
+            << "  --camper-count N     Organisms to seed (default: 60)\n"
             << "  --tide-period N      Tide period in ticks (default: engine default)\n"
             << "  --design-width N     Design resolution width (default: 1280)\n"
             << "  --design-height N    Design resolution height (default: 720)\n"
             << "  --sim-hz N           Fixed simulation rate (default: 60)\n"
             << "  --max-fps N          Cap visual frame rate (default: 60; 0 = uncapped)\n"
             << "  --debug MS           Session debug log interval (evo-lab.session.log)\n"
-            << "  --feedbag-oracle     Enable feedbag reproduction oracle on first camp nom\n"
+            << "  --feedbag-oracle     Enable feedbag reproduction oracle on first camper\n"
             << "  --render-debug       Billboards-only campers; cap energon draw for clarity\n"
             << "  --exit               Exit after headless run (for smoke tests)\n"
             << "  --version            Print version and exit\n"
@@ -182,6 +182,6 @@ void printHelp() {
             << "  R                    regenerate world\n";
 }
 
-void printVersion() { std::cout << "evo-lab 0.2.0 (Phase 2.x — Noms)\n"; }
+void printVersion() { std::cout << "evo-lab 0.2.0 (Phase 2.x — campers)\n"; }
 
 }  // namespace evolab

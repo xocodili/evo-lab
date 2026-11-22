@@ -64,7 +64,7 @@ TEST_CASE("chaos initial storage stays in one to three day band", "[chaos]") {
 TEST_CASE("wallet cap factors jitter at spawn and inherit on reproduction", "[chaos]") {
   std::mt19937 rng(8080);
   evolab::Organism parent =
-      evolab::makeCampNomOrganism(1, 0.0f, 0.0f, 1.0f, 100, 0, 1.0f);
+      evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 100, 0, 1.0f);
   parent.finalizeSpawn(rng);
   REQUIRE(parent.peripheralStoreCapFactor >= evolab::kWalletCapFactorMin);
   REQUIRE(parent.peripheralStoreCapFactor <= evolab::kWalletCapFactorMax);
@@ -86,7 +86,7 @@ TEST_CASE("wallet cap factors jitter at spawn and inherit on reproduction", "[ch
 TEST_CASE("bone length receives a single chaos jitter at spawn", "[chaos]") {
   evolab::BarrenWorld world(11, 64);
   evolab::CellPopulation population;
-  population.seedNoms(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale, 12, 77);
+  population.seedCampers(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale, 12, 77);
 
   const float nominal = evolab::nominalBoneLength(evolab::kWorldCellSize);
   for (const evolab::Organism& organism : population.organisms()) {

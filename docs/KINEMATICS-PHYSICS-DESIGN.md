@@ -249,7 +249,7 @@ Stiffness default: `kAxonBundleFlexStiffness * link.muscleBundle`. Future: scale
 | **S4** | IK aim: actuator end-effector toward `heading + focusBearing` before stroke | Engine E4 |
 | **S5** | Bundle stiffness from axon count / trust (evolution-visible) | S1 |
 
-Tests: extend `test_nom.cpp` musculature cases to assert **impulse → displacement** correlation, not just FK yaw delta.
+Tests: extend `test_camper.cpp` musculature cases to assert **impulse → displacement** correlation, not just FK yaw delta.
 
 ## 2.8 Render-only vs muscle edges
 

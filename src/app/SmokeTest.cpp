@@ -21,14 +21,14 @@ void seedPopulation(CellPopulation& cells, const SimConfig& config, const Barren
                     float cellSize, float heightScale) {
   switch (config.archetype) {
     case SeedArchetype::StemCell:
-      cells.seedStemCells(world, cellSize, heightScale, config.nomCount, config.seed);
+      cells.seedStemCells(world, cellSize, heightScale, config.camperCount, config.seed);
       break;
     case SeedArchetype::Actuator:
-      cells.seedActuatorOrganisms(world, cellSize, heightScale, config.nomCount, config.seed);
+      cells.seedActuatorOrganisms(world, cellSize, heightScale, config.camperCount, config.seed);
       break;
-    case SeedArchetype::Nom:
+    case SeedArchetype::Camper:
     default:
-      cells.seedNoms(world, cellSize, heightScale, config.nomCount, config.seed);
+      cells.seedCampers(world, cellSize, heightScale, config.camperCount, config.seed);
       break;
   }
 }
@@ -82,8 +82,8 @@ int runHeadlessDebugSession(const CliArgs& args) {
   DayCycle dayCycle(kVisualDayCyclePeriodTicks);
   EnergonConfig energonConfig;
   energonConfig.populationScaledRain = true;
-  energonConfig.rainPopulationBaseline = config.nomCount;
-  energonConfig.maxBlobs = std::max(4000, config.nomCount * 100);
+  energonConfig.rainPopulationBaseline = config.camperCount;
+  energonConfig.maxBlobs = std::max(4000, config.camperCount * 100);
   EnergonField energon(config.seed, energonConfig);
   CellPopulation cells;
 
@@ -122,8 +122,8 @@ int runHeadlessDebugSession(const CliArgs& args) {
       const double fuelDays =
           static_cast<double>(world.tickCount()) / static_cast<double>(kTicksPerStemCellDay);
       std::cout << "progress: tick=" << world.tickCount() << " (~" << fuelDays
-                << " fuel-days) pop=" << stats.organisms << " camp=" << stats.campNomOrganisms
-                << " degraded=" << stats.degradedNomOrganisms
+                << " fuel-days) pop=" << stats.organisms << " camp=" << stats.camperOrganisms
+                << " degraded=" << stats.degradedCamperOrganisms
                 << " births=" << log.birthsDetectedSoFar() << '\n';
       std::cout.flush();
       nextProgress += progressInterval;
@@ -139,7 +139,7 @@ int runHeadlessDebugSession(const CliArgs& args) {
             << " first_child_id=" << summary.firstChildId << " oracle_id=" << summary.oracleId
             << '\n';
 
-  if (config.archetype == SeedArchetype::Nom && summary.birthsDetected == 0 &&
+  if (config.archetype == SeedArchetype::Camper && summary.birthsDetected == 0 &&
       args.frames >= 200) {
     std::cerr << "debug session warning: no parthenogenesis birth detected in " << args.frames
               << " ticks\n";

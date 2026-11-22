@@ -1,6 +1,6 @@
 # Parthenogenesis — vertical reproduction & two-layer entropy
 
-**Status:** Design specification (2026-08-28)  
+**Status:** Design specification (2026-08-28); R1 implemented 2026-08-28 in `OrganismParthenogenesis.cpp` (see [RESEARCH-LOG.md](RESEARCH-LOG.md) 2026-08-28 (h)). Grover floor at birth not yet implemented.  
 **Scope:** R1 evolutionary closure — **after** R0 HGT ([HGT-INSERTION.md](HGT-INSERTION.md))  
 **Companions:** [EVOLUTION.md](EVOLUTION.md) §4, [DESIGN-NOTES.md](DESIGN-NOTES.md) §4, [MARKETING-COMMS.md](MARKETING-COMMS.md)
 

@@ -33,22 +33,22 @@ WaterColumn sampleWaterColumn(const BarrenWorld& world, float wx, float wz, floa
   return column;
 }
 
-float placementY(const WaterColumn& column, NomHabitat habitat) {
+float placementY(const WaterColumn& column, CamperHabitat habitat) {
   if (!column.wet) {
-    return column.terrainY + kNomDryClearance;
+    return column.terrainY + kCamperDryClearance;
   }
 
   switch (habitat) {
-    case NomHabitat::Benthic:
-      return column.terrainY + kNomBenthicClearance;
-    case NomHabitat::Shallow:
+    case CamperHabitat::Benthic:
+      return column.terrainY + kCamperBenthicClearance;
+    case CamperHabitat::Shallow:
       return column.terrainY +
-             (column.surfaceY - column.terrainY) * kShallowPlacementBlend + kNomBenthicClearance;
-    case NomHabitat::Pelagic:
+             (column.surfaceY - column.terrainY) * kShallowPlacementBlend + kCamperBenthicClearance;
+    case CamperHabitat::Pelagic:
       return column.terrainY + (column.surfaceY - column.terrainY) * kPelagicPlacementBlend;
-    case NomHabitat::Surface:
+    case CamperHabitat::Surface:
     default:
-      return column.surfaceY + kNomSurfaceClearance;
+      return column.surfaceY + kCamperSurfaceClearance;
   }
 }
 

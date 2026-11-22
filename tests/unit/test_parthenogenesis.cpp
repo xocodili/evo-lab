@@ -34,7 +34,7 @@ bool findWetSite(const evolab::BarrenWorld& world, float cellSize, float& wx, fl
 }
 
 evolab::Organism makeWealthyParent(float wx, float wz, std::uint64_t simTick) {
-  evolab::Organism parent = evolab::makeCampNomOrganism(
+  evolab::Organism parent = evolab::makeCamperOrganism(
       1, wx, wz, 1.0f, evolab::kStemCellStorageMaxBytes, 0, evolab::kWorldCellSize);
   parent.alive = true;
   parent.createdAtTick = 0;
@@ -139,7 +139,7 @@ TEST_CASE("wealthy aged parent spawns faithful camp child", "[parthenogenesis][b
 
   REQUIRE(result.spawned);
   REQUIRE(result.child.alive);
-  REQUIRE(result.child.isCampNom());
+  REQUIRE(result.child.isCamper());
   REQUIRE(result.stemBindStepsReplayed == evolab::kWorldHubSocketCount);
   REQUIRE(evolab::organismStemBindGeometryMatchesCamp(result.child));
   REQUIRE(result.bytesSpent == evolab::estimateParthenogenesisCostCamp());
@@ -237,7 +237,7 @@ TEST_CASE("parthenogenesis structural rate calibration", "[parthenogenesis][birt
       const evolab::ParthenogenesisResult result = runBirthAttempt(
           parent, world, evolab::kWorldCellSize, static_cast<std::uint64_t>(3500 + trial), nextId,
           options);
-      if (result.spawned && evolab::campGenotypeValid(result.child) && !result.child.isCampNom()) {
+      if (result.spawned && evolab::campGenotypeValid(result.child) && !result.child.isCamper()) {
         ++freakSpawns;
       }
     }
@@ -259,7 +259,7 @@ TEST_CASE("parthenogenesis structural rate calibration", "[parthenogenesis][birt
       if (!result.spawned || !evolab::campGenotypeValid(result.child)) {
         continue;
       }
-      if (result.child.isCampNom()) {
+      if (result.child.isCamper()) {
         ++canonicalSpawns;
       } else {
         ++freakSpawns;
@@ -270,7 +270,7 @@ TEST_CASE("parthenogenesis structural rate calibration", "[parthenogenesis][birt
   }
 }
 
-TEST_CASE("population tick can increase camp nom count via parthenogenesis",
+TEST_CASE("population tick can increase camper count via parthenogenesis",
           "[parthenogenesis]") {
   evolab::BarrenWorld world(42, 64);
   float wx = 0.0f;
@@ -290,7 +290,7 @@ TEST_CASE("population tick can increase camp nom count via parthenogenesis",
 
   REQUIRE(population.size() == 2);
   REQUIRE(population[0].offspringSpawnedCount == 1);
-  REQUIRE(population[1].isCampNom());
+  REQUIRE(population[1].isCamper());
 }
 
 TEST_CASE("parthenogenesis spawn rejects mouth-only hub wiring", "[parthenogenesis][morphogenesis]") {
@@ -330,7 +330,7 @@ TEST_CASE("feedbag reproduction oracle spawns by tick 150", "[parthenogenesis][f
   evolab::BarrenWorld world(42, 64);
   evolab::EnergonField energon(42, {});
   evolab::CellPopulation population;
-  population.seedNoms(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale, 40, 42);
+  population.seedCampers(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale, 40, 42);
   const std::size_t seededCount = population.organisms().size();
   REQUIRE(seededCount >= 1);
 
@@ -490,7 +490,7 @@ TEST_CASE("spawned child is a viable camp lifeform", "[parthenogenesis][birth_ru
 
   const evolab::Organism& child = result.child;
   REQUIRE(child.alive);
-  REQUIRE(child.isCampNom());
+  REQUIRE(child.isCamper());
   REQUIRE(evolab::campGenotypeValid(child));
   REQUIRE(evolab::organismHasCampTopology(child));
   REQUIRE(hasAllDevelopmentalAxons(child));
@@ -509,12 +509,12 @@ TEST_CASE("spawned child is a viable camp lifeform", "[parthenogenesis][birth_ru
   REQUIRE(parent.lastParthenogenesisSpawned);
 }
 
-TEST_CASE("sixty nom seed oracle yields child organism id sixty one",
+TEST_CASE("sixty camper seed oracle yields child organism id sixty one",
           "[parthenogenesis][feedbag][integration]") {
   evolab::BarrenWorld world(42, 64);
   evolab::EnergonField energon(42, {});
   evolab::CellPopulation population;
-  population.seedNoms(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale, 60, 42);
+  population.seedCampers(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale, 60, 42);
   REQUIRE(population.organisms().size() == 60);
 
   population.installFeedbagReproductionOracle(world, evolab::kWorldCellSize,
@@ -547,7 +547,7 @@ TEST_CASE("newborn survives full population tick loop after oracle birth",
   evolab::BarrenWorld world(42, 64);
   evolab::EnergonField energon(42, {});
   evolab::CellPopulation population;
-  population.seedNoms(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale, 20, 42);
+  population.seedCampers(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale, 20, 42);
   population.installFeedbagReproductionOracle(world, evolab::kWorldCellSize,
                                               evolab::kTerrainHeightScale, 0);
 

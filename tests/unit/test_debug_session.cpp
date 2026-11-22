@@ -25,12 +25,12 @@ void runLoggedSession(const std::string& logDirectory, int ticks, int debugInter
   energonConfig.maxBlobs = 4800;
   evolab::EnergonField energon(42, energonConfig);
   evolab::CellPopulation cells;
-  cells.seedNoms(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale, 60, 42);
+  cells.seedCampers(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale, 60, 42);
   cells.installFeedbagReproductionOracle(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale,
                                          world.tickCount());
 
   evolab::SessionDebugLog log;
-  REQUIRE(log.open(logDirectory, debugIntervalMs, 42, "nom"));
+  REQUIRE(log.open(logDirectory, debugIntervalMs, 42, "camper"));
 
   for (int tick = 0; tick < ticks; ++tick) {
     world.tick();
@@ -73,13 +73,13 @@ TEST_CASE("session debug log replaces previous file on open", "[debug][session]"
   const std::string logPath = evolab::sessionDebugLogPath(logDirectory);
   {
     evolab::SessionDebugLog log;
-    REQUIRE(log.open(logDirectory, 1000, 7, "nom"));
+    REQUIRE(log.open(logDirectory, 1000, 7, "camper"));
     log.finalize();
   }
 
   {
     evolab::SessionDebugLog log;
-    REQUIRE(log.open(logDirectory, 1000, 8, "nom"));
+    REQUIRE(log.open(logDirectory, 1000, 8, "camper"));
     log.finalize();
   }
 

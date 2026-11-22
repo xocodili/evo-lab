@@ -86,7 +86,7 @@ TEST_CASE("mouth taste ignores dry land energon", "[camp][mouth][taste]") {
   evolab::BarrenWorld world(17, 17);
   evolab::EnergonField energon(9, {});
   evolab::Organism camper =
-      evolab::makeCampNomOrganism(1, 0.0f, 0.0f, 1.0f, evolab::kTicksPerStemCellDay, 0,
+      evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, evolab::kTicksPerStemCellDay, 0,
                                   evolab::kWorldCellSize);
 
   float dryX = 0.0f;
@@ -140,7 +140,7 @@ TEST_CASE("mouth taste coarse sensory layer breaks symmetric food ring paralysis
   float wz = 0.0f;
   REQUIRE(findWetSite(world, evolab::kWorldCellSize, wx, wz));
   evolab::Organism camper =
-      evolab::makeCampNomOrganism(1, wx, wz, 1.0f, evolab::kTicksPerStemCellDay, 0,
+      evolab::makeCamperOrganism(1, wx, wz, 1.0f, evolab::kTicksPerStemCellDay, 0,
                                   evolab::kWorldCellSize);
 
   evolab::SkeletonNode* mouth = camper.findNode(evolab::kCampMouthId);
@@ -181,7 +181,7 @@ TEST_CASE("mouth taste senses food outside perceptor gaze cone", "[camp][mouth][
   float wz = 0.0f;
   REQUIRE(findWetSite(world, evolab::kWorldCellSize, wx, wz));
   evolab::Organism camper =
-      evolab::makeCampNomOrganism(1, wx, wz, 1.0f, evolab::kTicksPerStemCellDay, 0,
+      evolab::makeCamperOrganism(1, wx, wz, 1.0f, evolab::kTicksPerStemCellDay, 0,
                                   evolab::kWorldCellSize);
   camper.heading = 0.0f;
 
@@ -223,7 +223,7 @@ TEST_CASE("mouth taste temporal gradient turns positive when approaching food",
   float wz = 0.0f;
   REQUIRE(findWetSite(world, evolab::kWorldCellSize, wx, wz));
   evolab::Organism camper =
-      evolab::makeCampNomOrganism(1, wx, wz, 1.0f, evolab::kTicksPerStemCellDay, 0,
+      evolab::makeCamperOrganism(1, wx, wz, 1.0f, evolab::kTicksPerStemCellDay, 0,
                                   evolab::kWorldCellSize);
   evolab::SkeletonNode* mouth = camper.findNode(evolab::kCampMouthId);
   REQUIRE(mouth != nullptr);
@@ -275,7 +275,7 @@ TEST_CASE("mouth taste grid includes low-weight distress blue when alone", "[cam
   float wz = 0.0f;
   REQUIRE(findWetSite(world, evolab::kWorldCellSize, wx, wz));
   evolab::Organism camper =
-      evolab::makeCampNomOrganism(1, wx, wz, 1.0f, evolab::kTicksPerStemCellDay, 0,
+      evolab::makeCamperOrganism(1, wx, wz, 1.0f, evolab::kTicksPerStemCellDay, 0,
                                   evolab::kWorldCellSize);
   evolab::SkeletonNode* mouth = camper.findNode(evolab::kCampMouthId);
   REQUIRE(mouth != nullptr);
@@ -309,7 +309,7 @@ TEST_CASE("mouth taste grid prefers sunfall over distress blue in same neighborh
   float wz = 0.0f;
   REQUIRE(findWetSite(world, evolab::kWorldCellSize, wx, wz));
   evolab::Organism camper =
-      evolab::makeCampNomOrganism(1, wx, wz, 1.0f, evolab::kTicksPerStemCellDay, 0,
+      evolab::makeCamperOrganism(1, wx, wz, 1.0f, evolab::kTicksPerStemCellDay, 0,
                                   evolab::kWorldCellSize);
   evolab::SkeletonNode* mouth = camper.findNode(evolab::kCampMouthId);
   REQUIRE(mouth != nullptr);
@@ -365,7 +365,7 @@ TEST_CASE("mouth taste latch holds bearing across ticks", "[camp][mouth][taste][
   float wz = 0.0f;
   REQUIRE(findWetSite(world, evolab::kWorldCellSize, wx, wz));
   evolab::Organism camper =
-      evolab::makeCampNomOrganism(1, wx, wz, 1.0f, evolab::kTicksPerStemCellDay, 0,
+      evolab::makeCamperOrganism(1, wx, wz, 1.0f, evolab::kTicksPerStemCellDay, 0,
                                   evolab::kWorldCellSize);
   camper.heading = 0.0f;
   camper.updateKinematics(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale);
@@ -404,7 +404,7 @@ TEST_CASE("mouth taste latch switch costs bytes", "[camp][mouth][taste][latch]")
   float wz = 0.0f;
   REQUIRE(findWetSite(world, evolab::kWorldCellSize, wx, wz));
   evolab::Organism camper =
-      evolab::makeCampNomOrganism(1, wx, wz, 1.0f, evolab::kTicksPerStemCellDay, 0,
+      evolab::makeCamperOrganism(1, wx, wz, 1.0f, evolab::kTicksPerStemCellDay, 0,
                                   evolab::kWorldCellSize);
   camper.heading = 0.0f;
   camper.updateKinematics(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale);

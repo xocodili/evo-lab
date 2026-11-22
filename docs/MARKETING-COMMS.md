@@ -7,9 +7,7 @@
 
 ## 1. Visual language
 
-### Reference asset
-
-**Primary lifecycle diagram:** [`assets/docs/hgt-camp-nom-lifecycle.png`](../assets/docs/hgt-camp-nom-lifecycle.png)
+### Reference style
 
 Style: **1950s science brochure / mid-century modern print** — flat vector, halftone texture, cream paper, bold panel headers, optimistic techno-biology tone.
 
@@ -84,7 +82,6 @@ Technical docs: [HGT-INSERTION.md](HGT-INSERTION.md), [PARTHENOGENESIS.md](PARTH
 
 | Asset | Path | Use |
 |-------|------|-----|
-| HGT lifecycle (3-panel) | `assets/docs/hgt-camp-nom-lifecycle.png` | Devlogs, talks, README hero |
 | CAMP neural architecture + stem | `assets/docs/camp-neural-architecture-stem.png` | Anatomy devlog, itch.io |
 | Energon regulation (Black Queen hub) | `assets/docs/camp-energon-regulation.png` | Metabolism / stable-pop devlog |
 | Wet tank environment | `assets/docs/camp-environment-setup.png` | World / tide / sunfall devlog |

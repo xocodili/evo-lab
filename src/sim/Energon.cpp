@@ -365,7 +365,7 @@ void EnergonField::syncMouthAttachments(const std::vector<Organism>& organisms,
     const WaterColumn column = sampleWaterColumn(world, blob.x, blob.z, cellSize, heightScale);
     blob.onWet = column.wet;
     blob.y = column.wet ? column.surfaceY + kEnergonSurfaceClearance
-                        : placementY(column, NomHabitat::Benthic);
+                        : placementY(column, CamperHabitat::Benthic);
   }
 }
 
@@ -706,7 +706,7 @@ void EnergonField::updateBlob(EnergonBlob& blob, const BarrenWorld& world, float
   const WaterColumn column =
       sampleWaterColumn(world, blob.x, blob.z, cellSize, heightScale);
   const float landingY = column.wet ? column.surfaceY + kEnergonSurfaceClearance
-                                    : placementY(column, NomHabitat::Benthic);
+                                    : placementY(column, CamperHabitat::Benthic);
 
   if (!blob.grounded) {
     blob.y += blob.vy * (1.0f / 60.0f);

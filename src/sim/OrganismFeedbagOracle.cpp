@@ -57,7 +57,7 @@ void ensureAbundantFoodAtMouth(EnergonField& field, const SkeletonNode& mouth, f
 }
 
 void installFeedbagReproductionOracle(Organism& organism, std::uint64_t simTick) {
-  if (!organism.isCampNom()) {
+  if (!organism.isCamper()) {
     return;
   }
   organism.feedbagOracle = true;

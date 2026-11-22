@@ -11,7 +11,7 @@ namespace evolab {
 // Genetics supplies locus order + bind records; the world supplies socket geometry.
 
 inline constexpr std::size_t kWorldHubSocketCount = 3u;
-inline constexpr float kWorldHubSocketSeparationRad = kCampNomArmSeparationRad;
+inline constexpr float kWorldHubSocketSeparationRad = kCamperArmSeparationRad;
 inline constexpr int kStemBindCooperativeStrength = 2;
 inline constexpr float kStemBindAssemblyEpsilonFactor = 0.01f;
 inline constexpr std::uint8_t kStemGlueLabel = 1u;

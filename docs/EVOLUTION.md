@@ -96,7 +96,7 @@ Entropy is **systemic**, not a parthenogenesis-only tax:
 
 Camper genotype is a **developmental locus string** over `{P, M, C, A}`:
 
-- Baseline: **`[CAMP]`** (developmental order P→M→C→A on the Y-star).
+- Baseline: **`[CAMP]`** (developmental order P→M→C→A; gen-0 skeleton is the torpedo chain M—P—C—A since 2026-09-02, Y-star is legacy).
 - Future: **`[CAMPAMC]`** etc. via duplication / insertion / deletion on loci **and** parallel axon graph.
 
 ### 3.1 Operators (evidence check)
@@ -301,14 +301,14 @@ Validate against Ohno/Lynch: most duplications pseudogenise; neofunctionalisatio
 | Item | Status |
 |------|--------|
 | Mouth diet EMA + gag reflex outbound | ✅ shipped |
-| R0 partial topology + uncapped-end dock | ⬜ [HGT-INSERTION.md](HGT-INSERTION.md) |
+| R0 partial topology + uncapped-end dock | ✅ shipped 2026-08-28 ([HGT-INSERTION.md](HGT-INSERTION.md), `OrganismHgt.cpp`) |
 | ~~R0 free axon field fragments~~ | ❌ superseded |
 | ~~R0 contact conjugation~~ | ❌ rejected |
 | Topology co-evolution (`G_seq`/`G_axon`/`G_skel`) | ⬜ deferred §9 |
-| Parthenogenesis constants + variable cost estimator | ⬜ proposed |
-| Entropy morphogenesis pipeline | ⬜ proposed |
-| `spawnParthenogenesisChild()` factory | ⬜ |
-| Survival / reproduction telemetry | ⬜ |
+| Parthenogenesis constants + variable cost estimator | ✅ shipped 2026-08-28 (`estimateParthenogenesisCostCamp`) |
+| Entropy morphogenesis pipeline | ✅ shipped 2026-08-28 (`OrganismParthenogenesis.cpp`) |
+| Parthenogenesis child factory | ✅ shipped 2026-08-28 (`attemptParthenogenesis` / `cloneCampChildFromParent`) |
+| Survival / reproduction telemetry | 🟨 partial — marathon telemetry (`firstBirthTick`, `seedOrganicBirthCount`); no Kaplan-Meier cohort yet |
 | Grover K-candidate collapse (optional v2) | ⬜ research |
 | Static-42 + 8-seed generalisation harness | ⬜ |
 | Epoch 18%/18% archive | ⬜ |
@@ -346,7 +346,7 @@ Evolution must co-evolve **three coupled graphs**:
 
 **Working rule:** `G_seq` drives **which neurons exist**; `G_axon` drives **who talks to whom**; **`G_skel` is the inherited stem assembly plan** (bind records + loci) executed against **world binding physics** (hub socket count/spacing/glue — not per-type genetics). Gen-0 `[CAMP]` is one fixed plan (`defaultCampStemAssemblyPlan()`); parthenogenesis replays bind steps during morphogenesis. See [WORLD-BINDING-GRAMMAR.md](WORLD-BINDING-GRAMMAR.md).
 
-**Shipped (2026-09-02):** World binding grammar + stem bind replay at factory and parthenogenesis; factory-equivalent Y-star for canonical camp.
+**Shipped (2026-09-02):** World binding grammar + stem bind replay at factory and parthenogenesis; factory-equivalent Y-star for canonical camp. Superseded the same day by the torpedo chain (`StemChainRecord`, A→C→P→M) as gen-0; hub-star binds remain for legacy test morphologies.
 
 ---
 
@@ -357,7 +357,7 @@ Evolution must co-evolve **three coupled graphs**:
 Summary:
 
 - **H0** chemical transformation via mouth (partial shipped)
-- **H1/H2** death cascade → partial topology → uncapped-end **INSERTION** (implement)
+- **H1/H2** death cascade → partial topology → uncapped-end **INSERTION** (shipped 2026-08-28)
 - **Rejected:** bump conjugation, free-floating axon blobs
 - **Grover** `{P,M,C,A}` floor at birth only (eventual)
 
@@ -381,7 +381,8 @@ See **[HGT-INSERTION.md](HGT-INSERTION.md)** §2 and §17 for full citations. In
 | Item | Status |
 |------|--------|
 | Mouth diet / H0 chemical layer | ✅ shipped |
-| R0 partial topology + uncapped-end dock | ⬜ [HGT-INSERTION.md](HGT-INSERTION.md) |
-| R1 parthenogenesis + Grover floor | ⬜ [PARTHENOGENESIS.md](PARTHENOGENESIS.md) |
+| R0 partial topology + uncapped-end dock | ✅ shipped 2026-08-28 ([HGT-INSERTION.md](HGT-INSERTION.md)) |
+| R1 parthenogenesis | ✅ shipped 2026-08-28 ([PARTHENOGENESIS.md](PARTHENOGENESIS.md)) |
+| Grover `{P,M,C,A}` floor at birth | ⬜ |
 | Geography / Lorenz curriculum | ⬜ §2 |
 | Topology co-evolution `(G_seq, G_axon, G_skel)` | ⬜ §9 |

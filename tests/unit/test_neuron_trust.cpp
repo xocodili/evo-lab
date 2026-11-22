@@ -49,7 +49,7 @@ TEST_CASE("axon pruning requires all believe bins and feed trust zero", "[neuron
 }
 
 TEST_CASE("mouth trust learning strengthens P approach byte after successful bite", "[neuron_trust]") {
-  evolab::Organism organism = evolab::makeCampNomOrganism(1, 0.0f, 0.0f, 1.0f, 100, 0, 1.0f);
+  evolab::Organism organism = evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 100, 0, 1.0f);
   organism.alive = true;
 
   evolab::NeuralAxon* pToM = organism.findNeuralAxon(1, 2);
@@ -73,7 +73,7 @@ TEST_CASE("mouth trust learning strengthens P approach byte after successful bit
 
 TEST_CASE("mouth trust learning weakens P approach byte when feed suppressed at food",
           "[neuron_trust]") {
-  evolab::Organism organism = evolab::makeCampNomOrganism(1, 0.0f, 0.0f, 1.0f, 100, 0, 1.0f);
+  evolab::Organism organism = evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 100, 0, 1.0f);
   organism.alive = true;
 
   evolab::NeuralAxon* pToM = organism.findNeuralAxon(1, 2);
@@ -99,7 +99,7 @@ TEST_CASE("actuator inbound tick aligns with prior advect for mouth interoceptio
   REQUIRE(evolab::inboundAxonTickEligible(evolab::NeuronType::Actuator, 9, 10, true));
   REQUIRE_FALSE(evolab::inboundAxonTickEligible(evolab::NeuronType::Actuator, 8, 10, true));
 
-  evolab::Organism organism = evolab::makeCampNomOrganism(1, 0.0f, 0.0f, 1.0f, 100, 0, 1.0f);
+  evolab::Organism organism = evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 100, 0, 1.0f);
   organism.alive = true;
   evolab::NeuralAxon* aToM = organism.findNeuralAxon(4, 2);
   REQUIRE(aToM != nullptr);
@@ -139,7 +139,7 @@ TEST_CASE("prediction error byte maps outcome to 0-7 gradient", "[neuron_trust]"
 
 TEST_CASE("perceptor trust strengthens M satiation byte when full and not food locked",
           "[neuron_trust]") {
-  evolab::Organism organism = evolab::makeCampNomOrganism(1, 0.0f, 0.0f, 1.0f, 100, 0, 1.0f);
+  evolab::Organism organism = evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 100, 0, 1.0f);
   organism.alive = true;
 
   evolab::NeuralAxon* mToP = organism.findNeuralAxon(2, 1);
@@ -162,7 +162,7 @@ TEST_CASE("perceptor trust strengthens M satiation byte when full and not food l
 }
 
 TEST_CASE("perceptor trust weakens M satiation byte when full but food locked", "[neuron_trust]") {
-  evolab::Organism organism = evolab::makeCampNomOrganism(1, 0.0f, 0.0f, 1.0f, 100, 0, 1.0f);
+  evolab::Organism organism = evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 100, 0, 1.0f);
   organism.alive = true;
 
   evolab::NeuralAxon* mToP = organism.findNeuralAxon(2, 1);
@@ -190,7 +190,7 @@ TEST_CASE("mouth prior tick aligns with perceptor interoception", "[neuron_trust
 
 TEST_CASE("feed trust strengthens when axon transfer delivers bytes", "[neuron_trust]") {
   evolab::EnergonField field(1, {});
-  evolab::Organism organism = evolab::makeCampNomOrganism(1, 0.0f, 0.0f, 1.0f, 100, 0, 1.0f);
+  evolab::Organism organism = evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 100, 0, 1.0f);
   organism.alive = true;
 
   evolab::NeuralAxon* mToA = organism.findNeuralAxon(2, 4);

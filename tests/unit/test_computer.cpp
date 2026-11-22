@@ -59,8 +59,8 @@ float actuatorDispatchDrive(const evolab::SkeletonNode& computer) {
 
 TEST_CASE("camp factory builds P-M-C-A chain with hub and register", "[camp][computer]") {
   evolab::Organism organism =
-      evolab::makeCampNomOrganism(1, 0.0f, 0.0f, 1.0f, 120, 0, 1.0f);
-  REQUIRE(organism.isCampNom());
+      evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 120, 0, 1.0f);
+  REQUIRE(organism.isCamper());
   REQUIRE(organismHasCampTopology(organism));
   REQUIRE(organism.nodes.size() == 4);
   REQUIRE(organism.links.size() == 3);
@@ -75,7 +75,7 @@ TEST_CASE("camp factory builds P-M-C-A chain with hub and register", "[camp][com
 
 TEST_CASE("digest moves mouth surplus into computer hub", "[camp][computer]") {
   evolab::Organism organism =
-      evolab::makeCampNomOrganism(1, 0.0f, 0.0f, 1.0f, 120, 0, 1.0f);
+      evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 120, 0, 1.0f);
   evolab::SkeletonNode* mouth = organism.findNode(2);
   REQUIRE(mouth != nullptr);
   mouth->store.assign(evolab::kNeuronStoreMaxBytes + 10, 1);
@@ -89,7 +89,7 @@ TEST_CASE("digest moves mouth surplus into computer hub", "[camp][computer]") {
 TEST_CASE("computer pattern match sets feed gain", "[camp][computer]") {
   evolab::EnergonField field(1, {});
   evolab::Organism organism =
-      evolab::makeCampNomOrganism(1, 0.0f, 0.0f, 1.0f, 120, 0, 1.0f);
+      evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 120, 0, 1.0f);
   evolab::SkeletonNode* computer = organism.findNode(3);
   REQUIRE(computer != nullptr);
 
@@ -112,7 +112,7 @@ TEST_CASE("computer pattern match sets feed gain", "[camp][computer]") {
 TEST_CASE("computer CTA RPE suppresses dispatch when P and M disagree", "[camp][computer]") {
   evolab::EnergonField field(1, {});
   evolab::Organism organism =
-      evolab::makeCampNomOrganism(1, 0.0f, 0.0f, 1.0f, 120, 0, 1.0f);
+      evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 120, 0, 1.0f);
   evolab::SkeletonNode* computer = organism.findNode(3);
   REQUIRE(computer != nullptr);
 
@@ -180,7 +180,7 @@ TEST_CASE("dual computer threat C drives A dispatch on threat pattern", "[camp][
 TEST_CASE("replete computer expels green baseline cloaca byte", "[camp][computer][cloaca]") {
   evolab::EnergonField field(1, {});
   evolab::Organism organism =
-      evolab::makeCampNomOrganism(1, 0.0f, 0.0f, 1.0f, 120, 0, 1.0f);
+      evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 120, 0, 1.0f);
   evolab::assignComputerHubFuel(organism, evolab::kComputerHubStoreMaxBytes, 1);
   organism.createdAtTick = 0;
   evolab::SkeletonNode* computer = organism.findNode(3);
@@ -204,7 +204,7 @@ TEST_CASE("replete computer expels green baseline cloaca byte", "[camp][computer
 TEST_CASE("mate-ready computer expels red cloaca trail", "[camp][computer][cloaca]") {
   evolab::EnergonField field(1, {});
   evolab::Organism organism =
-      evolab::makeCampNomOrganism(1, 0.0f, 0.0f, 1.0f, 120, 0, 1.0f);
+      evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 120, 0, 1.0f);
   evolab::assignComputerHubFuel(organism, evolab::kComputerHubStoreMaxBytes, 1);
   organism.createdAtTick = 0;
 
@@ -232,7 +232,7 @@ TEST_CASE("mate-ready computer expels red cloaca trail", "[camp][computer][cloac
 TEST_CASE("distressed computer expels blue cloaca alarm", "[camp][computer][cloaca]") {
   evolab::EnergonField field(1, {});
   evolab::Organism organism =
-      evolab::makeCampNomOrganism(1, 0.0f, 0.0f, 1.0f, 120, 0, 1.0f);
+      evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 120, 0, 1.0f);
   evolab::assignComputerHubFuel(organism, evolab::kComputerHubReserveBytes + 5, 1);
   organism.findNode(1)->basalArrearsTicks = 1;
 
@@ -247,7 +247,7 @@ TEST_CASE("distressed computer expels blue cloaca alarm", "[camp][computer][cloa
 TEST_CASE("hub conservation zeros export while hub drains", "[camp][computer][conservation]") {
   evolab::EnergonField field(1, {});
   evolab::Organism organism =
-      evolab::makeCampNomOrganism(1, 0.0f, 0.0f, 1.0f, 120, 0, 1.0f);
+      evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 120, 0, 1.0f);
   const std::size_t cap = evolab::hubStoreCapBytes(organism);
   const std::size_t hubStart = static_cast<std::size_t>(cap * 0.92);
   evolab::assignComputerHubFuel(organism, hubStart, 1);

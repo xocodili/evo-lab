@@ -132,8 +132,8 @@ void SessionDebugLog::writeSnapshot(std::uint64_t simTick, const BarrenWorld& wo
     out_ << " event=";
     appendEscaped(out_, eventLabel);
   }
-  out_ << " pop=" << stats.organisms << " camp=" << stats.campNomOrganisms
-       << " degraded=" << stats.degradedNomOrganisms << " live=" << stats.liveCells
+  out_ << " pop=" << stats.organisms << " camp=" << stats.camperOrganisms
+       << " degraded=" << stats.degradedCamperOrganisms << " live=" << stats.liveCells
        << " sun=" << std::fixed << std::setprecision(3) << sunIntensity << " tide="
        << world.waterLevel() << " energon_blobs=" << energonStats.blobCount
        << " energon_bytes=" << energonStats.totalBytes << '\n';

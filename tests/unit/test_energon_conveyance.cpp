@@ -12,7 +12,7 @@
 TEST_CASE("mouth bite overflow routes to hub when wallet full", "[energon_conveyance]") {
   evolab::EnergonField field(1, {});
   evolab::Organism organism =
-      evolab::makeCampNomOrganism(1, 0.0f, 0.0f, 1.0f, 100, 0, 1.0f);
+      evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 100, 0, 1.0f);
   organism.alive = true;
 
   evolab::SkeletonNode* mouth = organism.findNode(2);
@@ -36,7 +36,7 @@ TEST_CASE("mouth operational conveyance routes bytes to actuator before hub dige
           "[energon_conveyance]") {
   evolab::EnergonField field(1, {});
   evolab::Organism organism =
-      evolab::makeCampNomOrganism(1, 0.0f, 0.0f, 1.0f, 100, 0, 1.0f);
+      evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 100, 0, 1.0f);
   organism.alive = true;
 
   evolab::SkeletonNode* mouth = organism.findNode(2);
@@ -65,7 +65,7 @@ TEST_CASE("mouth operational conveyance routes bytes to actuator before hub dige
 TEST_CASE("conveyance applies eta energy loss on axon hops", "[energon_conveyance]") {
   evolab::EnergonField field(1, {});
   evolab::Organism organism =
-      evolab::makeCampNomOrganism(1, 0.0f, 0.0f, 1.0f, 100, 0, 1.0f);
+      evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 100, 0, 1.0f);
   organism.alive = true;
 
   evolab::SkeletonNode* mouth = organism.findNode(2);
@@ -94,7 +94,7 @@ TEST_CASE("conveyance applies eta energy loss on axon hops", "[energon_conveyanc
 TEST_CASE("returned axon bytes dissipate at mouth without field spam", "[energon_conveyance]") {
   evolab::EnergonField field(1, {});
   evolab::Organism organism =
-      evolab::makeCampNomOrganism(1, 0.0f, 0.0f, 1.0f, 100, 0, 1.0f);
+      evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 100, 0, 1.0f);
   organism.alive = true;
 
   evolab::SkeletonNode* mouth = organism.findNode(2);
@@ -125,7 +125,7 @@ TEST_CASE("computer hub dispatch respects conservation export scale",
           "[energon_conveyance][stem]") {
   evolab::EnergonField field(1, {});
   evolab::Organism organism =
-      evolab::makeCampNomOrganism(1, 0.0f, 0.0f, 1.0f, 100, 0, 1.0f);
+      evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 100, 0, 1.0f);
   organism.alive = true;
   evolab::assignComputerHubFuel(organism, 200000, 1);
 
@@ -148,7 +148,7 @@ TEST_CASE("computer hub dispatch respects conservation export scale",
 TEST_CASE("computer hub dispatch is capped per tick", "[energon_conveyance][stem]") {
   evolab::EnergonField field(1, {});
   evolab::Organism organism =
-      evolab::makeCampNomOrganism(1, 0.0f, 0.0f, 1.0f, 100, 0, 1.0f);
+      evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 100, 0, 1.0f);
   organism.alive = true;
   evolab::assignComputerHubFuel(organism, 200000, 1);
 

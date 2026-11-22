@@ -36,7 +36,7 @@ bool findOpenWaterSite(const evolab::BarrenWorld& world, float cellSize, float h
         continue;
       }
       evolab::Organism probe =
-          evolab::makeCampNomOrganism(999, x, z, 1.0f, 120, 0, cellSize);
+          evolab::makeCamperOrganism(999, x, z, 1.0f, 120, 0, cellSize);
       probe.heading = heading;
       probe.updateKinematics(world, cellSize, evolab::kTerrainHeightScale);
       const evolab::SkeletonNode* perceptor = probe.findNode(evolab::kCampPerceptorId);
@@ -91,9 +91,9 @@ evolab::EnergonBlob makeCloacaBlob(evolab::CloacaBand band, float x, float z) {
   return blob;
 }
 
-evolab::Organism makeWetCampNom(float wx, float wz) {
+evolab::Organism makeWetCamper(float wx, float wz) {
   evolab::Organism organism =
-      evolab::makeCampNomOrganism(1, wx, wz, 1.0f, 120, 0, evolab::kWorldCellSize);
+      evolab::makeCamperOrganism(1, wx, wz, 1.0f, 120, 0, evolab::kWorldCellSize);
   organism.alive = true;
   organism.heading = 0.0f;
   return organism;
@@ -124,7 +124,7 @@ TEST_CASE("perceptor locks mate on red cloaca when mate-ready", "[cloaca][percep
   REQUIRE(findOpenWaterSite(world, evolab::kWorldCellSize, 0.0f, senseRadius, wetX, wetZ));
 
   evolab::EnergonField energon(1, {});
-  evolab::Organism organism = makeWetCampNom(wetX, wetZ);
+  evolab::Organism organism = makeWetCamper(wetX, wetZ);
   organism.updateKinematics(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale);
   const std::uint64_t simTick = evolab::kMateMinAgeTicks + 10;
   primeMateReady(organism, simTick);
@@ -148,7 +148,7 @@ TEST_CASE("perceptor ignores red cloaca when not mate-ready", "[cloaca][percepto
   REQUIRE(findOpenWaterSite(world, evolab::kWorldCellSize, 0.0f, senseRadius, wetX, wetZ));
 
   evolab::EnergonField energon(1, {});
-  evolab::Organism organism = makeWetCampNom(wetX, wetZ);
+  evolab::Organism organism = makeWetCamper(wetX, wetZ);
   organism.updateKinematics(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale);
   evolab::SkeletonNode* perceptor = organism.findNode(1);
   REQUIRE(perceptor != nullptr);
@@ -170,7 +170,7 @@ TEST_CASE("perceptor reads blue cloaca as food when hungry", "[cloaca][perceptor
   REQUIRE(findOpenWaterSite(world, evolab::kWorldCellSize, 0.0f, senseRadius, wetX, wetZ));
 
   evolab::EnergonField energon(1, {});
-  evolab::Organism organism = makeWetCampNom(wetX, wetZ);
+  evolab::Organism organism = makeWetCamper(wetX, wetZ);
   organism.updateKinematics(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale);
   evolab::SkeletonNode* mouth = organism.findNode(2);
   evolab::SkeletonNode* perceptor = organism.findNode(1);
@@ -201,7 +201,7 @@ TEST_CASE("perceptor ignores green baseline cloaca trails", "[cloaca][perceptor]
   REQUIRE(findOpenWaterSite(world, evolab::kWorldCellSize, 0.0f, senseRadius, wetX, wetZ));
 
   evolab::EnergonField energon(1, {});
-  evolab::Organism organism = makeWetCampNom(wetX, wetZ);
+  evolab::Organism organism = makeWetCamper(wetX, wetZ);
   organism.updateKinematics(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale);
   evolab::SkeletonNode* perceptor = organism.findNode(1);
   REQUIRE(perceptor != nullptr);

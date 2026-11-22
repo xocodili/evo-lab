@@ -176,7 +176,7 @@ float coordinatorMinDutyForNeuron(NeuronType neuron) {
 }
 
 float computeOrganismFamineUnit(const Organism& organism, std::uint64_t simTick) {
-  if (!organism.isCampNom()) {
+  if (!organism.isCamper()) {
     return 0.0f;
   }
 

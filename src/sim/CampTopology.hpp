@@ -75,7 +75,7 @@ void ensureKinematicRootNodeId(Organism& organism);
 // Camp torpedo / hub-arm / articulated organisms integrate at the primary mouth.
 bool organismUsesMouthKinematicRoot(const Organism& organism);
 
-// Articulated body dynamics (not the same as canonical isCampNom() topology gate).
+// Articulated body dynamics (not the same as canonical isCamper() topology gate).
 bool organismUsesArticulatedLocomotion(const Organism& organism);
 
 }  // namespace evolab

@@ -209,7 +209,7 @@ float campBindAngleForNode(const SkeletonNode& node) {
   }
 }
 
-bool campNomVisuallyIntact(const Organism& organism) {
+bool camperVisuallyIntact(const Organism& organism) {
   if (!organismUsesCampSkeletonVisual(organism)) {
     return false;
   }

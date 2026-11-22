@@ -145,7 +145,7 @@ bool findDeepWetChemotaxisSite(const evolab::BarrenWorld& world, float cellSize,
       }
 
       evolab::Organism probe =
-          evolab::makeCampNomOrganism(999, x, z, 1.0f, 120, 0, cellSize);
+          evolab::makeCamperOrganism(999, x, z, 1.0f, 120, 0, cellSize);
       probe.heading = heading;
       probe.updateKinematics(world, cellSize, evolab::kTerrainHeightScale);
 
@@ -511,7 +511,7 @@ CornucopiaNurserySite setupCornucopiaNursery(evolab::BarrenWorld& world,
   REQUIRE(findDeepWetChemotaxisSite(world, evolab::kWorldCellSize, foodBearing, senseRadius,
                                     cornucopiaDistance, minDepth, site.wetX, site.wetZ));
 
-  camper = evolab::makeCampNomOrganism(1, site.wetX, site.wetZ, 1.0f, spawnFuelBytes, 0,
+  camper = evolab::makeCamperOrganism(1, site.wetX, site.wetZ, 1.0f, spawnFuelBytes, 0,
                                        evolab::kWorldCellSize);
   prepareFeedbagOracleAxons(camper);
   camper.alive = true;
@@ -732,7 +732,7 @@ TEST_CASE("single camper chemotaxis toward eternal cornucopia", "[camper][cornuc
   evolab::BarrenWorld world = makeNurseryWorld(31, 32);
   evolab::EnergonField energon(42, cornucopiaFieldConfig());
   evolab::Organism camper =
-      evolab::makeCampNomOrganism(1, 0.0f, 0.0f, 1.0f, evolab::kTicksPerStemCellDay, 0,
+      evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, evolab::kTicksPerStemCellDay, 0,
                                   evolab::kWorldCellSize);
   const CornucopiaNurserySite site = setupCornucopiaNursery(
       world, energon, camper, 0.55f, evolab::kTicksPerStemCellDay);
@@ -768,7 +768,7 @@ TEST_CASE("nursery camper random facing homes on cornucopia via mouth taste",
   evolab::BarrenWorld world = makeNurseryWorld(31, 32);
   evolab::EnergonField energon(44, cornucopiaFieldConfig());
   evolab::Organism camper =
-      evolab::makeCampNomOrganism(1, 0.0f, 0.0f, 1.0f, evolab::kTicksPerStemCellDay * 2, 0,
+      evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, evolab::kTicksPerStemCellDay * 2, 0,
                                   evolab::kWorldCellSize);
 
   CornucopiaNurserySite site = setupCornucopiaNursery(
@@ -813,7 +813,7 @@ TEST_CASE("nursery camper crawl eat puke without split", "[camper][cornucopia][n
   evolab::BarrenWorld world = makeNurseryWorld(31, 32);
   evolab::EnergonField energon(43, cornucopiaFieldConfig());
   evolab::Organism camper =
-      evolab::makeCampNomOrganism(1, 0.0f, 0.0f, 1.0f, evolab::kTicksPerStemCellDay, 0,
+      evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, evolab::kTicksPerStemCellDay, 0,
                                   evolab::kWorldCellSize);
   const CornucopiaNurserySite site = setupCornucopiaNursery(
       world, energon, camper, 0.55f, evolab::kTicksPerStemCellDay * 2);
@@ -846,7 +846,7 @@ TEST_CASE("nursery camper crawl eat puke reproduce and teenager survives",
   evolab::BarrenWorld world = makeNurseryWorld(31, 32);
   evolab::EnergonField energon(43, cornucopiaFieldConfig());
   evolab::Organism camper =
-      evolab::makeCampNomOrganism(1, 0.0f, 0.0f, 1.0f, evolab::kTicksPerStemCellDay, 0,
+      evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, evolab::kTicksPerStemCellDay, 0,
                                   evolab::kWorldCellSize);
   const CornucopiaNurserySite site = setupCornucopiaNursery(
       world, energon, camper, 0.55f, evolab::kTicksPerStemCellDay * 2);
@@ -880,7 +880,7 @@ TEST_CASE("nursery camper crawl eat puke reproduce and teenager survives",
   REQUIRE(camper.lastParthenogenesisSpawned);
 
   REQUIRE(teenager.alive);
-  REQUIRE(teenager.isCampNom());
+  REQUIRE(teenager.isCamper());
   REQUIRE(evolab::organismHasCampTopology(teenager));
   REQUIRE(metrics.teenagerAlive);
   REQUIRE(metrics.teenagerAgeTicks >= evolab::kParthenogenesisMinAgeTicks);
@@ -893,7 +893,7 @@ TEST_CASE("nursery camper full up till puke and split", "[camper][cornucopia][nu
   evolab::BarrenWorld world = makeNurseryWorld(31, 32);
   evolab::EnergonField energon(43, cornucopiaFieldConfig());
   evolab::Organism camper =
-      evolab::makeCampNomOrganism(1, 0.0f, 0.0f, 1.0f, evolab::kTicksPerStemCellDay, 0,
+      evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, evolab::kTicksPerStemCellDay, 0,
                                   evolab::kWorldCellSize);
   const CornucopiaNurserySite site = setupCornucopiaNursery(
       world, energon, camper, 0.55f, evolab::kTicksPerStemCellDay * 2);
@@ -930,7 +930,7 @@ TEST_CASE("nursery camper full up till puke and split", "[camper][cornucopia][nu
 
   REQUIRE(birth.spawned);
   REQUIRE(birth.child.alive);
-  REQUIRE(birth.child.isCampNom());
+  REQUIRE(birth.child.isCamper());
   REQUIRE(population.front().lastParthenogenesisSpawned);
   REQUIRE(population.front().offspringSpawnedCount == 1);
   REQUIRE(grazeMetrics.finalDist < site.startDist);

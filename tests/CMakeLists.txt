@@ -22,7 +22,7 @@ add_executable(evo-lab-tests
   unit/test_stem_cell.cpp
   unit/test_skeleton.cpp
   unit/test_actuator.cpp
-  unit/test_nom.cpp
+  unit/test_camper.cpp
   unit/test_computer.cpp
   unit/test_stem_equilibrium.cpp
   unit/test_cloaca_perceptor.cpp

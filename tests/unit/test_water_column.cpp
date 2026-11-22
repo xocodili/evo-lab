@@ -58,7 +58,7 @@ TEST_CASE("water band classification respects depth thresholds", "[water][column
           evolab::WaterBand::OpenDeep);
 }
 
-TEST_CASE("surface noms ride the free surface not the seabed", "[water][column]") {
+TEST_CASE("surface campers ride the free surface not the seabed", "[water][column]") {
   const evolab::BarrenWorld world = makeWorld();
   const float cellSize = evolab::kWorldCellSize;
   const float heightScale = evolab::kTerrainHeightScale;
@@ -73,12 +73,12 @@ TEST_CASE("surface noms ride the free surface not the seabed", "[water][column]"
   REQUIRE(column.band != evolab::WaterBand::Dry);
   REQUIRE(column.surfaceY > column.terrainY);
 
-  const float y = evolab::placementY(column, evolab::NomHabitat::Surface);
-  REQUIRE_THAT(y, WithinAbs(column.surfaceY + evolab::kNomSurfaceClearance, 0.001f));
+  const float y = evolab::placementY(column, evolab::CamperHabitat::Surface);
+  REQUIRE_THAT(y, WithinAbs(column.surfaceY + evolab::kCamperSurfaceClearance, 0.001f));
   REQUIRE(y > column.terrainY + 0.05f);
 }
 
-TEST_CASE("benthic noms snap to seabed when wet", "[water][column]") {
+TEST_CASE("benthic campers snap to seabed when wet", "[water][column]") {
   const evolab::BarrenWorld world = makeWorld();
   const float cellSize = evolab::kWorldCellSize;
   const float heightScale = evolab::kTerrainHeightScale;
@@ -89,8 +89,8 @@ TEST_CASE("benthic noms snap to seabed when wet", "[water][column]") {
 
   const evolab::WaterColumn column =
       evolab::sampleWaterColumn(world, wx, wz, cellSize, heightScale);
-  const float y = evolab::placementY(column, evolab::NomHabitat::Benthic);
-  REQUIRE_THAT(y, WithinAbs(column.terrainY + evolab::kNomBenthicClearance, 0.001f));
+  const float y = evolab::placementY(column, evolab::CamperHabitat::Benthic);
+  REQUIRE_THAT(y, WithinAbs(column.terrainY + evolab::kCamperBenthicClearance, 0.001f));
   REQUIRE(y < column.surfaceY);
 }
 
@@ -105,7 +105,7 @@ TEST_CASE("surface placement tracks tide height", "[water][column]") {
 
   const evolab::WaterColumn low =
       evolab::sampleWaterColumn(world, wx, wz, cellSize, heightScale);
-  const float yLow = evolab::placementY(low, evolab::NomHabitat::Surface);
+  const float yLow = evolab::placementY(low, evolab::CamperHabitat::Surface);
 
   const int quarterPeriod =
       static_cast<int>(world.tide().config().periodTicks * 0.25f);
@@ -115,7 +115,7 @@ TEST_CASE("surface placement tracks tide height", "[water][column]") {
 
   const evolab::WaterColumn high =
       evolab::sampleWaterColumn(world, wx, wz, cellSize, heightScale);
-  const float yHigh = evolab::placementY(high, evolab::NomHabitat::Surface);
+  const float yHigh = evolab::placementY(high, evolab::CamperHabitat::Surface);
 
   REQUIRE(yHigh > yLow);
   REQUIRE_THAT(yHigh - yLow, WithinAbs(high.surfaceY - low.surfaceY, 0.001f));

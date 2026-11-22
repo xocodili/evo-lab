@@ -36,15 +36,15 @@ TEST_CASE("day cycle clock advances forward", "[energon]") {
 }
 
 TEST_CASE("rain cycle budget is f(population) times entropy", "[energon]") {
-  const float perNom = evolab::rainCycleFieldBytesPerNom();
-  REQUIRE(perNom ==
+  const float perCamper = evolab::rainCycleFieldBytesPerCamper();
+  REQUIRE(perCamper ==
           Catch::Approx(static_cast<float>(evolab::kVisualDayCyclePeriodTicks) *
-                        static_cast<float>(evolab::kCampNomRainCycleBurnPerTick) /
+                        static_cast<float>(evolab::kCamperRainCycleBurnPerTick) /
                         static_cast<float>(evolab::kBiteNetYieldBytes)));
 
   REQUIRE(evolab::rainCycleFieldBytesForPopulation(0) == Catch::Approx(0.0f));
   REQUIRE(evolab::rainCycleFieldBytesForPopulation(60) ==
-          Catch::Approx(60.0f * perNom * evolab::kEnergonRainEntropy));
+          Catch::Approx(60.0f * perCamper * evolab::kEnergonRainEntropy));
 
   REQUIRE(evolab::expectedSunfallBlobsPerTick(60, 1.0f) >
           evolab::expectedSunfallBlobsPerTick(20, 1.0f));
@@ -472,7 +472,7 @@ TEST_CASE("mouth contact attaches energon string at consumption point", "[energo
   evolab::EnergonField field(1, config);
 
   evolab::Organism camper =
-      evolab::makeCampNomOrganism(1, 0.0f, 0.0f, 1.0f, 120, 0, evolab::kWorldCellSize);
+      evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 120, 0, evolab::kWorldCellSize);
   camper.updateKinematics(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale);
   evolab::SkeletonNode* mouth = camper.findNode(evolab::kCampMouthId);
   REQUIRE(mouth != nullptr);
@@ -507,7 +507,7 @@ TEST_CASE("mouth sticky zone anchors without long-range co-advect", "[energon][a
   evolab::EnergonField field(1, config);
 
   evolab::Organism camper =
-      evolab::makeCampNomOrganism(1, 0.0f, 0.0f, 1.0f, 120, 0, evolab::kWorldCellSize);
+      evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 120, 0, evolab::kWorldCellSize);
   camper.updateKinematics(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale);
   evolab::SkeletonNode* mouth = camper.findNode(evolab::kCampMouthId);
   REQUIRE(mouth != nullptr);
@@ -548,7 +548,7 @@ TEST_CASE("mouth taste salience does not expand sticky discovery radius", "[ener
   evolab::EnergonField field(1, config);
 
   evolab::Organism camper =
-      evolab::makeCampNomOrganism(1, 0.0f, 0.0f, 1.0f, 120, 0, evolab::kWorldCellSize);
+      evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 120, 0, evolab::kWorldCellSize);
   camper.updateKinematics(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale);
   evolab::SkeletonNode* mouth = camper.findNode(evolab::kCampMouthId);
   REQUIRE(mouth != nullptr);
@@ -585,7 +585,7 @@ TEST_CASE("mouth sticky attaches to closest string only", "[energon][attach]") {
   evolab::EnergonField field(1, config);
 
   evolab::Organism camper =
-      evolab::makeCampNomOrganism(1, 0.0f, 0.0f, 1.0f, 120, 0, evolab::kWorldCellSize);
+      evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 120, 0, evolab::kWorldCellSize);
   camper.updateKinematics(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale);
   evolab::SkeletonNode* mouth = camper.findNode(evolab::kCampMouthId);
   REQUIRE(mouth != nullptr);
@@ -679,7 +679,7 @@ TEST_CASE("anchored strings skip independent tidal advection", "[energon][attach
   evolab::EnergonField field(1, config);
 
   evolab::Organism camper =
-      evolab::makeCampNomOrganism(1, 0.0f, 0.0f, 1.0f, 120, 0, evolab::kWorldCellSize);
+      evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 120, 0, evolab::kWorldCellSize);
   camper.updateKinematics(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale);
   evolab::SkeletonNode* mouth = camper.findNode(evolab::kCampMouthId);
   REQUIRE(mouth != nullptr);

@@ -100,7 +100,7 @@ bool findOpenWaterSite(const evolab::BarrenWorld& world, float cellSize, float h
         continue;
       }
       evolab::Organism probe =
-          evolab::makeCampNomOrganism(999, x, z, 1.0f, 120, 0, cellSize);
+          evolab::makeCamperOrganism(999, x, z, 1.0f, 120, 0, cellSize);
       probe.heading = heading;
       probe.updateKinematics(world, cellSize, evolab::kTerrainHeightScale);
       const evolab::SkeletonNode* perceptor = probe.findNode(evolab::kCampPerceptorId);
@@ -146,9 +146,9 @@ bool findWetSiteWithDryAhead(const evolab::BarrenWorld& world, float cellSize, f
 
 }  // namespace
 
-TEST_CASE("camp factory builds P-M-C-A chain with axons and split fuel", "[nom]") {
-  evolab::Organism organism = evolab::makeCampNomOrganism(1, 0.0f, 0.0f, 1.0f, 100, 0, 1.2f);
-  REQUIRE(organism.isCampNom());
+TEST_CASE("camp factory builds P-M-C-A chain with axons and split fuel", "[camper]") {
+  evolab::Organism organism = evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 100, 0, 1.2f);
+  REQUIRE(organism.isCamper());
   REQUIRE(organism.computerHubFuelBytes() == 66);
   REQUIRE(organism.nodes.size() == 4);
   REQUIRE(organism.links.size() == 3);
@@ -162,10 +162,10 @@ TEST_CASE("camp factory builds P-M-C-A chain with axons and split fuel", "[nom]"
   REQUIRE(organism.findNode(4)->store.size() == 18);
 }
 
-TEST_CASE("camp skeleton forms torpedo chain M-P-C-A after kinematics", "[nom]") {
+TEST_CASE("camp skeleton forms torpedo chain M-P-C-A after kinematics", "[camper]") {
   evolab::BarrenWorld world(7, 32);
   evolab::Organism organism =
-      evolab::makeCampNomOrganism(1, 0.0f, 0.0f, 1.0f, 100, 0, 1.0f);
+      evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 100, 0, 1.0f);
   organism.heading = 0.0f;
   organism.updateKinematics(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale);
 
@@ -196,10 +196,10 @@ TEST_CASE("camp skeleton forms torpedo chain M-P-C-A after kinematics", "[nom]")
   REQUIRE(evolab::campDisplayTypeLabel(organism) == "MPCA");
 }
 
-TEST_CASE("axial stroke impulse propagates along camp chain", "[nom][musculature]") {
+TEST_CASE("axial stroke impulse propagates along camp chain", "[camper][musculature]") {
   evolab::BarrenWorld world(7, 32);
   evolab::Organism organism =
-      evolab::makeCampNomOrganism(1, 0.0f, 0.0f, 1.0f, 100, 0, 1.0f);
+      evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 100, 0, 1.0f);
   organism.heading = 0.0f;
   organism.updateKinematics(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale);
 
@@ -226,10 +226,10 @@ TEST_CASE("axial stroke impulse propagates along camp chain", "[nom][musculature
   REQUIRE(mouthAfter->worldZ >= mouthZ - 0.02f);
 }
 
-TEST_CASE("camp yaw steering sets rootYawRate instead of snapping body yaw", "[nom][kinematics]") {
+TEST_CASE("camp yaw steering sets rootYawRate instead of snapping body yaw", "[camper][kinematics]") {
   evolab::BarrenWorld world(7, 32);
   evolab::Organism organism =
-      evolab::makeCampNomOrganism(1, 0.0f, 0.0f, 1.0f, 100, 0, 1.0f);
+      evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 100, 0, 1.0f);
   evolab::seedCampLocomotionBodyYaw(organism, 0.0f);
   organism.updateKinematics(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale);
 
@@ -241,10 +241,10 @@ TEST_CASE("camp yaw steering sets rootYawRate instead of snapping body yaw", "[n
   REQUIRE(organism.bodyDynamics.rootYawRate <= evolab::kOrganismMaxTurnPerTick);
 }
 
-TEST_CASE("camp stroke thrust aligns with mouth axis at actuator", "[nom][musculature]") {
+TEST_CASE("camp stroke thrust aligns with mouth axis at actuator", "[camper][musculature]") {
   evolab::BarrenWorld world(7, 32);
   evolab::Organism organism =
-      evolab::makeCampNomOrganism(1, 0.0f, 0.0f, 1.0f, 100, 0, 1.0f);
+      evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 100, 0, 1.0f);
   organism.heading = 0.0f;
   organism.updateKinematics(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale);
 
@@ -267,7 +267,7 @@ TEST_CASE("camp stroke thrust aligns with mouth axis at actuator", "[nom][muscul
   REQUIRE(axial == Catch::Approx(1.0f).margin(0.05f));
 }
 
-TEST_CASE("camp actuator stroke records displacement after kinematics", "[nom][musculature]") {
+TEST_CASE("camp actuator stroke records displacement after kinematics", "[camper][musculature]") {
   evolab::BarrenWorld world(7, 32);
   float wetX = 0.0f;
   float wetZ = 0.0f;
@@ -275,7 +275,7 @@ TEST_CASE("camp actuator stroke records displacement after kinematics", "[nom][m
 
   evolab::EnergonField energon(1, {});
   evolab::Organism organism =
-      evolab::makeCampNomOrganism(1, wetX, wetZ, 1.0f, 100, 0, evolab::kWorldCellSize);
+      evolab::makeCamperOrganism(1, wetX, wetZ, 1.0f, 100, 0, evolab::kWorldCellSize);
   organism.alive = true;
   evolab::seedCampLocomotionBodyYaw(organism, 0.0f);
 
@@ -287,7 +287,7 @@ TEST_CASE("camp actuator stroke records displacement after kinematics", "[nom][m
   REQUIRE(organism.lastDisplacement > 0.0f);
 }
 
-TEST_CASE("camp stroke moves mouth root along heading not A-arm bearing", "[nom][musculature]") {
+TEST_CASE("camp stroke moves mouth root along heading not A-arm bearing", "[camper][musculature]") {
   evolab::BarrenWorld world(7, 32);
   float wetX = 0.0f;
   float wetZ = 0.0f;
@@ -295,7 +295,7 @@ TEST_CASE("camp stroke moves mouth root along heading not A-arm bearing", "[nom]
 
   evolab::EnergonField energon(1, {});
   evolab::Organism organism =
-      evolab::makeCampNomOrganism(1, wetX, wetZ, 1.0f, 100, 0, evolab::kWorldCellSize);
+      evolab::makeCamperOrganism(1, wetX, wetZ, 1.0f, 100, 0, evolab::kWorldCellSize);
   organism.alive = true;
   seedCampLocomotionBodyYaw(organism, 0.7853982f);
   const evolab::SkeletonNode* rootBefore = organism.findNode(organism.rootNodeId);
@@ -316,7 +316,7 @@ TEST_CASE("camp stroke moves mouth root along heading not A-arm bearing", "[nom]
   REQUIRE(moveHeading == Catch::Approx(organism.heading).margin(0.2f));
 }
 
-TEST_CASE("high mouth chew fill does not latch actuator inhibit", "[nom]") {
+TEST_CASE("high mouth chew fill does not latch actuator inhibit", "[camper]") {
   evolab::BarrenWorld world(7, 32);
   float wetX = 0.0f;
   float wetZ = 0.0f;
@@ -324,7 +324,7 @@ TEST_CASE("high mouth chew fill does not latch actuator inhibit", "[nom]") {
 
   evolab::EnergonField energon(1, {});
   evolab::Organism organism =
-      evolab::makeCampNomOrganism(1, wetX, wetZ, 1.0f, 100, 0, evolab::kWorldCellSize);
+      evolab::makeCamperOrganism(1, wetX, wetZ, 1.0f, 100, 0, evolab::kWorldCellSize);
   organism.alive = true;
 
   evolab::SkeletonNode* mouth = organism.findNode(2);
@@ -344,7 +344,7 @@ TEST_CASE("high mouth chew fill does not latch actuator inhibit", "[nom]") {
   REQUIRE(!organism.lastActuatorInhibited);
 }
 
-TEST_CASE("rising mouth satiation gradient trims actuator drive", "[nom]") {
+TEST_CASE("rising mouth satiation gradient trims actuator drive", "[camper]") {
   evolab::BarrenWorld world(7, 32);
   float wetX = 0.0f;
   float wetZ = 0.0f;
@@ -352,7 +352,7 @@ TEST_CASE("rising mouth satiation gradient trims actuator drive", "[nom]") {
 
   evolab::EnergonField energon(1, {});
   evolab::Organism organism =
-      evolab::makeCampNomOrganism(1, wetX, wetZ, 1.0f, 100, 0, evolab::kWorldCellSize);
+      evolab::makeCamperOrganism(1, wetX, wetZ, 1.0f, 100, 0, evolab::kWorldCellSize);
   organism.alive = true;
 
   evolab::SkeletonNode* perceptor = organism.findNode(1);
@@ -387,7 +387,7 @@ TEST_CASE("rising mouth satiation gradient trims actuator drive", "[nom]") {
   REQUIRE(organism.lastActuatorNetDrive < 1.0f);
 }
 
-TEST_CASE("strong P with low M allows full actuator stroke", "[nom]") {
+TEST_CASE("strong P with low M allows full actuator stroke", "[camper]") {
   evolab::BarrenWorld world(7, 32);
   float wetX = 0.0f;
   float wetZ = 0.0f;
@@ -395,7 +395,7 @@ TEST_CASE("strong P with low M allows full actuator stroke", "[nom]") {
 
   evolab::EnergonField energon(1, {});
   evolab::Organism organism =
-      evolab::makeCampNomOrganism(1, wetX, wetZ, 1.0f, 100, 0, evolab::kWorldCellSize);
+      evolab::makeCamperOrganism(1, wetX, wetZ, 1.0f, 100, 0, evolab::kWorldCellSize);
   organism.alive = true;
 
   evolab::SkeletonNode* perceptor = organism.findNode(1);
@@ -423,7 +423,7 @@ TEST_CASE("strong P with low M allows full actuator stroke", "[nom]") {
   REQUIRE(organism.lastActuatorNetDrive > 0.35f);
 }
 
-TEST_CASE("chemotaxis slews heading toward off-axis food via P interoception", "[nom]") {
+TEST_CASE("chemotaxis slews heading toward off-axis food via P interoception", "[camper]") {
   evolab::BarrenWorld world(31, 32);
   float wetX = 0.0f;
   float wetZ = 0.0f;
@@ -432,7 +432,7 @@ TEST_CASE("chemotaxis slews heading toward off-axis food via P interoception", "
 
   evolab::EnergonField energon(1, {});
   evolab::Organism organism =
-      evolab::makeCampNomOrganism(1, wetX, wetZ, 1.0f, 240, 0, evolab::kWorldCellSize);
+      evolab::makeCamperOrganism(1, wetX, wetZ, 1.0f, 240, 0, evolab::kWorldCellSize);
   organism.alive = true;
   evolab::seedCampLocomotionBodyYaw(organism, 0.0f);
   organism.updateKinematics(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale);
@@ -482,14 +482,14 @@ TEST_CASE("chemotaxis slews heading toward off-axis food via P interoception", "
   REQUIRE(organism.heading > headingStart + 0.12f);
 }
 
-TEST_CASE("mouth emits fuel confidence before advect", "[nom]") {
+TEST_CASE("mouth emits fuel confidence before advect", "[camper]") {
   evolab::BarrenWorld world(13, 32);
   float wetX = 0.0f;
   float wetZ = 0.0f;
   REQUIRE(findWetWorldSite(world, evolab::kWorldCellSize, wetX, wetZ));
 
   evolab::Organism organism =
-      evolab::makeCampNomOrganism(1, wetX, wetZ, 1.0f, 100, 0, evolab::kWorldCellSize);
+      evolab::makeCamperOrganism(1, wetX, wetZ, 1.0f, 100, 0, evolab::kWorldCellSize);
   organism.alive = true;
 
   evolab::SkeletonNode* mouth = organism.findNode(2);
@@ -505,14 +505,14 @@ TEST_CASE("mouth emits fuel confidence before advect", "[nom]") {
   REQUIRE(organism.findNeuralAxon(2, 1)->lastReceived.byte == axon->lastReceived.byte);
 }
 
-TEST_CASE("camp signal phase does not duplicate mouth confidence emit", "[nom]") {
+TEST_CASE("camp signal phase does not duplicate mouth confidence emit", "[camper]") {
   evolab::BarrenWorld world(13, 32);
   float wetX = 0.0f;
   float wetZ = 0.0f;
   REQUIRE(findWetWorldSite(world, evolab::kWorldCellSize, wetX, wetZ));
 
   evolab::Organism organism =
-      evolab::makeCampNomOrganism(1, wetX, wetZ, 1.0f, 100, 0, evolab::kWorldCellSize);
+      evolab::makeCamperOrganism(1, wetX, wetZ, 1.0f, 100, 0, evolab::kWorldCellSize);
   organism.alive = true;
 
   evolab::SkeletonNode* mouth = organism.findNode(2);
@@ -548,7 +548,7 @@ TEST_CASE("camp signal phase does not duplicate mouth confidence emit", "[nom]")
   REQUIRE(toComputer->lastReceived.byte == expected);
 }
 
-TEST_CASE("nom stroke translates hub and flexes actuator arm", "[nom]") {
+TEST_CASE("camper stroke translates hub and flexes actuator arm", "[camper]") {
   evolab::BarrenWorld world(7, 32);
   float wetX = 0.0f;
   float wetZ = 0.0f;
@@ -556,7 +556,7 @@ TEST_CASE("nom stroke translates hub and flexes actuator arm", "[nom]") {
 
   evolab::EnergonField energon(1, {});
   evolab::Organism organism =
-      evolab::makeCampNomOrganism(1, wetX, wetZ, 1.0f, 100, 0, evolab::kWorldCellSize);
+      evolab::makeCamperOrganism(1, wetX, wetZ, 1.0f, 100, 0, evolab::kWorldCellSize);
   organism.heading = 0.0f;
   organism.alive = true;
   organism.updateKinematics(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale);
@@ -579,7 +579,7 @@ TEST_CASE("nom stroke translates hub and flexes actuator arm", "[nom]") {
   REQUIRE(std::abs(actuator->worldX - actuatorStartX) > 0.001f);
 }
 
-TEST_CASE("perceptor scan detects food ahead and emits confidence", "[nom]") {
+TEST_CASE("perceptor scan detects food ahead and emits confidence", "[camper]") {
   evolab::BarrenWorld world(31, 32);
   float wetX = 0.0f;
   float wetZ = 0.0f;
@@ -588,7 +588,7 @@ TEST_CASE("perceptor scan detects food ahead and emits confidence", "[nom]") {
 
   evolab::EnergonField energon(1, {});
   evolab::Organism organism =
-      evolab::makeCampNomOrganism(1, wetX, wetZ, 1.0f, 120, 0, evolab::kWorldCellSize);
+      evolab::makeCamperOrganism(1, wetX, wetZ, 1.0f, 120, 0, evolab::kWorldCellSize);
   organism.alive = true;
   evolab::seedCampLocomotionBodyYaw(organism, 0.0f);
   organism.updateKinematics(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale);
@@ -617,7 +617,7 @@ TEST_CASE("perceptor scan detects food ahead and emits confidence", "[nom]") {
   REQUIRE(evolab::isPerceptorConfidenceByte(organism.findNeuralAxon(1, 2)->lastReceived.byte));
 }
 
-TEST_CASE("perceptor temporal gradient boosts confidence when food salience rises", "[nom]") {
+TEST_CASE("perceptor temporal gradient boosts confidence when food salience rises", "[camper]") {
   evolab::BarrenWorld world(31, 32);
   float wetX = 0.0f;
   float wetZ = 0.0f;
@@ -626,7 +626,7 @@ TEST_CASE("perceptor temporal gradient boosts confidence when food salience rise
 
   evolab::EnergonField energon(1, {});
   evolab::Organism organism =
-      evolab::makeCampNomOrganism(1, wetX, wetZ, 1.0f, 120, 0, evolab::kWorldCellSize);
+      evolab::makeCamperOrganism(1, wetX, wetZ, 1.0f, 120, 0, evolab::kWorldCellSize);
   organism.alive = true;
   evolab::seedCampLocomotionBodyYaw(organism, 0.0f);
   organism.updateKinematics(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale);
@@ -666,7 +666,7 @@ TEST_CASE("perceptor temporal gradient boosts confidence when food salience rise
   REQUIRE(organism.lastPerceptConfidence > farConfidence);
 }
 
-TEST_CASE("perceptor focuses threat with low avoid confidence", "[nom]") {
+TEST_CASE("perceptor focuses threat with low avoid confidence", "[camper]") {
   evolab::BarrenWorld world(7, 32);
   float wetX = 0.0f;
   float wetZ = 0.0f;
@@ -678,7 +678,7 @@ TEST_CASE("perceptor focuses threat with low avoid confidence", "[nom]") {
 
   evolab::EnergonField energon(1, {});
   evolab::Organism organism =
-      evolab::makeCampNomOrganism(1, wetX, wetZ, 1.0f, 120, 0, evolab::kWorldCellSize);
+      evolab::makeCamperOrganism(1, wetX, wetZ, 1.0f, 120, 0, evolab::kWorldCellSize);
   organism.alive = true;
   evolab::seedCampLocomotionBodyYaw(organism, 0.0f);
   organism.updateKinematics(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale);
@@ -708,7 +708,7 @@ TEST_CASE("perceptor focuses threat with low avoid confidence", "[nom]") {
   REQUIRE(organism.lastPerceptRange > 0.0f);
 }
 
-TEST_CASE("mouth refuses food when perceptor signals threat", "[nom]") {
+TEST_CASE("mouth refuses food when perceptor signals threat", "[camper]") {
   evolab::BarrenWorld world(7, 32);
   float wetX = 0.0f;
   float wetZ = 0.0f;
@@ -720,7 +720,7 @@ TEST_CASE("mouth refuses food when perceptor signals threat", "[nom]") {
 
   evolab::EnergonField energon(1, {});
   evolab::Organism organism =
-      evolab::makeCampNomOrganism(1, wetX, wetZ, 1.0f, 120, 0, evolab::kWorldCellSize);
+      evolab::makeCamperOrganism(1, wetX, wetZ, 1.0f, 120, 0, evolab::kWorldCellSize);
   organism.alive = true;
   evolab::seedCampLocomotionBodyYaw(organism, 0.0f);
   organism.updateKinematics(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale);
@@ -760,7 +760,7 @@ TEST_CASE("mouth refuses food when perceptor signals threat", "[nom]") {
   REQUIRE(!mouth->ateThisTick);
 }
 
-TEST_CASE("mouth bites when perceptor signals food and contact exists", "[nom]") {
+TEST_CASE("mouth bites when perceptor signals food and contact exists", "[camper]") {
   evolab::BarrenWorld world(31, 32);
   float wetX = 0.0f;
   float wetZ = 0.0f;
@@ -769,7 +769,7 @@ TEST_CASE("mouth bites when perceptor signals food and contact exists", "[nom]")
 
   evolab::EnergonField energon(1, {});
   evolab::Organism organism =
-      evolab::makeCampNomOrganism(1, wetX, wetZ, 1.0f, 120, 0, evolab::kWorldCellSize);
+      evolab::makeCamperOrganism(1, wetX, wetZ, 1.0f, 120, 0, evolab::kWorldCellSize);
   organism.alive = true;
   evolab::seedCampLocomotionBodyYaw(organism, 0.0f);
   organism.updateKinematics(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale);
@@ -797,11 +797,11 @@ TEST_CASE("mouth bites when perceptor signals food and contact exists", "[nom]")
   REQUIRE(mouth->ateThisTick);
 }
 
-TEST_CASE("population tick runs perceive feed then advect", "[nom]") {
+TEST_CASE("population tick runs perceive feed then advect", "[camper]") {
   evolab::BarrenWorld world(5, 32);
   evolab::EnergonField energon(1, {});
   evolab::CellPopulation population;
-  population.seedNoms(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale, 3, 42);
+  population.seedCampers(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale, 3, 42);
   REQUIRE(!population.organisms().empty());
 
   world.tick();
@@ -814,7 +814,7 @@ TEST_CASE("population tick runs perceive feed then advect", "[nom]") {
   REQUIRE(anyScan);
 }
 
-TEST_CASE("starved actuator neuron dies and releases energon", "[nom]") {
+TEST_CASE("starved actuator neuron dies and releases energon", "[camper]") {
   evolab::BarrenWorld world(7, 32);
   float wetX = 0.0f;
   float wetZ = 0.0f;
@@ -822,7 +822,7 @@ TEST_CASE("starved actuator neuron dies and releases energon", "[nom]") {
 
   evolab::EnergonField energon(1, {});
   evolab::Organism organism =
-      evolab::makeCampNomOrganism(1, wetX, wetZ, 1.0f, 200, 0, evolab::kWorldCellSize);
+      evolab::makeCamperOrganism(1, wetX, wetZ, 1.0f, 200, 0, evolab::kWorldCellSize);
   evolab::SkeletonNode* actuator = organism.findNode(4);
   evolab::SkeletonNode* mouth = organism.findNode(2);
   REQUIRE(actuator != nullptr);
@@ -844,7 +844,7 @@ TEST_CASE("starved actuator neuron dies and releases energon", "[nom]") {
   REQUIRE(evolab::axonIsDangling(*mToA));
   REQUIRE(mToA->uncappedNodeId == 4);
   REQUIRE(organism.alive);
-  REQUIRE(!organism.isCampNom());
+  REQUIRE(!organism.isCamper());
   REQUIRE(evolab::organismHasCampTorpedoSkeleton(organism));
 
   evolab::engine::OrbitCamera camera;
@@ -858,11 +858,11 @@ TEST_CASE("starved actuator neuron dies and releases energon", "[nom]") {
   REQUIRE(degradedBatch.cellVerts.size() >= 18);
 }
 
-TEST_CASE("camp nom signal phase does not flood red feed fragments", "[nom]") {
+TEST_CASE("camper signal phase does not flood red feed fragments", "[camper]") {
   evolab::BarrenWorld world(42, 64);
   evolab::EnergonField energon(42, {});
   evolab::CellPopulation population;
-  population.seedNoms(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale, 20, 42);
+  population.seedCampers(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale, 20, 42);
   REQUIRE(population.organisms().size() == 20);
 
   auto countFragments = [&energon]() {
@@ -885,9 +885,9 @@ TEST_CASE("camp nom signal phase does not flood red feed fragments", "[nom]") {
   REQUIRE(countFragments() < 20);
 }
 
-TEST_CASE("camp spawn splits fuel between hub and peripheral wallets", "[nom]") {
+TEST_CASE("camp spawn splits fuel between hub and peripheral wallets", "[camper]") {
   evolab::Organism organism =
-      evolab::makeCampNomOrganism(1, 0.0f, 0.0f, 1.0f, evolab::kTicksPerStemCellDay * 2, 0,
+      evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, evolab::kTicksPerStemCellDay * 2, 0,
                               evolab::kWorldCellSize);
   const evolab::SkeletonNode* perceptor = organism.findNode(1);
   const evolab::SkeletonNode* mouth = organism.findNode(2);
@@ -915,11 +915,11 @@ TEST_CASE("camp spawn splits fuel between hub and peripheral wallets", "[nom]") 
   REQUIRE(organism.totalFuelBytes() == expectedHub + 2 * expectedPeripheral);
 }
 
-TEST_CASE("nom survives 400 ticks intact without feeding", "[nom]") {
+TEST_CASE("camper survives 400 ticks intact without feeding", "[camper]") {
   evolab::BarrenWorld world(42, 128);
   evolab::EnergonField energon(42, {});
   evolab::CellPopulation population;
-  population.seedNoms(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale, 12, 42);
+  population.seedCampers(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale, 12, 42);
   REQUIRE(!population.organisms().empty());
 
   for (int tick = 0; tick < 400; ++tick) {
@@ -932,7 +932,7 @@ TEST_CASE("nom survives 400 ticks intact without feeding", "[nom]") {
   int intact = 0;
   int degraded = 0;
   for (const evolab::Organism& organism : population.organisms()) {
-    if (organism.isCampNom()) {
+    if (organism.isCamper()) {
       ++intact;
     } else if (organism.hasPerceptorNeurons()) {
       ++degraded;
@@ -944,7 +944,7 @@ TEST_CASE("nom survives 400 ticks intact without feeding", "[nom]") {
   REQUIRE(degraded == 0);
 }
 
-TEST_CASE("startup generation benchmark", "[nom][.benchmark]") {
+TEST_CASE("startup generation benchmark", "[camper][.benchmark]") {
   using clock = std::chrono::steady_clock;
   const auto t0 = clock::now();
   evolab::BarrenWorld world(42, 128);
@@ -953,7 +953,7 @@ TEST_CASE("startup generation benchmark", "[nom][.benchmark]") {
       evolab::game::buildTerrainMesh(world.heightmap(), evolab::kWorldCellSize);
   const auto t2 = clock::now();
   evolab::CellPopulation population;
-  population.seedNoms(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale, 60, 42);
+  population.seedCampers(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale, 60, 42);
   const auto t3 = clock::now();
 
   const auto worldMs = std::chrono::duration_cast<std::chrono::milliseconds>(t1 - t0).count();
@@ -967,14 +967,14 @@ TEST_CASE("startup generation benchmark", "[nom][.benchmark]") {
   REQUIRE(seedMs < 5000);
 }
 
-TEST_CASE("nom seeds and renders for visual startup", "[nom]") {
+TEST_CASE("camper seeds and renders for visual startup", "[camper]") {
   evolab::BarrenWorld world(7, 32);
   evolab::CellPopulation population;
-  population.seedNoms(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale, 60, 42);
+  population.seedCampers(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale, 60, 42);
   REQUIRE(population.organisms().size() == 60);
 
   for (const evolab::Organism& organism : population.organisms()) {
-    REQUIRE(organism.isCampNom());
+    REQUIRE(organism.isCamper());
     REQUIRE(evolab::organismHasCampTorpedoChain(organism));
     REQUIRE(evolab::campDisplayTypeLabel(organism) == "MPCA");
     const std::string label = evolab::game::formatOrganismArchitectureLabel(organism, 0);
@@ -992,10 +992,10 @@ TEST_CASE("nom seeds and renders for visual startup", "[nom]") {
   REQUIRE(!batch.cellVerts.empty());
 }
 
-TEST_CASE("camp peripheral basal uses hub when local wallet empty", "[nom][stemcell][viability]") {
+TEST_CASE("camp peripheral basal uses hub when local wallet empty", "[camper][stemcell][viability]") {
   evolab::EnergonField energon(1, {});
   evolab::Organism camper =
-      evolab::makeCampNomOrganism(18, 0.0f, 0.0f, 1.0f, evolab::kTicksPerStemCellDay, 0,
+      evolab::makeCamperOrganism(18, 0.0f, 0.0f, 1.0f, evolab::kTicksPerStemCellDay, 0,
                                   evolab::kWorldCellSize);
   evolab::assignComputerHubFuel(camper, evolab::kComputerHubStoreMaxBytes, 1);
 
@@ -1014,5 +1014,5 @@ TEST_CASE("camp peripheral basal uses hub when local wallet empty", "[nom][stemc
   }
 
   REQUIRE(evolab::organismHasCampNeuronFloor(camper));
-  REQUIRE(camper.isCampNom());
+  REQUIRE(camper.isCamper());
 }

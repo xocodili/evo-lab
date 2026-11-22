@@ -14,7 +14,7 @@
 TEST_CASE("stem equilibrium throttles export on large surplus drain", "[stem][equilibrium]") {
   evolab::EnergonField field(1, {});
   evolab::Organism organism =
-      evolab::makeCampNomOrganism(1, 0.0f, 0.0f, 1.0f, 100, 0, 1.0f);
+      evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 100, 0, 1.0f);
   organism.equilibriumExportStartUnit = 0.45f;
 
   evolab::SkeletonNode* perceptor = organism.findNode(1);
@@ -99,7 +99,7 @@ TEST_CASE("stem equilibrium allows minimum export below ramp knee when stable", 
 TEST_CASE("stem equilibrium export start is jittered at spawn", "[stem][equilibrium]") {
   std::mt19937 rng(9001);
   evolab::Organism organism =
-      evolab::makeCampNomOrganism(1, 0.0f, 0.0f, 1.0f, 100, 0, 1.0f);
+      evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 100, 0, 1.0f);
   organism.finalizeSpawn(rng);
   REQUIRE(organism.equilibriumExportStartUnit >= evolab::kStemEquilibriumExportStartMin);
   REQUIRE(organism.equilibriumExportStartUnit <= evolab::kStemEquilibriumExportStartMax);
@@ -107,7 +107,7 @@ TEST_CASE("stem equilibrium export start is jittered at spawn", "[stem][equilibr
 
 TEST_CASE("stem equilibrium scales all camp neuron types consistently", "[stem][equilibrium]") {
   evolab::Organism organism =
-      evolab::makeCampNomOrganism(1, 0.0f, 0.0f, 1.0f, 100, 0, 1.0f);
+      evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 100, 0, 1.0f);
   organism.equilibriumExportStartUnit = 0.50f;
 
   for (evolab::SkeletonNode& node : organism.nodes) {
@@ -137,7 +137,7 @@ TEST_CASE("stem equilibrium scales all camp neuron types consistently", "[stem][
 TEST_CASE("stem vital operational cost draws from hub when mouth wallet empty",
           "[stem][vital]") {
   evolab::Organism camper =
-      evolab::makeCampNomOrganism(18, 0.0f, 0.0f, 1.0f, evolab::kTicksPerStemCellDay, 0, 1.0f);
+      evolab::makeCamperOrganism(18, 0.0f, 0.0f, 1.0f, evolab::kTicksPerStemCellDay, 0, 1.0f);
   evolab::assignComputerHubFuel(camper, evolab::kComputerHubStoreMaxBytes, 1);
 
   evolab::SkeletonNode* mouth = camper.findNode(evolab::kCampMouthId);
@@ -152,7 +152,7 @@ TEST_CASE("stem vital operational cost draws from hub when mouth wallet empty",
 
 TEST_CASE("stem vital basal draws from hub for empty camp peripherals", "[stem][vital]") {
   evolab::Organism camper =
-      evolab::makeCampNomOrganism(18, 0.0f, 0.0f, 1.0f, evolab::kTicksPerStemCellDay, 0, 1.0f);
+      evolab::makeCamperOrganism(18, 0.0f, 0.0f, 1.0f, evolab::kTicksPerStemCellDay, 0, 1.0f);
   evolab::assignComputerHubFuel(camper, evolab::kComputerHubStoreMaxBytes, 1);
 
   evolab::SkeletonNode* perceptor = camper.findNode(evolab::kCampPerceptorId);

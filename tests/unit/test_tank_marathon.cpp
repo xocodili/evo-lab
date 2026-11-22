@@ -35,17 +35,17 @@ constexpr int kTankMarathonSampleInterval = 1000;
 constexpr int kTankUltraMarathonSampleInterval = 2000;
 constexpr int kTankMaxathonSampleInterval = 4000;
 
-evolab::EnergonConfig makeVisualTankEnergonConfig(int nomCount) {
+evolab::EnergonConfig makeVisualTankEnergonConfig(int camperCount) {
   evolab::EnergonConfig config;
   config.populationScaledRain = true;
-  config.rainPopulationBaseline = nomCount;
+  config.rainPopulationBaseline = camperCount;
   config.spawnRateMax = 10.0f;
-  config.maxBlobs = std::max(4000, nomCount * 100);
+  config.maxBlobs = std::max(4000, camperCount * 100);
   return config;
 }
 
-int countAliveCampNoms(const evolab::CellPopulation& cells) {
-  return cells.liveCampNomCount();
+int countAliveCampers(const evolab::CellPopulation& cells) {
+  return cells.liveCamperCount();
 }
 
 int countSunfallBlobs(const evolab::EnergonField& field) {
@@ -143,7 +143,7 @@ float averageLiveCamperFamine(const evolab::CellPopulation& cells) {
   float sum = 0.0f;
   int count = 0;
   for (const evolab::Organism& organism : cells.organisms()) {
-    if (!organism.alive || !organism.isCampNom() || organism.feedbagOracle) {
+    if (!organism.alive || !organism.isCamper() || organism.feedbagOracle) {
       continue;
     }
     sum += organism.famineUnit;
@@ -156,7 +156,7 @@ float averageLiveCamperCoordinatorDuty(const evolab::CellPopulation& cells) {
   float sum = 0.0f;
   int count = 0;
   for (const evolab::Organism& organism : cells.organisms()) {
-    if (!organism.alive || !organism.isCampNom() || organism.feedbagOracle) {
+    if (!organism.alive || !organism.isCamper() || organism.feedbagOracle) {
       continue;
     }
     sum += organism.coordinatorMinNodeDuty;
@@ -211,7 +211,7 @@ void writeFuelLedgerHeader(std::ostream& out) {
 
 void logCamperFuelTick(std::ostream& out, int tick, float sun, const evolab::Organism& organism,
                        CamperFuelLedger& ledger) {
-  if (!organism.alive || !organism.isCampNom()) {
+  if (!organism.alive || !organism.isCamper()) {
     return;
   }
 
@@ -274,7 +274,7 @@ PopFuelSnapshot snapshotPopulationFuel(
     std::unordered_map<std::uint32_t, CamperFuelLedger>& ledgers) {
   PopFuelSnapshot snap;
   for (const evolab::Organism& organism : cells.organisms()) {
-    if (!organism.alive || !organism.isCampNom() || organism.feedbagOracle) {
+    if (!organism.alive || !organism.isCamper() || organism.feedbagOracle) {
       continue;
     }
     ++snap.alive;
@@ -295,7 +295,7 @@ PopFuelSnapshot snapshotPopulationFuel(
 std::vector<SeedSpawnRecord> captureSeedCohort(const evolab::CellPopulation& cells) {
   std::vector<SeedSpawnRecord> records;
   for (const evolab::Organism& organism : cells.organisms()) {
-    if (organism.feedbagOracle || !organism.isCampNom() || organism.createdAtTick != 0) {
+    if (organism.feedbagOracle || !organism.isCamper() || organism.createdAtTick != 0) {
       continue;
     }
     SeedSpawnRecord record;
@@ -314,7 +314,7 @@ SpawnLuckSummary analyzeSeedLuck(const evolab::CellPopulation& cells,
   summary.seedCohort = static_cast<int>(seeds.size());
   std::unordered_map<std::uint32_t, bool> aliveById;
   for (const evolab::Organism& organism : cells.organisms()) {
-    if (!organism.alive || !organism.isCampNom() || organism.feedbagOracle) {
+    if (!organism.alive || !organism.isCamper() || organism.feedbagOracle) {
       continue;
     }
     aliveById[organism.id] = true;
@@ -366,10 +366,10 @@ evolab::CellPopulationStats runVisualSessionStats(int tickCount) {
   evolab::SimConfig config;
   evolab::BarrenWorld world(config.seed, config.resolution, evolab::makeTideFromConfig(config));
   evolab::DayCycle dayCycle(evolab::kVisualDayCyclePeriodTicks);
-  const evolab::EnergonConfig energonConfig = makeVisualTankEnergonConfig(config.nomCount);
+  const evolab::EnergonConfig energonConfig = makeVisualTankEnergonConfig(config.camperCount);
   evolab::EnergonField energon(config.seed, energonConfig);
   evolab::CellPopulation cells;
-  cells.seedNoms(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale, config.nomCount,
+  cells.seedCampers(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale, config.camperCount,
                  config.seed);
   cells.installFeedbagReproductionOracle(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale,
                                        world.tickCount());
@@ -378,7 +378,7 @@ evolab::CellPopulationStats runVisualSessionStats(int tickCount) {
     world.tick();
     const float sun = dayCycle.sunIntensity(world.tickCount());
     energon.tick(world, sun, evolab::kWorldCellSize, evolab::kTerrainHeightScale,
-                 cells.liveCampNomCount());
+                 cells.liveCamperCount());
     cells.tick(world, energon, evolab::kWorldCellSize, evolab::kTerrainHeightScale, sun);
   }
   return cells.stats();
@@ -389,10 +389,10 @@ TankRunResult runTankSimulation(int tickCount, int sampleInterval,
   evolab::SimConfig config;
   evolab::BarrenWorld world(config.seed, config.resolution, evolab::makeTideFromConfig(config));
   evolab::DayCycle dayCycle(evolab::kVisualDayCyclePeriodTicks);
-  const evolab::EnergonConfig energonConfig = makeVisualTankEnergonConfig(config.nomCount);
+  const evolab::EnergonConfig energonConfig = makeVisualTankEnergonConfig(config.camperCount);
   evolab::EnergonField energon(config.seed, energonConfig);
   evolab::CellPopulation cells;
-  cells.seedNoms(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale, config.nomCount,
+  cells.seedCampers(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale, config.camperCount,
                  config.seed);
   cells.installFeedbagReproductionOracle(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale,
                                        world.tickCount());
@@ -400,7 +400,7 @@ TankRunResult runTankSimulation(int tickCount, int sampleInterval,
   const std::vector<SeedSpawnRecord> seedCohort = captureSeedCohort(cells);
   TankRunResult result;
   result.tickCount = tickCount;
-  result.aliveStart = countAliveCampNoms(cells);
+  result.aliveStart = countAliveCampers(cells);
   result.aliveMin = result.aliveStart;
   result.minWetEdibleBytes = std::numeric_limits<int>::max();
 
@@ -438,12 +438,12 @@ TankRunResult runTankSimulation(int tickCount, int sampleInterval,
     if (sun > 0.0f) {
       ++result.daylightTicks;
     }
-    const int rainPop = cells.liveCampNomCount();
+    const int rainPop = cells.liveCamperCount();
     energon.tick(world, sun, evolab::kWorldCellSize, evolab::kTerrainHeightScale, rainPop);
     cells.tick(world, energon, evolab::kWorldCellSize, evolab::kTerrainHeightScale, sun);
 
     for (const evolab::Organism& organism : cells.organisms()) {
-      if (!organism.alive || !organism.isCampNom() || organism.feedbagOracle) {
+      if (!organism.alive || !organism.isCamper() || organism.feedbagOracle) {
         continue;
       }
       ++result.camperTickSamples;
@@ -502,7 +502,7 @@ TankRunResult runTankSimulation(int tickCount, int sampleInterval,
     const evolab::EnergonStats stats = evolab::computeEnergonStats(energon);
     const evolab::EnergonSunfallTickStats& sunStats = energon.lastSunfallTickStats();
     const int wetEdibleBytes = stats.wetEdibleBytes;
-    const int alive = countAliveCampNoms(cells);
+    const int alive = countAliveCampers(cells);
     const float avgFamine = averageLiveCamperFamine(cells);
     const float avgDuty = averageLiveCamperCoordinatorDuty(cells);
 
@@ -562,7 +562,7 @@ TankRunResult runTankSimulation(int tickCount, int sampleInterval,
     *fuelLog << "# --- end-of-run camper summary ---\n"
              << "# id\tcohort\tcumBites\thubPeak\thubMin\teatHubDropTicks\thubVentTicks\n";
     for (const evolab::Organism& organism : cells.organisms()) {
-      if (!organism.isCampNom()) {
+      if (!organism.isCamper()) {
         continue;
       }
       const auto it = fuelLedgers.find(organism.id);
@@ -582,7 +582,7 @@ TankRunResult runTankSimulation(int tickCount, int sampleInterval,
   }
 
   result.totalEatHubDropTicks = totalEatHubDropTicks;
-  result.aliveEnd = countAliveCampNoms(cells);
+  result.aliveEnd = countAliveCampers(cells);
   result.cumulativeSpawns = energon.cumulativeSunfallSpawns();
   result.avgSpawnProb = result.daylightTicks > 0
                             ? spawnProbSum / static_cast<float>(result.daylightTicks)
@@ -615,7 +615,7 @@ TankRunResult runTankSimulation(int tickCount, int sampleInterval,
   int offspringAlive = 0;
   int seedOrganicOffspringAlive = 0;
   for (const evolab::Organism& organism : cells.organisms()) {
-    if (!organism.alive || !organism.isCampNom()) {
+    if (!organism.alive || !organism.isCamper()) {
       continue;
     }
     if (organism.feedbagOracle) {
@@ -744,10 +744,10 @@ CycleDiagnosticResult runCycleDiagnostic(int startTick, int cycleTicks) {
   evolab::SimConfig config;
   evolab::BarrenWorld world(config.seed, config.resolution, evolab::makeTideFromConfig(config));
   evolab::DayCycle dayCycle(evolab::kVisualDayCyclePeriodTicks);
-  evolab::EnergonConfig ec = makeVisualTankEnergonConfig(config.nomCount);
+  evolab::EnergonConfig ec = makeVisualTankEnergonConfig(config.camperCount);
   evolab::EnergonField energon(config.seed, ec);
   evolab::CellPopulation cells;
-  cells.seedNoms(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale, config.nomCount, config.seed);
+  cells.seedCampers(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale, config.camperCount, config.seed);
   cells.installFeedbagReproductionOracle(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale,
                                        world.tickCount());
 
@@ -761,7 +761,7 @@ CycleDiagnosticResult runCycleDiagnostic(int startTick, int cycleTicks) {
     world.tick();
     const float sun = dayCycle.sunIntensity(world.tickCount());
     energon.tick(world, sun, evolab::kWorldCellSize, evolab::kTerrainHeightScale,
-                 cells.liveCampNomCount());
+                 cells.liveCamperCount());
     cells.tick(world, energon, evolab::kWorldCellSize, evolab::kTerrainHeightScale, sun);
     if (tick < startTick) {
       prevSun = sun;
@@ -870,13 +870,13 @@ TEST_CASE("rain gate ignores blob shell count when bytes are low", "[energon][ta
   REQUIRE(evolab::energonSunfallSpawnProbability(fewBlobs) == Catch::Approx(1.0f));
 }
 
-TEST_CASE("visual session retains camp nom morphology at tick 600", "[tier3][marathon][viability]") {
+TEST_CASE("visual session retains camper morphology at tick 600", "[tier3][marathon][viability]") {
   const evolab::CellPopulationStats stats = runVisualSessionStats(600);
-  INFO("camp=" << stats.campNomOrganisms << " degraded=" << stats.degradedNomOrganisms
+  INFO("camp=" << stats.camperOrganisms << " degraded=" << stats.degradedCamperOrganisms
                << " stem=" << stats.stemCells);
-  REQUIRE(stats.campNomOrganisms >= 40);
+  REQUIRE(stats.camperOrganisms >= 40);
   REQUIRE(stats.stemCells <= 15);
-  REQUIRE(stats.degradedNomOrganisms <= 10);
+  REQUIRE(stats.degradedCamperOrganisms <= 10);
 }
 
 TEST_CASE("visual session retains P M A neurons on seeded campers at tick 600",
@@ -884,10 +884,10 @@ TEST_CASE("visual session retains P M A neurons on seeded campers at tick 600",
   evolab::SimConfig config;
   evolab::BarrenWorld world(config.seed, config.resolution, evolab::makeTideFromConfig(config));
   evolab::DayCycle dayCycle(evolab::kVisualDayCyclePeriodTicks);
-  const evolab::EnergonConfig energonConfig = makeVisualTankEnergonConfig(config.nomCount);
+  const evolab::EnergonConfig energonConfig = makeVisualTankEnergonConfig(config.camperCount);
   evolab::EnergonField energon(config.seed, energonConfig);
   evolab::CellPopulation cells;
-  cells.seedNoms(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale, config.nomCount,
+  cells.seedCampers(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale, config.camperCount,
                  config.seed);
   cells.installFeedbagReproductionOracle(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale,
                                        world.tickCount());
@@ -896,7 +896,7 @@ TEST_CASE("visual session retains P M A neurons on seeded campers at tick 600",
     world.tick();
     const float sun = dayCycle.sunIntensity(world.tickCount());
     energon.tick(world, sun, evolab::kWorldCellSize, evolab::kTerrainHeightScale,
-                 cells.liveCampNomCount());
+                 cells.liveCamperCount());
     cells.tick(world, energon, evolab::kWorldCellSize, evolab::kTerrainHeightScale, sun);
   }
 

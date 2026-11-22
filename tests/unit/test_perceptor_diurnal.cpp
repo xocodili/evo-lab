@@ -32,7 +32,7 @@ TEST_CASE("paid P scan emits diurnal on P to M axon", "[perceptor][diurnal]") {
   evolab::BarrenWorld world(3, 32);
   evolab::EnergonField energon(1, {});
   evolab::Organism camper =
-      evolab::makeCampNomOrganism(1, 0.0f, 0.0f, 1.0f, 120, 0, evolab::kWorldCellSize);
+      evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 120, 0, evolab::kWorldCellSize);
   evolab::SkeletonNode* perceptor = camper.findNode(evolab::kCampPerceptorId);
   REQUIRE(perceptor != nullptr);
   perceptor->store.assign(8, evolab::kNeuronConfidenceNeutral);
@@ -65,7 +65,7 @@ TEST_CASE("deep torpor skips paid scan but keeps diurnal signal", "[perceptor][d
   evolab::BarrenWorld world(3, 32);
   evolab::EnergonField energon(1, {});
   evolab::Organism camper =
-      evolab::makeCampNomOrganism(1, 0.0f, 0.0f, 1.0f, 120, 0, evolab::kWorldCellSize);
+      evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 120, 0, evolab::kWorldCellSize);
   evolab::SkeletonNode* perceptor = camper.findNode(evolab::kCampPerceptorId);
   REQUIRE(perceptor != nullptr);
   camper.famineUnit = 1.0f;

@@ -10,10 +10,12 @@ int main() {
   evolab::BarrenWorld world(config.seed, config.resolution, evolab::makeTideFromConfig(config));
   evolab::EnergonField energon(config.seed, {});
   evolab::CellPopulation cells;
-  cells.seedNoms(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale, 60, config.seed);
+  cells.seedCampers(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale, 60, config.seed);
   auto t0 = std::chrono::steady_clock::now();
-  cells.tick(world, energon, evolab::kWorldCellSize, evolab::kTerrainHeightScale);
+  for (evolab::Organism& o : const_cast<std::vector<evolab::Organism>&>(cells.organisms())) {
+    o.feed(energon, evolab::kWorldCellSize);
+  }
   auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-t0).count();
-  std.com << "cells.tick empty energon ms=" << ms << std::endl;
+  std::cout << "feed only ms=" << ms << " blobs=" << energon.blobs().size() << std::endl;
   return 0;
 }

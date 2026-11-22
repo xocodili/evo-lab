@@ -23,7 +23,7 @@ void refreshNodeHeightsFromTerrain(Organism& organism, const BarrenWorld& world,
       continue;
     }
     const WaterColumn column = sampleWaterColumn(world, node.worldX, node.worldZ, cellSize, heightScale);
-    node.worldY = placementY(column, NomHabitat::Surface);
+    node.worldY = placementY(column, CamperHabitat::Surface);
   }
 }
 

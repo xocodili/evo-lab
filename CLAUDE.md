@@ -1,0 +1,57 @@
+# evo-lab — notes for coding agents
+
+Current work plan: [docs/UPLIFT-2026-10-20-CAPACITIES-AND-SCAFFOLDING.md](docs/UPLIFT-2026-10-20-CAPACITIES-AND-SCAFFOLDING.md).
+Phases there are approved one at a time by Paul. Do not start a phase without that approval.
+
+## Ground rules (non-negotiable)
+
+1. **Do not tune constants.** Do not change values in `src/sim/CellConstants.hpp`,
+   `src/sim/WorldConstants.hpp`, `src/sim/Chaos.hpp`, `src/sim/WorldBinding.hpp` or
+   `src/sim/CampNeuronGating.hpp` without Paul's explicit approval in the conversation.
+   If a test fails, report it. Do not "fix" it by retuning.
+2. **No hand-authored behaviour.** No reflexes, thresholds, bias terms or special cases added to
+   make organisms behave. Behaviour comes from evolution plus lifetime plasticity. If a behaviour
+   seems to need authoring, stop and ask.
+3. **Physics vs genome.** World physics (which capacities exist, what they cost, socket and
+   binding grammar) is authored. How an organism uses that physics is inherited and evolved.
+4. **Small, tested changes.** Run the tier gates below before declaring work done.
+5. **Keep docs honest.** When something ships, add a dated entry to `docs/RESEARCH-LOG.md` and
+   update the README "Current snapshot". Docs must not claim something is or isn't shipped when
+   the code disagrees.
+
+## Build and test (Windows, PowerShell)
+
+```powershell
+cmake -B build -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release
+cmake --build build --target evo-lab evo-lab-tests
+cd build
+.\tests\evo-lab-tests.exe "[tier3][marathon]"     # primary gate (6000 ticks)
+.\tests\evo-lab-tests.exe "[nursery]"              # tier 2
+ctest -R tier1_diagnostic                          # tier 1
+.\src\evo-lab.exe --headless --frames 120 --seed 42 --exit   # smoke
+```
+
+Run tests from `build/`: the marathon tests write their fuel logs to the working directory.
+Tier decision flow: [tests/TEST_PLAN.md](tests/TEST_PLAN.md).
+
+## Layout
+
+| Path | Role |
+|------|------|
+| `src/sim/` | Simulation: world, tides, energon, organisms, neurons, HGT, parthenogenesis |
+| `src/game/` | Viewer: terrain, renderer, HUD, inspector |
+| `src/app/` | App entry, visual app, headless smoke |
+| `engine/`, `platform/` | Kinematics engine and SDL/OpenGL platform layer |
+| `tests/unit/` | Catch2 tests (`evo-lab-tests`); tiers in `tests/TEST_PLAN.md` |
+| `tools/bench/` | Ad-hoc benchmark and probe sources (not built by CMake) |
+| `docs/` | Design notes, specs, research log |
+| `scripts/` | Asset generation scripts |
+
+## Terminology
+
+- **Camper**: the CAMP organism (Perceptor, Mouth, Computer, Actuator). This is the only name for
+  organisms; the old name was retired on 2026-10-20, so don't reintroduce it in code, tests or docs.
+  Energon is food, not a camper.
+- **Gen-0 morphology** is the **torpedo chain** M—P—C—A (ram-nose mouth, actuator at the tail).
+  The Y-star / hub-star skeleton is legacy and only used by some test morphologies.
+- **Energon**: the byte-string food substrate.

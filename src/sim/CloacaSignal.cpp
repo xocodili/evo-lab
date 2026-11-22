@@ -137,7 +137,7 @@ std::uint8_t cloacaBandTag(const Organism& organism, CloacaBand band) {
 
 void jitterCloacaPaletteBytes(Organism& organism, std::mt19937& rng) {
 
-  if (!organism.isCampNom()) {
+  if (!organism.isCamper()) {
 
     return;
 

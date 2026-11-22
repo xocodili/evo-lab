@@ -70,13 +70,13 @@ inline constexpr float kActuatorMotorIntentMinStroke = 0.08f;
 // Perceptor world-focus outbound uses the same encoding (0=avoid … 7=approach).
 inline constexpr std::uint8_t kPerceptorConfidenceMax = kNeuronConfidenceMax;
 inline constexpr std::uint8_t kPerceptorConfidenceNeutral = kNeuronConfidenceNeutral;
-// CAMP Nom skeleton: legacy Y-star hub arms (dual-computer tests); gen-0 uses torpedo chain.
-inline constexpr float kCampNomArmSeparationRad = 2.094395102f;
+// CAMP camper skeleton: legacy Y-star hub arms (dual-computer tests); gen-0 uses torpedo chain.
+inline constexpr float kCamperArmSeparationRad = 2.094395102f;
 inline constexpr float kCampTorpedoForwardSegmentOffset = 0.0f;
 inline constexpr float kCampPerceptorBindAngle = 0.0f;
-inline constexpr float kCampActuatorBindAngle = -kCampNomArmSeparationRad;
-inline constexpr float kCampMouthBindAngle = kCampNomArmSeparationRad;
-inline constexpr float kCampNomLinkJointAngle = 0.0f;
+inline constexpr float kCampActuatorBindAngle = -kCamperArmSeparationRad;
+inline constexpr float kCampMouthBindAngle = kCamperArmSeparationRad;
+inline constexpr float kCamperLinkJointAngle = 0.0f;
 // Axon-bundle musculature: believe-traffic tension → local yaw delta on each bone.
 inline constexpr float kAxonBundleMaxFlexRad = 0.38f;
 inline constexpr float kAxonBundleFlexGain = 0.34f;
@@ -128,7 +128,7 @@ inline constexpr std::uint32_t kPerceptorTransductionCostPerTick = 1u;
 // Surplus Δ within this band counts as flat (idle regulated duty, DESIGN-NOTES §2.11).
 inline constexpr std::uint32_t kStemEquilibriumDirectionFlatBandBytes =
     kStemCellBasalCostPerTick * 4u + kPerceptorScanCostPerTick + kPerceptorTransductionCostPerTick;
-// Chemotaxis horizon in multiples of cellSize (~nom body scale). Ram-nose torpedo: P sits one
+// Chemotaxis horizon in multiples of cellSize (~camper body scale). Ram-nose torpedo: P sits one
 // segment aft of M — doubled P horizon (4×) previews the corridor before mouth contact; M taste
 // stays at 4× (decoupled from 2×P) so bite/taste overlap does not grow with P. Berg & Purcell
 // run-and-tumble bias is body-length scaled (Gardiner & Atema 2010; Hueter et al. 2004 JEB).

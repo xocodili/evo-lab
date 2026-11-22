@@ -97,7 +97,7 @@ int countFieldOrigin(const evolab::EnergonField& field, evolab::EnergonOrigin or
   return count;
 }
 
-void tickCampNomFull(evolab::Organism& organism, evolab::BarrenWorld& world,
+void tickCamperFull(evolab::Organism& organism, evolab::BarrenWorld& world,
                      evolab::EnergonField& energon, float cellSize, float heightScale,
                      float sunIntensity, evolab::SkeletonNode* mouth) {
   const float halfExtent = worldHalfExtent(world, cellSize);
@@ -135,7 +135,7 @@ void tickCampNomFull(evolab::Organism& organism, evolab::BarrenWorld& world,
 }
 
 // Feedbag oracle: IV drip at mouth — skip perceive so threat/mate reflex does not block grazing.
-void tickCampNomFeedbag(evolab::Organism& organism, evolab::BarrenWorld& world,
+void tickCamperFeedbag(evolab::Organism& organism, evolab::BarrenWorld& world,
                         evolab::EnergonField& energon, float cellSize, float heightScale,
                         evolab::SkeletonNode& mouth) {
   const float halfExtent = worldHalfExtent(world, cellSize);
@@ -169,8 +169,8 @@ std::size_t totalOrganismFuel(const evolab::Organism& organism) {
   return organism.totalFuelBytes();
 }
 
-bool campNomNeuronsIntact(const evolab::Organism& organism) {
-  if (!organism.isCampNom()) {
+bool camperNeuronsIntact(const evolab::Organism& organism) {
+  if (!organism.isCamper()) {
     return false;
   }
   for (const evolab::SkeletonNode& node : organism.nodes) {
@@ -241,7 +241,7 @@ FeedbagOracleResult runFeedbagOracle(int cycleDays, int worldSeed, int energonSe
   }
 
   evolab::EnergonField energon = makeFoodWellField(energonSeed);
-  evolab::Organism organism = evolab::makeCampNomOrganism(
+  evolab::Organism organism = evolab::makeCamperOrganism(
       1, wetX, wetZ, 1.0f, evolab::kTicksPerStemCellDay * 2, 0, evolab::kWorldCellSize);
   prepareFeedbagOracleAxons(organism);
   organism.alive = true;
@@ -275,7 +275,7 @@ FeedbagOracleResult runFeedbagOracle(int cycleDays, int worldSeed, int energonSe
     const float sun = dayCycle.sunIntensity(world.tickCount());
     energon.tick(world, sun, evolab::kWorldCellSize, evolab::kTerrainHeightScale);
     ensureAbundantFoodAtMouth(energon, *mouth, evolab::kWorldCellSize);
-    tickCampNomFeedbag(organism, world, energon, evolab::kWorldCellSize,
+    tickCamperFeedbag(organism, world, energon, evolab::kWorldCellSize,
                        evolab::kTerrainHeightScale, *mouth);
 
     if (mouth->ateThisTick) {
@@ -345,7 +345,7 @@ FeedbagOracleResult runFeedbagOracle(int cycleDays, int worldSeed, int energonSe
                          static_cast<std::int64_t>(twoThirdFuel)) /
       static_cast<float>(thirdTicks);
   result.alive = organism.alive;
-  result.campIntact = campNomNeuronsIntact(organism);
+  result.campIntact = camperNeuronsIntact(organism);
   return result;
 }
 
@@ -398,7 +398,7 @@ TEST_CASE("upper bound satiety: abundant food regulates crawl and expels hub sig
   REQUIRE(findWetWorldSite(world, evolab::kWorldCellSize, wetX, wetZ));
 
   evolab::EnergonField energon = makeFoodWellField(11);
-  evolab::Organism organism = evolab::makeCampNomOrganism(
+  evolab::Organism organism = evolab::makeCamperOrganism(
       1, wetX, wetZ, 1.0f, evolab::kTicksPerStemCellDay * 2, 0, evolab::kWorldCellSize);
   organism.alive = true;
   organism.heading = 0.0f;
@@ -429,7 +429,7 @@ TEST_CASE("upper bound satiety: abundant food regulates crawl and expels hub sig
     world.tick();
     energon.tick(world, 1.0f, evolab::kWorldCellSize, evolab::kTerrainHeightScale);
     ensureAbundantFoodAtMouth(energon, *mouth, evolab::kWorldCellSize);
-    tickCampNomFull(organism, world, energon, evolab::kWorldCellSize,
+    tickCamperFull(organism, world, energon, evolab::kWorldCellSize,
                     evolab::kTerrainHeightScale, 1.0f, mouth);
 
     if (tick == kWarmupTicks) {
@@ -471,7 +471,7 @@ TEST_CASE("upper bound satiety: abundant food regulates crawl and expels hub sig
                         << " hubBytes=" << organism.computerHubFuelBytes());
 
   REQUIRE(organism.alive);
-  REQUIRE(organism.isCampNom());
+  REQUIRE(organism.isCamper());
   REQUIRE(window.ticks == kMeasureTicks);
 
   // Feedbag grazing when allowed; pre-satiated hub still suppresses most bites via threat/reflex.
@@ -492,7 +492,7 @@ TEST_CASE("satiety ramp: continuous feeding increases hub toward expulsion thres
   REQUIRE(findWetWorldSite(world, evolab::kWorldCellSize, wetX, wetZ));
 
   evolab::EnergonField energon = makeFoodWellField(13);
-  evolab::Organism organism = evolab::makeCampNomOrganism(
+  evolab::Organism organism = evolab::makeCamperOrganism(
       1, wetX, wetZ, 1.0f, evolab::kTicksPerStemCellDay, 0, evolab::kWorldCellSize);
   organism.alive = true;
   organism.heading = 0.0f;
@@ -515,7 +515,7 @@ TEST_CASE("satiety ramp: continuous feeding increases hub toward expulsion thres
     energon.tick(world, 1.0f, evolab::kWorldCellSize, evolab::kTerrainHeightScale);
     ensureAbundantFoodAtMouth(energon, *mouth, evolab::kWorldCellSize);
     const int signalsBefore = countFieldOrigin(energon, evolab::EnergonOrigin::Cloaca);
-    tickCampNomFull(organism, world, energon, evolab::kWorldCellSize,
+    tickCamperFull(organism, world, energon, evolab::kWorldCellSize,
                     evolab::kTerrainHeightScale, 1.0f, mouth);
     signalExpulsions +=
         countFieldOrigin(energon, evolab::EnergonOrigin::Cloaca) - signalsBefore;
@@ -529,7 +529,7 @@ TEST_CASE("satiety ramp: continuous feeding increases hub toward expulsion thres
                    << " bites=" << totalBites << " signalExpulsions=" << signalExpulsions);
 
   REQUIRE(organism.alive);
-  REQUIRE(organism.isCampNom());
+  REQUIRE(organism.isCamper());
   REQUIRE(totalBites >= 100);
   REQUIRE(hubPeak >= hubStart);
   // Hub may not reach computer satiation threshold in 4000 ticks from nominal spawn.

@@ -1,44 +1,46 @@
 # Evo-Lab
 
-A **virtual evolutionary laboratory** in a procedural **3D tidal world**. Watch **Noms** — the things that **nom** — swim, starve, die, and begin to **exchange wiring** in an early-Earth-style shallow sea.
+A **virtual evolutionary laboratory** in a procedural **3D tidal world**. Watch **campers** swim, eat, starve, die, and begin to **exchange wiring** in an early-Earth-style shallow sea.
 
 Public **work-in-progress**: experimental, fun to run, behaviour and APIs will change. See [docs/MARKETING-COMMS.md](docs/MARKETING-COMMS.md) for visual language and [docs/HGT-INSERTION.md](docs/HGT-INSERTION.md) for the latest evolution mechanics.
 
-![CAMP Nom lifecycle: full topology, partial decomposition, death-feast INSERTION](assets/docs/hgt-camp-nom-lifecycle.png)
+## What are campers?
 
-## What are Noms?
-
-**Noms** is the umbrella name for wet-layer life that exists mainly to **nom**:
-
-| Kind | What it is |
+| Term | What it is |
 |------|------------|
-| **Organisms** | Structured life — **CAMP** chain (Perceptor, Mouth, Computer, Actuator), Y-star skeleton, 12 neural axons |
+| **Camper** | A **CAMP** organism (Perceptor, Mouth, Computer, Actuator) on a torpedo chain skeleton (M—P—C—A, mouth first), 12 neural axons |
 | **Energon** | Byte-string food — sunfall rain, cloaca trails, corpse fragments |
-
-**Energon** is the technical food substrate; **Nom** is the friendly collective.
 
 ## Current snapshot (Phase 2.x)
 
 - Procedural heightmap terrain with **global tides**, hydrology, and water-column bands (dry → open deep)
-- **CAMP Nom** — P scans, M feeds (with postingestive diet / gag reflex), C hub digests & dispatches, A propels; universal **0–7 confidence** bytes on neural axons
-- **Horizontal gene transfer (R0)** — death leaves **partial topology** (dangling axons); rare **uncapped-end INSERTION** when another Nom brushes the open stub at a corpse (**death feast**)
+- **CAMP camper** — P scans, M feeds (with postingestive diet / gag reflex), C hub digests & dispatches, A propels; universal **0–7 confidence** bytes on neural axons
+- **Gen-0 morphology** — colinear **torpedo chain** M—P—C—A (ram-nose mouth, actuator at the tail), grown from a stem assembly plan
+- **Horizontal gene transfer (R0)** — death leaves **partial topology** (dangling axons); rare **uncapped-end INSERTION** when another camper brushes the open stub at a corpse (**death feast**)
+- **Parthenogenesis (R1)** — asexual reproduction with two-layer entropy (structural + parametric) and a unified energon ledger (shipped 2026-08-28)
 - **Axon transit basal** — idle/dangling wires still drain fuel from survivors
-- Interactive **SDL + OpenGL** viewer (default ~60 CAMP Noms on wet terrain)
-- **Catch2** unit tests (153+) including statistical **death feast** dock calibration
+- Interactive **SDL + OpenGL** viewer (default ~60 CAMP campers on wet terrain)
+- **Catch2** unit tests (~295 cases) in three tiers — see [tests/TEST_PLAN.md](tests/TEST_PLAN.md)
 - Headless smoke test
 
-**Not yet:** parthenogenesis / vertical reproduction, Grover birth floor, geography curriculum, full genotype string evolution.
+**Not yet:** Grover birth floor, mating (R2), geography curriculum, full genotype string evolution. Planned next: [docs/UPLIFT-2026-10-20-CAPACITIES-AND-SCAFFOLDING.md](docs/UPLIFT-2026-10-20-CAPACITIES-AND-SCAFFOLDING.md).
 
 ## Design documentation
 
 | Doc | Contents |
 |-----|----------|
+| [docs/UPLIFT-2026-10-20-CAPACITIES-AND-SCAFFOLDING.md](docs/UPLIFT-2026-10-20-CAPACITIES-AND-SCAFFOLDING.md) | Current work plan: capacities, seeds, evolved controllers |
+| [docs/RESEARCH-LOG.md](docs/RESEARCH-LOG.md) | Dated observations and shipped changes |
 | [docs/DESIGN-NOTES.md](docs/DESIGN-NOTES.md) | Architecture, metabolism, trust/chaos |
 | [docs/HGT-INSERTION.md](docs/HGT-INSERTION.md) | HGT + INSERTION spec (R0) |
 | [docs/EVOLUTION.md](docs/EVOLUTION.md) | Rollout plan, literature, parthenogenesis economics |
 | [docs/PARTHENOGENESIS.md](docs/PARTHENOGENESIS.md) | R1 asexual reproduction — two-layer entropy, energon ledger |
-| [docs/MARKETING-COMMS.md](docs/MARKETING-COMMS.md) | Public visual language & tone |
+| [docs/WORLD-BINDING-GRAMMAR.md](docs/WORLD-BINDING-GRAMMAR.md) | Socket/binding physics vs inherited assembly plans |
 | [docs/KINEMATICS.md](docs/KINEMATICS.md) | Skeleton FK / bundle gaps |
+| [docs/KINEMATICS-PHYSICS-DESIGN.md](docs/KINEMATICS-PHYSICS-DESIGN.md) | Articulated body physics design |
+| [docs/TESTING-PHASE0.md](docs/TESTING-PHASE0.md) | Verification layers (unit, smoke, visual) |
+| [docs/MARKETING-COMMS.md](docs/MARKETING-COMMS.md) | Public visual language & tone |
+| [docs/ART-STYLE.md](docs/ART-STYLE.md), [docs/SPRITE-ANIMATION.md](docs/SPRITE-ANIMATION.md) | Art direction and neuron sprites |
 
 ## Requirements
 
@@ -94,13 +96,13 @@ cd path\to\evo-lab
 Optional flags:
 
 ```powershell
-.\evo-lab.exe --seed 42 --resolution 128 --nom-count 60
+.\evo-lab.exe --seed 42 --resolution 128 --camper-count 60
 .\evo-lab.exe --help
 ```
 
 **Controls:** drag = orbit · scroll = zoom · **Space** = pause · **R** = regenerate world · **Esc** = quit
 
-Hover a Nom for the live inspector (P/M/C/A stores, axon signals, focus).
+Hover a camper for the live inspector (P/M/C/A stores, axon signals, focus).
 
 ### Troubleshooting (Windows)
 
@@ -133,10 +135,10 @@ Run the built game (assets are copied next to the exe by CMake):
 
 ```powershell
 .\build\src\evo-lab.exe
-# optional: --seed 42 --resolution 128 --archetype nom --nom-count 60
+# optional: --seed 42 --resolution 128 --archetype camper --camper-count 60
 ```
 
-**Archetypes:** `nom` (default CAMP), `stem`, `actuator`
+**Archetypes:** `camper` (default CAMP), `stem`, `actuator`
 
 **Packaging for itch:** zip everything under `build\src\` (exe + `assets\` + `resources\`), not the exe alone.
 
@@ -147,7 +149,7 @@ Requires a local build (`evo-lab-tests` target):
 ```powershell
 .\build\tests\evo-lab-tests.exe "[hgt]"
 .\build\tests\evo-lab-tests.exe "[death_feast]"   # rub-until-fire INSERTION calibration
-.\build\tests\evo-lab-tests.exe "[nom]"
+.\build\tests\evo-lab-tests.exe "[camper]"
 .\build\tests\evo-lab-tests.exe "[water]"
 ```
 
@@ -161,10 +163,15 @@ Headless (no GPU), from a build tree:
 
 | Path | Role |
 |------|------|
-| `src/sim/` | World, tides, Noms, energon, HGT, organisms |
+| `src/sim/` | World, tides, campers, energon, HGT, parthenogenesis, organisms |
 | `src/game/` | Terrain, renderer, HUD, inspector |
-| `assets/docs/` | Public diagrams |
-| `tests/` | Catch2 unit tests |
+| `src/app/` | App entry, visual app, headless smoke |
+| `engine/`, `platform/` | Kinematics engine; SDL/OpenGL platform layer |
+| `assets/`, `resources/` | Fonts, public diagrams, neuron sprites |
+| `tests/` | Catch2 unit tests and tier plan |
+| `tools/bench/` | Ad-hoc benchmark/probe sources (not built by CMake) |
+| `scripts/` | Asset generation scripts |
+| `docs/` | Design notes, specs, research log |
 
 ## Contributing
 

@@ -80,7 +80,7 @@ float stemEquilibriumDirectionFactor(const StemEquilibriumParams& params) {
 }
 
 bool campCoordinatorSkipsBasalPayment(const Organism& organism, const SkeletonNode& node) {
-  if (!organism.isCampNom() || node.neuron == NeuronType::None) {
+  if (!organism.isCamper() || node.neuron == NeuronType::None) {
     return false;
   }
   std::vector<std::uint8_t>* pool = neuronFuelPool(const_cast<Organism&>(organism),
@@ -227,7 +227,7 @@ bool campBodyDistress(const Organism& organism) {
 }
 
 bool campBodyMateReady(const Organism& organism, std::uint64_t simTick) {
-  if (!organism.isCampNom() || !organism.alive) {
+  if (!organism.isCamper() || !organism.alive) {
     return false;
   }
   if (hubFuelConfidence(computerHubFuelBytes(organism)) < kComputerSatiationConfidence) {
@@ -500,7 +500,7 @@ bool tryPayStemBasalCost(Organism& organism, SkeletonNode& node) {
     return true;
   }
 
-  if (organism.isCampNom() && node.neuron != NeuronType::Computer &&
+  if (organism.isCamper() && node.neuron != NeuronType::Computer &&
       node.neuron != NeuronType::None &&
       tryConsumeHubVitalFuel(organism, kStemCellBasalCostPerTick)) {
     return true;
@@ -513,7 +513,7 @@ bool tryPayStemBasalCost(Organism& organism, SkeletonNode& node) {
     }
   }
 
-  if (node.neuron == NeuronType::Mouth && !organism.isCampNom() &&
+  if (node.neuron == NeuronType::Mouth && !organism.isCamper() &&
       computerHubFuelBytes(organism) >= kStemCellBasalCostPerTick) {
     hubStoreConsumeBack(organism, kStemCellBasalCostPerTick);
     return true;

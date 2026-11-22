@@ -14,12 +14,12 @@ int main() {
   evolab::DayCycle dayCycle(evolab::kVisualDayCyclePeriodTicks);
   evolab::EnergonConfig ec;
   ec.populationScaledRain = true;
-  ec.rainPopulationBaseline = config.nomCount;
+  ec.rainPopulationBaseline = config.camperCount;
   ec.maxBlobs = 6000;
   ec.spawnRateMax = 10.0f;
   evolab::EnergonField energon(config.seed, ec);
   evolab::CellPopulation cells;
-  cells.seedNoms(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale, config.nomCount, config.seed);
+  cells.seedCampers(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale, config.camperCount, config.seed);
   cells.installFeedbagReproductionOracle(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale, world.tickCount());
 
   float maxFullnessDay = 0, maxBytes = 0;
@@ -30,7 +30,7 @@ int main() {
   for (int tick = 0; tick < 6000; ++tick) {
     world.tick();
     float sun = dayCycle.sunIntensity(world.tickCount());
-    energon.tick(world, sun, evolab::kWorldCellSize, evolab::kTerrainHeightScale, cells.liveCampNomCount());
+    energon.tick(world, sun, evolab::kWorldCellSize, evolab::kTerrainHeightScale, cells.liveCamperCount());
     cells.tick(world, energon, evolab::kWorldCellSize, evolab::kTerrainHeightScale, sun);
     auto st = evolab::computeEnergonStats(energon);
     auto& ss = energon.lastSunfallTickStats();

@@ -10,7 +10,7 @@
 
 TEST_CASE("cloaca palette bands are heritable with ordered jitter", "[cloaca][information]") {
   evolab::Organism parent =
-      evolab::makeCampNomOrganism(1, 0.0f, 0.0f, 1.0f, evolab::kTicksPerStemCellDay, 0,
+      evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, evolab::kTicksPerStemCellDay, 0,
                                   evolab::kWorldCellSize);
   std::mt19937 rng(42);
   parent.finalizeSpawn(rng);
@@ -31,7 +31,7 @@ TEST_CASE("cloaca palette bands are heritable with ordered jitter", "[cloaca][in
 TEST_CASE("organism vents its own jittered cloaca palette byte", "[cloaca][information]") {
   evolab::EnergonField field(1, {});
   evolab::Organism organism =
-      evolab::makeCampNomOrganism(1, 0.0f, 0.0f, 1.0f, evolab::kTicksPerStemCellDay * 2, 0, 1.0f);
+      evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, evolab::kTicksPerStemCellDay * 2, 0, 1.0f);
   std::mt19937 rng(7);
   organism.finalizeSpawn(rng);
   organism.cloacaDistressByte = 40;

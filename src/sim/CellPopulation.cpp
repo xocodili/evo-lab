@@ -232,14 +232,14 @@ void CellPopulation::seedActuatorOrganisms(const BarrenWorld& world, float cellS
       });
 }
 
-void CellPopulation::seedNoms(const BarrenWorld& world, float cellSize, float heightScale, int count,
+void CellPopulation::seedCampers(const BarrenWorld& world, float cellSize, float heightScale, int count,
                               std::uint64_t seed) {
   (void)seed;
   seedOnWetTerrain(
-      world, cellSize, heightScale, count, kChaosSaltNom, true, 100,
+      world, cellSize, heightScale, count, kChaosSaltCamper, true, 100,
       [this, &world, cellSize](float wx, float wz, float wy, std::mt19937& rng) {
         const float spawnYaw = chaosSpawnHeading(rng);
-        return makeCampNomOrganism(nextId_++, wx, wz, wy, chaosInitialStorage(rng),
+        return makeCamperOrganism(nextId_++, wx, wz, wy, chaosInitialStorage(rng),
                                    world.tickCount(), nominalBoneLength(cellSize), spawnYaw);
       },
       [&world, cellSize, heightScale](Organism& organism, std::mt19937& rng) {
@@ -257,7 +257,7 @@ void CellPopulation::installFeedbagReproductionOracle(const BarrenWorld& world, 
   (void)cellSize;
   (void)heightScale;
   for (Organism& organism : organisms_) {
-    if (!organism.alive || !organism.isCampNom() || organism.feedbagOracle) {
+    if (!organism.alive || !organism.isCamper() || organism.feedbagOracle) {
       continue;
     }
     ::evolab::installFeedbagReproductionOracle(organism, simTick);
@@ -362,7 +362,7 @@ void CellPopulation::tick(const BarrenWorld& world, EnergonField& energon, float
   }
 
   for (Organism& organism : organisms_) {
-    if (!organism.alive || !organism.isCampNom()) {
+    if (!organism.alive || !organism.isCamper()) {
       continue;
     }
     for (SkeletonNode& node : organism.nodes) {
@@ -378,10 +378,10 @@ void CellPopulation::tick(const BarrenWorld& world, EnergonField& energon, float
                    organisms_.end());
 }
 
-int CellPopulation::liveCampNomCount() const {
+int CellPopulation::liveCamperCount() const {
   int count = 0;
   for (const Organism& organism : organisms_) {
-    if (organism.alive && organism.isCampNom()) {
+    if (organism.alive && organism.isCamper()) {
       ++count;
     }
   }
@@ -393,13 +393,13 @@ CellPopulationStats CellPopulation::stats() const {
   out.liveCells = static_cast<int>(organisms_.size());
   out.organisms = countOrganisms(organisms_);
   for (const Organism& organism : organisms_) {
-    if (organism.isCampNom()) {
-      ++out.campNomOrganisms;
+    if (organism.isCamper()) {
+      ++out.camperOrganisms;
       out.mouthNeurons += organism.mouthCount();
       out.skeletonLinks += static_cast<int>(organism.links.size());
       out.neuralAxons += static_cast<int>(organism.neuralAxons.size());
     } else if (organism.hasPerceptorNeurons()) {
-      ++out.degradedNomOrganisms;
+      ++out.degradedCamperOrganisms;
       out.skeletonLinks += static_cast<int>(organism.links.size());
       out.neuralAxons += static_cast<int>(organism.neuralAxons.size());
     } else if (organism.hasActuatorNeurons()) {

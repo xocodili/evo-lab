@@ -13,7 +13,7 @@ int main() {
   evolab::EnergonConfig ec; ec.spawnRateMax = 14.f; ec.maxBlobs = 2200;
   evolab::EnergonField energon(config.seed, ec);
   evolab::CellPopulation cells;
-  cells.seedNoms(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale, 60, config.seed);
+  cells.seedCampers(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale, 60, config.seed);
   evolab::DayCycle dayCycle(1800.f);
   auto t0 = clock::now();
   for (int i = 0; i < 5000; ++i) {

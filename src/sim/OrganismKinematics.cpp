@@ -38,7 +38,7 @@ bool skeletonHasMuscleBundles(const Organism& organism) {
 auto makeHeightAtXZ(const BarrenWorld& world, float cellSize, float heightScale) {
   return [&](float x, float z) {
     const WaterColumn column = sampleWaterColumn(world, x, z, cellSize, heightScale);
-    return placementY(column, NomHabitat::Surface);
+    return placementY(column, CamperHabitat::Surface);
   };
 }
 
@@ -50,7 +50,7 @@ void refreshAllNodeSurfaceHeights(Organism& organism, const BarrenWorld& world, 
     }
     const WaterColumn column =
         sampleWaterColumn(world, node.worldX, node.worldZ, cellSize, heightScale);
-    node.worldY = placementY(column, NomHabitat::Surface);
+    node.worldY = placementY(column, CamperHabitat::Surface);
   }
 }
 

@@ -42,14 +42,14 @@ void seedPopulation(CellPopulation& cells, const SimConfig& config, const Barren
                     float cellSize, float heightScale) {
   switch (config.archetype) {
     case SeedArchetype::StemCell:
-      cells.seedStemCells(world, cellSize, heightScale, config.nomCount, config.seed);
+      cells.seedStemCells(world, cellSize, heightScale, config.camperCount, config.seed);
       break;
     case SeedArchetype::Actuator:
-      cells.seedActuatorOrganisms(world, cellSize, heightScale, config.nomCount, config.seed);
+      cells.seedActuatorOrganisms(world, cellSize, heightScale, config.camperCount, config.seed);
       break;
-    case SeedArchetype::Nom:
+    case SeedArchetype::Camper:
     default:
-      cells.seedNoms(world, cellSize, heightScale, config.nomCount, config.seed);
+      cells.seedCampers(world, cellSize, heightScale, config.camperCount, config.seed);
       break;
   }
 }
@@ -114,7 +114,7 @@ void centerCameraOnPopulation(engine::OrbitCamera& camera, const CellPopulation&
   float sumZ = 0.0f;
   int count = 0;
   for (const Organism& organism : cells.organisms()) {
-    if (!organism.alive || !organism.isCampNom()) {
+    if (!organism.alive || !organism.isCamper()) {
       continue;
     }
     sumX += organism.rootWorldX();
@@ -145,8 +145,8 @@ int runVisualApp(const CliArgs& args) {
   DayCycle dayCycle(kVisualDayCyclePeriodTicks);
   EnergonConfig energonConfig;
   energonConfig.populationScaledRain = true;
-  energonConfig.rainPopulationBaseline = config.nomCount;
-  energonConfig.maxBlobs = std::max(4000, config.nomCount * 100);
+  energonConfig.rainPopulationBaseline = config.camperCount;
+  energonConfig.maxBlobs = std::max(4000, config.camperCount * 100);
   EnergonField energon(config.seed, energonConfig);
   CellPopulation cells;
   game::TerrainMesh mesh = game::buildTerrainMesh(world.heightmap(), kWorldCellSize);
@@ -160,15 +160,15 @@ int runVisualApp(const CliArgs& args) {
 
   const CellPopulationStats seedStats = cells.stats();
   std::cout << "World ready (" << cells.organisms().size() << " organisms: "
-            << seedStats.campNomOrganisms << " CAMP Noms, " << seedStats.stemCells
+            << seedStats.camperOrganisms << " CAMP campers, " << seedStats.stemCells
             << " stem, archetype=" << seedArchetypeLabel(config.archetype) << "). Opening window...\n";
-  if (config.archetype == SeedArchetype::Nom && seedStats.campNomOrganisms == 0) {
-    std::cerr << "WARNING: --archetype nom but no CAMP Noms were seeded. "
+  if (config.archetype == SeedArchetype::Camper && seedStats.camperOrganisms == 0) {
+    std::cerr << "WARNING: --archetype camper but no CAMP campers were seeded. "
                  "Rebuild evo-lab.exe or check wet spawn sites.\n";
   }
   if (config.archetype == SeedArchetype::StemCell) {
     std::cerr << "NOTE: StemCell dev mode — perceptor/M-P-A wiring is inactive. "
-                 "Use --archetype nom to test the CAMP Nom.\n";
+                 "Use --archetype camper to test the CAMP camper.\n";
   }
   std::cout.flush();
 
@@ -263,7 +263,7 @@ int runVisualApp(const CliArgs& args) {
     }
   }
 
-  std::cout << "Phase 2.x — " << seedArchetypeLabel(config.archetype) << " Noms\n";
+  std::cout << "Phase 2.x — " << seedArchetypeLabel(config.archetype) << "\n";
   if (config.visualMaxFps > 0.0f) {
     std::cout << "Visual frame cap: " << config.visualMaxFps << " FPS (sim " << config.fixedSimHz
               << " Hz)\n";
@@ -271,7 +271,7 @@ int runVisualApp(const CliArgs& args) {
     std::cout << "Visual frame cap: off (sim " << config.fixedSimHz << " Hz)\n";
   }
   std::cout << "Controls: drag=orbit, WASD=pan, scroll=zoom, Space=pause, C=recenter, R=regenerate, V=neuron overlays, Esc=quit\n";
-  std::cout << "Hover a Nom to inspect architecture.\n";
+  std::cout << "Hover a camper to inspect architecture.\n";
   std::cout.flush();
   trace.step("ready");
   lastTime = std::chrono::steady_clock::now();
@@ -369,7 +369,7 @@ int runVisualApp(const CliArgs& args) {
       for (int i = 0; i < steps; ++i) {
         world.tick();
         const float sun = dayCycle.sunIntensity(world.tickCount());
-        const int rainPopulation = cells.liveCampNomCount();
+        const int rainPopulation = cells.liveCamperCount();
         energon.tick(world, sun, kWorldCellSize, kTerrainHeightScale, rainPopulation);
         cells.tick(world, energon, kWorldCellSize, kTerrainHeightScale, sun);
         if (debugLogPtr) {
@@ -419,7 +419,7 @@ int runVisualApp(const CliArgs& args) {
     diag.energonCap = energonConfig.maxBlobs;
     diag.energon = computeEnergonStats(energon);
     const int rainPop =
-        effectiveRainPopulation(cells.liveCampNomCount(), energonConfig.rainPopulationBaseline);
+        effectiveRainPopulation(cells.liveCamperCount(), energonConfig.rainPopulationBaseline);
     diag.rainFoodQuotaBytes = static_cast<int>(rainCycleFieldBytesForPopulation(rainPop));
     diag.rainGateFullness = energonRainGateFullness(
         diag.energon.wetEdibleBytes, diag.energon.blobCount, energonConfig.maxBlobs, rainPop);
@@ -429,8 +429,8 @@ int runVisualApp(const CliArgs& args) {
     diag.liveCells = cellStats.liveCells;
     diag.organisms = cellStats.organisms;
     diag.stemCells = cellStats.stemCells;
-    diag.campNomOrganisms = cellStats.campNomOrganisms;
-    diag.degradedNomOrganisms = cellStats.degradedNomOrganisms;
+    diag.camperOrganisms = cellStats.camperOrganisms;
+    diag.degradedCamperOrganisms = cellStats.degradedCamperOrganisms;
     diag.mouthOrganisms = cellStats.mouthOrganisms;
     diag.mouthNeurons = cellStats.mouthNeurons;
     diag.archetypeLabel = seedArchetypeLabel(config.archetype);

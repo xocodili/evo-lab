@@ -18,7 +18,7 @@ namespace {
 
 evolab::Organism makeCampAt(float x, float z, std::uint32_t id, std::size_t storage) {
   evolab::Organism organism =
-      evolab::makeCampNomOrganism(id, x, z, 1.0f, storage, 0, 1.0f);
+      evolab::makeCamperOrganism(id, x, z, 1.0f, storage, 0, 1.0f);
   organism.alive = true;
   return organism;
 }

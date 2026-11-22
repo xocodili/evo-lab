@@ -418,7 +418,7 @@ bool payActuatorStrokeCost(Organism& organism, std::uint32_t bytesRequested,
     return false;
   }
 
-  if (organism.isCampNom()) {
+  if (organism.isCamper()) {
     SkeletonNode* motor = findActuatorNode(organism);
     if (motor == nullptr || !motor->alive) {
       return false;
@@ -483,7 +483,7 @@ void tickActuatorOrganism(Organism& organism, const BarrenWorld& world, float ce
 
   const float startX = root->worldX;
   const float startZ = root->worldZ;
-  if (organism.isCampNom()) {
+  if (organism.isCamper()) {
     organism.campAdvectStartX = startX;
     organism.campAdvectStartZ = startZ;
     organism.campActuatorProprio.pending = false;
@@ -511,7 +511,7 @@ void tickActuatorOrganism(Organism& organism, const BarrenWorld& world, float ce
 
   MotorIntent motorIntent{};
   ActuatorInteroception interoception{};
-  if (organism.isCampNom()) {
+  if (organism.isCamper()) {
     interoception = gatherActuatorInteroception(organism, motorNode->id, simTick);
     motorIntent = computeCampMotorIntent(interoception, motorNode->coordinatorDutyScale);
     organism.lastActuatorInteroception = interoception;
@@ -547,7 +547,7 @@ void tickActuatorOrganism(Organism& organism, const BarrenWorld& world, float ce
   }
 
   const std::uint32_t strokeRequest =
-      organism.isCampNom() ? motorIntent.strokeBytes : kActuatorStrokeCostPerTick;
+      organism.isCamper() ? motorIntent.strokeBytes : kActuatorStrokeCostPerTick;
   if (!organism.disableNurseryLocomotion && organism.lastInWater &&
       payActuatorStrokeCost(organism, strokeRequest, organism.lastStrokeBytesFromBody,
                             organism.lastStrokeBytesFromActuatorStore)) {
@@ -565,7 +565,7 @@ void tickActuatorOrganism(Organism& organism, const BarrenWorld& world, float ce
     const float thrustZ = std::cos(campLocomotionBodyYaw(organism)) * mechanicalThrust;
     if (organism.usesArticulatedLocomotion()) {
       float thrustHeading = campLocomotionBodyYaw(organism);
-      if (organism.isCampNom() && interoception.perceptorLocked &&
+      if (organism.isCamper() && interoception.perceptorLocked &&
           interoception.focusKind == PerceptFocusKind::Threat &&
           interoception.flee > interoception.approach) {
         thrustHeading = normalizeAngle(interoception.gazeHeading + interoception.focusBearing +
@@ -573,7 +573,7 @@ void tickActuatorOrganism(Organism& organism, const BarrenWorld& world, float ce
       }
       queueCampStrokeImpulse(organism, motorNode->id, mechanicalThrust, thrustHeading,
                              clamp01(organism.lastActuatorNetDrive));
-      if (organism.isCampNom()) {
+      if (organism.isCamper()) {
         organism.campActuatorProprio.pending = true;
         organism.campActuatorProprio.startX = startX;
         organism.campActuatorProprio.startZ = startZ;
@@ -614,11 +614,11 @@ void tickActuatorOrganism(Organism& organism, const BarrenWorld& world, float ce
 
   evolab::emitCampActuatorSignals(organism, simTick);
 
-  if (organism.isCampNom()) {
+  if (organism.isCamper()) {
     commitActuatorMouthInboundPrior(organism, interoception, simTick);
   }
 
-  if (!organism.isCampNom()) {
+  if (!organism.isCamper()) {
     const float dx = root->worldX - startX;
     const float dz = root->worldZ - startZ;
     organism.lastDisplacement = std::sqrt(dx * dx + dz * dz);
@@ -626,7 +626,7 @@ void tickActuatorOrganism(Organism& organism, const BarrenWorld& world, float ce
 }
 
 void finalizeCampActuatorProprioception(Organism& organism, std::uint64_t simTick) {
-  if (!organism.isCampNom() || !organism.alive) {
+  if (!organism.isCamper() || !organism.alive) {
     return;
   }
   SkeletonNode* root = organism.findNode(organism.rootNodeId);

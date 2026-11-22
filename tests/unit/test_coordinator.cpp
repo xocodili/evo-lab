@@ -26,10 +26,10 @@ TEST_CASE("stem cell coordinator throttles duty when hub replete", "[coordinator
   REQUIRE(organism.coordinatorDutyScale >= evolab::kCoordinatorMinDutyScale);
 }
 
-TEST_CASE("camp nom coordinator runs on every neuron node", "[coordinator][camp]") {
+TEST_CASE("camper coordinator runs on every neuron node", "[coordinator][camp]") {
   evolab::BarrenWorld world(3, 32);
   evolab::Organism camper =
-      evolab::makeCampNomOrganism(1, 0.0f, 0.0f, 1.0f, evolab::kTicksPerStemCellDay, 0,
+      evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, evolab::kTicksPerStemCellDay, 0,
                                   evolab::kWorldCellSize);
   camper.updateKinematics(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale);
 
@@ -49,7 +49,7 @@ TEST_CASE("camp nom coordinator runs on every neuron node", "[coordinator][camp]
 
 TEST_CASE("computer register seeds from mini-C proto template", "[coordinator][camp]") {
   evolab::Organism camper =
-      evolab::makeCampNomOrganism(1, 0.0f, 0.0f, 1.0f, 120, 0, evolab::kWorldCellSize);
+      evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 120, 0, evolab::kWorldCellSize);
   const evolab::SkeletonNode* computer = camper.findNode(evolab::kCampComputerId);
   REQUIRE(computer != nullptr);
   REQUIRE(computer->computerRegister[0] == computer->coordinatorRegister[0]);
@@ -61,7 +61,7 @@ TEST_CASE("recursive mini-C throttles full C dispatch after coordinator tick", "
   evolab::BarrenWorld world(3, 32);
   evolab::EnergonField energon(1, {});
   evolab::Organism camper =
-      evolab::makeCampNomOrganism(1, 0.0f, 0.0f, 1.0f, evolab::kTicksPerStemCellDay, 0,
+      evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, evolab::kTicksPerStemCellDay, 0,
                                   evolab::kWorldCellSize);
   evolab::SkeletonNode* computer = camper.findNode(evolab::kCampComputerId);
   REQUIRE(computer != nullptr);
@@ -90,7 +90,7 @@ TEST_CASE("symmetric mouth taste marks ambiguity for tumble bias", "[coordinator
 
 TEST_CASE("famine stress lowers duty when hub empty and field barren", "[coordinator][famine][regulation]") {
   evolab::Organism camper =
-      evolab::makeCampNomOrganism(1, 0.0f, 0.0f, 1.0f, evolab::kTicksPerStemCellDay, 0,
+      evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, evolab::kTicksPerStemCellDay, 0,
                                   evolab::kWorldCellSize);
   evolab::SkeletonNode* computer = camper.findNode(evolab::kCampComputerId);
   REQUIRE(computer != nullptr);
@@ -121,7 +121,7 @@ TEST_CASE("famine stress lowers duty when hub empty and field barren", "[coordin
 
 TEST_CASE("feast suppresses famine when hub and field food are abundant", "[coordinator][famine]") {
   evolab::Organism camper =
-      evolab::makeCampNomOrganism(1, 0.0f, 0.0f, 1.0f, 120, 0, evolab::kWorldCellSize);
+      evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 120, 0, evolab::kWorldCellSize);
   evolab::assignComputerHubFuel(camper, evolab::kComputerHubStoreMaxBytes, 1);
   for (evolab::SkeletonNode& node : camper.nodes) {
     if (node.neuron == evolab::NeuronType::Mouth) {
@@ -135,7 +135,7 @@ TEST_CASE("feast suppresses famine when hub and field food are abundant", "[coor
 
 TEST_CASE("computer outbound reflects famine abundance", "[coordinator][famine]") {
   evolab::Organism camper =
-      evolab::makeCampNomOrganism(1, 0.0f, 0.0f, 1.0f, 120, 0, evolab::kWorldCellSize);
+      evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 120, 0, evolab::kWorldCellSize);
   const evolab::SkeletonNode* computer = camper.findNode(evolab::kCampComputerId);
   REQUIRE(computer != nullptr);
   camper.famineUnit = 0.9f;

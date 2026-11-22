@@ -8,7 +8,7 @@ namespace {
 
 const char* kHudSizeTemplate =
     "evo-lab  Phase 2.x\n"
-    "Archetype: CAMP Nom\n"
+    "Archetype: CAMP camper\n"
     "FPS: 9999.9\n"
     "Time: Night 23:59  sun 100%\n"
     "Tide: +99.9  Falling  [-99..+99]\n"
@@ -17,8 +17,8 @@ const char* kHudSizeTemplate =
     "  food 999999 / 999999 B  gate 999%%  rain 999%%\n"
     "  sunfall 999%%  night-famine 9\n"
     "  max blobs 9999 / 9999\n"
-    "Cells: 999 CAMP Noms (999 degraded, 999 stem)\n"
-    "Hover: Nom #99999 CAMP\n"
+    "Cells: 999 CAMP campers (999 degraded, 999 stem)\n"
+    "Hover: Camper #99999 CAMP\n"
     "Tick: 99999999  Seed: 99999999\n"
     "[Paused]";
 
@@ -39,7 +39,7 @@ std::string formatDiagnosticsText(const SimDiagnostics& stats) {
       "  food %d / %d B  gate %.0f%%  rain %.0f%%\n"
       "  sunfall %.0f%%  night-famine %d\n"
       "  max blobs %d / %d\n"
-      "Cells: %d CAMP Noms (%d degraded, %d stem)\n"
+      "Cells: %d CAMP campers (%d degraded, %d stem)\n"
       "%s\n"
       "Tick: %llu  Seed: %llu\n"
       "%s",
@@ -51,7 +51,7 @@ std::string formatDiagnosticsText(const SimDiagnostics& stats) {
       stats.rainFoodQuotaBytes, stats.rainGateFullness * 100.0f,
       stats.rainSpawnProbability * 100.0f, stats.rainEffectiveSun * 100.0f,
       stats.rainNightFamine ? 1 : 0, stats.energon.blobCount, stats.energonCap,
-      stats.campNomOrganisms, stats.degradedNomOrganisms, stats.stemCells, hoverLine,
+      stats.camperOrganisms, stats.degradedCamperOrganisms, stats.stemCells, hoverLine,
       static_cast<unsigned long long>(stats.simTick),
       static_cast<unsigned long long>(stats.seed), stats.paused ? "[Paused]" : "");
   return buffer;

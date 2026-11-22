@@ -84,7 +84,7 @@ std::string formatOrganismArchitectureLabel(const Organism& organism, std::uint6
       const SkeletonNode* mouthNode = findMouthNode(organism);
       const SkeletonNode* actuatorNode = findActuatorNode(organism);
       std::snprintf(buffer, sizeof(buffer),
-                    "Nom #%u (degraded CAMP)\n"
+                    "Camper #%u (degraded CAMP)\n"
                     "Type: partial chain — M/A lost, not a stem cell\n"
                     "Nodes: %zu  Links: %zu  Axons: %zu\n"
                     "Fuel: P %zu (%s)  M %zu (%s)  A %zu (%s)\n"
@@ -159,7 +159,7 @@ std::string formatOrganismArchitectureLabel(const Organism& organism, std::uint6
                            NeuronType::Actuator);
     }
     std::snprintf(buffer, sizeof(buffer),
-                  "Nom #%u\n"
+                  "Camper #%u\n"
                   "Type: CAMP %s%s%s\n"
                   "Nodes: %zu  Links: %zu  Axons: %zu\n"
                   "Heading: %.0f deg  senseR: %.2f cells  wallet caps P×%.2f C×%.2f\n"
@@ -176,7 +176,7 @@ std::string formatOrganismArchitectureLabel(const Organism& organism, std::uint6
                   "  stroke: %s (%u B)  drive: %.0f%%  inhibit: %s\n"
                   "Land-adjacent: %s  %s",
                   organism.id, genotype.c_str(),
-                  organism.isCampNom() ? "" : " freak",
+                  organism.isCamper() ? "" : " freak",
                   organism.feedbagOracle ? " (feedbag reproduction oracle)" : "",
                   organism.nodes.size(), organism.links.size(), organism.neuralAxons.size(),
                   organism.heading * 180.0f / 3.14159265f, organism.senseRadiusFactor,
@@ -217,7 +217,7 @@ std::string formatOrganismArchitectureLabel(const Organism& organism, std::uint6
                                              ? organism.lastDisplacement / organism.lastIntendedThrust
                                              : 0.0f;
     std::snprintf(buffer, sizeof(buffer),
-                  "Nom #%u\n"
+                  "Camper #%u\n"
                   "Type: actuator (1 A, no mouth)\n"
                   "Storage: %zu bytes (%.2f d)\n"
                   "Heading: %.0f deg\n"
@@ -318,20 +318,20 @@ std::string formatOrganismHoverSummary(const Organism& organism) {
                     static_cast<unsigned>(organism.lastPerceptConfidence));
     }
     std::snprintf(buffer, sizeof(buffer),
-                  "Hover: Nom #%u %s%s%s P %zu M %zu C %zu A %zu sense %s",
-                  organism.id, genotype.c_str(), organism.isCampNom() ? "" : " freak",
+                  "Hover: Camper #%u %s%s%s P %zu M %zu C %zu A %zu sense %s",
+                  organism.id, genotype.c_str(), organism.isCamper() ? "" : " freak",
                   organism.feedbagOracle ? " [feedbag oracle]" : "",
                   perceptorNode != nullptr ? perceptorNode->store.size() : 0,
                   mouthNode != nullptr ? mouthNode->store.size() : 0,
                   organism.computerHubFuelBytes(),
                   actuatorNode != nullptr ? actuatorNode->store.size() : 0, senseSummary);
   } else if (organism.hasActuatorNeurons() && !organism.hasMouthNeurons()) {
-    std::snprintf(buffer, sizeof(buffer), "Hover: Nom #%u actuator (d=%.3f, stroke %s)",
+    std::snprintf(buffer, sizeof(buffer), "Hover: Camper #%u actuator (d=%.3f, stroke %s)",
                   organism.id, organism.lastDisplacement,
                   organism.lastStrokePaid ? "paid" : "skipped");
   } else if (!organism.hasMouthNeurons() && !organism.hasActuatorNeurons()) {
     if (organism.hasPerceptorNeurons()) {
-      std::snprintf(buffer, sizeof(buffer), "Hover: Nom #%u degraded CAMP", organism.id);
+      std::snprintf(buffer, sizeof(buffer), "Hover: Camper #%u degraded CAMP", organism.id);
     } else {
       std::snprintf(buffer, sizeof(buffer), "Hover: StemCell #%u (undifferentiated)", organism.id);
     }
