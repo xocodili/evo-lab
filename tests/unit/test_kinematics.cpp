@@ -1,11 +1,11 @@
-#include "engine/kinematics/ForwardKinematics.hpp"
-#include "engine/kinematics/ArticulatedDynamics.hpp"
-#include "engine/kinematics/BoneDistanceConstraint.hpp"
-#include "engine/kinematics/JointConstraint.hpp"
-#include "engine/kinematics/KinematicLocalPose.hpp"
-#include "engine/kinematics/KinematicSkeleton.hpp"
-#include "engine/kinematics/Math.hpp"
-#include "engine/kinematics/NodeMediumDrag.hpp"
+#include "engine/core/kinematics/ForwardKinematics.hpp"
+#include "engine/core/kinematics/ArticulatedDynamics.hpp"
+#include "engine/core/kinematics/BoneDistanceConstraint.hpp"
+#include "engine/core/kinematics/JointConstraint.hpp"
+#include "engine/core/kinematics/KinematicLocalPose.hpp"
+#include "engine/core/kinematics/KinematicSkeleton.hpp"
+#include "engine/core/kinematics/Math.hpp"
+#include "engine/core/kinematics/NodeMediumDrag.hpp"
 
 #include "sim/BarrenWorld.hpp"
 #include "sim/CampTopology.hpp"
@@ -23,10 +23,10 @@
 
 namespace {
 
-using evolab::engine::kinematics::KinematicBone;
-using evolab::engine::kinematics::KinematicLocalPose;
-using evolab::engine::kinematics::KinematicNodePose;
-using evolab::engine::kinematics::KinematicSkeleton;
+using engine::core::kinematics::KinematicBone;
+using engine::core::kinematics::KinematicLocalPose;
+using engine::core::kinematics::KinematicNodePose;
+using engine::core::kinematics::KinematicSkeleton;
 
 float edgeLength(const KinematicNodePose& a, const KinematicNodePose& b) {
   return std::hypot(b.worldX - a.worldX, b.worldZ - a.worldZ);
@@ -57,7 +57,7 @@ KinematicSkeleton buildColinearChain(int linkCount, float segmentLength) {
 void solveChainFk(const KinematicSkeleton& skeleton, std::span<KinematicNodePose> nodes,
                   float rootWorldYaw = 0.0f) {
   const KinematicLocalPose pose = KinematicLocalPose::zeros(skeleton.jointCount());
-  REQUIRE(evolab::engine::kinematics::solveForwardKinematics(
+  REQUIRE(engine::core::kinematics::solveForwardKinematics(
       skeleton, pose, rootWorldYaw, nodes, [](float, float) { return 0.0f; }));
 }
 
@@ -116,7 +116,7 @@ TEST_CASE("engine forward kinematics places equilateral triangle", "[engine][kin
       {3, 0.0f, 0.0f, 0.0f},
   }};
 
-  REQUIRE(evolab::engine::kinematics::solveTreeForwardKinematicsFlat(
+  REQUIRE(engine::core::kinematics::solveTreeForwardKinematicsFlat(
       std::span(nodes), std::span<const KinematicBone>(nominalTriangleBones()), 1, 0.0f));
 
   const float side = edgeLength(nodes[0], nodes[1]);
@@ -138,7 +138,7 @@ TEST_CASE("hierarchical FK composes parent yaw along chain", "[engine][kinematic
   }};
   const KinematicLocalPose pose = KinematicLocalPose::zeros(skeleton.jointCount());
 
-  REQUIRE(evolab::engine::kinematics::solveForwardKinematics(
+  REQUIRE(engine::core::kinematics::solveForwardKinematics(
       skeleton, pose, 0.0f, std::span(nodes), [](float, float) { return 0.0f; }));
 
   REQUIRE(nodes[1].worldX == Catch::Approx(1.0f).margin(0.05f));
@@ -156,9 +156,9 @@ TEST_CASE("local pose delta rotates joint from bind", "[engine][kinematics]") {
   }};
 
   KinematicLocalPose pose = KinematicLocalPose::zeros(skeleton.jointCount());
-  pose.yawDelta(1) = evolab::engine::kinematics::kPi / 2.0f;
+  pose.yawDelta(1) = engine::core::kinematics::kPi / 2.0f;
 
-  REQUIRE(evolab::engine::kinematics::solveForwardKinematics(
+  REQUIRE(engine::core::kinematics::solveForwardKinematics(
       skeleton, pose, 0.0f, std::span(nodes), [](float, float) { return 0.0f; }));
 
   REQUIRE(nodes[1].worldX == Catch::Approx(1.0f).margin(0.05f));
@@ -166,7 +166,7 @@ TEST_CASE("local pose delta rotates joint from bind", "[engine][kinematics]") {
 }
 
 TEST_CASE("joint constraint clamps local yaw", "[engine][kinematics]") {
-  evolab::engine::kinematics::JointConstraint constraint;
+  engine::core::kinematics::JointConstraint constraint;
   constraint.maxLocalYaw = 0.25f;
   constraint.minLocalYaw = -0.25f;
   REQUIRE(constraint.resolve(0.0f, 2.0f) == Catch::Approx(0.25f));
@@ -187,7 +187,7 @@ TEST_CASE("skeleton joint constraint limits solved pose", "[engine][kinematics]"
   KinematicLocalPose pose = KinematicLocalPose::zeros(skeleton.jointCount());
   pose.yawDelta(1) = 1.0f;
 
-  REQUIRE(evolab::engine::kinematics::solveForwardKinematics(
+  REQUIRE(engine::core::kinematics::solveForwardKinematics(
       skeleton, pose, 0.0f, std::span(nodes), [](float, float) { return 0.0f; }));
 
   REQUIRE(nodes[1].worldX == Catch::Approx(0.0f).margin(0.05f));
@@ -200,7 +200,7 @@ TEST_CASE("engine translateNodesXZ moves every node equally", "[engine][kinemati
       {2, 4.0f, 0.0f, -1.0f},
   }};
 
-  evolab::engine::kinematics::translateNodesXZ(std::span(nodes), 0.5f, -1.25f);
+  engine::core::kinematics::translateNodesXZ(std::span(nodes), 0.5f, -1.25f);
 
   REQUIRE(nodes[0].worldX == Catch::Approx(1.5f));
   REQUIRE(nodes[0].worldZ == Catch::Approx(0.75f));
@@ -221,28 +221,28 @@ TEST_CASE("axial impulse at root propagates to distal node with bone constraints
 
   const float noseZBefore = nodes[3].worldZ;
 
-  evolab::engine::kinematics::ArticulatedBodyState state =
-      evolab::engine::kinematics::ArticulatedBodyState::zeros(skeleton.jointCount());
-  evolab::engine::kinematics::ExternalImpulse impulse;
+  engine::core::kinematics::ArticulatedBodyState state =
+      engine::core::kinematics::ArticulatedBodyState::zeros(skeleton.jointCount());
+  engine::core::kinematics::ExternalImpulse impulse;
   impulse.nodeId = 1;
   impulse.impulseX = 0.0f;
   impulse.impulseZ = 0.05f;
 
-  evolab::engine::kinematics::ArticulatedStepParams params;
+  engine::core::kinematics::ArticulatedStepParams params;
   params.linearDrag = 0.0f;
   params.invMass = 1.0f;
   params.solveBoneConstraints = true;
   params.boneConstraintIterations = 16;
 
-  REQUIRE(evolab::engine::kinematics::stepArticulatedBody(
+  REQUIRE(engine::core::kinematics::stepArticulatedBody(
       skeleton, state, std::span(nodes),
-      std::span<const evolab::engine::kinematics::MuscleCommand>{},
-      std::span<const evolab::engine::kinematics::ExternalImpulse>(&impulse, 1), params,
+      std::span<const engine::core::kinematics::MuscleCommand>{},
+      std::span<const engine::core::kinematics::ExternalImpulse>(&impulse, 1), params,
       [](float, float) { return 0.0f; }));
 
   REQUIRE(nodes[0].worldZ == Catch::Approx(0.05f).margin(1e-4f));
   REQUIRE(nodes[3].worldZ == Catch::Approx(noseZBefore + 0.05f).margin(0.06f));
-  REQUIRE(evolab::engine::kinematics::maxBoneLengthError(skeleton, std::span(nodes)) ==
+  REQUIRE(engine::core::kinematics::maxBoneLengthError(skeleton, std::span(nodes)) ==
           Catch::Approx(0.0f).margin(0.02f));
 }
 
@@ -257,10 +257,10 @@ TEST_CASE("medium drag without impulse still restores bone lengths when constrai
   }};
   solveChainFk(skeleton, std::span(nodes));
 
-  evolab::engine::kinematics::ArticulatedBodyState state =
-      evolab::engine::kinematics::ArticulatedBodyState::zeros(skeleton.jointCount());
+  engine::core::kinematics::ArticulatedBodyState state =
+      engine::core::kinematics::ArticulatedBodyState::zeros(skeleton.jointCount());
 
-  evolab::engine::kinematics::ArticulatedStepParams params;
+  engine::core::kinematics::ArticulatedStepParams params;
   params.mediumVelX = 0.18f;
   params.mediumVelZ = 0.0f;
   params.nodeLinearDrag = 0.45f;
@@ -269,13 +269,13 @@ TEST_CASE("medium drag without impulse still restores bone lengths when constrai
   params.solveBoneConstraints = true;
   params.boneConstraintIterations = 16;
 
-  REQUIRE(evolab::engine::kinematics::stepArticulatedBody(
+  REQUIRE(engine::core::kinematics::stepArticulatedBody(
       skeleton, state, std::span(nodes),
-      std::span<const evolab::engine::kinematics::MuscleCommand>{},
-      std::span<const evolab::engine::kinematics::ExternalImpulse>{}, params,
+      std::span<const engine::core::kinematics::MuscleCommand>{},
+      std::span<const engine::core::kinematics::ExternalImpulse>{}, params,
       [](float, float) { return 0.0f; }));
 
-  REQUIRE(evolab::engine::kinematics::maxBoneLengthError(skeleton, std::span(nodes)) ==
+  REQUIRE(engine::core::kinematics::maxBoneLengthError(skeleton, std::span(nodes)) ==
           Catch::Approx(0.0f).margin(0.03f));
 }
 
@@ -290,10 +290,10 @@ TEST_CASE("world pose sync keeps camp chain stable across consecutive drag ticks
   }};
   solveChainFk(skeleton, std::span(nodes));
 
-  evolab::engine::kinematics::ArticulatedBodyState state =
-      evolab::engine::kinematics::ArticulatedBodyState::zeros(skeleton.jointCount());
+  engine::core::kinematics::ArticulatedBodyState state =
+      engine::core::kinematics::ArticulatedBodyState::zeros(skeleton.jointCount());
 
-  evolab::engine::kinematics::ArticulatedStepParams params;
+  engine::core::kinematics::ArticulatedStepParams params;
   params.mediumVelX = 0.12f;
   params.mediumVelZ = -0.04f;
   params.nodeLinearDrag = 0.35f;
@@ -306,17 +306,17 @@ TEST_CASE("world pose sync keeps camp chain stable across consecutive drag ticks
   float prevNoseZ = noseZBefore;
   float maxTickJump = 0.0f;
   for (int tick = 0; tick < 8; ++tick) {
-    REQUIRE(evolab::engine::kinematics::stepArticulatedBody(
+    REQUIRE(engine::core::kinematics::stepArticulatedBody(
         skeleton, state, std::span(nodes),
-        std::span<const evolab::engine::kinematics::MuscleCommand>{},
-        std::span<const evolab::engine::kinematics::ExternalImpulse>{}, params,
+        std::span<const engine::core::kinematics::MuscleCommand>{},
+        std::span<const engine::core::kinematics::ExternalImpulse>{}, params,
         [](float, float) { return 0.0f; }));
     maxTickJump = std::max(maxTickJump, std::abs(nodes[3].worldZ - prevNoseZ));
     prevNoseZ = nodes[3].worldZ;
   }
 
   REQUIRE(maxTickJump < 0.35f);
-  REQUIRE(evolab::engine::kinematics::maxBoneLengthError(skeleton, std::span(nodes)) ==
+  REQUIRE(engine::core::kinematics::maxBoneLengthError(skeleton, std::span(nodes)) ==
           Catch::Approx(0.0f).margin(0.04f));
 }
 
@@ -328,20 +328,20 @@ TEST_CASE("muscle PD bends joint toward target yaw delta", "[engine][kinematics]
       {2, 0.0f, 0.0f, 0.0f},
   }};
 
-  evolab::engine::kinematics::ArticulatedBodyState state =
-      evolab::engine::kinematics::ArticulatedBodyState::zeros(skeleton.jointCount());
-  evolab::engine::kinematics::MuscleCommand muscle;
+  engine::core::kinematics::ArticulatedBodyState state =
+      engine::core::kinematics::ArticulatedBodyState::zeros(skeleton.jointCount());
+  engine::core::kinematics::MuscleCommand muscle;
   muscle.jointIndex = 1;
   muscle.targetYawDelta = 0.35f;
   muscle.stiffness = 0.45f;
   muscle.damping = 0.1f;
 
   for (int tick = 0; tick < 40; ++tick) {
-    REQUIRE(evolab::engine::kinematics::stepArticulatedBody(
+    REQUIRE(engine::core::kinematics::stepArticulatedBody(
         skeleton, state, std::span(nodes),
-        std::span<const evolab::engine::kinematics::MuscleCommand>(&muscle, 1),
-        std::span<const evolab::engine::kinematics::ExternalImpulse>{},
-        evolab::engine::kinematics::ArticulatedStepParams{}, [](float, float) { return 0.0f; }));
+        std::span<const engine::core::kinematics::MuscleCommand>(&muscle, 1),
+        std::span<const engine::core::kinematics::ExternalImpulse>{},
+        engine::core::kinematics::ArticulatedStepParams{}, [](float, float) { return 0.0f; }));
   }
 
   REQUIRE(state.jointYawDelta[1] == Catch::Approx(0.35f).margin(0.08f));
@@ -358,23 +358,23 @@ TEST_CASE("rootWorldYaw lives in body state and integrates from rootYawRate",
   }};
   solveChainFk(skeleton, std::span(nodes));
 
-  evolab::engine::kinematics::ArticulatedBodyState state =
-      evolab::engine::kinematics::ArticulatedBodyState::zeros(skeleton.jointCount());
+  engine::core::kinematics::ArticulatedBodyState state =
+      engine::core::kinematics::ArticulatedBodyState::zeros(skeleton.jointCount());
   state.rootYawRate = 0.05f;
 
-  evolab::engine::kinematics::ArticulatedStepParams params;
+  engine::core::kinematics::ArticulatedStepParams params;
   params.linearDrag = 0.0f;
   params.yawDamping = 0.0f;
 
-  REQUIRE(evolab::engine::kinematics::stepArticulatedBody(
+  REQUIRE(engine::core::kinematics::stepArticulatedBody(
       skeleton, state, std::span(nodes),
-      std::span<const evolab::engine::kinematics::MuscleCommand>{},
-      std::span<const evolab::engine::kinematics::ExternalImpulse>{}, params,
+      std::span<const engine::core::kinematics::MuscleCommand>{},
+      std::span<const engine::core::kinematics::ExternalImpulse>{}, params,
       [](float, float) { return 0.0f; }));
 
   REQUIRE(state.rootWorldYaw == Catch::Approx(0.05f).margin(1e-4f));
 
-  REQUIRE(evolab::engine::kinematics::solveForwardKinematicsFromBodyState(
+  REQUIRE(engine::core::kinematics::solveForwardKinematicsFromBodyState(
       skeleton, state, std::span(nodes), [](float, float) { return 0.0f; }));
   REQUIRE(nodes[2].worldZ == Catch::Approx(2.0f).margin(0.08f));
 }
@@ -386,7 +386,7 @@ TEST_CASE("engine forward kinematics uses height callback per node", "[engine][k
   }};
   const std::vector<KinematicBone> bones = {{1, 2, 2.0f, 0.0f}};
 
-  const bool ok = evolab::engine::kinematics::solveTreeForwardKinematics(
+  const bool ok = engine::core::kinematics::solveTreeForwardKinematics(
       std::span(nodes), std::span<const KinematicBone>(bones), 1, 0.0f,
       [](float x, float z) { return (x + z) * 10.0f; });
   REQUIRE(ok);
@@ -413,14 +413,14 @@ TEST_CASE("bone distance constraints restore link lengths after root push on str
   constexpr float kPush = 0.45f;
   nodes[0].worldZ += kPush;
 
-  evolab::engine::kinematics::BoneDistanceConstraintParams params;
+  engine::core::kinematics::BoneDistanceConstraintParams params;
   params.pinnedNodeId = 1;
   params.hasPinnedNode = true;
   params.iterationCount = 16;
-  REQUIRE(evolab::engine::kinematics::solveBoneDistanceConstraints(skeleton, std::span(nodes),
+  REQUIRE(engine::core::kinematics::solveBoneDistanceConstraints(skeleton, std::span(nodes),
                                                                    params));
 
-  REQUIRE(evolab::engine::kinematics::maxBoneLengthError(skeleton, std::span(nodes)) ==
+  REQUIRE(engine::core::kinematics::maxBoneLengthError(skeleton, std::span(nodes)) ==
           Catch::Approx(0.0f).margin(0.02f));
   REQUIRE(nodes[3].worldZ == Catch::Approx(noseZBefore + kPush).margin(0.06f));
   REQUIRE(nodes[0].worldZ == Catch::Approx(kPush).margin(1e-4f));
@@ -449,7 +449,7 @@ TEST_CASE("bone distance constraints propagate tail push to nose on bent four-li
   KinematicLocalPose pose = KinematicLocalPose::zeros(skeleton.jointCount());
   pose.yawDelta(2) = 0.35f;
   pose.yawDelta(3) = -0.25f;
-  REQUIRE(evolab::engine::kinematics::solveForwardKinematics(
+  REQUIRE(engine::core::kinematics::solveForwardKinematics(
       skeleton, pose, 0.0f, std::span(nodes), [](float, float) { return 0.0f; }));
 
   const float noseZBefore = nodes[3].worldZ;
@@ -457,14 +457,14 @@ TEST_CASE("bone distance constraints propagate tail push to nose on bent four-li
   constexpr float kPush = 0.35f;
   nodes[0].worldZ += kPush;
 
-  evolab::engine::kinematics::BoneDistanceConstraintParams params;
+  engine::core::kinematics::BoneDistanceConstraintParams params;
   params.pinnedNodeId = 1;
   params.hasPinnedNode = true;
   params.iterationCount = 24;
-  REQUIRE(evolab::engine::kinematics::solveBoneDistanceConstraints(skeleton, std::span(nodes),
+  REQUIRE(engine::core::kinematics::solveBoneDistanceConstraints(skeleton, std::span(nodes),
                                                                    params));
 
-  REQUIRE(evolab::engine::kinematics::maxBoneLengthError(skeleton, std::span(nodes)) ==
+  REQUIRE(engine::core::kinematics::maxBoneLengthError(skeleton, std::span(nodes)) ==
           Catch::Approx(0.0f).margin(0.03f));
   const float noseDisp =
       std::hypot(nodes[3].worldX - noseXBefore, nodes[3].worldZ - noseZBefore);
@@ -489,14 +489,14 @@ TEST_CASE("per-node medium drag displaces nose more than mid chain on cross flow
   const float midXBefore = nodes[1].worldX;
   const float noseXBefore = nodes[3].worldX;
 
-  evolab::engine::kinematics::applyPerNodeMediumDrag(skeleton, std::span(nodes), 0.25f, 0.0f, 0.5f,
+  engine::core::kinematics::applyPerNodeMediumDrag(skeleton, std::span(nodes), 0.25f, 0.0f, 0.5f,
                                                      0.35f);
 
-  evolab::engine::kinematics::BoneDistanceConstraintParams params;
+  engine::core::kinematics::BoneDistanceConstraintParams params;
   params.pinnedNodeId = 1;
   params.hasPinnedNode = true;
   params.iterationCount = 16;
-  REQUIRE(evolab::engine::kinematics::solveBoneDistanceConstraints(skeleton, std::span(nodes),
+  REQUIRE(engine::core::kinematics::solveBoneDistanceConstraints(skeleton, std::span(nodes),
                                                                    params));
 
   const float midDisp = std::abs(nodes[1].worldX - midXBefore);
@@ -515,13 +515,13 @@ TEST_CASE("bone distance constraints work on minimal two-link chain",
   solveChainFk(skeleton, std::span(nodes));
 
   nodes[0].worldZ += 0.2f;
-  evolab::engine::kinematics::BoneDistanceConstraintParams params;
+  engine::core::kinematics::BoneDistanceConstraintParams params;
   params.pinnedNodeId = 1;
   params.hasPinnedNode = true;
-  REQUIRE(evolab::engine::kinematics::solveBoneDistanceConstraints(skeleton, std::span(nodes),
+  REQUIRE(engine::core::kinematics::solveBoneDistanceConstraints(skeleton, std::span(nodes),
                                                                    params));
 
-  REQUIRE(evolab::engine::kinematics::maxBoneLengthError(skeleton, std::span(nodes)) ==
+  REQUIRE(engine::core::kinematics::maxBoneLengthError(skeleton, std::span(nodes)) ==
           Catch::Approx(0.0f).margin(0.02f));
   REQUIRE(edgeLength(nodes[0], nodes[1]) == Catch::Approx(1.25f).margin(0.02f));
   REQUIRE(nodes[1].worldZ == Catch::Approx(0.2f + 1.25f).margin(0.05f));

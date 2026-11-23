@@ -2,6 +2,7 @@
 // receiver, carries "what was": steady input settles lower, a change passes through strongly.
 
 #include "sim/CellConstants.hpp"
+#include "sim/Chaos.hpp"
 #include "sim/NeuralAxon.hpp"
 #include "sim/NeuronSignal.hpp"
 
@@ -79,7 +80,7 @@ TEST_CASE("short-term genes are jittered and state is reset", "[axon][stp]") {
   evolab::NeuralAxon axon;
   std::uint64_t tick = 0;
   sendFor(axon, evolab::kNeuronConfidenceMax, tick, 100);
-  std::mt19937 rng(7);
+  evolab::Rng rng(7);
   evolab::jitterAxonShortTermGenes(axon, rng);
   REQUIRE(axon.stpResource == 1.0f);
   REQUIRE_FALSE(axon.stpPrimed);

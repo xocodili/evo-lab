@@ -1,5 +1,7 @@
 #pragma once
 
+#include "engine/core/random/Random.hpp"
+
 
 
 #include "sim/Heightmap.hpp"
@@ -45,6 +47,8 @@ public:
 
 
   std::uint64_t tickCount() const { return tick_; }
+  // The world's randomness: a fresh tick seed every tick; consumers derive keyed streams.
+  const engine::core::random::WorldRandom& random() const { return random_; }
 
   std::uint64_t seed() const { return seed_; }
 
@@ -107,6 +111,7 @@ private:
 
 
   std::uint64_t seed_ = 0;
+  engine::core::random::WorldRandom random_;
 
   int resolution_ = 0;
 

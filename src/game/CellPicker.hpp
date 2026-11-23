@@ -1,6 +1,6 @@
 #pragma once
 
-#include "engine/Camera.hpp"
+#include "engine/core/gfx/Camera.hpp"
 #include "sim/Organism.hpp"
 
 #include <cstdint>
@@ -9,7 +9,7 @@
 namespace evolab::game {
 
 std::uint32_t pickOrganismAtScreen(const std::vector<Organism>& organisms,
-                                   const engine::OrbitCamera& camera, int viewportW, int viewportH,
+                                   const engine::core::gfx::OrbitCamera& camera, int viewportW, int viewportH,
                                    int mouseX, int mouseY, float pickRadiusPx = 22.0f);
 
 }  // namespace evolab::game

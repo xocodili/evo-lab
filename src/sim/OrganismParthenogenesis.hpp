@@ -1,6 +1,7 @@
 #pragma once
 
 #include "sim/Organism.hpp"
+#include "sim/Chaos.hpp"
 
 #include <cstdint>
 #include <random>
@@ -48,7 +49,7 @@ void tickParthenogenesisPass(std::vector<Organism>& population, const BarrenWorl
 
 // Test/oracle helper — production path uses unified morphogenesis in attemptParthenogenesis.
 Organism cloneCampChildFromParent(const Organism& parent, std::uint32_t childId, float wx,
-                                  float wz, float wy, std::uint64_t simTick, std::mt19937& rng,
+                                  float wz, float wy, std::uint64_t simTick, Rng& rng,
                                   float structuralRate);
 
 }  // namespace evolab

@@ -6,15 +6,13 @@
 #include "sim/CellConstants.hpp"
 #include "sim/Chaos.hpp"
 #include "sim/CampTopology.hpp"
-#include "sim/NeuronTick.hpp"
-#include "sim/NeuronCoordinator.hpp"
 #include "sim/NeuronStem.hpp"
-#include "sim/OrganismComputer.hpp"
-#include "sim/EnergonConveyance.hpp"
 #include "sim/NeuronSignal.hpp"
 #include "sim/OrganismHgt.hpp"
 #include "sim/OrganismParthenogenesis.hpp"
 #include "sim/Organism.hpp"
+#include "sim/StemPhysics.hpp"
+#include "sim/Capacities.hpp"
 #include "sim/TideAdvection.hpp"
 #include "sim/WaterColumn.hpp"
 #include "sim/WorldConstants.hpp"
@@ -73,7 +71,7 @@ float worldHalfExtent(const BarrenWorld& world, float cellSize) {
 }
 
 bool trySampleWetSpawnSite(const BarrenWorld& world, float cellSize, float heightScale, float half,
-                           std::mt19937& rng, float& wx, float& wz, float& wy) {
+                           Rng& rng, float& wx, float& wz, float& wy) {
   std::uniform_real_distribution<float> posDist(-half, half);
   wx = posDist(rng);
   wz = posDist(rng);
@@ -131,8 +129,8 @@ int countOrganisms(const std::vector<Organism>& organisms) {
 void CellPopulation::seedOnWetTerrain(
     const BarrenWorld& world, float cellSize, float heightScale, int count,
     std::uint64_t seedSalt, bool clearFirst, int maxAttemptsPerOrganism,
-    const std::function<Organism(float, float, float, std::mt19937&)>& build,
-    const std::function<void(Organism&, std::mt19937&)>& afterFinalize) {
+    const std::function<Organism(float, float, float, Rng&)>& build,
+    const std::function<void(Organism&, Rng&)>& afterFinalize) {
   if (clearFirst) {
     clear();
   }
@@ -146,7 +144,7 @@ void CellPopulation::seedOnWetTerrain(
     return;
   }
 
-  std::mt19937 rng = chaosSpawnRng(world.seed(), seedSalt);
+  Rng rng = chaosSpawnRng(world.seed(), seedSalt);
   const int targetCount = clearFirst ? count : static_cast<int>(organisms_.size()) + count;
   int attempts = 0;
   const int maxAttempts = count * maxAttemptsPerOrganism;
@@ -179,7 +177,7 @@ void CellPopulation::seedStemCells(const BarrenWorld& world, float cellSize, flo
   (void)seed;
   seedOnWetTerrain(
       world, cellSize, heightScale, count, kChaosSaltStemCell, true, 40,
-      [this, &world](float wx, float wz, float wy, std::mt19937& rng) {
+      [this, &world](float wx, float wz, float wy, Rng& rng) {
         return makeUndifferentiatedOrganism(nextId_++, wx, wz, wy, chaosInitialStorage(rng),
                                             world.tickCount());
       });
@@ -195,7 +193,7 @@ void CellPopulation::seedMouthOrganisms(const BarrenWorld& world, float cellSize
   seedOnWetTerrain(
       world, cellSize, heightScale, count, kChaosSaltStarMouth, false, 100,
       [this, &world, cellSize, mouthsPerOrganism](float wx, float wz, float wy,
-                                                  std::mt19937& rng) {
+                                                  Rng& rng) {
         const float spawnYaw = chaosSpawnHeading(rng);
         Organism organism = makeStarMouthOrganism(
             nextId_++, wx, wz, wy, chaosInitialStorage(rng), world.tickCount(), mouthsPerOrganism,
@@ -203,7 +201,7 @@ void CellPopulation::seedMouthOrganisms(const BarrenWorld& world, float cellSize
         organism.heading = spawnYaw;
         return organism;
       },
-      [&world, cellSize, heightScale](Organism& organism, std::mt19937& rng) {
+      [&world, cellSize, heightScale](Organism& organism, Rng& rng) {
         (void)rng;
         initializeArticulatedSpawnPose(organism, world, cellSize, heightScale, organism.heading);
         organism.landAdjacent =
@@ -216,14 +214,14 @@ void CellPopulation::seedActuatorOrganisms(const BarrenWorld& world, float cellS
   (void)seed;
   seedOnWetTerrain(
       world, cellSize, heightScale, count, kChaosSaltActuator, true, 100,
-      [this, &world, cellSize](float wx, float wz, float wy, std::mt19937& rng) {
+      [this, &world, cellSize](float wx, float wz, float wy, Rng& rng) {
         const float spawnYaw = chaosSpawnHeading(rng);
         Organism organism =
             makeActuatorOrganism(nextId_++, wx, wz, wy, chaosInitialStorage(rng), world.tickCount());
         organism.heading = spawnYaw;
         return organism;
       },
-      [&world, cellSize, heightScale](Organism& organism, std::mt19937& rng) {
+      [&world, cellSize, heightScale](Organism& organism, Rng& rng) {
         (void)rng;
         initializeArticulatedSpawnPose(organism, world, cellSize, heightScale, organism.heading);
         organism.landAdjacent =
@@ -236,12 +234,12 @@ void CellPopulation::seedCampers(const BarrenWorld& world, float cellSize, float
   (void)seed;
   seedOnWetTerrain(
       world, cellSize, heightScale, count, kChaosSaltCamper, true, 100,
-      [this, &world, cellSize](float wx, float wz, float wy, std::mt19937& rng) {
+      [this, &world, cellSize](float wx, float wz, float wy, Rng& rng) {
         const float spawnYaw = chaosSpawnHeading(rng);
         return makeCamperOrganism(nextId_++, wx, wz, wy, chaosInitialStorage(rng),
                                    world.tickCount(), nominalBoneLength(cellSize), spawnYaw);
       },
-      [&world, cellSize, heightScale](Organism& organism, std::mt19937& rng) {
+      [&world, cellSize, heightScale](Organism& organism, Rng& rng) {
         (void)rng;
         initializeArticulatedSpawnPose(organism, world, cellSize, heightScale, organism.heading);
         organism.landAdjacent =
@@ -254,7 +252,7 @@ bool CellPopulation::seedCamperAt(const BarrenWorld& world, float cellSize, floa
   if (!world.isWetWorld(wx, wz, cellSize)) {
     return false;
   }
-  std::mt19937 rng = chaosSpawnRng(seed, kChaosSaltCamper);
+  Rng rng = chaosSpawnRng(seed, kChaosSaltCamper);
   const WaterColumn column = sampleWaterColumn(world, wx, wz, cellSize, heightScale);
   const float wy = column.surfaceY + chaosJitterFloat(kSpawnSurfaceYOffset, rng);
   const float spawnYaw = chaosSpawnHeading(rng);
@@ -271,96 +269,62 @@ bool CellPopulation::seedCamperAt(const BarrenWorld& world, float cellSize, floa
 void CellPopulation::tick(const BarrenWorld& world, EnergonField& energon, float cellSize,
                           float heightScale, float sunIntensity) {
   const float halfExtent = worldHalfExtent(world, cellSize);
+  const std::uint64_t simTick = world.tickCount();
   energon.prepareSpatialQueries(cellSize, halfExtent, world);
-  for (Organism& organism : organisms_) {
-    organism.perceive(world, energon, cellSize, halfExtent, organisms_, world.tickCount(),
-                      sunIntensity);
+
+  // One random stream per organism per tick, derived from the world's tick seed and the
+  // organism's id: independent of iteration order and of every other organism's draws.
+  std::vector<Rng> streams;
+  streams.reserve(organisms_.size());
+  for (const Organism& organism : organisms_) {
+    streams.push_back(world.random().stream(organism.id));
+  }
+
+  // One pipeline for every organism: the generic stem-cell core plus each cell's capacities.
+  for (std::size_t i = 0; i < organisms_.size(); ++i) {
+    Organism& organism = organisms_[i];
+    if (organism.alive) {
+      stem::beginTick(organism);
+      stem::computeActivations(organism, streams[i]);  // drives from last tick's delivered bytes
+      capacity::runReceptors(organism, energon, cellSize, sunIntensity, streams[i]);
+    }
   }
   for (Organism& organism : organisms_) {
     energon.applyMouthStickiness({organism}, cellSize);
   }
   energon.syncMouthAttachments(organisms_, world, cellSize, heightScale);
-  for (Organism& organism : organisms_) {
-    organism.feed(energon, cellSize, world.tickCount());
-  }
-  for (Organism& organism : organisms_) {
-    if (!organismUsesCampNeuronPhases(organism)) {
-      continue;
+  for (std::size_t i = 0; i < organisms_.size(); ++i) {
+    Organism& organism = organisms_[i];
+    if (organism.alive) {
+      capacity::runIngestion(organism, energon, cellSize, streams[i]);
+      stem::emitSignals(organism, simTick);
+      capacity::runLocomotion(organism, world, cellSize, heightScale, halfExtent, streams[i]);
     }
-    for (SkeletonNode& node : organism.nodes) {
-      if (!node.alive || node.neuron != NeuronType::Mouth) {
-        continue;
-      }
-      tickMouthChewMetabolism(node, node.ateThisTick);
-    }
-    digestMouthToComputer(organism);
-    refreshStemSurplusExportScales(organism, StemSurplusRefreshPoint::PostDigest);
-    conveyMouthDownstream(organism, energon, world.tickCount());
-  }
-  const OrganismTickContext tickCtx{world,     energon,     cellSize,
-                                    heightScale, halfExtent, world.tickCount()};
-  for (Organism& organism : organisms_) {
-    runOrganismPreAdvectHooks(organism, tickCtx);
-  }
-  for (Organism& organism : organisms_) {
-    tickCoordinatorPhase(organism, world.tickCount());
-  }
-  for (Organism& organism : organisms_) {
-    if (organismUsesCampNeuronPhases(organism)) {
-      tickComputerPhase(organism, energon, world.tickCount());
-    }
-  }
-  for (Organism& organism : organisms_) {
-    organism.advectRoot(world, energon, cellSize, heightScale, halfExtent);
   }
   energon.syncMouthAttachments(organisms_, world, cellSize, heightScale);
   energon.pruneMouthAnchors(organisms_, cellSize);
-  for (Organism& organism : organisms_) {
-    organism.metabolise(world, cellSize, heightScale);
-  }
-  for (Organism& organism : organisms_) {
-    organism.tickNeuronViability(energon);
-  }
-  for (Organism& organism : organisms_) {
-    if (!organismUsesCampNeuronPhases(organism)) {
-      continue;
+
+  for (std::size_t i = 0; i < organisms_.size(); ++i) {
+    Organism& organism = organisms_[i];
+    if (organism.alive) {
+      stem::convey(organism, streams[i]);
+      stem::payUpkeep(organism, energon, streams[i]);
     }
-    for (SkeletonNode& node : organism.nodes) {
-      if (!node.alive || node.neuron != NeuronType::Mouth) {
-        continue;
-      }
-      reconcileMouthChewFill(node);
+    if (organism.alive) {
+      stem::learn(organism, streams[i]);
     }
-  }
-  for (Organism& organism : organisms_) {
-    organism.tickAxonTransitBasal();
   }
   energon.purgeDepletedBlobs();
-  for (Organism& organism : organisms_) {
-    organism.transferEnergy(energon, cellSize, world.tickCount());
-  }
-  tickHgtDockPass(organisms_, cellSize, world.tickCount());
-  for (Organism& organism : organisms_) {
-    organism.signal(energon, world.tickCount());
-  }
+  tickHgtDockPass(organisms_, cellSize, world.random());
   for (Organism& organism : organisms_) {
     organism.pruneNeuralAxons();
   }
-  tickParthenogenesisPass(organisms_, world, cellSize, heightScale, world.tickCount(), nextId_);
-  for (Organism& organism : organisms_) {
-    organism.transferColony();
-  }
+  tickParthenogenesisPass(organisms_, world, cellSize, heightScale, simTick, nextId_);
 
   for (Organism& organism : organisms_) {
-    if (!organism.alive || !organism.isCamper()) {
-      continue;
-    }
     for (SkeletonNode& node : organism.nodes) {
-      if (node.alive && node.neuron != NeuronType::None) {
-        node.storeBytesPriorTick = node.store.size();
-      }
+      node.storeBytesPriorTick = node.store.size();
     }
-    organism.hubBytesPriorTick = organism.computerHubFuelBytes();
   }
 
   organisms_.erase(std::remove_if(organisms_.begin(), organisms_.end(),

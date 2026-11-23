@@ -1,7 +1,7 @@
 # Art style — evo-lab simulator sprites
 
 **Status:** Living guide (2026-08-30)  
-**Engine companion:** [SPRITE-ANIMATION.md](SPRITE-ANIMATION.md) (atlas loading, clips, billboards in `evolab_engine`)  
+**Engine companion:** [SPRITE-ANIMATION.md](SPRITE-ANIMATION.md) (atlas loading, clips, billboards in `engine::core::gfx`)  
 **Public palette / brochure tone:** [MARKETING-COMMS.md](MARKETING-COMMS.md) §1
 
 Simulator art lives under **`resources/`** (not `assets/`). Marketing diagrams and fonts stay in `assets/docs/` and `assets/fonts/`.
@@ -15,7 +15,7 @@ This pass is **placement + scale only** — one mouth atlas, neurons still solid
 | Layer | Location | Owns |
 |-------|----------|------|
 | **Content** | `resources/sprites/` | PNG atlases + JSON manifests |
-| **Engine** | `engine/gfx/sprites/` | Load, UV, animate, batch draw |
+| **Engine** | `engine/core/gfx/` | Load, UV, animate, batch draw |
 | **Game** | `OrganismDrawer`, `GameRenderer` | Neuron type → clip, screen diameter, tint |
 
 ---

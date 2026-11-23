@@ -3,7 +3,6 @@
 #include "sim/CampTopology.hpp"
 #include "sim/CellConstants.hpp"
 #include "sim/NeuralAxon.hpp"
-#include "sim/NeuronCoordinator.hpp"
 #include "sim/NeuronSignal.hpp"
 
 #include <algorithm>
@@ -13,20 +12,21 @@ namespace evolab {
 
 namespace {
 
-float outboundNeuronDrive(const Organism& organism, const SkeletonNode& node) {
+// A cell's own secreted state (its last emitted byte), the same for every cell type.
+float outboundNeuronDrive(const SkeletonNode& node) {
   if (!node.alive) {
     return 0.0f;
   }
-  return confidenceToUnit(stemStateSignalByte(organism, node));
+  return confidenceToUnit(node.lastEmittedByte);
 }
 
-float inboundAxonDrive(const Organism& organism, const NeuralAxon& axon, std::uint32_t listenerId) {
+// Delivered byte scaled by the axon's learned believe weight (signed).
+float inboundAxonDrive(const NeuralAxon& axon, std::uint32_t listenerId) {
   if (axon.dstNodeId != listenerId || !axon.lastReceived.valid ||
-      !isNeuronConfidenceByte(axon.lastReceived.byte) || !axonSignalGateOpen(axon)) {
+      !isNeuronConfidenceByte(axon.lastReceived.byte)) {
     return 0.0f;
   }
-  const float unit = confidenceToUnit(axon.lastReceived.byte);
-  return unit * axonTrustScale(axonBelieveTrustForByte(axon, axon.lastReceived.byte));
+  return confidenceToUnit(axon.lastReceived.byte) * axon.believeWeight;
 }
 
 const SkeletonLink* findLinkToChild(const Organism& organism, std::uint32_t childId) {
@@ -48,24 +48,13 @@ float campAxonBundleTension(const Organism& organism, std::uint32_t parentId,
     return 0.0f;
   }
 
-  float tension = outboundNeuronDrive(organism, *child) - outboundNeuronDrive(organism, *parent);
-
+  // Generic: the state difference across the bone plus the axon bundle's learned coupling.
+  float tension = outboundNeuronDrive(*child) - outboundNeuronDrive(*parent);
   if (const NeuralAxon* parentToChild = organism.findNeuralAxon(parentId, childId)) {
-    tension += inboundAxonDrive(organism, *parentToChild, childId) * 0.35f;
+    tension += inboundAxonDrive(*parentToChild, childId) * 0.35f;
   }
   if (const NeuralAxon* childToParent = organism.findNeuralAxon(childId, parentId)) {
-    tension -= inboundAxonDrive(organism, *childToParent, parentId) * 0.35f;
-  }
-
-  if (child->neuron == NeuronType::Actuator) {
-    tension += organism.lastActuatorNetDrive * 0.35f;
-  } else if (child->neuron == NeuronType::Mouth) {
-    tension += (mouthFuelConfidence(*child) / static_cast<float>(kNeuronConfidenceMax) - 0.5f) * 0.45f;
-  } else if (child->neuron == NeuronType::Perceptor) {
-    tension += (static_cast<float>(child->perceptConfidence) /
-                    static_cast<float>(kNeuronConfidenceMax) -
-                0.5f) *
-               0.35f;
+    tension -= inboundAxonDrive(*childToParent, parentId) * 0.35f;
   }
 
   return std::clamp(tension, -1.0f, 1.0f);
@@ -80,9 +69,9 @@ float muscleTargetYawDelta(const Organism& organism, std::uint32_t parentId,
 
 }  // namespace
 
-void applyCampJointFlexLimits(engine::kinematics::KinematicSkeleton& skeleton) {
+void applyCampJointFlexLimits(engine::core::kinematics::KinematicSkeleton& skeleton) {
   for (std::size_t jointIndex = 0; jointIndex < skeleton.jointCount(); ++jointIndex) {
-    engine::kinematics::KinematicSkeleton::Joint& joint = skeleton.joint(jointIndex);
+    engine::core::kinematics::KinematicSkeleton::Joint& joint = skeleton.joint(jointIndex);
     if (joint.parentIndex < 0) {
       continue;
     }
@@ -92,28 +81,28 @@ void applyCampJointFlexLimits(engine::kinematics::KinematicSkeleton& skeleton) {
   }
 }
 
-std::vector<engine::kinematics::MuscleCommand> buildMuscleCommands(
-    const Organism& organism, const engine::kinematics::KinematicSkeleton& skeleton) {
-  std::vector<engine::kinematics::MuscleCommand> commands;
+std::vector<engine::core::kinematics::MuscleCommand> buildMuscleCommands(
+    const Organism& organism, const engine::core::kinematics::KinematicSkeleton& skeleton) {
+  std::vector<engine::core::kinematics::MuscleCommand> commands;
   if (!organism.usesArticulatedLocomotion()) {
     return commands;
   }
 
   commands.reserve(skeleton.jointCount());
   for (std::size_t jointIndex = 0; jointIndex < skeleton.jointCount(); ++jointIndex) {
-    const engine::kinematics::KinematicSkeleton::Joint& joint = skeleton.joint(jointIndex);
+    const engine::core::kinematics::KinematicSkeleton::Joint& joint = skeleton.joint(jointIndex);
     if (joint.parentIndex < 0) {
       continue;
     }
 
-    const engine::kinematics::KinematicSkeleton::Joint& parentJoint =
+    const engine::core::kinematics::KinematicSkeleton::Joint& parentJoint =
         skeleton.joint(static_cast<std::size_t>(joint.parentIndex));
     const SkeletonLink* link = findLinkToChild(organism, joint.nodeId);
     if (link == nullptr || !link->muscleBundle) {
       continue;
     }
 
-    engine::kinematics::MuscleCommand command;
+    engine::core::kinematics::MuscleCommand command;
     command.jointIndex = jointIndex;
     command.targetYawDelta = muscleTargetYawDelta(organism, parentJoint.nodeId, joint.nodeId);
     command.stiffness = kAxonBundleFlexStiffness;

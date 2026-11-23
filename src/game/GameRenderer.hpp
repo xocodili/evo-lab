@@ -1,9 +1,9 @@
 #pragma once
 
-#include "engine/Camera.hpp"
-#include "engine/gfx/ShaderProgram.hpp"
-#include "engine/gfx/sprites/SpriteAtlasLibrary.hpp"
-#include "engine/gfx/sprites/SpriteRenderer.hpp"
+#include "engine/core/gfx/Camera.hpp"
+#include "engine/core/gfx/ShaderProgram.hpp"
+#include "engine/core/gfx/sprites/SpriteAtlasLibrary.hpp"
+#include "engine/core/gfx/sprites/SpriteRenderer.hpp"
 #include "game/TerrainMesh.hpp"
 
 #include "sim/BarrenWorld.hpp"
@@ -33,14 +33,14 @@ public:
   void beginFrame(float clearR, float clearG, float clearB);
   void uploadTerrainGeometry(const TerrainMesh& mesh);
   void uploadTerrainColors(const TerrainMesh& mesh);
-  void drawTerrain(const engine::OrbitCamera& camera, int viewportW, int viewportH, int viewportX = 0,
+  void drawTerrain(const engine::core::gfx::OrbitCamera& camera, int viewportW, int viewportH, int viewportX = 0,
                    int viewportY = 0);
-  void drawWaterPlane(const TerrainMesh& mesh, float waterLevelScaled, const engine::OrbitCamera& camera,
+  void drawWaterPlane(const TerrainMesh& mesh, float waterLevelScaled, const engine::core::gfx::OrbitCamera& camera,
                       int viewportW, int viewportH, int viewportX = 0, int viewportY = 0);
-  void drawEnergon(const std::vector<EnergonBlob>& blobs, const engine::OrbitCamera& camera,
+  void drawEnergon(const std::vector<EnergonBlob>& blobs, const engine::core::gfx::OrbitCamera& camera,
                    int viewportW, int viewportH, int viewportX = 0, int viewportY = 0,
                    int maxBlobs = 0);
-  void drawOrganisms(const std::vector<Organism>& organisms, const engine::OrbitCamera& camera,
+  void drawOrganisms(const std::vector<Organism>& organisms, const engine::core::gfx::OrbitCamera& camera,
                      int viewportW, int viewportH, std::uint64_t simTick = 0,
                      float fixedSimHz = 60.0f, const BarrenWorld* world = nullptr,
                      int viewportX = 0, int viewportY = 0);
@@ -53,7 +53,7 @@ public:
   bool spritesLoaded() const { return spritesLoaded_; }
 
 private:
-  engine::Mat4 viewProjMatrix(const engine::OrbitCamera& camera, int viewportW, int viewportH) const;
+  engine::core::gfx::Mat4 viewProjMatrix(const engine::core::gfx::OrbitCamera& camera, int viewportW, int viewportH) const;
 
   bool initialized_ = false;
   bool terrainGeometryUploaded_ = false;
@@ -64,12 +64,12 @@ private:
   bool showNeuronDiagnostics_ = false;
   bool renderDebug_ = false;
 
-  engine::gfx::ShaderProgram terrainProgram_;
-  engine::gfx::ShaderProgram waterProgram_;
-  engine::gfx::ShaderProgram energonProgram_;
-  engine::gfx::ShaderProgram cellProgram_;
-  engine::gfx::sprites::SpriteAtlasLibrary spriteLibrary_;
-  engine::gfx::sprites::SpriteRenderer spriteRenderer_;
+  engine::core::gfx::ShaderProgram terrainProgram_;
+  engine::core::gfx::ShaderProgram waterProgram_;
+  engine::core::gfx::ShaderProgram energonProgram_;
+  engine::core::gfx::ShaderProgram cellProgram_;
+  engine::core::gfx::sprites::SpriteAtlasLibrary spriteLibrary_;
+  engine::core::gfx::sprites::SpriteRenderer spriteRenderer_;
   unsigned terrainVao_ = 0;
   unsigned terrainVbo_ = 0;
   unsigned terrainEbo_ = 0;

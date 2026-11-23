@@ -1,6 +1,6 @@
 #include "sim/OrganismKinematicBirth.hpp"
 
-#include "engine/kinematics/Math.hpp"
+#include "engine/core/kinematics/Math.hpp"
 #include "sim/BarrenWorld.hpp"
 #include "sim/CampTopology.hpp"
 #include "sim/StemBinding.hpp"
@@ -14,7 +14,7 @@ namespace evolab {
 
 namespace {
 
-using engine::kinematics::normalizeAngle;
+using engine::core::kinematics::normalizeAngle;
 
 void refreshNodeHeightsFromTerrain(Organism& organism, const BarrenWorld& world, float cellSize,
                                    float heightScale) {

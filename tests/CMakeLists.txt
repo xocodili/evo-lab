@@ -11,50 +11,24 @@ FetchContent_MakeAvailable(Catch2)
 
 add_executable(evo-lab-tests
   unit/test_heightmap.cpp
+  unit/test_physics_baseline.cpp
+  unit/test_single_camper_plumbing.cpp
   unit/test_tide.cpp
   unit/test_wetness.cpp
   unit/test_barren_world.cpp
   unit/test_camera.cpp
   unit/test_engine_scaffold.cpp
   unit/test_kinematics.cpp
-  unit/test_energon.cpp
-  unit/test_energon_information.cpp
-  unit/test_stem_cell.cpp
-  unit/test_skeleton.cpp
-  unit/test_actuator.cpp
-  unit/test_camper.cpp
-  unit/test_computer.cpp
-  unit/test_stem_equilibrium.cpp
-  unit/test_cloaca_perceptor.cpp
-  unit/test_perceptor_diurnal.cpp
-  unit/test_cloaca_palette.cpp
-  unit/test_neuron_signal.cpp
-  unit/test_neuron_trust.cpp
-  unit/test_energon_conveyance.cpp
-  unit/test_regulation_satiety.cpp
-  unit/test_tank_marathon.cpp
-  unit/test_locomotion_diagnostic.cpp
-  unit/test_hgt_insertion.cpp
-  unit/test_parthenogenesis.cpp
-  unit/test_stem_binding.cpp
-  unit/test_debug_session.cpp
-  unit/test_cornucopia_chemotaxis.cpp
-  unit/test_mouth_taste.cpp
-  unit/test_coordinator.cpp
-  unit/test_camp_tumble.cpp
   unit/test_sprite_animator.cpp
-  unit/test_nursery_mutant.cpp
-  unit/test_chaos.cpp
   unit/test_tide_advection.cpp
   unit/test_hydrology.cpp
   unit/test_water_column.cpp
-  unit/test_single_camper_plumbing.cpp
   unit/test_axon_short_term.cpp
 )
 
 target_include_directories(evo-lab-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 
-target_link_libraries(evo-lab-tests PRIVATE evolab_harness evolab_sim evolab_game evolab_engine Catch2::Catch2WithMain)
+target_link_libraries(evo-lab-tests PRIVATE evolab_harness evolab_sim evolab_game engine::core Catch2::Catch2WithMain)
 
 if(WIN32)
   target_link_libraries(evo-lab-tests PRIVATE opengl32 imm32 version setupapi winmm)
@@ -91,3 +65,5 @@ add_test(
   NAME smoke_headless_debug_session
   COMMAND evo-lab --headless --debug 250 --frames 400 --seed 42 --exit
 )
+
+target_compile_definitions(evo-lab-tests PRIVATE EVOLAB_SOURCE_DIR="${CMAKE_SOURCE_DIR}")

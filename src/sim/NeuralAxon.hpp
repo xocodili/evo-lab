@@ -1,6 +1,7 @@
 #pragma once
 
 #include "sim/CellConstants.hpp"
+#include "sim/Chaos.hpp"
 
 #include <array>
 #include <cstdint>
@@ -18,14 +19,12 @@ struct SignalPacket {
   std::uint64_t tick = 0;
 };
 
-// Directed neural edge: byte signal + energon transfer. Trust uses fixed-point (256 = 100%).
-// believe trust is indexed by universal confidence byte 0–7 (three-factor / tag-specific plasticity).
+// Directed neural edge: one signal byte channel and one energon channel. Weights live in the
+// generic stem-cell core fields below (believe weight, feed weight).
 struct NeuralAxon {
   std::uint32_t srcNodeId = 0;
   std::uint32_t dstNodeId = 0;
-  std::array<std::uint16_t, kNeuronConfidenceBinCount> trustBelieveByConfidence{};
-  std::uint16_t trustFeed = kTrustBaseline;
-  float etaSignal = 0.88f;
+  // Heritable fraction of energon that survives one hop (the rest is heat).
   float etaEnergy = 0.88f;
   SignalPacket pendingSend;
   SignalPacket lastReceived;
@@ -38,6 +37,26 @@ struct NeuralAxon {
   std::uint8_t uncappedNeuronTypeRaw = 0;
   std::uint16_t transitArrearsTicks = 0;
 
+  // --- Generic stem-cell core (StemPhysics) ---
+  // Believe weight (signed, -1..1): how strongly the delivered byte drives the receiver.
+  float believeWeight = 0.0f;
+  float believeWeightGene = 0.0f;  // heritable starting value (learned weight resets to it)
+  float believeLearnRate = 0.01f;  // heritable eta
+  float ruleA = 1.0f;              // heritable ABCD plasticity coefficients
+  float ruleB = 0.0f;
+  float ruleC = 0.0f;
+  float ruleD = 0.0f;
+  float eligibility = 0.0f;  // runtime trace
+  float preMean = 0.0f;      // runtime: recent mean of the delivered byte (Hebbian pre baseline)
+  bool preMeanPrimed = false;
+  // Feed weight (0..1): fraction of channel capacity this axon can carry.
+  float feedWeight = 0.33f;
+  float feedWeightGene = 0.33f;
+  float feedLearnRate = 0.05f;
+  std::uint32_t lastCarriedBytes = 0;
+  // Unpaid upkeep carried forward on this axon.
+  std::uint32_t upkeepDebtBytes = 0;
+
   // Short-term plasticity (Tsodyks-Markram): the axon carries "what was". Genes are heritable.
   float stpUse = kAxonStpUseSeed;
   float stpRecoveryTicks = kAxonStpRecoveryTicksSeed;
@@ -49,13 +68,12 @@ struct NeuralAxon {
   std::uint64_t stpLastTick = 0;
   bool stpPrimed = false;
 
-  NeuralAxon() { trustBelieveByConfidence.fill(kTrustBaseline); }
 };
 
 // Clear short-term state to rest (x = 1, u = U). Genes are kept.
 void resetAxonShortTermState(NeuralAxon& axon);
 // Jitter the heritable short-term genes (entropy at birth / development).
-void jitterAxonShortTermGenes(NeuralAxon& axon, std::mt19937& rng);
+void jitterAxonShortTermGenes(NeuralAxon& axon, Rng& rng);
 // Pass one sent byte through the axon's short-term dynamics; returns the delivered byte.
 std::uint8_t transmitThroughShortTermPlasticity(NeuralAxon& axon, std::uint8_t sentByte,
                                                 std::uint64_t simTick);
@@ -66,22 +84,18 @@ std::uint32_t axonLiveEndNodeId(const Organism& organism, const NeuralAxon& axon
 void axonUncappedWorldPos(const Organism& organism, const NeuralAxon& axon, float& wx, float& wz);
 void transitionAxonsOnNeuronDeath(Organism& organism, const SkeletonNode& deadNode);
 
-float axonTrustScale(std::uint16_t trust);
-
-void setAllBelieveTrust(NeuralAxon& axon, std::uint16_t trust);
-std::uint16_t axonBelieveTrustForByte(const NeuralAxon& axon, std::uint8_t byte);
-std::uint16_t axonMaxBelieveTrust(const NeuralAxon& axon);
-bool axonBelieveChannelDead(const NeuralAxon& axon);
-void nudgeBelieveTrustBin(NeuralAxon& axon, std::uint8_t confidenceByte, int delta);
-void nudgeTrustFeed(NeuralAxon& axon, int delta, std::mt19937& rng);
-
-int axonFeedBandwidth(const NeuralAxon& axon);
-bool axonSignalGateOpen(const NeuralAxon& axon);
-
+// An axon whose upkeep went unpaid past the grace amount is pruned (whatever its endpoints).
 bool axonMarkedForPruning(const NeuralAxon& axon);
-bool axonMarkedForTransitPrune(const NeuralAxon& axon);
 
-// Developmental baseline (100%) plus ±3% jitter on axon-side parameters only.
-void initializeDevelopmentalAxonTrust(NeuralAxon& axon, std::mt19937& rng);
+// A fresh axon between two cells (genes at struct defaults; seed or inherit them afterwards).
+inline NeuralAxon makeDevelopmentalAxon(std::uint32_t srcId, std::uint32_t dstId) {
+  NeuralAxon axon;
+  axon.srcNodeId = srcId;
+  axon.dstNodeId = dstId;
+  return axon;
+}
+
+// Seed the axon's physical genes (hop efficiency, short-term plasticity) with jitter.
+void seedAxonPhysicalGenes(NeuralAxon& axon, Rng& rng);
 
 }  // namespace evolab

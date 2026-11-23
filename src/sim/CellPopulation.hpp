@@ -1,6 +1,7 @@
 #pragma once
 
 #include "sim/Energon.hpp"
+#include "sim/Chaos.hpp"
 #include "sim/Organism.hpp"
 
 #include <cstdint>
@@ -53,8 +54,8 @@ public:
 private:
   void seedOnWetTerrain(const BarrenWorld& world, float cellSize, float heightScale, int count,
                         std::uint64_t seedSalt, bool clearFirst, int maxAttemptsPerOrganism,
-                        const std::function<Organism(float, float, float, std::mt19937&)>& build,
-                        const std::function<void(Organism&, std::mt19937&)>& afterFinalize = {});
+                        const std::function<Organism(float, float, float, Rng&)>& build,
+                        const std::function<void(Organism&, Rng&)>& afterFinalize = {});
 
   std::vector<Organism> organisms_;
   std::uint32_t nextId_ = 1;

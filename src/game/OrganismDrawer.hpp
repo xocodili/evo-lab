@@ -1,7 +1,7 @@
 #pragma once
 
-#include "engine/Camera.hpp"
-#include "engine/gfx/sprites/SpriteTypes.hpp"
+#include "engine/core/gfx/Camera.hpp"
+#include "engine/core/gfx/sprites/SpriteTypes.hpp"
 #include "sim/BarrenWorld.hpp"
 #include "sim/Organism.hpp"
 
@@ -21,7 +21,7 @@ struct OrganismLineVertex {
 };
 
 struct OrganismSpriteInstance {
-  engine::gfx::sprites::SpriteDrawInstance draw;
+  engine::core::gfx::sprites::SpriteDrawInstance draw;
   const char* atlasId = "mouth";
   const char* clipName = "mouth_idle";
 };
@@ -59,7 +59,7 @@ struct OrganismDrawSpriteSupport {
 };
 
 OrganismDrawBatch buildOrganismDrawBatch(const std::vector<Organism>& organisms, float eyeX,
-                                         float eyeY, float eyeZ, const engine::Mat4& mvp,
+                                         float eyeY, float eyeZ, const engine::core::gfx::Mat4& mvp,
                                          int viewportW, int viewportH, std::uint64_t simTick = 0,
                                          float fixedSimHz = 60.0f, float cellSize = 1.0f,
                                          bool showNeuronDiagnostics = false,

@@ -10,7 +10,7 @@ add_library(evolab_game STATIC
 )
 
 target_include_directories(evolab_game PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(evolab_game PUBLIC evolab_sim evolab_engine)
+target_link_libraries(evolab_game PUBLIC evolab_sim engine::core)
 
 add_library(evolab_sim STATIC
   sim/Noise.cpp
@@ -27,27 +27,16 @@ add_library(evolab_sim STATIC
   sim/SimDiagnostics.cpp
   sim/SimConfig.cpp
   sim/Organism.cpp
-  sim/OrganismDetail.cpp
-  sim/OrganismActuator.cpp
   sim/EnergonReceptor.cpp
-  sim/OrganismMouth.cpp
-  sim/OrganismNeuron.cpp
-  sim/OrganismPerceptor.cpp
   sim/NeuronSignal.cpp
-  sim/NeuronTrust.cpp
-  sim/NeuronFuel.cpp
   sim/CloacaSignal.cpp
   sim/CampTopology.cpp
   sim/CampLocomotionBody.cpp
   sim/NeuronStem.cpp
   sim/NeuronMusculature.cpp
-  sim/EnergonConveyance.cpp
-  sim/OrganismComputer.cpp
-  sim/NeuronCoordinator.cpp
   sim/OrganismKinematics.cpp
   sim/OrganismKinematicBirth.cpp
   sim/OrganismFactories.cpp
-  sim/NeuronTick.cpp
   sim/NeuralAxon.cpp
   sim/Chaos.cpp
   sim/OrganismHgt.cpp
@@ -55,15 +44,15 @@ add_library(evolab_sim STATIC
   sim/StemBinding.cpp
   sim/OrganismParthenogenesis.cpp
   sim/CellPopulation.cpp
-  sim/SessionDebugLog.cpp
-  sim/CampTraceLog.cpp
+  sim/StemPhysics.cpp
+  sim/Capacities.cpp
   sim/TideAdvection.cpp
   sim/Hydrology.cpp
   sim/WaterColumn.cpp
 )
 
 target_include_directories(evolab_sim PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(evolab_sim PUBLIC evolab_engine)
+target_link_libraries(evolab_sim PUBLIC engine::core::kinematics engine::core::random)
 
 # Experiment harnesses (e.g. the feedbag food supply). Depends on the sim; the sim never
 # depends on it.
@@ -80,7 +69,7 @@ add_executable(evo-lab
   app/StartupTrace.cpp
   app/VisualApp.cpp
 )
-target_link_libraries(evo-lab PRIVATE evolab_harness evolab_sim evolab_game evolab_engine evolab_platform)
+target_link_libraries(evo-lab PRIVATE evolab_harness evolab_sim evolab_game engine::core evolab_platform)
 
 add_custom_command(
   TARGET evo-lab POST_BUILD

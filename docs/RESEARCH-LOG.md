@@ -483,3 +483,19 @@ R1 spec: [PARTHENOGENESIS.md](PARTHENOGENESIS.md) — two-layer entropy (structu
 
 **Open (Paul):** 28 constants in `CellConstants.hpp` are now unused (P focus/noise, mouth taste latch/symmetry/gain set, a few older ones) and `EnergonTasteSensory` (the taste grid) is no longer read by the mouth — deletion needs approval.
 - Follow-up (Paul approved): the 28 unused constants removed from `CellConstants.hpp` (orphaned comments with them). Linux tier 1 unchanged (5 known); Windows MinGW Release build clean. `EnergonTasteSensory` (taste grid) is still built but unread — pending.
+
+### 2026-11-22 (h) — Game engine restructured as `engine::core::<module>`
+
+**Why:** Paul wants the engine reusable on its own, the way Unity/Unreal/GameMaker are engines rather than games. The engine was clean of simulation code but was one monolithic library (`evolab_engine`: kinematics + OpenGL + sprites + text + camera + SDL), and the simulation linked all of it, so headless runs and tests carried SDL/OpenGL for no reason.
+
+**Change (no behaviour change):**
+- One hierarchy for folders, CMake targets, C++ namespaces and include paths: `engine/core/<module>/` ↔ `engine::core::<module>` ↔ `"engine/core/<module>/..."`.
+  - `engine::core::kinematics` — articulated bodies, FK, constraints, medium drag, math. Standard library only.
+  - `engine::core::time` — fixed-timestep clock. Standard library only.
+  - `engine::core::gfx` — GL context/loader (`gfx::gl`), shaders, camera and viewport math, text, sprites (`gfx::sprites`). Links the SDL platform layer and OpenGL.
+  - `engine::core` — umbrella (all three).
+- `evolab::` prefix dropped from the engine (it is not part of the project); the platform layer is unchanged (`evolab::platform`).
+- `evolab_sim` (and so `evolab_harness` and the headless run) links only `engine::core::kinematics`; `evolab_game`, the app and the tests link `engine::core`.
+- Docs updated (CLAUDE.md, README layout table, KINEMATICS*, SPRITE-ANIMATION, ART-STYLE, DESIGN-NOTES).
+
+**Verified (Linux GCC):** clean build, no warnings. Dependency graph: `evolab_sim -> engine_core_kinematics` only. Tier 1: the 5 known failures; plumbing, axon STP and nursery pass; smoke OK; marathon identical to before (seed survivors 34/59).

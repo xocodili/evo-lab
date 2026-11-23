@@ -21,14 +21,14 @@
 └────────────────────────────▲────────────────────────────────────┘
                              │ joint targets, impulses, muscle params
 ┌────────────────────────────┴────────────────────────────────────┐
-│  §1 Engine — reusable articulated body (evolab_engine)            │
+│  §1 Engine — reusable articulated body (engine::core::kinematics)            │
 │  FK (done) → dynamics → IK → contact → integration                │
 └───────────────────────────────────────────────────────────────────┘
 ```
 
 | Layer | Namespace / path | Reusable in other games? |
 |-------|------------------|---------------------------|
-| **§1 Engine** | `engine/include/engine/kinematics/`, new `engine/.../dynamics/` | **Yes** — zero sim deps |
+| **§1 Engine** | `engine/core/kinematics/include/engine/core/kinematics/`, new `engine/core/<module>/` | **Yes** — zero sim deps |
 | **§2 Sim muscles** | `src/sim/NeuronMusculature.*`, `OrganismKinematics.*` | evo-lab specific (neurons, axons) |
 | **§3 Emergent** | `OrganismPerceptor`, `CellPopulation`, evolution | This simulation only |
 
@@ -76,7 +76,7 @@ Goal: a **2D articulated-body kit** (XZ plane, Y from height callback) that any 
 | **ContactManifold** | `dynamics/ContactManifold.hpp` | Segment–segment, circle–segment; outputs penetration + normal |
 | **ContactResolver** | `dynamics/ContactResolver.hpp` | Positional + optional velocity correction (Baumgarte) |
 
-All dynamics types live under `evolab::engine::kinematics` or `evolab::engine::dynamics` with **no** includes from `sim/`.
+All dynamics types live under `engine::core::kinematics` or `engine::core::dynamics` with **no** includes from `sim/`.
 
 ## 1.3 Articulated body state
 

@@ -13,8 +13,6 @@ inline constexpr std::uint32_t kCampPerceptorId = 1;
 inline constexpr std::uint32_t kCampMouthId = 2;
 inline constexpr std::uint32_t kCampComputerId = 3;
 inline constexpr std::uint32_t kCampActuatorId = 4;
-// Kinematic root is the primary (lowest-id) live mouth — first component in the dev pipeline.
-inline constexpr std::uint32_t kCampRootNodeId = kCampMouthId;
 
 inline constexpr std::pair<std::uint32_t, std::uint32_t> kCampTorpedoChainLinks[] = {
     {kCampActuatorId, kCampComputerId},

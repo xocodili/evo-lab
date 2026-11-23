@@ -24,8 +24,8 @@ const char* kInspectSizeTemplate =
 
 }  // namespace
 
-bool GameInspector::init(const engine::gfx::UiFont& font) {
-  return panel_.init(font, kInspectSizeTemplate, engine::gfx::TextOverlayAnchor::BottomLeft);
+bool GameInspector::init(const engine::core::gfx::UiFont& font) {
+  return panel_.init(font, kInspectSizeTemplate, engine::core::gfx::TextOverlayAnchor::BottomLeft);
 }
 
 void GameInspector::shutdown() { panel_.shutdown(); }

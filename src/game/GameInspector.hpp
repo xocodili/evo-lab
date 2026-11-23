@@ -1,7 +1,7 @@
 #pragma once
 
-#include "engine/gfx/TextPanel.hpp"
-#include "engine/gfx/UiFont.hpp"
+#include "engine/core/gfx/TextPanel.hpp"
+#include "engine/core/gfx/UiFont.hpp"
 
 #include <string>
 
@@ -9,12 +9,12 @@ namespace evolab::game {
 
 class GameInspector {
 public:
-  bool init(const engine::gfx::UiFont& font);
+  bool init(const engine::core::gfx::UiFont& font);
   void shutdown();
   void draw(const std::string& text, int viewportW, int viewportH);
 
 private:
-  engine::gfx::TextPanel panel_;
+  engine::core::gfx::TextPanel panel_;
 };
 
 }  // namespace evolab::game

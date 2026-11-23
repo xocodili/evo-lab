@@ -1,6 +1,7 @@
 #pragma once
 
 #include "sim/NeuronStem.hpp"
+#include "sim/Chaos.hpp"
 #include "sim/Organism.hpp"
 #include "sim/WorldBinding.hpp"
 
@@ -32,6 +33,6 @@ bool organismUsesStemBindRecords(const Organism& organism);
 
 std::uint32_t stemBindStepCount(const Organism& organism);
 
-void reconcileStemAssemblyLinks(Organism& organism, float heading, std::mt19937& rng);
+void reconcileStemAssemblyLinks(Organism& organism, float heading, Rng& rng);
 
 }  // namespace evolab

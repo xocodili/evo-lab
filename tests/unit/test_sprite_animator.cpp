@@ -1,20 +1,20 @@
 #include <catch2/catch_test_macros.hpp>
 
-#include "engine/gfx/sprites/SpriteAnimator.hpp"
-#include "engine/gfx/sprites/SpriteAtlas.hpp"
+#include "engine/core/gfx/sprites/SpriteAnimator.hpp"
+#include "engine/core/gfx/sprites/SpriteAtlas.hpp"
 #include "sim/CellConstants.hpp"
 
 #include <filesystem>
 
 namespace {
 
-using evolab::engine::gfx::sprites::SpriteAnimator;
-using evolab::engine::gfx::sprites::SpriteClip;
-using evolab::engine::gfx::sprites::SpriteFrame;
-using evolab::engine::gfx::sprites::SpriteLoopMode;
-using evolab::engine::gfx::sprites::frameDurationSec;
-using evolab::engine::gfx::sprites::loadSpriteAtlasImage;
-using evolab::engine::gfx::sprites::loadSpriteManifest;
+using engine::core::gfx::sprites::SpriteAnimator;
+using engine::core::gfx::sprites::SpriteClip;
+using engine::core::gfx::sprites::SpriteFrame;
+using engine::core::gfx::sprites::SpriteLoopMode;
+using engine::core::gfx::sprites::frameDurationSec;
+using engine::core::gfx::sprites::loadSpriteAtlasImage;
+using engine::core::gfx::sprites::loadSpriteManifest;
 
 std::filesystem::path repoAssetPath(const char* relative) {
   const std::filesystem::path here = __FILE__;
@@ -62,7 +62,7 @@ TEST_CASE("mouth sprite manifest and image load from assets", "[engine][sprites]
   const std::filesystem::path manifestPath = repoAssetPath("resources/sprites/mouth_sprites.json");
   REQUIRE(std::filesystem::exists(manifestPath));
 
-  evolab::engine::gfx::sprites::SpriteAtlas atlas;
+  engine::core::gfx::sprites::SpriteAtlas atlas;
   REQUIRE(loadSpriteManifest(manifestPath.string(), atlas));
   REQUIRE(atlas.findClip("mouth_idle") != nullptr);
   REQUIRE(atlas.findClip("mouth_eating") != nullptr);
@@ -81,7 +81,7 @@ TEST_CASE("perceptor sprite manifest and image load from assets", "[engine][spri
       repoAssetPath("resources/sprites/perceptor_sprites.json");
   REQUIRE(std::filesystem::exists(manifestPath));
 
-  evolab::engine::gfx::sprites::SpriteAtlas atlas;
+  engine::core::gfx::sprites::SpriteAtlas atlas;
   REQUIRE(loadSpriteManifest(manifestPath.string(), atlas));
   REQUIRE(atlas.findClip("eye_half_lidded") != nullptr);
   REQUIRE(atlas.findClip("eye_open") != nullptr);
@@ -95,7 +95,7 @@ TEST_CASE("actuator sprite manifest and image load from assets", "[engine][sprit
       repoAssetPath("resources/sprites/actuator_sprites.json");
   REQUIRE(std::filesystem::exists(manifestPath));
 
-  evolab::engine::gfx::sprites::SpriteAtlas atlas;
+  engine::core::gfx::sprites::SpriteAtlas atlas;
   REQUIRE(loadSpriteManifest(manifestPath.string(), atlas));
   REQUIRE(atlas.findClip("flagella_idle") != nullptr);
   REQUIRE(atlas.findClip("flagella_stroke") != nullptr);

@@ -1,9 +1,9 @@
 #pragma once
 
-#include <cstdint>
+#include "engine/core/random/Random.hpp"
 
-#include <random>
 #include <cstddef>
+#include <cstdint>
 
 namespace evolab {
 
@@ -34,28 +34,22 @@ inline constexpr std::uint64_t kChaosSaltHgtDock = 0x0670D00CULL;
 inline constexpr std::uint64_t kChaosSaltParthenogenesis = 0x0A871E00ULL;
 inline constexpr float kAxonDockRate = kMisalignmentRate;
 
-std::mt19937 chaosSpawnRng(std::uint64_t seed, std::uint64_t salt);
+// The simulation's random generator is the engine's (engine::core::random).
+using Rng = engine::core::random::Rng;
 
-float chaosJitterMultiplier(std::mt19937& rng);
-float chaosJitterMultiplier(std::mt19937_64& rng);
+// A stream that depends only on (seed, salt): world construction and spawning. Per-tick
+// randomness comes from BarrenWorld::random() instead.
+Rng chaosSpawnRng(std::uint64_t seed, std::uint64_t salt);
 
-float chaosJitterFloat(float baseline, std::mt19937& rng);
-float chaosJitterFloat(float baseline, std::mt19937_64& rng);
+// Multiplicative jitter in [1 - rate, 1 + rate].
+float chaosJitterMultiplier(Rng& rng);
+float chaosJitterFloat(float baseline, Rng& rng);
+bool chaosBernoulli(float rate, Rng& rng);
+// Uniform heading in [0, 2pi).
+float chaosSpawnHeading(Rng& rng);
+float chaosJitterHeading(float headingRadians, Rng& rng);
 
-std::uint16_t chaosJitterTrust(std::uint16_t baseline, std::mt19937& rng);
-
-bool chaosBernoulli(float rate, std::mt19937& rng);
-bool chaosBernoulli(float rate, std::mt19937_64& rng);
-
-// Macro-random heading in [0, 2π).
-float chaosSpawnHeading(std::mt19937& rng);
-
-// Micro jitter on an existing heading (±3% of one revolution).
-float chaosJitterHeading(float headingRadians, std::mt19937& rng);
-float chaosJitterHeading(float headingRadians, std::mt19937_64& rng);
-
-// 1–3 fuel-days at baseline, then ±3% jitter (clamped to valid storage band).
-std::uint32_t chaosInitialStorage(std::mt19937& rng);
+std::uint32_t chaosInitialStorage(Rng& rng);
 
 float clampWalletCapFactor(float factor);
 

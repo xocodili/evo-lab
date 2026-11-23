@@ -1,6 +1,7 @@
 #pragma once
 
 #include "sim/Energon.hpp"
+#include "sim/Chaos.hpp"
 
 #include <cstdint>
 #include <random>
@@ -30,7 +31,7 @@ inline constexpr std::uint8_t kEnergonPaletteDistress = 32u;
 inline constexpr std::uint8_t kEnergonPaletteBaseline = 128u;
 inline constexpr std::uint8_t kEnergonPaletteMate = 240u;
 
-std::uint8_t energonRandomSunfallByte(std::mt19937_64& rng);
+std::uint8_t energonRandomSunfallByte(Rng& rng);
 
 void energonSetByteAt(EnergonBlob& blob, int index, std::uint8_t value);
 void energonCompactZeroBytes(EnergonBlob& blob);

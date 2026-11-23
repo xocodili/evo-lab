@@ -1,6 +1,6 @@
 # Kinematics engine — design & rollout
 
-**Location:** `engine/include/engine/kinematics/`  
+**Location:** `engine/core/kinematics/include/engine/core/kinematics/`  
 **Sim adapter:** `src/sim/OrganismKinematics.cpp` (water-column Y only)  
 **Status doc:** use this file when asking “are we on track for kinematics?”  
 **Physics & muscle design:** [KINEMATICS-PHYSICS-DESIGN.md](KINEMATICS-PHYSICS-DESIGN.md) — engine vs sim vs emergent layers
@@ -11,7 +11,7 @@
 
 | Layer | Responsibility |
 |--------|----------------|
-| **`evolab_engine::kinematics`** | Skeleton, FK, articulated dynamics, bone constraints, medium drag — **no sim deps** |
+| **`engine::core::kinematics`** | Skeleton, FK, articulated dynamics, bone constraints, medium drag — **no sim deps** |
 | **`evolab_sim`** | `OrganismKinematics.cpp` + `NeuronMusculature.cpp` — height callback, muscle/impulse adapters |
 | **`evolab_game`** | Draw bones/nodes from solved world poses |
 
@@ -97,9 +97,9 @@ WaterColumn       →  heightAtXZ callback (Y only)
 ## API quick reference
 
 ```cpp
-#include "engine/kinematics/KinematicSkeleton.hpp"
-#include "engine/kinematics/KinematicLocalPose.hpp"
-#include "engine/kinematics/ForwardKinematics.hpp"
+#include "engine/core/kinematics/KinematicSkeleton.hpp"
+#include "engine/core/kinematics/KinematicLocalPose.hpp"
+#include "engine/core/kinematics/ForwardKinematics.hpp"
 
 std::vector<KinematicBone> bones = { /* parent, child, length, bindYaw */ };
 KinematicSkeleton sk = KinematicSkeleton::buildFromBones(bones, rootId);

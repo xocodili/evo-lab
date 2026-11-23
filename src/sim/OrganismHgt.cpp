@@ -1,10 +1,10 @@
 #include "sim/OrganismHgt.hpp"
+#include "sim/StemPhysics.hpp"
 
 #include "sim/CampTopology.hpp"
 #include "sim/CellConstants.hpp"
 #include "sim/Chaos.hpp"
 #include "sim/NeuralAxon.hpp"
-#include "sim/NeuronFuel.hpp"
 #include "sim/NeuronStem.hpp"
 #include "sim/StemBinding.hpp"
 
@@ -15,47 +15,10 @@ namespace evolab {
 
 namespace {
 
-bool tryPayBytesFromNode(Organism& organism, SkeletonNode& node, std::uint32_t cost) {
-  if (cost == 0) {
-    return true;
-  }
-  std::vector<std::uint8_t>* pool = neuronFuelPool(organism, node);
-  if (pool == nullptr || pool->size() < cost) {
-    return false;
-  }
-  if (pool == &node.store) {
-    neuronConsumeBack(node, cost);
-  } else {
-    consumeFuelBack(*pool, cost);
-  }
-  return true;
-}
-
-SkeletonNode* axonTransitPayer(Organism& organism, const NeuralAxon& axon) {
-  if (axonEndpointLive(organism, axon, false)) {
-    return organism.findNode(axon.dstNodeId);
-  }
-  if (axonEndpointLive(organism, axon, true)) {
-    return organism.findNode(axon.srcNodeId);
-  }
-  return nullptr;
-}
-
-bool axonShouldPayTransitBasal(const Organism& organism, const NeuralAxon& axon) {
-  if (axon.uncappedNodeId == 0) {
-    return axonEndpointLive(organism, axon, true) && axonEndpointLive(organism, axon, false);
-  }
-  return axonLiveEndNodeId(organism, axon) != 0;
-}
-
 float distSqXZ(float ax, float az, float bx, float bz) {
   const float dx = ax - bx;
   const float dz = az - bz;
   return dx * dx + dz * dz;
-}
-
-NeuronType uncappedNeuronType(const NeuralAxon& axon) {
-  return static_cast<NeuronType>(axon.uncappedNeuronTypeRaw);
 }
 
 bool compatibleDockTarget(const NeuralAxon& axon, const Organism& recipient,
@@ -72,15 +35,30 @@ bool compatibleDockTarget(const NeuralAxon& axon, const Organism& recipient,
   if (!stemGlueMatches(kStemGlueLabel, kStemGlueLabel)) {
     return false;
   }
-  const NeuronType openType = uncappedNeuronType(axon);
-  if (openType != NeuronType::None && target.neuron != openType) {
-    return false;
-  }
+  // Type-blind: an open axon end may dock onto any live cell.
   return true;
 }
 
 bool tryPayInsertionCost(Organism& organism, SkeletonNode& node) {
-  return tryPayBytesFromNode(organism, node, kHgtInsertionCostBytes);
+  return stem::trySpendFromCell(organism, node, kHgtInsertionCostBytes);
+}
+
+// The recipient's live cell nearest the open end (any type), excluding the dock cell itself.
+const SkeletonNode* findClosestLiveCell(const Organism& organism, std::uint32_t excludeId,
+                                        float refX, float refZ) {
+  const SkeletonNode* closest = nullptr;
+  float closestDistSq = 0.0f;
+  for (const SkeletonNode& node : organism.nodes) {
+    if (!node.alive || node.neuron == NeuronType::None || node.id == excludeId) {
+      continue;
+    }
+    const float distSq = distSqXZ(refX, refZ, node.worldX, node.worldZ);
+    if (closest == nullptr || distSq < closestDistSq) {
+      closest = &node;
+      closestDistSq = distSq;
+    }
+  }
+  return closest;
 }
 
 bool completeInternalDock(Organism& organism, NeuralAxon& axon, std::uint32_t dockNodeId) {
@@ -95,23 +73,6 @@ bool completeInternalDock(Organism& organism, NeuralAxon& axon, std::uint32_t do
   axon.uncappedNeuronTypeRaw = 0;
   axon.transitArrearsTicks = 0;
   return true;
-}
-
-const SkeletonNode* findClosestNeuronOfType(const Organism& organism, NeuronType type, float refX,
-                                            float refZ) {
-  const SkeletonNode* closest = nullptr;
-  float closestDistSq = 0.0f;
-  for (const SkeletonNode& node : organism.nodes) {
-    if (!node.alive || node.neuron != type) {
-      continue;
-    }
-    const float distSq = distSqXZ(refX, refZ, node.worldX, node.worldZ);
-    if (closest == nullptr || distSq < closestDistSq) {
-      closest = &node;
-      closestDistSq = distSq;
-    }
-  }
-  return closest;
 }
 
 NeuralAxon cloneAxonMotif(const NeuralAxon& stub, std::uint32_t newSrc, std::uint32_t newDst) {
@@ -132,8 +93,8 @@ void retireForeignDonorStub(NeuralAxon& stub) {
   stub.uncappedNodeId = 0;
   stub.uncappedNeuronTypeRaw = 0;
   stub.transitArrearsTicks = kNeuronBasalGraceTicks;
-  setAllBelieveTrust(stub, 0);
-  stub.trustFeed = 0;
+  stub.believeWeight = 0.0f;
+  stub.feedWeight = 0.01f;
 }
 
 bool completeForeignDock(Organism& donor, NeuralAxon& stub, Organism& recipient,
@@ -145,9 +106,8 @@ bool completeForeignDock(Organism& donor, NeuralAxon& stub, Organism& recipient,
     return false;
   }
 
-  const NeuronType liveType = liveEnd->neuron;
   const SkeletonNode* recipientLive =
-      findClosestNeuronOfType(recipient, liveType, uncappedX, uncappedZ);
+      findClosestLiveCell(recipient, dockNodeId, uncappedX, uncappedZ);
   if (recipientLive == nullptr) {
     return false;
   }
@@ -214,31 +174,8 @@ std::uint64_t axonDockSalt(const NeuralAxon& axon) {
 
 }  // namespace
 
-void tickAxonTransitBasal(Organism& organism) {
-  if (!organism.alive) {
-    return;
-  }
-
-  for (NeuralAxon& axon : organism.neuralAxons) {
-    if (!axonShouldPayTransitBasal(organism, axon)) {
-      continue;
-    }
-
-    SkeletonNode* payer = axonTransitPayer(organism, axon);
-    if (payer == nullptr) {
-      ++axon.transitArrearsTicks;
-      continue;
-    }
-
-    if (tryPayBytesFromNode(organism, *payer, kAxonTransitBasalCostPerTick)) {
-      axon.transitArrearsTicks = 0;
-    } else {
-      ++axon.transitArrearsTicks;
-    }
-  }
-}
-
-void tickHgtDockPass(std::vector<Organism>& population, float cellSize, std::uint64_t simTick,
+void tickHgtDockPass(std::vector<Organism>& population, float cellSize,
+                     const engine::core::random::WorldRandom& random,
                      const HgtDockPassOptions& options) {
   const float dockRadius = cellSize * kAxonDockRadiusFactor;
   const float dockRadiusSq = dockRadius * dockRadius;
@@ -292,9 +229,8 @@ void tickHgtDockPass(std::vector<Organism>& population, float cellSize, std::uin
         continue;
       }
 
-      std::mt19937 rng =
-          chaosSpawnRng(simTick, static_cast<std::uint64_t>(owner.id) ^ axonDockSalt(axon) ^
-                                    kChaosSaltHgtDock);
+      Rng rng = random.stream(engine::core::random::derive(
+          static_cast<std::uint64_t>(owner.id) ^ axonDockSalt(axon), kChaosSaltHgtDock));
       if (!chaosBernoulli(dockRate, rng)) {
         continue;
       }

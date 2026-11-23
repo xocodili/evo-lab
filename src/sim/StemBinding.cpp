@@ -5,14 +5,10 @@
 #include "sim/CellConstants.hpp"
 #include "sim/Chaos.hpp"
 #include "sim/NeuralAxon.hpp"
-#include "sim/NeuronCoordinator.hpp"
-#include "sim/NeuronFuel.hpp"
 #include "sim/NeuronStem.hpp"
-#include "sim/OrganismComputer.hpp"
-#include "sim/OrganismNeuron.hpp"
 #include "sim/WorldConstants.hpp"
 
-#include "engine/kinematics/Math.hpp"
+#include "engine/core/kinematics/Math.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -22,16 +18,7 @@ namespace evolab {
 
 namespace {
 
-using engine::kinematics::normalizeAngle;
-
-void initAllComputerNodeRegisters(Organism& organism) {
-  for (SkeletonNode& node : organism.nodes) {
-    initCoordinatorNodeRegister(node);
-    if (node.neuron == NeuronType::Computer) {
-      initComputerNodeRegister(node);
-    }
-  }
-}
+using engine::core::kinematics::normalizeAngle;
 
 SkeletonNode makeLocusNode(std::uint32_t id, NeuronType type, float wx, float wz, float wy) {
   SkeletonNode node;
@@ -40,10 +27,6 @@ SkeletonNode makeLocusNode(std::uint32_t id, NeuronType type, float wx, float wz
   node.worldX = wx;
   node.worldZ = wz;
   node.worldY = wy;
-  initCoordinatorNodeRegister(node);
-  if (type == NeuronType::Computer) {
-    initComputerNodeRegister(node);
-  }
   return node;
 }
 
@@ -177,7 +160,7 @@ Organism assembleOrganismFromStemPlan(std::uint32_t id, float wx, float wz, floa
   seedCampLocomotionBodyYaw(organism, heading);
   organism.stemAssembly = plan;
 
-  std::mt19937 rng =
+  Rng rng =
       chaosSpawnRng(createdAtTick, static_cast<std::uint64_t>(id) ^ kChaosSaltStemCell);
 
   StemBindAttempt assemblyAttempt;
@@ -231,7 +214,6 @@ Organism assembleOrganismFromStemPlan(std::uint32_t id, float wx, float wz, floa
 
   closeStemNeuralGraphAmongLoci(organism);
   endowCampNodes(organism, storageBytes);
-  initAllComputerNodeRegisters(organism);
   organism.senseRadiusFactor = kPerceptorSenseRadiusFactor;
   organism.stemAssembly = extractStemAssemblyPlan(organism);
   return organism;
@@ -285,7 +267,7 @@ std::uint32_t stemBindStepCount(const Organism& organism) {
                                     organism.stemAssembly.chains.size());
 }
 
-void reconcileStemAssemblyLinks(Organism& organism, float heading, std::mt19937& rng) {
+void reconcileStemAssemblyLinks(Organism& organism, float heading, Rng& rng) {
   StemBindAttempt attempt;
   attempt.requireEntropy = false;
   attempt.requirePayment = false;

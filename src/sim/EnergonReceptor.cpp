@@ -4,7 +4,7 @@
 #include "sim/Energon.hpp"
 #include "sim/EnergonString.hpp"
 
-#include "engine/kinematics/Math.hpp"
+#include "engine/core/kinematics/Math.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -34,7 +34,7 @@ float energonReceptorIntensity(const EnergonField& field, float x, float z, floa
       const float dz = pz - z;
       if (dx * dx + dz * dz > 1.0e-8f) {
         const float rel =
-            engine::kinematics::normalizeAngle(std::atan2(dx, dz) - heading);
+            engine::core::kinematics::normalizeAngle(std::atan2(dx, dz) - heading);
         if (std::abs(rel) > halfAngle) {
           return;
         }

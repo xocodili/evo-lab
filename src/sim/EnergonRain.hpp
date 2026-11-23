@@ -38,7 +38,7 @@ inline constexpr float kEnergonRainBlobFullnessWeight = 0.0f;
 
 // f(n): field bytes required this rain cycle to keep n live campers at idle duty (before entropy).
 inline constexpr float rainCycleFieldBytesPerCamper() {
-  return static_cast<float>(static_cast<std::uint32_t>(kVisualDayCyclePeriodTicks)) *
+  return static_cast<float>(static_cast<std::uint32_t>(kTicksPerDay)) *
          static_cast<float>(kCamperRainCycleBurnPerTick) /
          static_cast<float>(kBiteNetYieldBytes);
 }
@@ -66,7 +66,7 @@ inline float expectedSunfallBlobsPerTick(int liveOrganisms, float sunIntensity) 
   const float cycleFieldBytes = rainCycleFieldBytesForPopulation(liveOrganisms);
   const float meanBytesPerTick =
       cycleFieldBytes /
-      (static_cast<float>(kVisualDayCyclePeriodTicks) * kSunDiurnalMeanIntensity);
+      (static_cast<float>(kTicksPerDay) * kSunDiurnalMeanIntensity);
   const float meanBlobsPerTick = meanBytesPerTick / kSunfallMeanBytesPerBlob;
   return meanBlobsPerTick * sunIntensity;
 }

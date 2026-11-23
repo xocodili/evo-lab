@@ -1,7 +1,5 @@
-#include "sim/NeuronFuel.hpp"
 #include "sim/OrganismParthenogenesis.hpp"
-#include "sim/OrganismComputer.hpp"
-#include "sim/NeuronCoordinator.hpp"
+#include "sim/StemPhysics.hpp"
 #include "sim/Organism.hpp"
 
 #include "sim/Chaos.hpp"
@@ -17,7 +15,7 @@
 #include "sim/WorldBinding.hpp"
 #include "sim/WorldConstants.hpp"
 
-#include "engine/kinematics/Math.hpp"
+#include "engine/core/kinematics/Math.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -28,7 +26,7 @@ namespace evolab {
 
 namespace {
 
-using engine::kinematics::normalizeAngle;
+using engine::core::kinematics::normalizeAngle;
 
 enum class StructuralOp : std::uint8_t { Duplication, Deletion, Insertion };
 
@@ -60,55 +58,55 @@ bool parentHasBasalArrears(const Organism& organism) {
   return false;
 }
 
+// Generic: reproduction is paid by whichever of the parent's cells holds the most energy (the
+// cell that can afford it). No cell type is named.
+SkeletonNode* reproductiveCell(Organism& organism) {
+  SkeletonNode* best = nullptr;
+  for (SkeletonNode& node : organism.nodes) {
+    if (!node.alive || node.neuron == NeuronType::None) {
+      continue;
+    }
+    if (best == nullptr || node.store.size() > best->store.size()) {
+      best = &node;
+    }
+  }
+  return best;
+}
+
+std::size_t reproductiveCellBytes(const Organism& organism) {
+  const SkeletonNode* cell = reproductiveCell(const_cast<Organism&>(organism));
+  return cell != nullptr ? cell->store.size() : 0;
+}
+
 bool consumeHubBytes(Organism& organism, std::uint32_t amount, std::uint32_t& bytesSpent) {
   if (amount == 0) {
     return true;
   }
-  SkeletonNode* computer = findComputerHubNode(organism);
-  if (computer == nullptr) {
+  SkeletonNode* cell = reproductiveCell(organism);
+  if (cell == nullptr) {
     return false;
   }
-  if (computer->store.size() < amount) {
-    bytesSpent += static_cast<std::uint32_t>(computer->store.size());
-    computer->store.clear();
-    return false;
-  }
-  consumeFuelBack(computer->store, amount);
-  bytesSpent += amount;
-  return true;
+  const auto taken = static_cast<std::uint32_t>(std::min<std::size_t>(cell->store.size(), amount));
+  consumeFuelBack(cell->store, taken);
+  cell->ledgerBirthOut += taken;
+  bytesSpent += taken;
+  return taken == amount;
 }
 
-void creditHubBytes(Organism& organism, std::uint32_t amount) {
-  if (amount == 0) {
-    return;
-  }
-  SkeletonNode* computer = findComputerHubNode(organism);
-  if (computer == nullptr) {
-    return;
-  }
-  const std::size_t cap = hubStoreCapBytes(organism);
-  const std::size_t room = cap > computer->store.size() ? cap - computer->store.size() : 0;
-  const std::size_t credit = std::min<std::size_t>(room, amount);
-  if (credit == 0) {
-    return;
-  }
-  computer->store.insert(computer->store.end(), credit, 1);
+void bookAbortedBirthHeat(Organism& organism, std::uint32_t amount) {
+  // Physics-first baseline: energy spent on an aborted birth is heat, never refunded.
+  organism.ledgerHeat += amount;
 }
 
 bool canAffordReserveAfterSpend(const Organism& organism, std::uint32_t spent) {
-  const std::size_t remaining = computerHubFuelBytes(organism);
+  const std::size_t remaining = reproductiveCellBytes(organism);
   (void)spent;
   return remaining >= kParthenogenesisParentReserveMin;
 }
 
-void jitterAxonGate2(NeuralAxon& axon, std::mt19937& rng) {
-  for (std::uint16_t& trust : axon.trustBelieveByConfidence) {
-    trust = chaosJitterTrust(trust, rng);
-  }
-  axon.trustFeed = chaosJitterTrust(axon.trustFeed, rng);
-  axon.etaSignal = chaosJitterFloat(axon.etaSignal, rng);
-  axon.etaEnergy = chaosJitterFloat(axon.etaEnergy, rng);
-  jitterAxonShortTermGenes(axon, rng);
+// Axon genes are jittered by stem::inheritGenes; here only the structural state is reset.
+void jitterAxonGate2(NeuralAxon& axon, Rng& rng) {
+  (void)rng;
   axon.pendingSend = {};
   axon.lastReceived = {};
   axon.lastSentByte = 0;
@@ -117,7 +115,7 @@ void jitterAxonGate2(NeuralAxon& axon, std::mt19937& rng) {
   axon.transitArrearsTicks = 0;
 }
 
-void jitterOrganismGate2(Organism& organism, const Organism& parent, std::mt19937& rng) {
+void jitterOrganismGate2(Organism& organism, const Organism& parent, Rng& rng) {
   organism.senseRadiusFactor = chaosJitterFloat(parent.senseRadiusFactor, rng);
   organism.tumbleRateFactor = chaosJitterFloat(parent.tumbleRateFactor, rng);
   organism.tumbleTurnFactor = chaosJitterFloat(parent.tumbleTurnFactor, rng);
@@ -128,39 +126,12 @@ void jitterOrganismGate2(Organism& organism, const Organism& parent, std::mt1993
       clampWalletCapFactor(chaosJitterFloat(parent.peripheralStoreCapFactor, rng));
   organism.hubStoreCapFactor =
       clampWalletCapFactor(chaosJitterFloat(parent.hubStoreCapFactor, rng));
-  organism.equilibriumExportStartUnit =
-      std::clamp(chaosJitterFloat(parent.equilibriumExportStartUnit, rng),
-                 kStemEquilibriumExportStartMin, kStemEquilibriumExportStartMax);
   organism.stemStateFuelWeight =
       std::clamp(chaosJitterFloat(parent.stemStateFuelWeight, rng), 0.0f, 1.0f);
   organism.perceptorLightWeight =
       std::clamp(chaosJitterFloat(parent.perceptorLightWeight, rng), 0.0f, 1.0f);
-  organism.cloacaDistressByte = parent.cloacaDistressByte;
-  organism.cloacaBaselineByte = parent.cloacaBaselineByte;
-  organism.cloacaMateByte = parent.cloacaMateByte;
-  jitterCloacaPaletteBytes(organism, rng);
   organism.heading = chaosJitterHeading(parent.heading, rng);
   organism.bodyDynamics.rootWorldYaw = organism.heading;
-  for (SkeletonNode& node : organism.nodes) {
-    if (node.neuron != NeuronType::Computer) {
-      continue;
-    }
-    const SkeletonNode* parentNode = parent.findNode(node.id);
-    if (parentNode != nullptr && parentNode->neuron == NeuronType::Computer) {
-      node.computerRegister = parentNode->computerRegister;
-      node.coordinatorRegister = parentNode->coordinatorRegister;
-    } else {
-      initCoordinatorNodeRegister(node);
-      initComputerNodeRegister(node);
-    }
-    for (std::size_t i = 0; i < 7; ++i) {
-      const int jitter = chaosBernoulli(0.5f, rng) ? 1 : -1;
-      const int next = static_cast<int>(node.computerRegister[i]) + jitter;
-      node.computerRegister[i] =
-          static_cast<std::uint8_t>(std::clamp(next, 0, static_cast<int>(kNeuronConfidenceMax)));
-    }
-    guardComputerNodeRegister(node);
-  }
   for (SkeletonLink& link : organism.links) {
     const SkeletonLink* parentLink = nullptr;
     for (const SkeletonLink& candidate : parent.links) {
@@ -197,14 +168,6 @@ void jitterOrganismGate2(Organism& organism, const Organism& parent, std::mt1993
     }
     if (!stemGeometryLink) {
       link.jointAngle = chaosJitterFloat(parentLink->jointAngle, rng);
-    }
-  }
-}
-
-void guardCampComputerRegister(Organism& organism) {
-  for (SkeletonNode& node : organism.nodes) {
-    if (node.alive && node.neuron == NeuronType::Computer) {
-      guardComputerNodeRegister(node);
     }
   }
 }
@@ -271,16 +234,12 @@ void resetSpawnNodeRuntime(SkeletonNode& node) {
   node.alive = true;
   node.basalArrearsTicks = 0;
   node.ateThisTick = false;
-  node.mouthChewFill = 0;
-  node.mouthChewPaused = false;
   node.lastEmittedByte = 0;
   node.store.clear();
 }
 
 void assignChildCampEndowment(Organism& child) {
-  EndowCampOptions options;
-  options.clampToWalletCaps = false;
-  endowCampNodesFromSplit(child, splitCampStorage(kParthenogenesisChildEndowmentBytes), options);
+  endowCampNodes(child, kParthenogenesisChildEndowmentBytes);
 }
 
 Organism cloneParentStructure(const Organism& parent, std::uint32_t childId, float wx, float wz,
@@ -300,16 +259,13 @@ Organism cloneParentStructure(const Organism& parent, std::uint32_t childId, flo
   child.tumbleChiralityBias = parent.tumbleChiralityBias;
   child.peripheralStoreCapFactor = parent.peripheralStoreCapFactor;
   child.hubStoreCapFactor = parent.hubStoreCapFactor;
-  child.cloacaDistressByte = parent.cloacaDistressByte;
-  child.cloacaBaselineByte = parent.cloacaBaselineByte;
-  child.cloacaMateByte = parent.cloacaMateByte;
   child.nodes = parent.nodes;
   child.links = parent.links;
   child.neuralAxons = parent.neuralAxons;
   child.stemAssembly =
       parent.stemAssembly.binds.empty() ? extractStemAssemblyPlan(parent) : parent.stemAssembly;
 
-  ensureCampDevelopmentalAxons(child);
+  // The child inherits the parent's actual wiring; nothing is regrown by type.
 
   for (SkeletonNode& node : child.nodes) {
     node.worldX = wx;
@@ -385,7 +341,7 @@ void duplicateAxonMotifForNode(Organism& child, std::uint32_t sourceId, std::uin
 }
 
 bool applyStructuralOpLocus(Organism& child, std::size_t index, StructuralOp op,
-                            std::mt19937& rng) {
+                            Rng& rng) {
   if (index >= child.nodes.size()) {
     return false;
   }
@@ -403,10 +359,6 @@ bool applyStructuralOpLocus(Organism& child, std::size_t index, StructuralOp op,
       SkeletonNode copy = source;
       copy.id = newId;
       resetSpawnNodeRuntime(copy);
-      if (copy.neuron == NeuronType::Computer) {
-        copy.computerRegister = source.computerRegister;
-        guardComputerNodeRegister(copy);
-      }
       child.nodes.insert(child.nodes.begin() + static_cast<std::ptrdiff_t>(index + 1), copy);
 
       std::vector<SkeletonLink> addedLinks;
@@ -492,10 +444,6 @@ bool applyStructuralOpLocus(Organism& child, std::size_t index, StructuralOp op,
       inserted.worldZ = source.worldZ;
       inserted.worldY = source.worldY;
       resetSpawnNodeRuntime(inserted);
-      initCoordinatorNodeRegister(inserted);
-      if (inserted.neuron == NeuronType::Computer) {
-        initComputerNodeRegister(inserted);
-      }
       child.nodes.insert(child.nodes.begin() + static_cast<std::ptrdiff_t>(index + 1), inserted);
 
       if (const SkeletonNode* root = findComputerRoot(child)) {
@@ -520,7 +468,7 @@ bool applyStructuralOpLocus(Organism& child, std::size_t index, StructuralOp op,
 }
 
 bool applyStructuralOpLink(Organism& child, std::size_t index, StructuralOp op,
-                           std::mt19937& rng) {
+                           Rng& rng) {
   if (index >= child.links.size()) {
     return false;
   }
@@ -577,7 +525,7 @@ bool isDevelopmentalAxonEdge(std::uint32_t src, std::uint32_t dst) {
   return isCampDevelopmentalAxonEdge(src, dst);
 }
 
-bool applyStructuralOpAxon(std::vector<NeuralAxon>& axons, StructuralOp op, std::mt19937& rng,
+bool applyStructuralOpAxon(std::vector<NeuralAxon>& axons, StructuralOp op, Rng& rng,
                            std::size_t indexHint = static_cast<std::size_t>(-1)) {
   if (axons.empty()) {
     return false;
@@ -623,7 +571,7 @@ bool applyStructuralOpAxon(std::vector<NeuralAxon>& axons, StructuralOp op, std:
 }
 
 bool replayMorphogenesisBindStep(Organism& child, const MorphogenesisStep& step,
-                                 std::mt19937& rng) {
+                                 Rng& rng) {
   for (const SkeletonLink& link : child.links) {
     if (link.parentNodeId == step.linkParentId && link.childNodeId == step.linkChildId) {
       return true;
@@ -664,7 +612,7 @@ bool replayMorphogenesisBindStep(Organism& child, const MorphogenesisStep& step,
 }
 
 bool applyMorphogenesisStructuralOp(Organism& child, const MorphogenesisStep& step, StructuralOp op,
-                                    std::mt19937& rng) {
+                                    Rng& rng) {
   switch (step.kind) {
     case MorphogenesisKind::Locus: {
       const int nodeIndex = findNodeIndexById(child, step.nodeId);
@@ -702,7 +650,7 @@ bool applyMorphogenesisStructuralOp(Organism& child, const MorphogenesisStep& st
   return false;
 }
 
-StructuralOp drawStructuralOp(std::mt19937& rng) {
+StructuralOp drawStructuralOp(Rng& rng) {
   const float roll = std::uniform_real_distribution<float>(0.0f, 1.0f)(rng);
   if (roll < 0.50f) {
     return StructuralOp::Deletion;
@@ -750,8 +698,9 @@ bool trySpawnPoseAtHeading(const Organism& parent, float heading, const BarrenWo
     return false;
   }
   const WaterColumn column = sampleWaterColumn(world, wx, wz, cellSize, heightScale);
-  std::mt19937 rng = chaosSpawnRng(simTick, static_cast<std::uint64_t>(parent.id) ^
-                                                kChaosSaltParthenogenesis);
+  // Birth pose draws come from this tick's world stream, keyed by the parent.
+  Rng rng = world.random().stream(
+      engine::core::random::derive(parent.id, kChaosSaltParthenogenesis + 1));
   wy = column.surfaceY + chaosJitterFloat(kSpawnSurfaceYOffset, rng);
   return true;
 }
@@ -765,8 +714,7 @@ bool findSpawnPose(const Organism& parent, const BarrenWorld& world, float cellS
 void abortSpend(Organism& parent, ParthenogenesisResult& result, std::uint32_t bytesSpent,
                 bool refundSpent = false) {
   if (refundSpent) {
-    creditHubBytes(parent, bytesSpent);
-    bytesSpent = 0;
+    bookAbortedBirthHeat(parent, bytesSpent);
   }
   result.aborted = true;
   result.bytesSpent = bytesSpent;
@@ -780,15 +728,16 @@ Organism buildCampChildShell(const Organism& parent, std::uint32_t childId, floa
   return cloneParentStructure(parent, childId, wx, wz, wy, simTick);
 }
 
-void applyGate2Jitter(Organism& child, const Organism& parent, std::mt19937& rng) {
+void applyGate2Jitter(Organism& child, const Organism& parent, Rng& rng) {
   for (NeuralAxon& axon : child.neuralAxons) {
     jitterAxonGate2(axon, rng);
   }
   jitterOrganismGate2(child, parent, rng);
-  guardCampComputerRegister(child);
+  // Genes only: learned weights and all runtime state reset (no Lamarckian inheritance).
+  stem::inheritGenes(child, rng);
 }
 
-bool runMorphogenesisPipeline(Organism& child, Organism& parent, std::mt19937& rng,
+bool runMorphogenesisPipeline(Organism& child, Organism& parent, Rng& rng,
                               float structuralRate, std::uint32_t& bytesSpent,
                               std::uint32_t& structuralExtra, ParthenogenesisResult& result,
                               Organism& abortParent, bool debitParent = true) {
@@ -879,7 +828,7 @@ bool eligibleForParthenogenesis(const Organism& organism, const BarrenWorld& wor
       simTick < organism.lastParthenogenesisSuccessTick + kParthenogenesisRefractoryTicks) {
     return false;
   }
-  if (computerHubFuelBytes(organism) < estimateParthenogenesisRequiredHubBytes()) {
+  if (reproductiveCellBytes(organism) < estimateParthenogenesisRequiredHubBytes()) {
     return false;
   }
   if (!world.isWetWorld(organism.rootWorldX(), organism.rootWorldZ(), cellSize)) {
@@ -889,7 +838,7 @@ bool eligibleForParthenogenesis(const Organism& organism, const BarrenWorld& wor
 }
 
 Organism cloneCampChildFromParent(const Organism& parent, std::uint32_t childId, float wx,
-                                  float wz, float wy, std::uint64_t simTick, std::mt19937& rng,
+                                  float wz, float wy, std::uint64_t simTick, Rng& rng,
                                   float structuralRate) {
   Organism child = cloneParentStructure(parent, childId, wx, wz, wy, simTick);
   Organism parentScratch = parent;
@@ -925,8 +874,8 @@ ParthenogenesisResult attemptParthenogenesis(Organism& parent, const BarrenWorld
     return result;
   }
 
-  std::mt19937 rng = chaosSpawnRng(simTick, static_cast<std::uint64_t>(parent.id) ^
-                                                kChaosSaltParthenogenesis);
+  // Morphogenesis and gene jitter: this tick's world stream, keyed by the parent.
+  Rng rng = world.random().stream(engine::core::random::derive(parent.id, kChaosSaltParthenogenesis));
 
   std::uint32_t bytesSpent = 0;
   std::uint32_t structuralExtra = 0;
@@ -960,7 +909,7 @@ ParthenogenesisResult attemptParthenogenesis(Organism& parent, const BarrenWorld
     return result;
   }
 
-  if (computerHubFuelBytes(parent) < finalisationDebit + structuralExtra +
+  if (reproductiveCellBytes(parent) < finalisationDebit + structuralExtra +
                                          kParthenogenesisParentReserveMin) {
     abortSpend(parent, result, bytesSpent, true);
     return result;
@@ -978,6 +927,13 @@ ParthenogenesisResult attemptParthenogenesis(Organism& parent, const BarrenWorld
 
   nextOrganismId = childId + 1;
   child.alive = true;
+  {
+    std::uint64_t placed = 0;
+    for (const SkeletonNode& node : child.nodes) {
+      placed += node.ledgerBirthIn;
+    }
+    parent.ledgerHeat += bytesSpent > placed ? bytesSpent - placed : 0;
+  }
   parent.lastParthenogenesisSpawned = true;
   parent.lastParthenogenesisBytesSpent = bytesSpent;
   parent.offspringSpawnedCount += 1;

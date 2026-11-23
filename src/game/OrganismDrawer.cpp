@@ -1,6 +1,6 @@
 #include "game/OrganismDrawer.hpp"
 
-#include "engine/kinematics/Math.hpp"
+#include "engine/core/kinematics/Math.hpp"
 #include "sim/CampLocomotionBody.hpp"
 #include "sim/CellConstants.hpp"
 #include "sim/CampTopology.hpp"
@@ -15,7 +15,7 @@ namespace evolab::game {
 
 namespace {
 
-bool projectWithMvp(const engine::Mat4& mvp, int viewportW, int viewportH, float wx, float wy,
+bool projectWithMvp(const engine::core::gfx::Mat4& mvp, int viewportW, int viewportH, float wx, float wy,
                     float wz, float& outX, float& outY) {
   if (viewportW <= 0 || viewportH <= 0) {
     return false;
@@ -33,7 +33,7 @@ bool projectWithMvp(const engine::Mat4& mvp, int viewportW, int viewportH, float
   return true;
 }
 
-float worldUnitsPerPixel(const engine::Mat4& mvp, int viewportW, int viewportH, float wx, float wy,
+float worldUnitsPerPixel(const engine::core::gfx::Mat4& mvp, int viewportW, int viewportH, float wx, float wy,
                          float wz) {
   float s0x = 0.0f;
   float s0y = 0.0f;
@@ -470,7 +470,7 @@ OrganismSpriteInstance makeSpriteInstance(const char* atlasId, const char* clipN
 }  // namespace
 
 OrganismDrawBatch buildOrganismDrawBatch(const std::vector<Organism>& organisms, float eyeX,
-                                         float eyeY, float eyeZ, const engine::Mat4& mvp,
+                                         float eyeY, float eyeZ, const engine::core::gfx::Mat4& mvp,
                                          int viewportW, int viewportH, std::uint64_t simTick,
                                          float fixedSimHz, float cellSize,
                                          bool showNeuronDiagnostics,

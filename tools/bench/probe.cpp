@@ -11,7 +11,7 @@
 int main() {
   evolab::SimConfig config;
   evolab::BarrenWorld world(config.seed, config.resolution, evolab::makeTideFromConfig(config));
-  evolab::DayCycle dayCycle(evolab::kVisualDayCyclePeriodTicks);
+  evolab::DayCycle dayCycle(evolab::kTicksPerDay);
   evolab::EnergonConfig ec;
   ec.populationScaledRain = true;
   ec.rainPopulationBaseline = config.camperCount;

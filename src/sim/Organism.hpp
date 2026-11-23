@@ -3,14 +3,13 @@
 
 
 #include "sim/Energon.hpp"
+#include "sim/Chaos.hpp"
 
-#include "engine/kinematics/ArticulatedBodyState.hpp"
-#include "engine/kinematics/KinematicSkeleton.hpp"
+#include "engine/core/kinematics/ArticulatedBodyState.hpp"
+#include "engine/core/kinematics/KinematicSkeleton.hpp"
 #include "sim/CellConstants.hpp"
-#include "sim/CloacaSignal.hpp"
 #include "sim/NeuralAxon.hpp"
-#include "sim/OrganismActuator.hpp"
-#include "sim/PerceptorFocus.hpp"
+#include "sim/NeuronSignal.hpp"
 
 
 
@@ -88,20 +87,9 @@ struct SkeletonNode {
 
   std::vector<std::uint8_t> store;
 
-  // Chew-buffer occupancy from field bites (0–kMouthLocalStoreMaxBytes); conveyance fuel does not
-  // raise satiation broadcasts.
-  std::uint32_t mouthChewFill = 0;
-  // Latched when chew satiation crosses stop band; clears only below resume band (hysteresis).
-  bool mouthChewPaused = false;
 
   bool ateThisTick = false;
 
-  // Rolling diet composition (EMA per bite category) — postingestive confirmation for P→M prediction.
-  float mouthDietSunfallEma = 0.0f;
-  float mouthDietFragmentEma = 0.0f;
-  float mouthDietCloacaDistressEma = 0.0f;
-  float mouthDietCloacaBaselineEma = 0.0f;
-  float mouthDietCloacaMateEma = 0.0f;
 
   // Extra-oral taste receptor (M): omnidirectional energon intensity around the mouth (0-1).
   // No peak, no bearing; change over time is carried by the outbound axons.
@@ -125,32 +113,40 @@ struct SkeletonNode {
   // Consecutive ticks basal cost could not be paid from this neuron's fuel pool.
   std::uint16_t basalArrearsTicks = 0;
 
+  // --- Generic stem-cell core (StemPhysics) ---
+  // Heritable: resting activation (the cell's drive with no inbound signal).
+  float activationBias = 0.5f;
+  // Runtime: this tick's activation (0-1); drives the cell's capacity (scan, bite, stroke).
+  float activation = 0.0f;
+  // Runtime: unpaid cost carried forward (repaid first from any income).
+  std::uint32_t debtBytes = 0;
+  // Runtime: recent mean of this cell's own per-tick energy change (modulator baseline).
+  float energyMean = 0.0f;
+  bool energyMeanPrimed = false;
+  // Runtime: stroke bytes requested this tick (capacity: actuator).
+  std::uint32_t pendingStrokeBytes = 0;
+  // Energy ledger (storage units, cumulative). Every change to store is booked here.
+  std::uint64_t ledgerIngested = 0;
+  std::uint64_t ledgerAxonIn = 0;
+  std::uint64_t ledgerAxonOut = 0;
+  std::uint64_t ledgerSpent = 0;     // costs: basal, upkeep, capacity use, plasticity, debt repaid
+  std::uint64_t ledgerReleased = 0;  // to the field (death)
+  std::uint64_t ledgerBirthIn = 0;
+  std::uint64_t ledgerBirthOut = 0;
+  std::uint64_t ledgerDiscarded = 0;  // over-cap pushes that found no room (heat)
+
   // Prior-tick store bytes for Black Queen equilibrium (stop sharing while draining).
   std::size_t storeBytesPriorTick = 0;
   // Telemetry: cumulative energon bytes delivered into this node by axon conveyance.
   std::uint64_t conveyInBytesTotal = 0;
-  // Last computed export scale for this node (0 = retain, 1 = full surplus dispatch).
-  float equilibriumExportScale = 0.0f;
 
-  // Computer (C) node: pattern template + per-tick match/dispatch (valid when neuron == Computer).
-  std::array<std::uint8_t, kComputerRegisterBytes> computerRegister{};
-  float lastComputerMatchScore = 0.0f;
-  float lastComputerPredictionError = 0.0f;
-  float computerFeedGain = 1.0f;
-
-  // Stem-cell Hz coordinator (every node; recursive mini-C inside full C neurons).
-  std::array<std::uint8_t, kCoordinatorRegisterBytes> coordinatorRegister{};
-  float coordinatorDutyScale = 1.0f;
-  float coordinatorPriorExcitation = 0.0f;
-  float coordinatorLastExcitation = 0.0f;
-  float coordinatorLastDelta = 0.0f;
 
 };
 
 
 
 // Coupled mechanical bone (kinematic). Energy on this edge is optional (eta may be 0).
-// Kinematic fields mirror engine::kinematics::KinematicBone for FK solvers.
+// Kinematic fields mirror engine::core::kinematics::KinematicBone for FK solvers.
 
 struct SkeletonLink {
 
@@ -216,16 +212,10 @@ public:
   // Heritable mitochondrial wallet nominal caps (± jitter at spawn / reproduction).
   float peripheralStoreCapFactor = kDefaultPeripheralStoreCapFactor;
   float hubStoreCapFactor = kDefaultHubStoreCapFactor;
-  // Heritable Black Queen export threshold (fill unit above which surplus may leave the node).
-  float equilibriumExportStartUnit = kStemEquilibriumExportStartUnit;
-  // Heritable stem-state weights (fuel vs sense in the stem byte; light vs focus in P's sense).
+  // Heritable stem-state weights (fuel vs sense in the stem byte; light vs cone energon in P's sense).
   float stemStateFuelWeight = kStemStateFuelWeightSeed;
   float perceptorLightWeight = kPerceptorLightWeightSeed;
 
-  // Heritable cloaca palette tiers (cool distress, mid baseline, warm mate; jittered at spawn).
-  std::uint8_t cloacaDistressByte = kEnergonPaletteDistress;
-  std::uint8_t cloacaBaselineByte = kEnergonPaletteBaseline;
-  std::uint8_t cloacaMateByte = kEnergonPaletteMate;
 
   // Proprioception (A neuron / pre-P): did the last stroke move us?
   float lastDisplacement = 0.0f;
@@ -233,24 +223,14 @@ public:
   float lastMechanicalThrust = 0.0f;
   float lastTranslationEntropyLoss = 0.0f;
   std::uint32_t lastStrokeBytesPaid = 0;
-  std::uint32_t lastStrokeBytesFromBody = 0;
-  std::uint32_t lastStrokeBytesFromActuatorStore = 0;
-  bool lastActuatorInhibited = false;
-  float lastActuatorNetDrive = 0.0f;
-  ActuatorInteroception lastActuatorInteroception;
-  MotorIntent lastMotorIntent;
   float lastMouthBiteDrive = 0.0f;
   bool lastMouthFeedSuppressed = false;
   bool lastMouthHadFoodContact = false;
   float lastMouthTasteSalience = 0.0f;
-  std::uint8_t lastActuatorOutboundSignal = 0;
   bool lastInWater = false;
   float lastTideDelta = 0.0f;
   bool lastStrokePaid = false;
   bool lastTumbled = false;
-  float campAdvectStartX = 0.0f;
-  float campAdvectStartZ = 0.0f;
-  CampActuatorProprioSnapshot campActuatorProprio;
 
   // R1 parthenogenesis telemetry (inspector / research).
   std::uint32_t lastParthenogenesisBytesSpent = 0;
@@ -276,27 +256,16 @@ public:
   bool lastPerceptScanPaid = false;
   std::uint32_t lastPerceptBytesPaid = 0;
 
-  // Computer (C) hub — fused match/dispatch telemetry across live C nodes (CAMP only).
-  float lastComputerMatchScore = 0.0f;
-  float lastComputerPredictionError = 0.0f;
-  float computerFeedGain = 1.0f;
-  float coordinatorDutyScale = 1.0f;
-  float coordinatorMinNodeDuty = 1.0f;
-  float coordinatorMaxNodeDuty = 1.0f;
-  // Organism-level feast/famine stress (0 = feast/abundance, 1 = famine/torpor).
-  float famineUnit = 0.0f;
-  std::uint8_t famineConfidence = kNeuronConfidenceNeutral;
-  // Prior-tick C hub bytes for equilibrium export gating (Black Queen homeostasis).
-  std::size_t hubBytesPriorTick = 0;
-  float hubConservationExportScale = 0.0f;
-  bool lastHubSignalExpelledThisTick = false;
-  // Telemetry: cumulative fresh (bitten) bytes that found no room in hub or mouth and were lost.
-  std::uint64_t freshBytesDiscardedTotal = 0;
-  CloacaBand lastCloacaBandExpelled = CloacaBand::None;
   std::uint32_t computerNodeId = 0;
 
+  // --- Generic stem-cell core genes (heritable, per organism) ---
+  float eligibilityTicks = 32.0f;
+  float forgetTicks = 1800.0f;
+  // Cumulative heat (storage units) dissipated by this organism: hop loss, mastication, costs.
+  std::uint64_t ledgerHeat = 0;
+
   // Articulated-body dynamics (engine E1/E2 — impulse at A, muscle PD flex).
-  engine::kinematics::ArticulatedBodyState bodyDynamics;
+  engine::core::kinematics::ArticulatedBodyState bodyDynamics;
   float pendingImpulseX = 0.0f;
   float pendingImpulseZ = 0.0f;
   std::uint32_t pendingImpulseNodeId = 0;
@@ -304,7 +273,7 @@ public:
   float lastTideVelZ = 0.0f;
 
   // Reused by syncKinematicsPose when it immediately follows updateKinematics (one build/tick).
-  engine::kinematics::KinematicSkeleton kinematicsSkeletonScratch_;
+  engine::core::kinematics::KinematicSkeleton kinematicsSkeletonScratch_;
   bool kinematicsSkeletonScratchValid_ = false;
   bool kinematicsBirthApplied_ = false;
 
@@ -343,26 +312,6 @@ public:
   void finalizeKinematicsBoundary(const BarrenWorld& world, float cellSize, float heightScale,
                                   float halfExtent);
 
-  void advectRoot(const BarrenWorld& world, const EnergonField& energon, float cellSize,
-
-                  float heightScale, float halfExtent);
-
-  void metabolise(const BarrenWorld& world, float cellSize, float heightScale);
-
-  void tickNeuronViability(EnergonField& field);
-  void tickAxonTransitBasal();
-
-  void feed(EnergonField& field, float cellSize, std::uint64_t simTick = 0);
-
-  void perceive(const BarrenWorld& world, const EnergonField& energon, float cellSize,
-                float halfExtent, const std::vector<Organism>& population,
-                std::uint64_t simTick, float sunIntensity = 1.0f);
-
-  void transferEnergy(EnergonField& field, float cellSize, std::uint64_t simTick = 0);
-
-  void signal(EnergonField& field, std::uint64_t simTick);
-
-  void transferColony();
 
 
 
@@ -377,14 +326,10 @@ public:
   bool hasLiveFunctionalNeurons() const;
   bool isCamper() const;
 
-  void runDigestAndComputer(EnergonField& field, std::uint64_t simTick);
-
-  void emitPreAdvectSignals(std::uint64_t simTick);
-
   bool hasNeuralAxons() const;
 
   // Single spawn hook: developmental axon trust + skeleton jitter (once per parameter).
-  void finalizeSpawn(std::mt19937& rng);
+  void finalizeSpawn(Rng& rng);
 
   // Remove neural edges whose trust has degraded fully to zero (structural pruning).
   void pruneNeuralAxons();
@@ -392,7 +337,6 @@ public:
   bool allLocalStoresEmpty() const;
 
   std::size_t totalFuelBytes() const;
-  std::size_t computerHubFuelBytes() const;
 
 };
 

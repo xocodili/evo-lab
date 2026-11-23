@@ -1,5 +1,7 @@
 #pragma once
 
+#include "sim/WorldConstants.hpp"
+
 #include <cstdint>
 
 namespace evolab {
@@ -7,7 +9,7 @@ namespace evolab {
 struct TideConfig {
   float meanLevel = 0.0f;
   float amplitude = 8.0f;
-  float periodTicks = 3600.0f;
+  float periodTicks = static_cast<float>(kTicksPerTideCycle);
 };
 
 class Tide {

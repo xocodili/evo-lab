@@ -24,18 +24,16 @@ namespace evolab {
 
 namespace {
 
+// Field streams that are not per-tick (e.g. one blob's lifetime) derive from the field seed.
 std::uint64_t mixSeed(std::uint64_t seed, std::uint64_t salt) {
-  seed ^= salt + 0x9e3779b97f4a7c15ULL;
-  seed = (seed ^ (seed >> 30)) * 0xbf58476d1ce4e5b9ULL;
-  seed = (seed ^ (seed >> 27)) * 0x94d049bb133111ebULL;
-  return seed ^ (seed >> 31);
+  return engine::core::random::derive(seed, salt);
 }
 
 std::uint8_t sunfallBlobByteCount() {
   return static_cast<std::uint8_t>(kChompFieldBytes);
 }
 
-void assignRandomSunfallBytes(EnergonBlob& blob, std::mt19937_64& rng, std::uint8_t byteCount) {
+void assignRandomSunfallBytes(EnergonBlob& blob, Rng& rng, std::uint8_t byteCount) {
   std::uint8_t bytes[kEnergonMaxBytesPerBlob]{};
   for (int i = 0; i < byteCount; ++i) {
     bytes[i] = energonRandomSunfallByte(rng);
@@ -480,7 +478,8 @@ void EnergonField::splitChompRange(EnergonBlob& blob, int startIndex, int chompC
   }
 }
 
-EnergonBiteResult EnergonField::biteAt(std::uint32_t blobId, float mouthX, float mouthZ) {
+EnergonBiteResult EnergonField::biteAt(std::uint32_t blobId, float mouthX, float mouthZ,
+                                      int maxBytes) {
   EnergonBiteResult result;
   for (EnergonBlob& blob : blobs_) {
     if (blob.id != blobId) {
@@ -495,7 +494,7 @@ EnergonBiteResult EnergonField::biteAt(std::uint32_t blobId, float mouthX, float
     const int remaining = static_cast<int>(blob.remaining);
     const int index = energonByteIndexAtProjection(blob, t);
     const int chompCount =
-        std::min(static_cast<int>(kChompFieldBytes), remaining);
+        std::min({static_cast<int>(kChompFieldBytes), remaining, std::max(0, maxBytes)});
     int startIndex = index;
     if (startIndex + chompCount > remaining) {
       startIndex = remaining - chompCount;
@@ -611,6 +610,54 @@ void EnergonField::forEachBlobNear(float x, float z, float radius,
   spatialIndex_->forEachNear(x, z, radius, blobs_, fn);
 }
 
+void EnergonField::spawnIndifferentSunfall(const BarrenWorld& world, float sunIntensity,
+                                           float half) {
+  lastSunfallStats_.effectiveSunIntensity = std::max(0.0f, sunIntensity);
+  if (sunIntensity <= 0.0f || config_.spawnRateMax <= 0.0f) {
+    return;
+  }
+  // Sunfall draws: this tick's world stream for the sun.
+  Rng rng = world.random().stream(kChaosSaltEnergonSunfall);
+  const float expected = config_.spawnRateMax * sunIntensity;
+  lastSunfallStats_.nominalExpected = expected;
+  lastSunfallStats_.adjustedExpected = expected;
+  lastSunfallStats_.spawnProbability = 1.0f;
+  int spawnCount = static_cast<int>(expected);
+  std::bernoulli_distribution frac(expected - static_cast<float>(spawnCount));
+  if (frac(rng)) {
+    ++spawnCount;
+  }
+  while (spawnCount > 0 && static_cast<int>(blobs_.size()) + spawnCount > config_.maxBlobs) {
+    if (!evictOneBlob()) {
+      break;
+    }
+  }
+  spawnCount = std::min(spawnCount, config_.maxBlobs - static_cast<int>(blobs_.size()));
+  if (spawnCount <= 0) {
+    return;
+  }
+  std::uniform_real_distribution<float> posDist(-half, half);
+  for (int i = 0; i < spawnCount; ++i) {
+    const std::uint8_t bytes = sunfallBlobByteCount();
+    EnergonBlob blob;
+    blob.id = nextId_++;
+    assignRandomSunfallBytes(blob, rng, bytes);
+    blob.initialBytes = bytes;
+    blob.origin = EnergonOrigin::Sunfall;
+    blob.x = posDist(rng);
+    blob.z = posDist(rng);
+    std::uniform_real_distribution<float> skySpread(0.0f, 12.0f);
+    blob.y = chaosJitterFloat(config_.skyY + skySpread(rng), rng);
+    blob.vy = -chaosJitterFloat(config_.fallSpeed, rng);
+    blob.ttl = kEnergonAirborneTtlSeconds;
+    blob.grounded = false;
+    blob.onWet = false;
+    blobs_.push_back(blob);
+  }
+  lastSunfallStats_.spawnedBlobs = spawnCount;
+  cumulativeSunfallSpawns_ += static_cast<std::uint64_t>(spawnCount);
+}
+
 void EnergonField::spawnSunfall(const BarrenWorld& world, float sunIntensity,
                                  float cellSize, int liveOrganismCount) {
   lastSunfallStats_ = {};
@@ -618,6 +665,11 @@ void EnergonField::spawnSunfall(const BarrenWorld& world, float sunIntensity,
   const int res = world.heightmap().resolution;
   const float half = static_cast<float>(res - 1) * cellSize * 0.5f;
   if (half <= 0.0f) {
+    return;
+  }
+
+  if (config_.indifferentSun) {
+    spawnIndifferentSunfall(world, sunIntensity, half);
     return;
   }
 
@@ -632,8 +684,8 @@ void EnergonField::spawnSunfall(const BarrenWorld& world, float sunIntensity,
     return;
   }
 
-  std::mt19937_64 rng(mixSeed(seed_, world.tickCount() * 1315423911ULL + blobs_.size() ^
-                                         kChaosSaltEnergonSunfall));
+  // Sunfall draws: this tick's world stream for the sun.
+  Rng rng = world.random().stream(kChaosSaltEnergonSunfall);
 
   float expected = 0.0f;
   const float ambientFloor = config_.spawnRateMax * rainSun;
@@ -716,7 +768,7 @@ void EnergonField::updateBlob(EnergonBlob& blob, const BarrenWorld& world, float
       blob.grounded = true;
       blob.onWet = column.wet;
       energonAssignGroundedTtl(blob, config_, column.wet);
-      std::mt19937_64 rng(mixSeed(seed_, blob.id * 2654435761ULL));
+      Rng rng(mixSeed(seed_, blob.id * 2654435761ULL));
       std::uniform_real_distribution<float> headingDist(0.0f, kTwoPi);
       energonBlobLayoutSegment(blob, cellSize, chaosJitterHeading(headingDist(rng), rng));
     }

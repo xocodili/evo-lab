@@ -88,6 +88,10 @@ struct EnergonConfig {
   // When true, sunfall scales as f(liveOrganisms) × entropy each rain cycle.
   // spawnRateMax is also a per-tick floor at full sun (ambient rain minimum).
   bool populationScaledRain = true;
+  // Physics-first baseline: the sun ignores the population and the field. Rain depends on time
+  // of day only: expected blobs/tick = spawnRateMax * sunIntensity (spawnRateMax is the supply
+  // dial). When true, population scaling, night famine rain and the fullness gate are off.
+  bool indifferentSun = true;
   // Rain budget and spawn-gate quota never drop below this population (seed count).
   // Live count above baseline scales rain up; attrition does not shrink the field.
   int rainPopulationBaseline = 0;
@@ -178,7 +182,8 @@ public:
 
   // Bite up to kChompFieldBytes at the mouth projection along the string (may snip into two blobs).
 
-  EnergonBiteResult biteAt(std::uint32_t blobId, float mouthX, float mouthZ);
+  EnergonBiteResult biteAt(std::uint32_t blobId, float mouthX, float mouthZ,
+                           int maxBytes = kChompFieldBytes);
 
 
 
@@ -253,6 +258,7 @@ public:
 
 private:
 
+  void spawnIndifferentSunfall(const BarrenWorld& world, float sunIntensity, float half);
   void spawnSunfall(const BarrenWorld& world, float sunIntensity, float cellSize,
                     int liveOrganismCount);
 

@@ -7,23 +7,23 @@ namespace evolab::game {
 
 namespace {
 
-engine::Mat4 viewProjectionMatrix(const engine::OrbitCamera& camera, int viewportW, int viewportH) {
+engine::core::gfx::Mat4 viewProjectionMatrix(const engine::core::gfx::OrbitCamera& camera, int viewportW, int viewportH) {
   const float aspect =
       viewportW > 0 ? static_cast<float>(viewportW) / static_cast<float>(viewportH) : 1.0f;
-  const engine::Mat4 proj =
-      engine::mat4Perspective(60.0f * 3.1415926535f / 180.0f, aspect, 0.1f, 800.0f);
-  return engine::mat4Multiply(proj, camera.viewMatrix());
+  const engine::core::gfx::Mat4 proj =
+      engine::core::gfx::mat4Perspective(60.0f * 3.1415926535f / 180.0f, aspect, 0.1f, 800.0f);
+  return engine::core::gfx::mat4Multiply(proj, camera.viewMatrix());
 }
 
 }  // namespace
 
-bool projectWorldToScreen(const engine::OrbitCamera& camera, int viewportW, int viewportH, float wx,
+bool projectWorldToScreen(const engine::core::gfx::OrbitCamera& camera, int viewportW, int viewportH, float wx,
                           float wy, float wz, float& outX, float& outY) {
   if (viewportW <= 0 || viewportH <= 0) {
     return false;
   }
 
-  const engine::Mat4 mvp = viewProjectionMatrix(camera, viewportW, viewportH);
+  const engine::core::gfx::Mat4 mvp = viewProjectionMatrix(camera, viewportW, viewportH);
   const float x = mvp.m[0] * wx + mvp.m[4] * wy + mvp.m[8] * wz + mvp.m[12];
   const float y = mvp.m[1] * wx + mvp.m[5] * wy + mvp.m[9] * wz + mvp.m[13];
   const float z = mvp.m[2] * wx + mvp.m[6] * wy + mvp.m[10] * wz + mvp.m[14];
@@ -44,7 +44,7 @@ bool projectWorldToScreen(const engine::OrbitCamera& camera, int viewportW, int 
 }
 
 std::uint32_t pickOrganismAtScreen(const std::vector<Organism>& organisms,
-                                   const engine::OrbitCamera& camera, int viewportW, int viewportH,
+                                   const engine::core::gfx::OrbitCamera& camera, int viewportW, int viewportH,
                                    int mouseX, int mouseY, float pickRadiusPx) {
   std::uint32_t bestId = 0;
   float bestDistSq = pickRadiusPx * pickRadiusPx;

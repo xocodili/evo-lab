@@ -1,4 +1,5 @@
 #include "sim/EnergonInformation.hpp"
+#include "sim/Chaos.hpp"
 
 #include "sim/EnergonString.hpp"
 
@@ -75,7 +76,7 @@ std::uint8_t energonHopCoolByte(std::uint8_t byte, float eta) {
   return energonDecayByte(byte, steps);
 }
 
-std::uint8_t energonRandomSunfallByte(std::mt19937_64& rng) {
+std::uint8_t energonRandomSunfallByte(Rng& rng) {
   std::uniform_int_distribution<int> dist(0, 255);
   return static_cast<std::uint8_t>(dist(rng));
 }

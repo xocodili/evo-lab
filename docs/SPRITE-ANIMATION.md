@@ -1,8 +1,8 @@
 # Sprite animation — engine module design
 
-**Status:** Implemented (2026-08-30) — see `engine/gfx/sprites/` and `#include "engine/gfx/sprites/Sprites.hpp"`.  
+**Status:** Implemented (2026-08-30) — see `engine/core/gfx/` and `#include "engine/core/gfx/sprites/Sprites.hpp"`.  
 **Companion art guide:** [ART-STYLE.md](ART-STYLE.md) (palette, grid, mouth sheet, scale vs sim radii)  
-**Principle:** Reusable **2D sprite-sheet animation** in `evolab_engine`. Game code (`evolab_game`) chooses clips and drives state; sim code never imports textures.
+**Principle:** Reusable **2D sprite-sheet animation** in `engine::core::gfx`. Game code (`evolab_game`) chooses clips and drives state; sim code never imports textures.
 
 ---
 
@@ -33,7 +33,7 @@ We need a small, testable engine module for **animated sprite sheets** that plug
 └────────────────────────────▲────────────────────────────────────┘
                              │ load via resolveAssetPath
 ┌────────────────────────────┴────────────────────────────────────┐
-│  §1 Engine — engine/gfx/sprites/  (NEW)                           │
+│  §1 Engine — engine/core/gfx/sprites/  (NEW)                           │
 │  SpriteAtlas, SpriteClip, SpriteAnimator, SpriteBillboardBuilder  │
 │  zero sim deps; OpenGL texture upload optional sub-module       │
 └───────────────────────────────────────────────────────────────────┘
@@ -41,7 +41,7 @@ We need a small, testable engine module for **animated sprite sheets** that plug
 
 | Layer | Path | Reusable elsewhere? |
 |-------|------|---------------------|
-| **§1 Engine** | `engine/include/engine/gfx/sprites/` | Yes — any top-down 3D or pure 2D overlay |
+| **§1 Engine** | `engine/core/gfx/include/engine/core/gfx/sprites/` | Yes — any top-down 3D or pure 2D overlay |
 | **§2 Assets** | `resources/sprites/` | Project content — see [ART-STYLE.md](ART-STYLE.md) |
 | **§3 Game** | `OrganismDrawer`, `GameRenderer` | evo-lab specific mapping |
 
@@ -49,7 +49,7 @@ We need a small, testable engine module for **animated sprite sheets** that plug
 
 ## §1 — Core types (engine)
 
-Namespace: `evolab::engine::gfx::sprites`
+Namespace: `engine::core::gfx::sprites`
 
 ### 1.1 Data model
 
@@ -161,7 +161,7 @@ struct SpriteVertex {
 
 ### 1.4 Rendering hook
 
-New minimal shader pair in `engine/gfx/sprites/` or `game/GameShaders`:
+New minimal shader pair in `engine/core/gfx/` or `game/GameShaders`:
 
 - Vertex: world position + billboard corner → clip space (same as cells)
 - Fragment: `sample2D(atlas, vUV) * vTint`

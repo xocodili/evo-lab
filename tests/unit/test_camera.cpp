@@ -1,4 +1,4 @@
-#include "engine/Camera.hpp"
+#include "engine/core/gfx/Camera.hpp"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -6,9 +6,9 @@
 #include <cmath>
 
 using Catch::Approx;
-using evolab::engine::Mat4;
-using evolab::engine::mat4Identity;
-using evolab::engine::mat4Multiply;
+using engine::core::gfx::Mat4;
+using engine::core::gfx::mat4Identity;
+using engine::core::gfx::mat4Multiply;
 
 namespace {
 
@@ -50,7 +50,7 @@ TEST_CASE("mat4Multiply with identity preserves matrix", "[camera]") {
 }
 
 TEST_CASE("orbit camera produces stable view matrix", "[camera]") {
-  evolab::engine::OrbitCamera camera;
+  engine::core::gfx::OrbitCamera camera;
   camera.pitch = 0.55f;
   camera.distance = 140.0f;
 

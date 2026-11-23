@@ -20,7 +20,7 @@ namespace evolab {
 
 BarrenWorld::BarrenWorld(std::uint64_t seed, int resolution, Tide tide)
 
-    : seed_(seed), resolution_(resolution), tide_(std::move(tide)) {
+    : seed_(seed), random_(seed), resolution_(resolution), tide_(std::move(tide)) {
 
   heightmap_ = generateHeightmap(seed_, resolution_);
 
@@ -37,6 +37,8 @@ void BarrenWorld::regenerate(std::uint64_t seed) {
   heightmap_ = generateHeightmap(seed_, resolution_);
 
   tick_ = 0;
+
+  random_ = engine::core::random::WorldRandom(seed_);
 
   rebuildHydrology();
 
@@ -97,6 +99,8 @@ void BarrenWorld::worldToCell(float worldX, float worldZ, float cellSize, int& x
 void BarrenWorld::tick() {
 
   ++tick_;
+
+  random_.beginTick(tick_);
 
   const float globalLevel = waterLevel();
 

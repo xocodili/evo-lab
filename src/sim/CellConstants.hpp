@@ -1,16 +1,22 @@
 #pragma once
 
 #include "sim/Chaos.hpp"
+#include "sim/WorldConstants.hpp"
 
 #include <cstdint>
 
 namespace evolab {
 
-// Basal metabolism burns 1 storage byte per sim tick. One fuel-day = 60*60*24 bytes.
-inline constexpr std::uint32_t kTicksPerStemCellDay = 60u * 60u * 24u;
-// Four fuel-days: hub must hold baseline parthenogenesis debit + parent reserve (see PARTHENOGENESIS.md).
-inline constexpr std::uint32_t kStemCellStorageMaxBytes = kTicksPerStemCellDay * 4u;
+// Basal metabolism burns 1 storage byte per sim tick.
 inline constexpr std::uint32_t kStemCellBasalCostPerTick = 1;
+// One stem cell's basal for one day (kTicksPerDay ticks).
+inline constexpr std::uint32_t kStemCellBasalBytesPerDay = kTicksPerDay * kStemCellBasalCostPerTick;
+// Fuel reserve unit: 48 stem-cell days = 86,400 B, about 3 days of a gen-0 camper's fixed upkeep
+// (4 cells + 12 axons at 1 B/tick each = 16 B/tick).
+inline constexpr std::uint32_t kStemCellReserveUnitBytes = 48u * kStemCellBasalBytesPerDay;
+// Four reserve units (~12 camper days): hub must hold baseline parthenogenesis debit + parent
+// reserve (see PARTHENOGENESIS.md).
+inline constexpr std::uint32_t kStemCellStorageMaxBytes = kStemCellReserveUnitBytes * 4u;
 // Ticks a neuron may run basal-arrears before death (conveyance/refill happens same frame after viability).
 inline constexpr std::uint32_t kNeuronBasalGraceTicks = 8u;
 // Field energon string capacity (sunfall quanta / bigmouth chomp width).
@@ -32,39 +38,16 @@ inline constexpr std::uint32_t kNeuronStoreMaxBytes = kMouthLocalStoreMaxBytes;
 inline constexpr std::uint32_t kChompFieldBytes = kMouthLocalStoreMaxBytes;
 inline constexpr std::uint32_t kChompMasticationCost = kBiteCost * kChompFieldBytes;
 inline constexpr std::uint32_t kChompGrossYieldBytes = kChompFieldBytes * kEnergonUnitsPerByte;
-inline constexpr std::uint32_t kChompNetYieldBytes = kChompGrossYieldBytes - kChompMasticationCost;
 // Empty-string contact: one mastication tax (no field bytes consumed — not a full chomp).
 inline constexpr std::uint32_t kEmptyStringMasticationCost = kBiteCost;
-// Chew-buffer drain per tick when not biting (satiation broadcast tracks live mouth state).
-inline constexpr std::uint32_t kMouthChewDecayPerTick = 2u;
 // Mouth wallet kept local for basal + chew; remainder conveyed downstream each tick.
 inline constexpr std::uint32_t kMouthConveyReserveBytes = kChompFieldBytes;
-inline constexpr std::uint32_t kMouthConveyanceMaxPerTick = kChompNetYieldBytes;
-// C hub surplus dispatch per tick — one chomp-worth so grazing can refill the hub.
-inline constexpr std::uint32_t kComputerHubDispatchMaxPerTick = kChompNetYieldBytes;
 // Universal axon analog byte (all neuron types): 0–7 on the believe channel.
 // Semantics depend on source neuron — see NeuronSignal.hpp.
 inline constexpr std::uint8_t kNeuronConfidenceMax = 7u;
 inline constexpr std::uint8_t kNeuronConfidenceNeutral = 4u;
-inline constexpr std::size_t kNeuronConfidenceBinCount =
-    static_cast<std::size_t>(kNeuronConfidenceMax) + 1u;
-inline constexpr std::uint32_t kNeuronConfidenceFullFuelBytes = kTicksPerStemCellDay;
-// Mouth satiation at/above this level inhibits baseline crawl (M→A brake threshold).
-inline constexpr std::uint8_t kMouthInhibitActuatorConfidence = 5u;
-// Chew FSA resume band — mouth un-pauses only after satiation falls to/below this byte.
-inline constexpr std::uint8_t kMouthChewResumeActuatorConfidence = 3u;
-// When chew-paused, P food-approach above this unit overrides REFUSE (keep grazing).
-inline constexpr float kMouthChewRefuseMaxApproach = 0.15f;
 // CAMP horror-crawl baseline when hungry and mouth is not signaling satiation.
 inline constexpr float kActuatorBaselineCrawlDrive = 0.35f;
-inline constexpr float kMouthBaselineFeedDrive = 0.35f;
-inline constexpr float kMouthFeedIntentMinBite = 0.08f;
-// Mouth diet EMA: postingestive palatability / gag reflex (CTA analogue — see EVOLUTION.md §1.3).
-inline constexpr float kMouthDietEmaAlpha = 0.18f;
-// Minimum integrated motor drive (× max stroke bytes) before paying fuel.
-inline constexpr float kActuatorMotorIntentMinStroke = 0.08f;
-// Perceptor world-focus outbound uses the same encoding (0=avoid … 7=approach).
-inline constexpr std::uint8_t kPerceptorConfidenceMax = kNeuronConfidenceMax;
 // CAMP camper skeleton: legacy Y-star hub arms (dual-computer tests); gen-0 uses torpedo chain.
 inline constexpr float kCamperArmSeparationRad = 2.094395102f;
 inline constexpr float kCampTorpedoForwardSegmentOffset = 0.0f;
@@ -80,8 +63,6 @@ inline constexpr float kBodyLinearDrag = 0.12f;
 // Distal chain nodes feel tide/current; higher depth gain lets the ram lead while the tail trails.
 inline constexpr float kBodyNodeLinearDrag = 0.11f;
 inline constexpr float kBodyNodeDragDepthGain = 0.52f;
-// Articulated steering: blend toward target yaw rate (rad/tick), not instant rootWorldYaw snaps.
-inline constexpr float kCampYawSteeringBlend = 0.48f;
 // Outboard stroke: thrust primarily along spine (mouth direction); lateral carve from intent vs axis.
 inline constexpr float kCampThrustCarveGain = 0.38f;
 inline constexpr float kCampThrustCarveMax = 0.28f;
@@ -90,48 +71,21 @@ inline constexpr float kBodyInvMass = 1.0f;
 inline constexpr float kBodyInvInertia = 0.35f;
 inline constexpr float kMusclePdDamping = 0.28f;
 inline constexpr int kBoneDistanceConstraintIterations = 16;
-inline constexpr std::size_t kComputerRegisterBytes = 8u;
 inline constexpr std::uint32_t kComputerHubStoreMaxBytes = kStemCellStorageMaxBytes;
 inline constexpr std::uint8_t kComputerSatiationConfidence = 6u;
-inline constexpr float kComputerMinDispatchGain = 0.15f;
-// Black Queen equilibrium (stem layer): state fill ramp × surplus-direction factor.
-inline constexpr std::uint32_t kComputerHubConservationDrainToleranceBytes = 4u;
-// Extra surplus drawdown a plump store tolerates before throttling export (× fill unit).
-inline constexpr float kStemEquilibriumDirectionFillBudgetGain = 48.0f;
-// Begin ramping export above this fill unit; full export at kComputerSatiationConfidence.
-inline constexpr float kComputerHubConservationExportStartUnit = 0.55f;
-// Shared stem defaults — every differentiated neuron (P/M/C/A) inherits ± jitter on exportStart.
-inline constexpr float kStemEquilibriumExportStartUnit = kComputerHubConservationExportStartUnit;
-inline constexpr std::uint32_t kStemEquilibriumDrainToleranceBytes =
-    kComputerHubConservationDrainToleranceBytes;
-inline constexpr float kStemEquilibriumExportStartMin = 0.40f;
-inline constexpr float kStemEquilibriumExportStartMax = 0.70f;
-// Minimum export while store is stable but below the heritable ramp knee (keeps P/M/A alive).
-inline constexpr float kStemEquilibriumMinExportScale = kComputerMinDispatchGain;
-// P vs M valence mismatch suppresses dispatch (CTA / postingestive RPE analogue).
-inline constexpr float kComputerCtaDisagreementGain = 0.3f;
 inline constexpr std::uint8_t kSignalTagReservedMin = 0xA0u;
 // Perceptor focus cone (radians): total width ≈ 90°.
 inline constexpr float kPerceptorFocusHalfAngle = 0.7853982f;
 // Photoreceptor-inspired scan + transduction costs (bytes per tick, see DESIGN-NOTES).
 inline constexpr std::uint32_t kPerceptorScanCostPerTick = 1u;
 inline constexpr std::uint32_t kPerceptorTransductionCostPerTick = 1u;
-// Surplus Δ within this band counts as flat (idle regulated duty, DESIGN-NOTES §2.11).
-inline constexpr std::uint32_t kStemEquilibriumDirectionFlatBandBytes =
-    kStemCellBasalCostPerTick * 4u + kPerceptorScanCostPerTick + kPerceptorTransductionCostPerTick;
 // Chemotaxis horizon in multiples of cellSize (~camper body scale). Ram-nose torpedo: P sits one
 // segment aft of M — doubled P horizon (4×) previews the corridor before mouth contact; M taste
 // stays at 4× (decoupled from 2×P) so bite/taste overlap does not grow with P. Berg & Purcell
 // run-and-tumble bias is body-length scaled (Gardiner & Atema 2010; Hueter et al. 2004 JEB).
 inline constexpr float kPerceptorSenseRadiusFactor = 4.0f;
-inline constexpr float kOrganismCampChemotaxisAdaptRad = 0.35f;
 // Diurnal transduction: night shrinks the receptor's effective radius.
 inline constexpr float kPerceptDiurnalRadiusFloor = 0.35f;
-// Deep famine: skip expensive P field scans (prior-tick famineUnit); diurnal signal still free.
-inline constexpr float kCoordinatorDeepTorporFamineThreshold = 0.72f;
-inline constexpr float kTorporScanSkipMaxProbability = 0.85f;
-// Max basal skip at famineUnit=1 (was 0.45 — too shallow for quiescence-scale savings).
-inline constexpr float kCoordinatorFamineBasalSkipGain = 0.92f;
 inline constexpr float kOrganismCampReflexMinValence = 0.12f;
 inline constexpr std::uint32_t kAxonChannelCapacity = 64u;
 // R0 HGT: idle/dangling axon line maintenance debited from downstream dst (or live cap if dst dead).
@@ -144,7 +98,7 @@ inline constexpr std::uint32_t kHgtInsertionCostBytes = 4u;
 inline constexpr std::uint32_t kParthenogenesisMinAgeTicks = 600u;
 inline constexpr std::uint32_t kParthenogenesisInitCost = 864u;
 inline constexpr std::uint32_t kParthenogenesisStepBasalCost = 8u;
-inline constexpr std::uint32_t kParthenogenesisChildEndowmentBytes = kTicksPerStemCellDay * 2u;
+inline constexpr std::uint32_t kParthenogenesisChildEndowmentBytes = kStemCellReserveUnitBytes * 2u;
 // Retain hub reserve floor after birth — aligned with vent steady-state (~6/7 hub cap).
 inline constexpr std::uint32_t kParthenogenesisParentReserveMin = 10750u;
 inline constexpr std::uint32_t kParthenogenesisBaselineCampDebit = 259'200u;
@@ -156,7 +110,6 @@ inline constexpr std::uint32_t kParthenogenesisInsertionSurcharge = 4'320u;
 inline constexpr float kParthenogenesisSpawnOffsetFactor = 0.8f;
 inline constexpr std::uint32_t kParthenogenesisCelebrationTicks = 180u;
 inline constexpr std::uint32_t kParthenogenesisRefractoryTicks = 3600u;
-inline constexpr float kNeuralAxonMinGateScale = 0.05f;
 // Axon short-term plasticity seeds (Tsodyks-Markram; heritable per axon, jittered at birth).
 // Recovery ~ one world cell of travel at gen-0 speed (~0.034 units/tick measured 2026-11-22).
 inline constexpr float kAxonStpRecoveryTicksSeed = 32.0f;
@@ -177,10 +130,6 @@ inline constexpr float kMouthStickyRadiusFactor = 0.75f;
 // Extra-oral taste buds: omnidirectional chemo sampling at the mouth (barbel / olfaction
 // analogue). Medium reach — fixed 4× cellSize (was 2×P when P was 2×; decoupled for ram nose).
 inline constexpr float kMouthTasteRadiusFactor = 4.0f * 1.33f;
-// Vestigial M→A believe gain — evolved weaker than P; dominance emerges via trust × valence.
-inline constexpr float kMouthTasteSignalGain = 0.32f;
-// Pineal-analogue vestigial gain when P is locked (lateral eyes dominate).
-inline constexpr float kMouthTasteVestigialGainWhenPerceptorLocked = 0.18f;
 // Coarse taste grid byte weights (sunfall ≫ distress blue — cannibal cue when nothing better).
 inline constexpr float kMouthTasteSunfallGridWeight = 1.0f;
 inline constexpr float kMouthTasteFragmentGridWeight = 0.85f;
@@ -195,37 +144,6 @@ inline constexpr float kEnergonDryDecayMultiplier = 18.0f;
 // Ordinal classification for jittered cloaca palette bytes on the field.
 inline constexpr std::uint8_t kCloacaPaletteDistressCeiling = 96u;
 inline constexpr std::uint8_t kCloacaPaletteMateFloor = 192u;
-// Minimum separation between heritable band tiers after jitter.
-inline constexpr std::uint8_t kCloacaPaletteMinTierGap = 24u;
-
-// Stem-cell Hz coordinator (precursor C): per-node activity throttle from pattern match + delta.
-inline constexpr std::size_t kCoordinatorRegisterBytes = 4u;
-inline constexpr float kCoordinatorMinDutyScale = 0.08f;
-inline constexpr float kCoordinatorMaxDutyScale = 1.0f;
-inline constexpr float kCoordinatorBaselineDutyScale = 0.55f;
-inline constexpr float kCoordinatorExcitationGain = 0.45f;
-inline constexpr float kCoordinatorDeltaGain = 0.25f;
-inline constexpr float kCoordinatorSatiationBrake = 0.35f;
-// Famine/torpor: low hub + quiet axons + empty field → lower duty (replaces starvationBoost).
-inline constexpr float kCoordinatorFamineTorpor = 0.45f;
-inline constexpr float kCoordinatorFamineHubWeight = 0.35f;
-inline constexpr float kCoordinatorFamineQuietWeight = 0.30f;
-inline constexpr float kCoordinatorFamineFieldWeight = 0.35f;
-inline constexpr float kCoordinatorFeastHubUnit = 0.55f;
-inline constexpr float kCoordinatorFeastFieldFood = 0.25f;
-inline constexpr float kCoordinatorFamineFieldSuppress = 0.20f;
-inline constexpr float kCoordinatorFamineBasalSkipThreshold = 0.45f;  // famineUnit gate for basal skip
-inline constexpr float kCoordinatorMinDutyPerceptor = 0.18f;
-inline constexpr float kCoordinatorMinDutyMouth = 0.22f;
-inline constexpr float kCoordinatorMinDutyActuator = 0.08f;
-inline constexpr float kCoordinatorMinDutyComputer = 0.12f;
-
-// Skeleton yaw: max turn per tick (radians) toward flow / nearby food.
-inline constexpr float kOrganismMaxTurnPerTick = 0.22f;
-// Faster slewing when food is within mouth contact range.
-inline constexpr float kOrganismFoodSnapTurnMultiplier = 3.0f;
-// Sense wet food within this many cell sizes of root / mouth anchors.
-inline constexpr float kOrganismFoodSenseRadiusFactor = 3.5f;
 
 // Actuator (flagellar) stroke — active IMF work on top of basal (1 B/tick).
 // Stroke batch (2 B) is the locomotion slice; gross chew (9 B) is the feedbag slice — net 8 ≈ crawl duty.
@@ -239,15 +157,8 @@ inline constexpr float kDefaultTumbleRateFactor = 1.0f;
 inline constexpr float kDefaultTumbleTurnFactor = 1.0f;
 inline constexpr float kDefaultTumbleChiralityBias = 0.0f;
 inline constexpr float kTumbleChiralityBiasMax = 0.85f;
-// Horror crawl: basal + one stroke when fuel allows (stroke gate is >= stroke cost only).
-inline constexpr std::uint32_t kActuatorCrawlCostPerTick =
-    kStemCellBasalCostPerTick + kActuatorStrokeCostPerTick;
 
-// Neural axon trust fixed-point: 256 = 100% developmental baseline; 33%–166% modifiable range.
-inline constexpr std::uint16_t kTrustBaseline = 256;
 inline constexpr std::uint16_t kTrustMin = 85;
 inline constexpr std::uint16_t kTrustMax = 426;
-// Three-factor believe-trust nudge per qualifying outcome (fixed-point step).
-inline constexpr std::uint16_t kTrustLearnStep = 6u;
 
 }  // namespace evolab

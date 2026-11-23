@@ -1,12 +1,12 @@
 #include "sim/Organism.hpp"
 
-#include "engine/kinematics/ArticulatedDynamics.hpp"
-#include "engine/kinematics/ForwardKinematics.hpp"
-#include "engine/kinematics/KinematicBone.hpp"
-#include "engine/kinematics/KinematicLocalPose.hpp"
-#include "engine/kinematics/KinematicSkeleton.hpp"
-#include "engine/kinematics/Math.hpp"
-#include "engine/kinematics/NodeMediumDrag.hpp"
+#include "engine/core/kinematics/ArticulatedDynamics.hpp"
+#include "engine/core/kinematics/ForwardKinematics.hpp"
+#include "engine/core/kinematics/KinematicBone.hpp"
+#include "engine/core/kinematics/KinematicLocalPose.hpp"
+#include "engine/core/kinematics/KinematicSkeleton.hpp"
+#include "engine/core/kinematics/Math.hpp"
+#include "engine/core/kinematics/NodeMediumDrag.hpp"
 #include "sim/BarrenWorld.hpp"
 #include "sim/CampLocomotionBody.hpp"
 #include "sim/CampTopology.hpp"
@@ -79,11 +79,11 @@ std::uint32_t findAuthoredSkeletonTailRoot(const Organism& organism) {
   return organism.rootNodeId;
 }
 
-std::vector<engine::kinematics::KinematicBone> buildAuthoredBones(const Organism& organism) {
-  std::vector<engine::kinematics::KinematicBone> bones;
+std::vector<engine::core::kinematics::KinematicBone> buildAuthoredBones(const Organism& organism) {
+  std::vector<engine::core::kinematics::KinematicBone> bones;
   bones.reserve(organism.links.size());
   for (const SkeletonLink& link : organism.links) {
-    engine::kinematics::KinematicBone bone;
+    engine::core::kinematics::KinematicBone bone;
     bone.parentNodeId = link.parentNodeId;
     bone.childNodeId = link.childNodeId;
     bone.restLength = link.restLength;
@@ -93,10 +93,10 @@ std::vector<engine::kinematics::KinematicBone> buildAuthoredBones(const Organism
   return bones;
 }
 
-std::vector<engine::kinematics::KinematicNodePose> computeRestNodePosesAnchoredAtRoot(
+std::vector<engine::core::kinematics::KinematicNodePose> computeRestNodePosesAnchoredAtRoot(
     const Organism& organism, float cellSize, float heightScale, const BarrenWorld& world) {
-  const std::vector<engine::kinematics::KinematicBone> authored = buildAuthoredBones(organism);
-  std::vector<engine::kinematics::KinematicNodePose> poses;
+  const std::vector<engine::core::kinematics::KinematicBone> authored = buildAuthoredBones(organism);
+  std::vector<engine::core::kinematics::KinematicNodePose> poses;
   poses.reserve(organism.nodes.size());
   for (const SkeletonNode& node : organism.nodes) {
     if (!node.alive) {
@@ -109,8 +109,8 @@ std::vector<engine::kinematics::KinematicNodePose> computeRestNodePosesAnchoredA
   }
 
   const std::uint32_t tailRoot = findAuthoredSkeletonTailRoot(organism);
-  engine::kinematics::KinematicSkeleton refSkeleton =
-      engine::kinematics::KinematicSkeleton::buildFromBones(authored, tailRoot);
+  engine::core::kinematics::KinematicSkeleton refSkeleton =
+      engine::core::kinematics::KinematicSkeleton::buildFromBones(authored, tailRoot);
   if (!refSkeleton.valid()) {
     return poses;
   }
@@ -119,9 +119,9 @@ std::vector<engine::kinematics::KinematicNodePose> computeRestNodePosesAnchoredA
   }
 
   const auto heightAtXZ = makeHeightAtXZ(world, cellSize, heightScale);
-  const engine::kinematics::KinematicLocalPose zeroPose =
-      engine::kinematics::KinematicLocalPose::zeros(refSkeleton.jointCount());
-  engine::kinematics::solveForwardKinematics(refSkeleton, zeroPose, kinematicRootWorldYaw(organism),
+  const engine::core::kinematics::KinematicLocalPose zeroPose =
+      engine::core::kinematics::KinematicLocalPose::zeros(refSkeleton.jointCount());
+  engine::core::kinematics::solveForwardKinematics(refSkeleton, zeroPose, kinematicRootWorldYaw(organism),
                                              std::span(poses), heightAtXZ);
 
   const SkeletonNode* rootNode = organism.findNode(organism.rootNodeId);
@@ -142,16 +142,16 @@ std::vector<engine::kinematics::KinematicNodePose> computeRestNodePosesAnchoredA
 
   const float dx = rootNode->worldX - poses[rootPoseIndex].worldX;
   const float dz = rootNode->worldZ - poses[rootPoseIndex].worldZ;
-  for (engine::kinematics::KinematicNodePose& pose : poses) {
+  for (engine::core::kinematics::KinematicNodePose& pose : poses) {
     pose.worldX += dx;
     pose.worldZ += dz;
   }
   return poses;
 }
 
-const engine::kinematics::KinematicNodePose* findRestPose(
-    const std::vector<engine::kinematics::KinematicNodePose>& poses, std::uint32_t nodeId) {
-  for (const engine::kinematics::KinematicNodePose& pose : poses) {
+const engine::core::kinematics::KinematicNodePose* findRestPose(
+    const std::vector<engine::core::kinematics::KinematicNodePose>& poses, std::uint32_t nodeId) {
+  for (const engine::core::kinematics::KinematicNodePose& pose : poses) {
     if (pose.id == nodeId) {
       return &pose;
     }
@@ -159,10 +159,10 @@ const engine::kinematics::KinematicNodePose* findRestPose(
   return nullptr;
 }
 
-std::vector<engine::kinematics::KinematicBone> buildKinematicBonesFromRoot(
+std::vector<engine::core::kinematics::KinematicBone> buildKinematicBonesFromRoot(
     const Organism& organism, std::uint32_t rootId, float rootWorldYaw,
-    const std::vector<engine::kinematics::KinematicNodePose>& restPoses) {
-  std::vector<engine::kinematics::KinematicBone> bones;
+    const std::vector<engine::core::kinematics::KinematicNodePose>& restPoses) {
+  std::vector<engine::core::kinematics::KinematicBone> bones;
   if (organism.findNode(rootId) == nullptr) {
     return bones;
   }
@@ -180,7 +180,7 @@ std::vector<engine::kinematics::KinematicBone> buildKinematicBonesFromRoot(
     queue.erase(queue.begin());
 
     const float parentWorldYaw = worldYawById[current];
-    const engine::kinematics::KinematicNodePose* parentPose = findRestPose(restPoses, current);
+    const engine::core::kinematics::KinematicNodePose* parentPose = findRestPose(restPoses, current);
     if (parentPose == nullptr) {
       continue;
     }
@@ -199,7 +199,7 @@ std::vector<engine::kinematics::KinematicBone> buildKinematicBonesFromRoot(
         continue;
       }
       const SkeletonNode* neighborNode = organism.findNode(neighbor);
-      const engine::kinematics::KinematicNodePose* neighborPose = findRestPose(restPoses, neighbor);
+      const engine::core::kinematics::KinematicNodePose* neighborPose = findRestPose(restPoses, neighbor);
       if (neighborNode == nullptr || !neighborNode->alive || neighborPose == nullptr) {
         continue;
       }
@@ -208,9 +208,9 @@ std::vector<engine::kinematics::KinematicBone> buildKinematicBonesFromRoot(
       const float dz = neighborPose->worldZ - parentPose->worldZ;
       const float edgeYaw = std::atan2(dx, dz);
       const float bindLocalYaw =
-          engine::kinematics::normalizeAngle(edgeYaw - parentWorldYaw);
+          engine::core::kinematics::normalizeAngle(edgeYaw - parentWorldYaw);
 
-      engine::kinematics::KinematicBone bone;
+      engine::core::kinematics::KinematicBone bone;
       bone.parentNodeId = current;
       bone.childNodeId = neighbor;
       bone.restLength = link.restLength;
@@ -218,7 +218,7 @@ std::vector<engine::kinematics::KinematicBone> buildKinematicBonesFromRoot(
       bones.push_back(bone);
 
       worldYawById[neighbor] =
-          engine::kinematics::normalizeAngle(parentWorldYaw + bindLocalYaw);
+          engine::core::kinematics::normalizeAngle(parentWorldYaw + bindLocalYaw);
       visited.push_back(neighbor);
       queue.push_back(neighbor);
     }
@@ -227,36 +227,36 @@ std::vector<engine::kinematics::KinematicBone> buildKinematicBonesFromRoot(
   return bones;
 }
 
-engine::kinematics::KinematicSkeleton buildEngineSkeleton(Organism& organism,
+engine::core::kinematics::KinematicSkeleton buildEngineSkeleton(Organism& organism,
                                                           const BarrenWorld& world,
                                                           float cellSize, float heightScale) {
   ensureKinematicRootNodeId(organism);
 
   if (organismUsesMouthKinematicRoot(organism)) {
-    const std::vector<engine::kinematics::KinematicNodePose> restPoses =
+    const std::vector<engine::core::kinematics::KinematicNodePose> restPoses =
         computeRestNodePosesAnchoredAtRoot(organism, cellSize, heightScale, world);
 
-    const std::vector<engine::kinematics::KinematicBone> bones =
+    const std::vector<engine::core::kinematics::KinematicBone> bones =
         buildKinematicBonesFromRoot(organism, organism.rootNodeId, kinematicRootWorldYaw(organism),
                                     restPoses);
-    engine::kinematics::KinematicSkeleton skeleton =
-        engine::kinematics::KinematicSkeleton::buildFromBones(bones, organism.rootNodeId);
+    engine::core::kinematics::KinematicSkeleton skeleton =
+        engine::core::kinematics::KinematicSkeleton::buildFromBones(bones, organism.rootNodeId);
     if (skeletonHasMuscleBundles(organism)) {
       applyCampJointFlexLimits(skeleton);
     }
     return skeleton;
   }
 
-  const std::vector<engine::kinematics::KinematicBone> authored = buildAuthoredBones(organism);
-  engine::kinematics::KinematicSkeleton skeleton =
-      engine::kinematics::KinematicSkeleton::buildFromBones(authored, organism.rootNodeId);
+  const std::vector<engine::core::kinematics::KinematicBone> authored = buildAuthoredBones(organism);
+  engine::core::kinematics::KinematicSkeleton skeleton =
+      engine::core::kinematics::KinematicSkeleton::buildFromBones(authored, organism.rootNodeId);
   if (skeletonHasMuscleBundles(organism)) {
     applyCampJointFlexLimits(skeleton);
   }
   return skeleton;
 }
 
-engine::kinematics::KinematicSkeleton takeKinematicsSkeleton(Organism& organism,
+engine::core::kinematics::KinematicSkeleton takeKinematicsSkeleton(Organism& organism,
                                                              const BarrenWorld& world,
                                                              float cellSize, float heightScale) {
   if (organism.kinematicsSkeletonScratchValid_) {
@@ -266,14 +266,14 @@ engine::kinematics::KinematicSkeleton takeKinematicsSkeleton(Organism& organism,
   return buildEngineSkeleton(organism, world, cellSize, heightScale);
 }
 
-void syncCampKinematicsPose(Organism& organism, const engine::kinematics::KinematicSkeleton& skeleton,
+void syncCampKinematicsPose(Organism& organism, const engine::core::kinematics::KinematicSkeleton& skeleton,
                             const BarrenWorld& world, float cellSize, float heightScale);
 
-void stepCampBodyDynamics(Organism& organism, const engine::kinematics::KinematicSkeleton& skeleton,
+void stepCampBodyDynamics(Organism& organism, const engine::core::kinematics::KinematicSkeleton& skeleton,
                           const BarrenWorld& world, float cellSize, float heightScale) {
   organism.bodyDynamics.ensureJointCount(skeleton.jointCount());
 
-  std::vector<engine::kinematics::MuscleCommand> muscles =
+  std::vector<engine::core::kinematics::MuscleCommand> muscles =
       buildMuscleCommands(organism, skeleton);
 
   const bool hasStroke =
@@ -283,7 +283,7 @@ void stepCampBodyDynamics(Organism& organism, const engine::kinematics::Kinemati
   const float strokeImpulseZ = organism.pendingImpulseZ;
   const std::uint32_t strokeNodeId = organism.pendingImpulseNodeId;
 
-  engine::kinematics::ArticulatedStepParams params;
+  engine::core::kinematics::ArticulatedStepParams params;
   params.mediumVelX = organism.lastTideVelX;
   params.mediumVelZ = organism.lastTideVelZ;
   params.linearDrag = kBodyLinearDrag;
@@ -298,17 +298,17 @@ void stepCampBodyDynamics(Organism& organism, const engine::kinematics::Kinemati
 
   const auto heightAtXZ = makeHeightAtXZ(world, cellSize, heightScale);
 
-  engine::kinematics::stepArticulatedBody(
+  engine::core::kinematics::stepArticulatedBody(
       skeleton, organism.bodyDynamics, std::span(organism.nodes), muscles,
-      std::span<const engine::kinematics::ExternalImpulse>{}, params, heightAtXZ);
+      std::span<const engine::core::kinematics::ExternalImpulse>{}, params, heightAtXZ);
 
   if (hasStroke) {
-    engine::kinematics::translateNodesXZ(std::span(organism.nodes), strokeImpulseX * kBodyInvMass,
+    engine::core::kinematics::translateNodesXZ(std::span(organism.nodes), strokeImpulseX * kBodyInvMass,
                                          strokeImpulseZ * kBodyInvMass);
 
     float axisX = 0.0f;
     float axisZ = 0.0f;
-    if (engine::kinematics::resolveSpineAxisAtNode(skeleton, std::span(organism.nodes),
+    if (engine::core::kinematics::resolveSpineAxisAtNode(skeleton, std::span(organism.nodes),
                                                     strokeNodeId, axisX, axisZ)) {
       const float axial = strokeImpulseX * axisX + strokeImpulseZ * axisZ;
       const float lateralX = strokeImpulseX - axisX * axial;
@@ -320,7 +320,7 @@ void stepCampBodyDynamics(Organism& organism, const engine::kinematics::Kinemati
         const float leverZ = effector->worldZ - root->worldZ;
         const float yawDelta = (leverX * lateralZ - leverZ * lateralX) * kBodyInvInertia;
         organism.bodyDynamics.rootWorldYaw =
-            engine::kinematics::normalizeAngle(organism.bodyDynamics.rootWorldYaw + yawDelta);
+            engine::core::kinematics::normalizeAngle(organism.bodyDynamics.rootWorldYaw + yawDelta);
       }
     }
 
@@ -341,10 +341,10 @@ void stepCampBodyDynamics(Organism& organism, const engine::kinematics::Kinemati
   organism.lastTideVelZ = 0.0f;
 }
 
-void syncCampKinematicsPose(Organism& organism, const engine::kinematics::KinematicSkeleton& skeleton,
+void syncCampKinematicsPose(Organism& organism, const engine::core::kinematics::KinematicSkeleton& skeleton,
                             const BarrenWorld& world, float cellSize, float heightScale) {
-  engine::kinematics::KinematicLocalPose pose =
-      engine::kinematics::KinematicLocalPose::zeros(skeleton.jointCount());
+  engine::core::kinematics::KinematicLocalPose pose =
+      engine::core::kinematics::KinematicLocalPose::zeros(skeleton.jointCount());
   organism.bodyDynamics.ensureJointCount(skeleton.jointCount());
   for (std::size_t jointIndex = 0; jointIndex < skeleton.jointCount(); ++jointIndex) {
     pose.yawDelta(jointIndex) = organism.bodyDynamics.jointYawDelta[jointIndex];
@@ -352,26 +352,26 @@ void syncCampKinematicsPose(Organism& organism, const engine::kinematics::Kinema
 
   const auto heightAtXZ = makeHeightAtXZ(world, cellSize, heightScale);
 
-  engine::kinematics::solveForwardKinematics(skeleton, pose, organism.bodyDynamics.rootWorldYaw,
+  engine::core::kinematics::solveForwardKinematics(skeleton, pose, organism.bodyDynamics.rootWorldYaw,
                                              std::span(organism.nodes), heightAtXZ,
                                              organism.bodyDynamics.fkScratch);
 }
 
 void runStaticForwardKinematics(Organism& organism,
-                                const engine::kinematics::KinematicSkeleton& skeleton,
+                                const engine::core::kinematics::KinematicSkeleton& skeleton,
                                 const BarrenWorld& world, float cellSize, float heightScale) {
-  engine::kinematics::KinematicLocalPose localPose =
-      engine::kinematics::KinematicLocalPose::zeros(skeleton.jointCount());
+  engine::core::kinematics::KinematicLocalPose localPose =
+      engine::core::kinematics::KinematicLocalPose::zeros(skeleton.jointCount());
   const auto heightAtXZ = makeHeightAtXZ(world, cellSize, heightScale);
-  engine::kinematics::solveForwardKinematics(skeleton, localPose, kinematicRootWorldYaw(organism),
+  engine::core::kinematics::solveForwardKinematics(skeleton, localPose, kinematicRootWorldYaw(organism),
                                              std::span(organism.nodes), heightAtXZ);
 }
 
 void refreshNodeHeightsFromTerrain(Organism& organism,
-                                   const engine::kinematics::KinematicSkeleton& skeleton,
+                                   const engine::core::kinematics::KinematicSkeleton& skeleton,
                                    const BarrenWorld& world, float cellSize, float heightScale) {
   const auto heightAtXZ = makeHeightAtXZ(world, cellSize, heightScale);
-  engine::kinematics::refreshNodeWorldY(skeleton, std::span(organism.nodes), heightAtXZ);
+  engine::core::kinematics::refreshNodeWorldY(skeleton, std::span(organism.nodes), heightAtXZ);
 }
 
 }  // namespace
@@ -399,7 +399,7 @@ void Organism::finalizeKinematicsBoundary(const BarrenWorld& world, float cellSi
         node.worldX += deltaX;
         node.worldZ += deltaZ;
       }
-      engine::kinematics::KinematicSkeleton skeleton =
+      engine::core::kinematics::KinematicSkeleton skeleton =
           takeKinematicsSkeleton(*this, world, cellSize, heightScale);
       if (skeleton.valid()) {
         refreshNodeHeightsFromTerrain(*this, skeleton, world, cellSize, heightScale);
@@ -412,7 +412,7 @@ void Organism::finalizeKinematicsBoundary(const BarrenWorld& world, float cellSi
 }
 
 void Organism::syncKinematicsPose(const BarrenWorld& world, float cellSize, float heightScale) {
-  engine::kinematics::KinematicSkeleton skeleton =
+  engine::core::kinematics::KinematicSkeleton skeleton =
       takeKinematicsSkeleton(*this, world, cellSize, heightScale);
   if (!skeleton.valid()) {
     return;
@@ -427,7 +427,7 @@ void Organism::syncKinematicsPose(const BarrenWorld& world, float cellSize, floa
 void Organism::updateKinematics(const BarrenWorld& world, float cellSize, float heightScale) {
   kinematicsSkeletonScratch_ = buildEngineSkeleton(*this, world, cellSize, heightScale);
   kinematicsSkeletonScratchValid_ = true;
-  const engine::kinematics::KinematicSkeleton& skeleton = kinematicsSkeletonScratch_;
+  const engine::core::kinematics::KinematicSkeleton& skeleton = kinematicsSkeletonScratch_;
   if (!skeleton.valid()) {
     kinematicsSkeletonScratchValid_ = false;
     return;

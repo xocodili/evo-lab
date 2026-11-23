@@ -166,7 +166,8 @@ Headless (no GPU), from a build tree:
 | `src/sim/` | World, tides, campers, energon, HGT, parthenogenesis, organisms |
 | `src/game/` | Terrain, renderer, HUD, inspector |
 | `src/app/` | App entry, visual app, headless smoke |
-| `engine/`, `platform/` | Kinematics engine; SDL/OpenGL platform layer |
+| `engine/core/<module>/` | Reusable game engine, one target per module mirroring the C++ namespace `engine::core::<module>`: `kinematics` (articulated bodies, FK; std only), `time` (fixed-step clock), `gfx` (OpenGL, camera, text, sprites). `engine::core` = umbrella. No simulation code. |
+| `platform/` | SDL window/input layer (used by `engine::core::gfx` and the app) |
 | `assets/`, `resources/` | Fonts, public diagrams, neuron sprites |
 | `tests/` | Catch2 unit tests and tier plan |
 | `tools/bench/` | Ad-hoc benchmark/probe sources (not built by CMake) |

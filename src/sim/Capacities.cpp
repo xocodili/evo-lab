@@ -1,0 +1,362 @@
+#include "sim/Capacities.hpp"
+
+#include "engine/core/kinematics/Math.hpp"
+#include "engine/core/kinematics/WorldPoseSync.hpp"
+#include "sim/BarrenWorld.hpp"
+#include "sim/CampLocomotionBody.hpp"
+#include "sim/CellConstants.hpp"
+#include "sim/Chaos.hpp"
+#include "sim/Energon.hpp"
+#include "sim/EnergonReceptor.hpp"
+#include "sim/EnergonString.hpp"
+#include "sim/NeuronMusculature.hpp"
+#include "sim/NeuronSignal.hpp"
+#include "sim/Organism.hpp"
+#include "sim/StemPhysics.hpp"
+#include "sim/TideAdvection.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <random>
+#include <span>
+
+namespace evolab::capacity {
+
+namespace {
+
+float clamp01f(float v) { return std::clamp(v, 0.0f, 1.0f); }
+
+bool isLiveCell(const SkeletonNode& node) {
+  return node.alive && node.neuron != NeuronType::None;
+}
+
+// --- Perceptor ------------------------------------------------------------------------------
+
+std::uint32_t scanCost(bool transductionDue) {
+  return kPerceptorScanCostPerTick + (transductionDue ? kPerceptorTransductionCostPerTick : 0u);
+}
+
+// Dim light shortens the receptor's reach.
+float diurnalRadiusScale(float sunIntensity) {
+  const float sun = clamp01f(sunIntensity);
+  return kPerceptDiurnalRadiusFloor + (1.0f - kPerceptDiurnalRadiusFloor) * sun;
+}
+
+void mirrorPerceptor(Organism& organism, const SkeletonNode& perceptor, bool paid,
+                     std::uint32_t bytesPaid) {
+  organism.lastPerceptConfidence = perceptor.lastEmittedByte;
+  organism.lastPerceptDiurnalConfidence = perceptor.perceptDiurnalConfidence;
+  organism.lastPerceptSunIntensity = perceptor.perceptSunIntensity;
+  organism.lastPerceptIntensity = perceptor.perceptIntensity;
+  organism.lastPerceptScanPaid = paid;
+  organism.lastPerceptBytesPaid = bytesPaid;
+}
+
+void scan(Organism& organism, SkeletonNode& perceptor, const EnergonField& energon,
+          float cellSize, float sunIntensity, Rng& rng) {
+  perceptor.perceptIntensity = 0.0f;
+  perceptor.gazeHeading = campLocomotionBodyYaw(organism);
+  perceptor.perceptDiurnalConfidence = diurnalLightConfidence(sunIntensity);
+  perceptor.perceptSunIntensity = sunIntensity;
+
+  // The scan is paid first; transduction is paid only if there is energon to transduce. A cell
+  // that can afford the scan but not the transduction sees nothing this tick.
+  if (!chaosBernoulli(perceptor.activation, rng) ||
+      !stem::trySpendFromCell(organism, perceptor, scanCost(false))) {
+    mirrorPerceptor(organism, perceptor, false, 0);
+    return;
+  }
+  std::uint32_t paid = scanCost(false);
+  const float radius = cellSize * organism.senseRadiusFactor * diurnalRadiusScale(sunIntensity);
+  const float intensity = energonReceptorIntensity(energon, perceptor.worldX, perceptor.worldZ,
+                                                   radius, perceptor.gazeHeading,
+                                                   kPerceptorFocusHalfAngle);
+  if (intensity > 0.0f &&
+      stem::trySpendFromCell(organism, perceptor, kPerceptorTransductionCostPerTick)) {
+    paid += kPerceptorTransductionCostPerTick;
+    perceptor.perceptIntensity = intensity;
+  }
+  mirrorPerceptor(organism, perceptor, true, paid);
+}
+
+// --- Mouth ----------------------------------------------------------------------------------
+
+void taste(Organism& organism, SkeletonNode& mouth, const EnergonField& energon, float cellSize) {
+  mouth.mouthTasteSalience =
+      energonReceptorIntensity(energon, mouth.worldX, mouth.worldZ,
+                               cellSize * kMouthTasteRadiusFactor, 0.0f, 3.14159265f, true);
+  organism.lastMouthTasteSalience =
+      std::max(organism.lastMouthTasteSalience, mouth.mouthTasteSalience);
+}
+
+enum class ContactKind : std::uint8_t { None, Food, EmptyString };
+
+struct Contact {
+  ContactKind kind = ContactKind::None;
+  std::uint32_t blobId = 0;
+};
+
+Contact findContact(const EnergonField& field, float wx, float wz, float radius) {
+  Contact best;
+  float bestDistSq = radius * radius;
+  bool foundFood = false;
+  field.forEachBlobNear(wx, wz, radius, [&](const EnergonBlob& blob) {
+    if (!blob.grounded || !blob.onWet) {
+      return;
+    }
+    float t = 0.0f;
+    const float distSq = energonPointSegmentDistanceSq(wx, wz, blob, t);
+    if (distSq > bestDistSq) {
+      return;
+    }
+    if (blob.remaining > 0) {
+      bestDistSq = distSq;
+      best = {ContactKind::Food, blob.id};
+      foundFood = true;
+    } else if (!foundFood) {
+      bestDistSq = distSq;
+      best = {ContactKind::EmptyString, blob.id};
+    }
+  });
+  return best;
+}
+
+void payOrOwe(Organism& organism, SkeletonNode& node, std::uint32_t units) {
+  if (units > 0 && !stem::trySpendFromCell(organism, node, units)) {
+    node.debtBytes += units;
+  }
+}
+
+void bite(Organism& organism, SkeletonNode& mouth, EnergonField& field, float cellSize,
+          Rng& rng) {
+  const Contact contact =
+      findContact(field, mouth.worldX, mouth.worldZ, cellSize * kMouthContactRadiusFactor);
+  if (contact.kind == ContactKind::None) {
+    return;
+  }
+  organism.lastMouthHadFoodContact = contact.kind == ContactKind::Food;
+  field.setMouthAnchor(contact.blobId, organism.id, mouth.id, mouth.worldX, mouth.worldZ);
+
+  organism.lastMouthBiteDrive = mouth.activation;
+  if (!chaosBernoulli(mouth.activation, rng)) {
+    organism.lastMouthFeedSuppressed = true;
+    return;
+  }
+  if (contact.kind == ContactKind::EmptyString) {
+    payOrOwe(organism, mouth, kEmptyStringMasticationCost);
+    return;
+  }
+  const int fit = stem::fieldBytesThatFit(organism, mouth);
+  if (fit <= 0) {
+    return;
+  }
+  const auto result = field.biteAt(contact.blobId, mouth.worldX, mouth.worldZ, fit);
+  if (!result.tookByte || result.byteCount == 0) {
+    return;
+  }
+  // Value is energy: each field byte yields units by its own value; mastication costs
+  // kBiteCost per field byte (heat). A cold byte can cost more than it yields.
+  std::uint32_t shortfall = 0;
+  for (int i = 0; i < result.byteCount; ++i) {
+    const std::uint32_t gross = stem::unitsFromFieldBytes(&result.bytes[i], 1, rng);
+    if (gross >= kBiteCost) {
+      organism.ledgerHeat += kBiteCost;
+      stem::creditIngested(organism, mouth, result.bytes[i], gross - kBiteCost);
+    } else {
+      organism.ledgerHeat += gross;
+      shortfall += kBiteCost - gross;
+    }
+  }
+  payOrOwe(organism, mouth, shortfall);
+  mouth.ateThisTick = true;
+}
+
+// --- Actuator -------------------------------------------------------------------------------
+
+float resistanceReading(float actualDisplacement, float intendedDisplacement) {
+  if (intendedDisplacement <= 1.0e-6f) {
+    return 0.5f;
+  }
+  const float ratio = std::max(actualDisplacement, 0.0f) / intendedDisplacement;
+  return ratio / (1.0f + ratio);
+}
+
+SkeletonNode* firstLiveActuator(Organism& organism) {
+  for (SkeletonNode& node : organism.nodes) {
+    if (node.alive && node.neuron == NeuronType::Actuator) {
+      return &node;
+    }
+  }
+  return nullptr;
+}
+
+void tumble(Organism& organism, Rng& rng) {
+  if (!chaosBernoulli(organism.tumbleRateFactor * kActuatorTumbleRate, rng)) {
+    return;
+  }
+  const float rightProb =
+      0.5f + 0.5f * std::clamp(organism.tumbleChiralityBias, -kTumbleChiralityBiasMax,
+                               kTumbleChiralityBiasMax);
+  const float sign = chaosBernoulli(rightProb, rng) ? 1.0f : -1.0f;
+  applyCampBodyTumble(organism, sign * organism.tumbleTurnFactor * kActuatorTumbleTurn);
+  organism.lastTumbled = true;
+}
+
+void stroke(Organism& organism, SkeletonNode& actuator) {
+  const std::uint32_t bytes = actuator.pendingStrokeBytes;
+  if (bytes == 0 || !organism.lastInWater || !stem::trySpendFromCell(organism, actuator, bytes)) {
+    return;
+  }
+  organism.lastStrokePaid = true;
+  organism.lastStrokeBytesPaid = bytes;
+  const float grossThrust = static_cast<float>(bytes) * kActuatorThrustPerStrokeByte;
+  const float mechanicalThrust = grossThrust * kActuatorTranslationEta;
+  organism.lastIntendedThrust = grossThrust;
+  organism.lastMechanicalThrust = mechanicalThrust;
+  organism.lastTranslationEntropyLoss = static_cast<float>(bytes) * (1.0f - kActuatorTranslationEta);
+  const float yaw = campLocomotionBodyYaw(organism);
+  if (organism.usesArticulatedLocomotion()) {
+    queueCampStrokeImpulse(organism, actuator.id, mechanicalThrust, yaw,
+                           clamp01f(actuator.activation));
+  } else {
+    engine::core::kinematics::translateNodesXZ(std::span(organism.nodes),
+                                               std::sin(yaw) * mechanicalThrust,
+                                               std::cos(yaw) * mechanicalThrust);
+  }
+}
+
+void drift(Organism& organism, SkeletonNode& root, const BarrenWorld& world, float cellSize,
+           float halfExtent) {
+  organism.lastTideVelX = 0.0f;
+  organism.lastTideVelZ = 0.0f;
+  if (organism.disableTideAdvection || !organism.lastInWater) {
+    return;
+  }
+  const AdvectionVelocity velocity =
+      shoreAdvection(world, root.worldX, root.worldZ, cellSize, halfExtent);
+  float targetX = root.worldX;
+  float targetZ = root.worldZ;
+  applyShoreAdvection(targetX, targetZ, velocity, halfExtent, cellSize * 0.25f);
+  organism.lastTideVelX = targetX - root.worldX;
+  organism.lastTideVelZ = targetZ - root.worldZ;
+  if (!organism.usesArticulatedLocomotion()) {
+    for (SkeletonNode& node : organism.nodes) {
+      node.worldX += organism.lastTideVelX;
+      node.worldZ += organism.lastTideVelZ;
+    }
+  }
+}
+
+}  // namespace
+
+// --- Store ----------------------------------------------------------------------------------
+
+std::size_t storeCapacity(const Organism& organism, const SkeletonNode& node) {
+  switch (node.neuron) {
+    case NeuronType::Computer:
+      return std::max<std::size_t>(
+          kStemCellBasalCostPerTick,
+          static_cast<std::size_t>(std::lround(static_cast<float>(kComputerHubStoreMaxBytes) *
+                                               organism.hubStoreCapFactor)));
+    case NeuronType::None:
+      return kStemCellStorageMaxBytes;
+    default:
+      return std::max<std::size_t>(
+          kMouthConveyReserveBytes,
+          static_cast<std::size_t>(std::lround(static_cast<float>(kNeuronStoreMaxBytes) *
+                                               organism.peripheralStoreCapFactor)));
+  }
+}
+
+// --- Receptors ------------------------------------------------------------------------------
+
+float senseDrive(const Organism& organism, const SkeletonNode& node) {
+  switch (node.neuron) {
+    case NeuronType::Mouth:
+      return clamp01f(node.mouthTasteSalience);
+    case NeuronType::Perceptor: {
+      // Light and energon intensity both raise the state; the balance is heritable.
+      const float lightWeight = clamp01f(organism.perceptorLightWeight);
+      const float lightUnit = confidenceToUnit(node.perceptDiurnalConfidence);
+      return clamp01f(lightWeight * lightUnit + (1.0f - lightWeight) * node.perceptIntensity);
+    }
+    case NeuronType::Actuator:
+      return clamp01f(node.actuatorResistance);
+    default: {
+      const std::size_t cap = std::max<std::size_t>(1, storeCapacity(organism, node));
+      return clamp01f(static_cast<float>(node.store.size()) / static_cast<float>(cap));
+    }
+  }
+}
+
+void runReceptors(Organism& organism, const EnergonField& energon, float cellSize,
+                  float sunIntensity, Rng& rng) {
+  organism.lastMouthTasteSalience = 0.0f;
+  organism.lastPerceptScanPaid = false;
+  organism.lastPerceptBytesPaid = 0;
+  for (SkeletonNode& node : organism.nodes) {
+    if (!isLiveCell(node)) {
+      continue;
+    }
+    if (node.neuron == NeuronType::Perceptor) {
+      scan(organism, node, energon, cellSize, sunIntensity, rng);
+    } else if (node.neuron == NeuronType::Mouth) {
+      taste(organism, node, energon, cellSize);
+    }
+  }
+}
+
+// --- Effectors ------------------------------------------------------------------------------
+
+void runIngestion(Organism& organism, EnergonField& energon, float cellSize, Rng& rng) {
+  organism.lastMouthBiteDrive = 0.0f;
+  organism.lastMouthFeedSuppressed = false;
+  organism.lastMouthHadFoodContact = false;
+  for (SkeletonNode& node : organism.nodes) {
+    if (isLiveCell(node) && node.neuron == NeuronType::Mouth) {
+      bite(organism, node, energon, cellSize, rng);
+    }
+  }
+}
+
+void runLocomotion(Organism& organism, const BarrenWorld& world, float cellSize,
+                   float heightScale, float halfExtent, Rng& rng) {
+  SkeletonNode* root = organism.findNode(organism.rootNodeId);
+  if (root == nullptr) {
+    return;
+  }
+  organism.lastStrokePaid = false;
+  organism.lastTumbled = false;
+  organism.lastIntendedThrust = 0.0f;
+  organism.lastMechanicalThrust = 0.0f;
+  organism.lastTranslationEntropyLoss = 0.0f;
+  organism.lastStrokeBytesPaid = 0;
+
+  SkeletonNode* actuator = firstLiveActuator(organism);
+  const SkeletonNode& probe = actuator != nullptr ? *actuator : *root;
+  organism.lastInWater = world.isWetWorld(probe.worldX, probe.worldZ, cellSize);
+  organism.lastTideDelta = world.waterLevelDelta();
+  const float startX = root->worldX;
+  const float startZ = root->worldZ;
+
+  if (actuator != nullptr && !organism.disableNurseryLocomotion) {
+    tumble(organism, rng);
+    stroke(organism, *actuator);
+  }
+  drift(organism, *root, world, cellSize, halfExtent);
+
+  organism.updateKinematics(world, cellSize, heightScale);
+  organism.finalizeKinematicsBoundary(world, cellSize, heightScale, halfExtent);
+  organism.landAdjacent = organismLandAdjacent(world, root->worldX, root->worldZ, cellSize);
+
+  // Actuator receptor: how far the body went for the stroke it paid for (read next tick).
+  const float dx = root->worldX - startX;
+  const float dz = root->worldZ - startZ;
+  organism.lastDisplacement = std::sqrt(dx * dx + dz * dz);
+  if (actuator != nullptr && organism.lastStrokePaid) {
+    actuator->actuatorResistance =
+        resistanceReading(organism.lastDisplacement, organism.lastMechanicalThrust);
+  }
+}
+
+}  // namespace evolab::capacity

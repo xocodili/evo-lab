@@ -1,12 +1,14 @@
 #pragma once
 
+#include "sim/WorldConstants.hpp"
+
 #include <cstdint>
 
 namespace evolab {
 
 class DayCycle {
 public:
-  explicit DayCycle(float periodTicks = 2400.0f);
+  explicit DayCycle(float periodTicks = static_cast<float>(kTicksPerDay));
 
   float periodTicks() const { return periodTicks_; }
   float phase01(std::uint64_t tick) const;

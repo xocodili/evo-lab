@@ -1,15 +1,12 @@
 #include "sim/Organism.hpp"
+#include "sim/Chaos.hpp"
 
 #include "sim/BarrenWorld.hpp"
 #include "sim/CampTopology.hpp"
 #include "sim/CellConstants.hpp"
 #include "sim/NeuralAxon.hpp"
-#include "sim/NeuronFuel.hpp"
 #include "sim/NeuronSignal.hpp"
-#include "sim/OrganismComputer.hpp"
-#include "sim/NeuronCoordinator.hpp"
 #include "sim/NeuronStem.hpp"
-#include "sim/OrganismNeuron.hpp"
 #include "sim/StemBinding.hpp"
 #include "sim/WorldConstants.hpp"
 
@@ -20,16 +17,14 @@ namespace evolab {
 
 namespace {
 
-void initAllComputerNodeRegisters(Organism& organism) {
-  for (SkeletonNode& node : organism.nodes) {
-    initCoordinatorNodeRegister(node);
-    if (node.neuron == NeuronType::Computer) {
-      initComputerNodeRegister(node);
-    }
-  }
+// Booked endowment for a single node (used by the single-node test morphologies).
+void endowNode(SkeletonNode& node, std::size_t bytes) {
+  node.store.assign(bytes, kNeuronConfidenceNeutral);
+  node.ledgerBirthIn = bytes;
 }
 
 }  // namespace
+
 
 Organism makeUndifferentiatedOrganism(std::uint32_t id, float wx, float wz, float wy,
                                       std::size_t storageBytes, std::uint64_t createdAtTick) {
@@ -44,9 +39,8 @@ Organism makeUndifferentiatedOrganism(std::uint32_t id, float wx, float wz, floa
   root.worldX = wx;
   root.worldZ = wz;
   root.worldY = wy;
-  initStemNodeStore(root, storageBytes);
+  endowNode(root, std::min<std::size_t>(storageBytes, kStemCellStorageMaxBytes));
   organism.nodes.push_back(root);
-  initCoordinatorNodeRegister(organism.nodes.back());
   return organism;
 }
 
@@ -63,7 +57,7 @@ Organism makeActuatorOrganism(std::uint32_t id, float wx, float wz, float wy,
   root.worldX = wx;
   root.worldZ = wz;
   root.worldY = wy;
-  initStemNodeStore(root, storageBytes);
+  endowNode(root, std::min<std::size_t>(storageBytes, kStemCellStorageMaxBytes));
   organism.nodes.push_back(root);
   return organism;
 }
@@ -104,7 +98,6 @@ Organism makeDualComputerCampOrganism(std::uint32_t id, float wx, float wz, floa
   computerForage.worldX = wx;
   computerForage.worldZ = wz;
   computerForage.worldY = wy;
-  computerForage.computerRegister = {7u, 6u, 5u, kNeuronConfidenceNeutral, 1u, 1u, 7u, 0u};
 
   SkeletonNode computerThreat;
   computerThreat.id = 4;
@@ -112,7 +105,6 @@ Organism makeDualComputerCampOrganism(std::uint32_t id, float wx, float wz, floa
   computerThreat.worldX = wx;
   computerThreat.worldZ = wz;
   computerThreat.worldY = wy;
-  computerThreat.computerRegister = {1u, 2u, 3u, kNeuronConfidenceNeutral, 1u, 1u, 7u, 0u};
 
   SkeletonNode actuator;
   actuator.id = 5;
@@ -121,19 +113,6 @@ Organism makeDualComputerCampOrganism(std::uint32_t id, float wx, float wz, floa
   actuator.worldZ = wz;
   actuator.worldY = wy;
 
-  std::size_t hubBytes = 0;
-  std::size_t perceptorBytes = 0;
-  std::size_t mouthBytes = 0;
-  std::size_t actuatorBytes = 0;
-  const CampStorageSplit split = splitCampStorage(storageBytes);
-  hubBytes = split.hubBytes;
-  perceptorBytes = split.perceptorBytes;
-  mouthBytes = split.mouthBytes;
-  actuatorBytes = split.actuatorBytes;
-  initComputerHubStore(computerForage, hubBytes + mouthBytes, organism);
-  initPeripheralNodeStore(perceptor, perceptorBytes, organism);
-  mouth.store.clear();
-  initPeripheralNodeStore(actuator, actuatorBytes, organism);
 
   organism.nodes.push_back(perceptor);
   organism.nodes.push_back(mouth);
@@ -166,18 +145,14 @@ Organism makeDualComputerCampOrganism(std::uint32_t id, float wx, float wz, floa
   }
 
   organism.senseRadiusFactor = kPerceptorSenseRadiusFactor;
-  for (SkeletonNode& node : organism.nodes) {
-    initCoordinatorNodeRegister(node);
-  }
-  guardComputerNodeRegister(computerForage);
-  guardComputerNodeRegister(computerThreat);
+  endowCampNodes(organism, storageBytes);
   return organism;
 }
 
 Organism makeRandomCampMutant(std::uint32_t id, float wx, float wz, float wy,
                               std::size_t storageBytes, std::uint64_t createdAtTick,
                               float boneLength, std::uint64_t mutantSeed) {
-  std::mt19937 rng(mutantSeed);
+  Rng rng(mutantSeed);
   const int neuronCount = 4 + static_cast<int>(rng() % 5);
   static constexpr NeuronType kPool[] = {NeuronType::Perceptor, NeuronType::Mouth,
                                          NeuronType::Computer, NeuronType::Actuator};
@@ -219,12 +194,11 @@ Organism makeRandomCampMutant(std::uint32_t id, float wx, float wz, float wy,
   }
 
   if (organism.computerNodeId != 0) {
-    endowCampNodesFromSplit(organism, splitCampStorage(storageBytes));
-    initAllComputerNodeRegisters(organism);
+    endowCampNodes(organism, storageBytes);
   } else {
     SkeletonNode* root = organism.findNode(organism.rootNodeId);
     if (root != nullptr) {
-      initStemNodeStore(*root, storageBytes);
+      endowNode(*root, std::min<std::size_t>(storageBytes, kStemCellStorageMaxBytes));
     }
   }
 
@@ -245,10 +219,10 @@ Organism makeStarMouthOrganism(std::uint32_t id, float wx, float wz, float wy,
   root.worldX = wx;
   root.worldZ = wz;
   root.worldY = wy;
-  initComputerHubStore(root, storageBytes, organism);
   organism.rootNodeId = root.id;
   organism.computerNodeId = root.id;
   organism.nodes.push_back(root);
+  endowCampNodes(organism, storageBytes);
 
   const int spokes = std::max(1, mouthCount);
   for (int i = 0; i < spokes; ++i) {
@@ -267,8 +241,6 @@ Organism makeStarMouthOrganism(std::uint32_t id, float wx, float wz, float wy,
     organism.nodes.push_back(mouth);
     organism.links.push_back(link);
   }
-
-  initAllComputerNodeRegisters(organism);
   return organism;
 }
 

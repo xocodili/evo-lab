@@ -2,12 +2,12 @@
 
 #include "app/CliArgs.hpp"
 #include "app/StartupTrace.hpp"
-#include "engine/FixedTimestepClock.hpp"
-#include "engine/Viewport.hpp"
-#include "engine/Camera.hpp"
-#include "engine/gl/GlContext.hpp"
-#include "engine/gfx/UiAssets.hpp"
-#include "engine/gfx/UiFont.hpp"
+#include "engine/core/time/FixedTimestepClock.hpp"
+#include "engine/core/gfx/Viewport.hpp"
+#include "engine/core/gfx/Camera.hpp"
+#include "engine/core/gfx/gl/GlContext.hpp"
+#include "engine/core/gfx/UiAssets.hpp"
+#include "engine/core/gfx/UiFont.hpp"
 #include "game/CellPicker.hpp"
 #include "game/GameHud.hpp"
 #include "game/GameInspector.hpp"
@@ -22,7 +22,6 @@
 #include "sim/DayCycle.hpp"
 #include "sim/Energon.hpp"
 #include "sim/EnergonRain.hpp"
-#include "sim/SessionDebugLog.hpp"
 #include "sim/SimConfig.hpp"
 #include "sim/SimDiagnostics.hpp"
 #include "sim/WorldConstants.hpp"
@@ -99,7 +98,7 @@ private:
 };
 
 void presentTerrainFrame(game::GameRenderer& renderer, const game::TerrainMesh& mesh,
-                         const BarrenWorld& world, const engine::OrbitCamera& camera, int viewW,
+                         const BarrenWorld& world, const engine::core::gfx::OrbitCamera& camera, int viewW,
                          int viewH, int viewX = 0, int viewY = 0) {
   const float waterLevel = world.waterLevel();
   renderer.beginFrame(0.53f, 0.75f, 0.92f);
@@ -110,7 +109,7 @@ void presentTerrainFrame(game::GameRenderer& renderer, const game::TerrainMesh& 
   }
 }
 
-void centerCameraOnPopulation(engine::OrbitCamera& camera, const CellPopulation& cells) {
+void centerCameraOnPopulation(engine::core::gfx::OrbitCamera& camera, const CellPopulation& cells) {
   float sumX = 0.0f;
   float sumZ = 0.0f;
   int count = 0;
@@ -143,7 +142,7 @@ int runVisualApp(const CliArgs& args) {
 
   BarrenWorld world(config.seed, config.resolution, makeTideFromConfig(config));
   trace.step("world");
-  DayCycle dayCycle(kVisualDayCyclePeriodTicks);
+  DayCycle dayCycle(kTicksPerDay);
   EnergonConfig energonConfig;
   energonConfig.populationScaledRain = true;
   energonConfig.rainPopulationBaseline = config.camperCount;
@@ -187,7 +186,7 @@ int runVisualApp(const CliArgs& args) {
   trace.step("seed");
   trace.step("window");
 
-  engine::OrbitCamera camera;
+  engine::core::gfx::OrbitCamera camera;
   camera.pitch = 0.55f;
   camera.distance = 140.0f;
   centerCameraOnPopulation(camera, cells);
@@ -196,7 +195,7 @@ int runVisualApp(const CliArgs& args) {
   {
     StartupEventPump startupPump(platform);
 
-    if (!engine::gl::loadGlContext()) {
+    if (!engine::core::gfx::gl::loadGlContext()) {
       std::cerr << "Failed to load OpenGL functions\n";
       trace.step("gl_load_failed");
       return 1;
@@ -204,9 +203,9 @@ int runVisualApp(const CliArgs& args) {
     trace.step("gl_load");
 
     {
-      engine::gl::GlContext& g = engine::gl::gl();
+      engine::core::gfx::gl::GlContext& g = engine::core::gfx::gl::gl();
       g.clearColor(0.53f, 0.75f, 0.92f, 1.0f);
-      g.clear(engine::gl::GlEnum::kColorBufferBit | engine::gl::GlEnum::kDepthBufferBit);
+      g.clear(engine::core::gfx::gl::GlEnum::kColorBufferBit | engine::core::gfx::gl::GlEnum::kDepthBufferBit);
       platform.swap();
       platform.pumpEvents();
     }
@@ -223,8 +222,8 @@ int runVisualApp(const CliArgs& args) {
     trace.step("terrain_upload");
 
     const ViewportSize bootViewport = resolveViewport(platform, config.designWidth, config.designHeight);
-    const engine::ViewportLayout bootLayout =
-        engine::computeLetterbox(bootViewport.w, bootViewport.h, config.designWidth, config.designHeight);
+    const engine::core::gfx::ViewportLayout bootLayout =
+        engine::core::gfx::computeLetterbox(bootViewport.w, bootViewport.h, config.designWidth, config.designHeight);
     const int bootW = bootLayout.contentW > 0 ? bootLayout.contentW : bootViewport.w;
     const int bootH = bootLayout.contentH > 0 ? bootLayout.contentH : bootViewport.h;
 
@@ -235,7 +234,7 @@ int runVisualApp(const CliArgs& args) {
     trace.step("terrain_present");
   }
 
-  engine::gfx::UiFont uiFont;
+  engine::core::gfx::UiFont uiFont;
   game::GameHud hud;
   game::GameInspector inspector;
   bool uiReady = false;
@@ -248,24 +247,9 @@ int runVisualApp(const CliArgs& args) {
   std::uint64_t lastTerrainColorTick = world.tickCount();
   float fps = 0.0f;
 
-  engine::FixedTimestepClock simClock(config.fixedSimHz);
+  engine::core::time::FixedTimestepClock simClock(config.fixedSimHz);
   auto lastTime = std::chrono::steady_clock::now();
 
-  std::unique_ptr<SessionDebugLog> debugLogPtr;
-  if (args.debugIntervalMs > 0) {
-    debugLogPtr = std::make_unique<SessionDebugLog>();
-    if (debugLogPtr->open(platform.basePath(), args.debugIntervalMs, config.seed,
-                          seedArchetypeLabel(config.archetype))) {
-      std::cout << "Debug session log: " << sessionDebugLogPath(platform.basePath()) << " every "
-                << args.debugIntervalMs << "ms\n";
-      if (!feedbag.empty()) {
-        debugLogPtr->setTrackedOrganismId(feedbag.organismIds().front());
-      }
-    } else {
-      std::cerr << "WARNING: could not open debug session log\n";
-      debugLogPtr.reset();
-    }
-  }
 
   std::cout << "Phase 2.x — " << seedArchetypeLabel(config.archetype) << "\n";
   if (config.visualMaxFps > 0.0f) {
@@ -289,8 +273,8 @@ int runVisualApp(const CliArgs& args) {
     if (!uiReady && frameIndex >= 2) {
       platform.pumpEvents();
       const std::string fontPath =
-          engine::gfx::resolveAssetPath(platform.basePath(), engine::gfx::kDefaultUiFontRelPath);
-      if (!uiFont.load(fontPath, engine::gfx::kDefaultUiFontPointSize)) {
+          engine::core::gfx::resolveAssetPath(platform.basePath(), engine::core::gfx::kDefaultUiFontRelPath);
+      if (!uiFont.load(fontPath, engine::core::gfx::kDefaultUiFontPointSize)) {
         std::cerr << "UI font failed to load: " << fontPath << '\n';
       } else if (hud.init(uiFont) && inspector.init(uiFont)) {
         uiReady = true;
@@ -317,9 +301,6 @@ int runVisualApp(const CliArgs& args) {
       feedbag.clear();
       if (args.feedbag) {
         feedbag.attachFirstCamper(cells);
-        if (debugLogPtr && !feedbag.empty()) {
-          debugLogPtr->setTrackedOrganismId(feedbag.organismIds().front());
-        }
       }
       centerCameraOnPopulation(camera, cells);
       std::cout << "Regenerated world seed=" << visualSeed << '\n';
@@ -380,9 +361,6 @@ int runVisualApp(const CliArgs& args) {
         energon.tick(world, sun, kWorldCellSize, kTerrainHeightScale, rainPopulation);
         feedbag.supply(cells, energon, kWorldCellSize, world.tickCount());
         cells.tick(world, energon, kWorldCellSize, kTerrainHeightScale, sun);
-        if (debugLogPtr) {
-          debugLogPtr->onSimTick(world.tickCount(), world, energon, cells, sun);
-        }
         if (i + 1 < steps) {
           platform.pumpEvents();
         }
@@ -396,12 +374,12 @@ int runVisualApp(const CliArgs& args) {
     }
 
     const ViewportSize drawable = resolveViewport(platform, config.designWidth, config.designHeight);
-    const engine::ViewportLayout viewport =
-        engine::computeLetterbox(drawable.w, drawable.h, config.designWidth, config.designHeight);
+    const engine::core::gfx::ViewportLayout viewport =
+        engine::core::gfx::computeLetterbox(drawable.w, drawable.h, config.designWidth, config.designHeight);
 
     int pickMouseX = input.mouseX;
     int pickMouseY = input.mouseY;
-    engine::mapScreenToDesign(input.mouseX, input.mouseY, viewport, pickMouseX, pickMouseY);
+    engine::core::gfx::mapScreenToDesign(input.mouseX, input.mouseY, viewport, pickMouseX, pickMouseY);
 
     float skyR = 0.53f;
     float skyG = 0.75f;
@@ -502,13 +480,7 @@ int runVisualApp(const CliArgs& args) {
     }
   }
 
-  if (debugLogPtr) {
-    const SessionDebugSummary summary = debugLogPtr->finalize();
-    std::cout << "Debug session summary: max_pop=" << summary.maxPopulation
-              << " births=" << summary.birthsDetected
-              << " first_birth_tick=" << summary.firstBirthTick
-              << " first_child_id=" << summary.firstChildId << '\n';
-  }
+
 
   if (uiReady) {
     inspector.shutdown();

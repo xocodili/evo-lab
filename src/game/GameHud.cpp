@@ -57,8 +57,8 @@ std::string formatDiagnosticsText(const SimDiagnostics& stats) {
   return buffer;
 }
 
-bool GameHud::init(const engine::gfx::UiFont& font) {
-  return panel_.init(font, kHudSizeTemplate, engine::gfx::TextOverlayAnchor::TopRight);
+bool GameHud::init(const engine::core::gfx::UiFont& font) {
+  return panel_.init(font, kHudSizeTemplate, engine::core::gfx::TextOverlayAnchor::TopRight);
 }
 
 void GameHud::shutdown() { panel_.shutdown(); }

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "engine/core/random/Random.hpp"
+
 #include "sim/Organism.hpp"
 
 #include <cstdint>
@@ -13,8 +15,8 @@ struct HgtDockPassOptions {
   float dockRateOverride = -1.0f;
 };
 
-void tickAxonTransitBasal(Organism& organism);
-void tickHgtDockPass(std::vector<Organism>& population, float cellSize, std::uint64_t simTick,
+void tickHgtDockPass(std::vector<Organism>& population, float cellSize,
+                     const engine::core::random::WorldRandom& random,
                      const HgtDockPassOptions& options = {});
 
 int countDanglingAxons(const Organism& organism);

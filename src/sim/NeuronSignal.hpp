@@ -1,68 +1,25 @@
 #pragma once
 
 #include "sim/CellConstants.hpp"
-#include "sim/CloacaSignal.hpp"
-#include "sim/Energon.hpp"
 #include "sim/NeuralAxon.hpp"
 
-#include <cstddef>
 #include <cstdint>
 
 namespace evolab {
 
-enum class NeuronType : std::uint8_t;
-
-class Organism;
-struct SkeletonNode;
-
-// Universal axon analog byte (0–7) shared by P, M, A (and future C).
+// Universal axon signal byte (0-7): every cell secretes its own state on the same alphabet.
 inline bool isNeuronConfidenceByte(std::uint8_t byte) {
   return byte <= kNeuronConfidenceMax;
-}
-
-inline bool isPerceptorConfidenceByte(std::uint8_t byte) {
-  return isNeuronConfidenceByte(byte);
 }
 
 inline float confidenceToUnit(std::uint8_t confidence) {
   return static_cast<float>(confidence) / static_cast<float>(kNeuronConfidenceMax);
 }
 
-std::uint8_t fuelStoreToConfidence(std::size_t storeBytes,
-                                   std::uint32_t fullBytes = kNeuronConfidenceFullFuelBytes);
-
-// M outbound: 0 = starving, 7 = full / providing fuel.
-std::uint8_t mouthFuelConfidence(const SkeletonNode& mouth);
-
-void reconcileMouthChewFill(SkeletonNode& mouth);
-
-void creditMouthChew(SkeletonNode& mouth, std::uint32_t netBytes);
-
-// Decay chew occupancy when not biting; reconcile chew vs wallet after basal drain.
-void tickMouthChewMetabolism(SkeletonNode& mouth, bool ateThisTick);
-
-// Update mouth diet EMA after a successful bite (origin + cloaca band when applicable).
-void recordMouthDietBite(SkeletonNode& mouth, EnergonOrigin origin, CloacaBand cloacaBand);
-
-// P ambient light: 0 = night, 7 = full sun (photoreception / world-clock channel).
+// Photoreceptor ambient light: 0 = night, 7 = full sun.
 std::uint8_t diurnalLightConfidence(float sunIntensity);
 
-// C hub fuel level: 0 = starving hub, 7 = satiated computer store.
-std::uint8_t hubFuelConfidence(std::size_t hubBytes,
-                               std::uint32_t fullBytes = kComputerHubStoreMaxBytes);
-
-// 0 = famine, 7 = abundance/ecological feast (broadcast by C during torpor).
-std::uint8_t famineAbundanceConfidence(float famineUnit);
-
+// Send one byte along an axon: the axon's short-term plasticity shapes what is delivered.
 void writeAxonConfidence(NeuralAxon& axon, std::uint8_t confidence, std::uint64_t simTick);
-
-// Discretized reward-prediction error on the universal 0–7 gradient (DESIGN-NOTES §8.1.1).
-// outcome and expected are signed scores in roughly [-1, 1]; 4 = neutral / no plasticity.
-std::uint8_t predictionErrorByte(float outcome, float expected = 0.0f);
-
-// Map RPE byte distance from neutral (4) to believe-trust nudge magnitude/sign.
-int trustDeltaFromPredictionError(std::uint8_t rpeByte);
-
-const char* neuronConfidenceRoleLabel(NeuronType source);
 
 }  // namespace evolab
