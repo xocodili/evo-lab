@@ -5,6 +5,7 @@
 // seeds only: evolution moves them (jittered at spawn and at every birth).
 
 #include "sim/CellConstants.hpp"
+#include "sim/Chaos.hpp"
 
 #include <cstdint>
 
@@ -27,7 +28,7 @@ inline constexpr float kActivationBiasSeedMouth = 1.0f;      // bite whenever fo
 inline constexpr float kActivationBiasSeedActuator = 0.35f;  // = old kActuatorBaselineCrawlDrive
 inline constexpr float kActivationBiasSeedOther = 0.5f;
 // Additive jitter applied to signed genes (multiplicative jitter cannot move a zero seed).
-inline constexpr float kSignedGeneJitter = 0.03f;
+inline constexpr float kSignedGeneJitter = kEntropyRate;
 
 // --- Believe weight: three-factor Hebbian (ABCD family) --------------------------------------
 // dw = eta * m * e;  e = trace of (A*pre*post + B*pre + C*post + D);  m = tanh(dE / scale).

@@ -23,7 +23,10 @@ inline constexpr float kMacromutationRate = 0.001f;
 inline constexpr float kTwoPi = 6.2831853f;
 inline constexpr float kSpawnSurfaceYOffset = 0.12f;
 inline constexpr float kNominalBoneLengthFactor = 1.05f;
-inline constexpr float kDefaultNeuralAxonEta = 0.88f;
+// Energy transfer efficiency of an axon hop: every conversion pays the generic entropy rate
+// (3%, the same ε as chaos), not a hop-specific number. Heritable per axon (jittered at birth).
+// Approved by Paul 2026-11-23 (was 0.88, unexplained since the initial commit).
+inline constexpr float kDefaultNeuralAxonEta = 1.0f - kChaosJitterRate;
 
 inline constexpr std::uint64_t kChaosSaltStemCell = 0xC011C011ULL;
 inline constexpr std::uint64_t kChaosSaltStarMouth = 0x0B17E011ULL;

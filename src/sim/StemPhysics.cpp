@@ -188,7 +188,6 @@ void inheritGenes(Organism& child, Rng& rng) {
     axon.ruleD = jitterSigned(axon.ruleD, rng);
     axon.feedWeightGene = std::clamp(chaosJitterFloat(axon.feedWeightGene, rng), 0.01f, 1.0f);
     axon.feedLearnRate = std::clamp(chaosJitterFloat(axon.feedLearnRate, rng), 0.0f, 1.0f);
-    axon.etaEnergy = std::clamp(chaosJitterFloat(axon.etaEnergy, rng), 0.0f, 1.0f);
     jitterAxonShortTermGenes(axon, rng);
     resetAxonShortTermState(axon);
     axon.lastReceived = {};
@@ -276,11 +275,10 @@ std::uint32_t unitsFromFieldBytes(const std::uint8_t* bytes, int count, Rng& rng
   return units;
 }
 
-int fieldBytesThatFit(const Organism& organism, const SkeletonNode& mouth) {
-  const std::size_t cap = cellCapacity(organism, mouth);
-  const std::size_t room = cap > mouth.store.size() ? cap - mouth.store.size() : 0;
-  // A mean field byte yields kEnergonUnitsPerByte units; bite no more than the mouth can hold.
-  return static_cast<int>(room / kEnergonUnitsPerByte);
+std::uint32_t maxUnitsFromFieldByte(std::uint8_t value) {
+  return static_cast<std::uint32_t>(std::ceil(static_cast<float>(value) *
+                                              static_cast<float>(kEnergonUnitsPerByte) /
+                                              kSunfallMeanByteValue));
 }
 
 // --- Tick phases ----------------------------------------------------------------------------
@@ -343,59 +341,133 @@ void emitSignals(Organism& organism, std::uint64_t simTick) {
   }
 }
 
-void convey(Organism& organism, Rng& rng) {
-  for (NeuralAxon& axon : organism.neuralAxons) {
-    axon.lastCarriedBytes = 0;
-    SkeletonNode* srcPtr = nullptr;
-    SkeletonNode* dstPtr = nullptr;
-    if (!axonConnected(organism, axon, srcPtr, dstPtr)) {
+int axonFeedBandwidth(const NeuralAxon& axon) {
+  // At least one byte: an idle axon narrows but never closes, so it can widen again when a
+  // gradient returns (a closed axon could never show the utilisation needed to reopen).
+  return std::max(1, static_cast<int>(std::floor(clamp01f(axon.feedWeight) *
+                                                 static_cast<float>(kAxonChannelCapacity))));
+}
+
+std::size_t outboundDrainCapacity(const Organism& organism, const SkeletonNode& node) {
+  std::size_t drain = 0;
+  for (const NeuralAxon& axon : organism.neuralAxons) {
+    if (axon.srcNodeId != node.id || axonIsDangling(axon)) {
       continue;
     }
-    SkeletonNode& src = *srcPtr;
-    SkeletonNode& dst = *dstPtr;
-    const double capS = static_cast<double>(std::max<std::size_t>(1, cellCapacity(organism, src)));
-    const double capD = static_cast<double>(std::max<std::size_t>(1, cellCapacity(organism, dst)));
-    const double fillS = static_cast<double>(src.store.size()) / capS;
-    const double fillD = static_cast<double>(dst.store.size()) / capD;
-    // At least one byte: an idle axon narrows but never closes, so it can widen again when a
-    // gradient returns (a closed axon could never show the utilisation needed to reopen).
-    const int bandwidth = std::max(
-        1, static_cast<int>(std::floor(clamp01f(axon.feedWeight) *
-                                       static_cast<float>(kAxonChannelCapacity))));
-
-    int carried = 0;
-    if (fillS > fillD) {
-      // Bytes that would equalise the two fill fractions (diffusion down the gradient).
-      const double equalise = (fillS - fillD) * capS * capD / (capS + capD);
-      const std::uint32_t reserve = fixedUpkeepPerTick(organism, src);
-      const int spendable =
-          src.store.size() > reserve ? static_cast<int>(src.store.size() - reserve) : 0;
-      carried = std::min({static_cast<int>(std::floor(equalise)), spendable, bandwidth});
+    const SkeletonNode* dst = organism.findNode(axon.dstNodeId);
+    if (dst == nullptr || !isCell(*dst)) {
+      continue;
     }
+    drain += static_cast<std::size_t>(axonFeedBandwidth(axon));
+  }
+  return drain;
+}
 
-    if (carried > 0) {
-      std::array<std::uint8_t, kAxonChannelCapacity> payload{};
-      for (int i = 0; i < carried; ++i) {
-        payload[static_cast<std::size_t>(i)] = src.store.back();
-        src.store.pop_back();
+void convey(Organism& organism, Rng& rng) {
+  // Simultaneous flows: every axon's flow is computed from the same start-of-phase stores, then
+  // all are applied together, so no axon gets first claim because of where it sits in the list.
+  const std::size_t axonCount = organism.neuralAxons.size();
+  std::vector<SkeletonNode*> srcOf(axonCount, nullptr);
+  std::vector<SkeletonNode*> dstOf(axonCount, nullptr);
+  std::vector<int> bandwidthOf(axonCount, 1);
+  std::vector<double> want(axonCount, 0.0);
+
+  for (std::size_t k = 0; k < axonCount; ++k) {
+    NeuralAxon& axon = organism.neuralAxons[k];
+    axon.lastCarriedBytes = 0;
+    bandwidthOf[k] = axonFeedBandwidth(axon);
+    SkeletonNode* src = nullptr;
+    SkeletonNode* dst = nullptr;
+    if (!axonConnected(organism, axon, src, dst)) {
+      continue;
+    }
+    srcOf[k] = src;
+    dstOf[k] = dst;
+    const double capS = static_cast<double>(std::max<std::size_t>(1, cellCapacity(organism, *src)));
+    const double capD = static_cast<double>(std::max<std::size_t>(1, cellCapacity(organism, *dst)));
+    const double fillS = static_cast<double>(src->store.size()) / capS;
+    const double fillD = static_cast<double>(dst->store.size()) / capD;
+    if (fillS > fillD) {
+      // Bytes that would equalise this pair's fill fractions (diffusion down the gradient).
+      const double equalise = (fillS - fillD) * capS * capD / (capS + capD);
+      want[k] = std::min(equalise, static_cast<double>(bandwidthOf[k]));
+    }
+  }
+
+  // A source cannot send more than it holds above its own one-tick upkeep; a destination cannot
+  // take more than its room. Both limits scale that cell's flows down proportionally.
+  const auto scaleBy = [&](auto endOf, auto limitOf) {
+    for (std::size_t k = 0; k < axonCount; ++k) {
+      SkeletonNode* cell = endOf(k);
+      if (cell == nullptr || want[k] <= 0.0) {
+        continue;
       }
-      src.ledgerAxonOut += static_cast<std::uint64_t>(carried);
+      double total = 0.0;
+      for (std::size_t j = 0; j < axonCount; ++j) {
+        if (endOf(j) == cell) {
+          total += want[j];
+        }
+      }
+      const double limit = limitOf(*cell);
+      if (total > limit) {
+        const double factor = total > 0.0 ? limit / total : 0.0;
+        for (std::size_t j = 0; j < axonCount; ++j) {
+          if (endOf(j) == cell) {
+            want[j] *= factor;
+          }
+        }
+      }
+    }
+  };
+  scaleBy([&](std::size_t k) { return srcOf[k]; },
+          [&](const SkeletonNode& cell) {
+            const double reserve = fixedUpkeepPerTick(organism, cell);
+            const double held = static_cast<double>(cell.store.size());
+            return held > reserve ? held - reserve : 0.0;
+          });
+  scaleBy([&](std::size_t k) { return dstOf[k]; },
+          [&](const SkeletonNode& cell) {
+            const double cap = static_cast<double>(cellCapacity(organism, cell));
+            const double held = static_cast<double>(cell.store.size());
+            return cap > held ? cap - held : 0.0;
+          });
+
+  // Take every payload first (from start-of-phase stores), then deliver.
+  std::vector<std::vector<std::uint8_t>> payloads(axonCount);
+  for (std::size_t k = 0; k < axonCount; ++k) {
+    if (srcOf[k] == nullptr || want[k] <= 0.0) {
+      continue;
+    }
+    SkeletonNode& src = *srcOf[k];
+    const int carried = std::min<int>(
+        static_cast<int>(std::floor(want[k])), static_cast<int>(src.store.size()));
+    for (int i = 0; i < carried; ++i) {
+      payloads[k].push_back(src.store.back());
+      src.store.pop_back();
+    }
+    src.ledgerAxonOut += static_cast<std::uint64_t>(carried);
+    organism.neuralAxons[k].lastCarriedBytes = static_cast<std::uint32_t>(carried);
+  }
+  for (std::size_t k = 0; k < axonCount; ++k) {
+    NeuralAxon& axon = organism.neuralAxons[k];
+    const auto carried = static_cast<std::uint32_t>(payloads[k].size());
+    if (carried > 0) {
+      SkeletonNode& dst = *dstOf[k];
       const std::uint32_t delivered = std::min<std::uint32_t>(
-          static_cast<std::uint32_t>(carried),
-          rng.roundStochastic(static_cast<float>(carried) * clamp01f(axon.etaEnergy)));
-      organism.ledgerHeat += static_cast<std::uint64_t>(carried) - delivered;
+          carried, rng.roundStochastic(static_cast<float>(carried) * kAxonHopEta));
+      organism.ledgerHeat += carried - delivered;
       for (std::uint32_t i = 0; i < delivered; ++i) {
-        dst.store.push_back(energonHopCoolByte(payload[i], axon.etaEnergy));
+        dst.store.push_back(energonHopCoolByte(payloads[k][i], kAxonHopEta));
       }
       dst.ledgerAxonIn += delivered;
       dst.conveyInBytesTotal += delivered;
-      axon.lastCarriedBytes = static_cast<std::uint32_t>(carried);
     }
 
     // Feed weight tracks its own utilisation (use it or lose it), relaxing to the gene.
-    const float utilisation = static_cast<float>(carried) / static_cast<float>(bandwidth);
+    const float utilisation = static_cast<float>(carried) / static_cast<float>(bandwidthOf[k]);
     axon.feedWeight += axon.feedLearnRate * (utilisation - axon.feedWeight);
-    axon.feedWeight += (axon.feedWeightGene - axon.feedWeight) / std::max(1.0f, organism.forgetTicks);
+    axon.feedWeight +=
+        (axon.feedWeightGene - axon.feedWeight) / std::max(1.0f, organism.forgetTicks);
     axon.feedWeight = std::clamp(axon.feedWeight, 0.01f, 1.0f);
   }
 }

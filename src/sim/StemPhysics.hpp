@@ -44,8 +44,9 @@ std::uint32_t creditIngested(Organism& organism, SkeletonNode& node, std::uint8_
                              std::uint32_t units);
 // Value is energy: storage units produced from field bytes of these values (stochastic rounding).
 std::uint32_t unitsFromFieldBytes(const std::uint8_t* bytes, int count, Rng& rng);
-// Field bytes a mouth may bite this tick without overflowing its own store.
-int fieldBytesThatFit(const Organism& organism, const SkeletonNode& mouth);
+// The most units one field byte of this value can yield (the upper end of the stochastic
+// rounding in unitsFromFieldBytes). Used to size a bite so it never overflows the store.
+std::uint32_t maxUnitsFromFieldByte(std::uint8_t value);
 
 // --- Tick phases (called by CellPopulation for campers) -------------------------------------
 void beginTick(Organism& organism);
@@ -56,6 +57,12 @@ void computeActivations(Organism& organism, Rng& rng);
 std::uint8_t stemStateByte(const Organism& organism, const SkeletonNode& node);
 // Every live cell emits its stem state on every outbound axon (same phase for all).
 void emitSignals(Organism& organism, std::uint64_t simTick);
+// Bytes an axon can carry this tick: its learned feed weight times the channel capacity, never
+// below one byte (an idle axon narrows but never closes).
+int axonFeedBandwidth(const NeuralAxon& axon);
+// Symmorphosis: what a cell can pass on in one tick, the summed feed bandwidth of its live
+// (connected) outbound axons. Learned trust, not a neighbour count.
+std::size_t outboundDrainCapacity(const Organism& organism, const SkeletonNode& node);
 // Gradient conveyance on every axon: bytes flow from fuller to emptier cells (fill fraction),
 // limited by the axon's feed bandwidth; hop loss is heat.
 void convey(Organism& organism, Rng& rng);

@@ -24,8 +24,6 @@ struct SignalPacket {
 struct NeuralAxon {
   std::uint32_t srcNodeId = 0;
   std::uint32_t dstNodeId = 0;
-  // Heritable fraction of energon that survives one hop (the rest is heat).
-  float etaEnergy = 0.88f;
   SignalPacket pendingSend;
   SignalPacket lastReceived;
   std::uint8_t lastSentByte = 0;

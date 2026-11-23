@@ -120,7 +120,6 @@ std::uint8_t transmitThroughShortTermPlasticity(NeuralAxon& axon, std::uint8_t s
 }
 
 void seedAxonPhysicalGenes(NeuralAxon& axon, Rng& rng) {
-  axon.etaEnergy = chaosJitterFloat(kDefaultNeuralAxonEta, rng);
   axon.stpUse = kAxonStpUseSeed;
   axon.stpRecoveryTicks = kAxonStpRecoveryTicksSeed;
   axon.stpFacilitationTicks = kAxonStpFacilitationTicksSeed;

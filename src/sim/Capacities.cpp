@@ -127,6 +127,34 @@ void payOrOwe(Organism& organism, SkeletonNode& node, std::uint32_t units) {
   }
 }
 
+// The largest chomp whose bytes, after the chew tax, fit in the mouth's room at their highest
+// possible yield. The span can shift near the string end, so each size is peeked on its own.
+int bytesThatFit(const Organism& organism, const SkeletonNode& mouth, const EnergonField& field,
+                 std::uint32_t blobId) {
+  const std::size_t cap = storeCapacity(organism, mouth);
+  const std::size_t room = cap > mouth.store.size() ? cap - mouth.store.size() : 0;
+  std::uint8_t candidate[kEnergonMaxBytesPerBlob]{};
+  for (int n = static_cast<int>(kChompFieldBytes); n > 0; --n) {
+    const int count = field.peekBite(blobId, mouth.worldX, mouth.worldZ, n, candidate);
+    if (count <= 0) {
+      return 0;
+    }
+    if (count < n) {
+      n = count + 1;  // the string is shorter than n: try its full length next
+      continue;
+    }
+    std::size_t net = 0;
+    for (int i = 0; i < count; ++i) {
+      const std::uint32_t gross = stem::maxUnitsFromFieldByte(candidate[i]);
+      net += gross > kBiteCost ? gross - kBiteCost : 0;
+    }
+    if (net <= room) {
+      return count;
+    }
+  }
+  return 0;
+}
+
 void bite(Organism& organism, SkeletonNode& mouth, EnergonField& field, float cellSize,
           Rng& rng) {
   const Contact contact =
@@ -146,7 +174,9 @@ void bite(Organism& organism, SkeletonNode& mouth, EnergonField& field, float ce
     payOrOwe(organism, mouth, kEmptyStringMasticationCost);
     return;
   }
-  const int fit = stem::fieldBytesThatFit(organism, mouth);
+  // Size the bite by the actual value of the bytes it would take, so the store never overflows
+  // (a fixed per-byte average spilled the excess of rich bytes as heat).
+  const int fit = bytesThatFit(organism, mouth, field, contact.blobId);
   if (fit <= 0) {
     return;
   }
@@ -260,6 +290,16 @@ std::size_t storeCapacity(const Organism& organism, const SkeletonNode& node) {
                                                organism.hubStoreCapFactor)));
     case NeuronType::None:
       return kStemCellStorageMaxBytes;
+    case NeuronType::Mouth: {
+      // Symmorphosis (Weibel, Taylor & Hoppeler 1991): intake is matched to what the mouth can
+      // pass on. The mouth holds (and so can bite) as much as its live outbound axons can drain
+      // in one tick, by their learned feed weight. Never smaller than an ordinary peripheral.
+      const std::size_t peripheral = std::max<std::size_t>(
+          kMouthConveyReserveBytes,
+          static_cast<std::size_t>(std::lround(static_cast<float>(kNeuronStoreMaxBytes) *
+                                               organism.peripheralStoreCapFactor)));
+      return std::max(peripheral, stem::outboundDrainCapacity(organism, node));
+    }
     default:
       return std::max<std::size_t>(
           kMouthConveyReserveBytes,
