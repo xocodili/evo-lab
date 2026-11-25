@@ -34,6 +34,9 @@ struct NeuralAxon {
   float uncappedWorldZ = 0.0f;
   std::uint8_t uncappedNeuronTypeRaw = 0;
   std::uint16_t transitArrearsTicks = 0;
+  // Budding cord (hub -> placenta): energy moves on it only by the hub's pump, never by ordinary
+  // gradient conveyance.
+  bool cord = false;
 
   // --- Generic stem-cell core (StemPhysics) ---
   // Believe weight (signed, -1..1): how strongly the delivered byte drives the receiver.
@@ -52,6 +55,8 @@ struct NeuralAxon {
   float feedWeightGene = 0.33f;
   float feedLearnRate = 0.05f;
   std::uint32_t lastCarriedBytes = 0;
+  // Telemetry: the sender's energy gate on this axon in the last convey (1 = ungated).
+  float lastGate = 1.0f;
   // Unpaid upkeep carried forward on this axon.
   std::uint32_t upkeepDebtBytes = 0;
 

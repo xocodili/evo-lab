@@ -7,10 +7,17 @@
 // organism uses them is driven by the generic stem-cell core (StemPhysics). Nothing here routes
 // energy or signals between cells, and nothing reads another cell's state.
 //
+//   Stem (all)     passive taste (2026-11-25): omnidirectional dissolved-energon intensity at
+//                  the cell's own position, within its heritable taste radius, paid with its
+//                  upkeep; the receptor of every cell without a specialised one (M, C,
+//                  undifferentiated). Tasting never ingests.
 //   Perceptor (P)  photoreceptor: light plus energon intensity in a cone along the body axis
-//   Mouth (M)      taste receptor (omnidirectional) and ingestion (bite)
-//   Actuator (A)   stroke along the body axis; proprioceptive resistance receptor
-//   Computer (C)   large store (no receptor, no effector)
+//                  (supersedes passive taste)
+//   Mouth (M)      ingestion (bite); store sized to its outbound drain (symmorphosis: what it
+//                  can pass on is what it can take in). Tastes as a stem cell.
+//   Actuator (A)   stroke along the body axis; proprioceptive resistance receptor (supersedes
+//                  passive taste)
+//   Computer (C)   large store (no effector); tastes as a stem cell
 
 #include "sim/Chaos.hpp"
 
@@ -30,10 +37,20 @@ namespace capacity {
 std::size_t storeCapacity(const Organism& organism, const SkeletonNode& node);
 
 // --- Receptors ------------------------------------------------------------------------------
-// The cell's own receptor reading (0-1). A cell without a receptor reads its own fill.
+// Whether a live cell stem-tastes: every live cell without a specialised receptor (P's cone and
+// A's resistance supersede taste, D41). Only these cells taste and pay the taste cost.
+bool stemTastes(const SkeletonNode& node);
+// The cell's taste radius in world units (its heritable tasteRadiusFactor, in cell sizes).
+float tasteRadius(const SkeletonNode& node, float cellSize);
+// Taste cost in storage units per tick for a radius gene (in cell sizes): kTasteBaseCostPerTick
+// at the seed radius, scaled by (radius / seed)^kTasteCostRadiusExponent. Fractional; the upkeep
+// phase charges it by stochastic rounding (stem::payUpkeep).
+float tasteCostPerTick(float tasteRadiusFactor);
+
+// The cell's own receptor reading (0-1): P's cone, A's resistance, every other cell's taste.
 float senseDrive(const Organism& organism, const SkeletonNode& node);
 
-// Run every receptor of the organism once (P scan, M taste). Scans cost the perceptor's own
+// Run every receptor of the organism once (P scan, stem taste). Scans cost the perceptor's own
 // store and happen with probability equal to its activation. `rng` is the organism's stream
 // for this tick (from the world's random source).
 void runReceptors(Organism& organism, const EnergonField& energon, float cellSize,

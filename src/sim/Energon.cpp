@@ -1,5 +1,4 @@
 #include "sim/Energon.hpp"
-#include "sim/EnergonTasteSensory.hpp"
 #include "sim/CellConstants.hpp"
 
 #include "sim/BarrenWorld.hpp"
@@ -478,6 +477,43 @@ void EnergonField::splitChompRange(EnergonBlob& blob, int startIndex, int chompC
   }
 }
 
+namespace {
+
+// Where a chomp of up to maxBytes starts on the string, and how many bytes it takes.
+void chompSpan(const EnergonBlob& blob, float mouthX, float mouthZ, int maxBytes,
+               int& startIndex, int& chompCount) {
+  float t = 0.0f;
+  energonPointSegmentDistanceSq(mouthX, mouthZ, blob, t);
+  const int remaining = static_cast<int>(blob.remaining);
+  const int index = energonByteIndexAtProjection(blob, t);
+  chompCount = std::min({static_cast<int>(kChompFieldBytes), remaining, std::max(0, maxBytes)});
+  startIndex = index;
+  if (startIndex + chompCount > remaining) {
+    startIndex = remaining - chompCount;
+  }
+  startIndex = std::max(0, startIndex);
+}
+
+}  // namespace
+
+int EnergonField::peekBite(std::uint32_t blobId, float mouthX, float mouthZ, int maxBytes,
+                           std::uint8_t* out) const {
+  for (const EnergonBlob& blob : blobs_) {
+    if (blob.id != blobId) {
+      continue;
+    }
+    if (blob.remaining == 0 || !blob.onWet || !blob.grounded) {
+      return 0;
+    }
+    int startIndex = 0;
+    int chompCount = 0;
+    chompSpan(blob, mouthX, mouthZ, maxBytes, startIndex, chompCount);
+    energonCopyBytesFromBlob(blob, startIndex, out, chompCount);
+    return chompCount;
+  }
+  return 0;
+}
+
 EnergonBiteResult EnergonField::biteAt(std::uint32_t blobId, float mouthX, float mouthZ,
                                       int maxBytes) {
   EnergonBiteResult result;
@@ -489,17 +525,10 @@ EnergonBiteResult EnergonField::biteAt(std::uint32_t blobId, float mouthX, float
       return result;
     }
 
-    float t = 0.0f;
-    energonPointSegmentDistanceSq(mouthX, mouthZ, blob, t);
     const int remaining = static_cast<int>(blob.remaining);
-    const int index = energonByteIndexAtProjection(blob, t);
-    const int chompCount =
-        std::min({static_cast<int>(kChompFieldBytes), remaining, std::max(0, maxBytes)});
-    int startIndex = index;
-    if (startIndex + chompCount > remaining) {
-      startIndex = remaining - chompCount;
-    }
-    startIndex = std::max(0, startIndex);
+    int startIndex = 0;
+    int chompCount = 0;
+    chompSpan(blob, mouthX, mouthZ, maxBytes, startIndex, chompCount);
 
     energonCopyBytesFromBlob(blob, startIndex, result.bytes, chompCount);
     result.byteCount = static_cast<std::uint8_t>(chompCount);
@@ -568,38 +597,11 @@ void EnergonField::purgeDepletedBlobs() {
 }
 
 void EnergonField::prepareSpatialQueries(float gridCellSize, float worldHalfExtent,
-                                         const BarrenWorld& world) {
+                                         const BarrenWorld& /*world*/) {
   if (!spatialIndex_) {
     spatialIndex_ = std::make_unique<EnergonSpatialIndex>();
   }
   spatialIndex_->rebuild(blobs_, gridCellSize, worldHalfExtent);
-
-  if (!tasteSensoryGrid_) {
-    tasteSensoryGrid_ = std::make_unique<EnergonTasteSensoryGrid>();
-  }
-  tasteSensoryGrid_->rebuild(blobs_, worldHalfExtent, kMouthTasteSensoryGridResolution, &world,
-                             gridCellSize);
-}
-
-EnergonTasteSensoryPeak EnergonField::queryTasteSensoryPeak(float x, float z, float radius) const {
-  if (!tasteSensoryGrid_) {
-    return {};
-  }
-  return tasteSensoryGrid_->peakInRadius(x, z, radius);
-}
-
-float EnergonField::queryTasteResultantMagSq(float x, float z, float radius) const {
-  if (!tasteSensoryGrid_) {
-    return 0.0f;
-  }
-  return tasteSensoryGrid_->resultantVectorMagSqInRadius(x, z, radius);
-}
-
-float EnergonField::queryTasteCellBytes(float worldX, float worldZ) const {
-  if (!tasteSensoryGrid_) {
-    return 0.0f;
-  }
-  return tasteSensoryGrid_->cellBytesAtWorld(worldX, worldZ);
 }
 
 void EnergonField::forEachBlobNear(float x, float z, float radius,

@@ -6,6 +6,7 @@
 #include "sim/Chaos.hpp"
 #include "sim/NeuralAxon.hpp"
 #include "sim/StemPhysics.hpp"
+#include "sim/StemPhysicsConstants.hpp"
 
 #include <algorithm>
 namespace evolab {
@@ -150,19 +151,25 @@ void Organism::finalizeSpawn(Rng& rng) {
   senseRadiusFactor = chaosJitterFloat(kPerceptorSenseRadiusFactor, rng);
   tumbleRateFactor = chaosJitterFloat(kDefaultTumbleRateFactor, rng);
   tumbleTurnFactor = chaosJitterFloat(kDefaultTumbleTurnFactor, rng);
-  tumbleChiralityBias = std::clamp(chaosJitterFloat(kDefaultTumbleChiralityBias, rng),
-                                   -kTumbleChiralityBiasMax, kTumbleChiralityBiasMax);
+  // Signed gene with seed 0: additive jitter (multiplicative jitter cannot move a zero seed).
+  tumbleChiralityBias = std::clamp(
+      kDefaultTumbleChiralityBias + rng.range(-kSignedGeneJitter, kSignedGeneJitter),
+      -kTumbleChiralityBiasMax, kTumbleChiralityBiasMax);
   peripheralStoreCapFactor =
       clampWalletCapFactor(chaosJitterFloat(kDefaultPeripheralStoreCapFactor, rng));
   hubStoreCapFactor = clampWalletCapFactor(chaosJitterFloat(kDefaultHubStoreCapFactor, rng));
-  stemStateFuelWeight = std::clamp(chaosJitterFloat(kStemStateFuelWeightSeed, rng), 0.0f, 1.0f);
   perceptorLightWeight = std::clamp(chaosJitterFloat(kPerceptorLightWeightSeed, rng), 0.0f, 1.0f);
+  pumpGain = chaosJitterFloat(kPumpGainSeed, rng);
   for (SkeletonLink& link : links) {
     link.restLength = chaosJitterFloat(link.restLength, rng);
     link.jointAngle = chaosJitterFloat(link.jointAngle, rng);
     link.energyEta = chaosJitterFloat(link.energyEta, rng);
   }
   stem::seedGenes(*this, rng);
+  // Gen-0 seed of the per-cell type-dependent genes (state-byte fuel weight, energy register).
+  for (SkeletonNode& node : nodes) {
+    seedGen0CellGenes(node, rng);
+  }
 }
 
 void Organism::pruneNeuralAxons() {

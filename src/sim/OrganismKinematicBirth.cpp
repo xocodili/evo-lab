@@ -38,8 +38,12 @@ void resetArticulatedBodyStateAtSpawn(Organism& organism, float spawnWorldYaw) {
 
 }  // namespace
 
+// Link angles are directions in the link frame (linkFrameYaw + body-frame offset). Birth moves
+// the frame to the spawn yaw: record-backed bones are rebuilt from their record's offset; any
+// other bone (factory test morphologies) keeps its offset from the frame it was written in.
 void reconcileLinkJointAnglesFromSpawnYaw(Organism& organism, float spawnWorldYaw) {
   const float yaw = normalizeAngle(spawnWorldYaw);
+  const float previousFrameYaw = organism.linkFrameYaw;
   for (SkeletonLink& link : organism.links) {
     bool matched = false;
     for (const StemChainRecord& record : organism.stemAssembly.chains) {
@@ -58,7 +62,11 @@ void reconcileLinkJointAnglesFromSpawnYaw(Organism& organism, float spawnWorldYa
         continue;
       }
       link.jointAngle = hubSocketAngleRad(yaw, record.hubSlot);
+      matched = true;
       break;
+    }
+    if (!matched) {
+      link.jointAngle = normalizeAngle(yaw + (link.jointAngle - previousFrameYaw));
     }
   }
 }
@@ -120,6 +128,7 @@ void initializeArticulatedSpawnPose(Organism& organism, const BarrenWorld& world
   ensureKinematicRootNodeId(organism);
   resetArticulatedBodyStateAtSpawn(organism, spawnWorldYaw);
   reconcileLinkJointAnglesFromSpawnYaw(organism, spawnWorldYaw);
+  organism.linkFrameYaw = normalizeAngle(spawnWorldYaw);
   layoutNodesFromSkeletonLinks(organism);
   refreshNodeHeightsFromTerrain(organism, world, cellSize, heightScale);
 

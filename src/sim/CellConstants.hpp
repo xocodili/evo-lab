@@ -14,8 +14,7 @@ inline constexpr std::uint32_t kStemCellBasalBytesPerDay = kTicksPerDay * kStemC
 // Fuel reserve unit: 48 stem-cell days = 86,400 B, about 3 days of a gen-0 camper's fixed upkeep
 // (4 cells + 12 axons at 1 B/tick each = 16 B/tick).
 inline constexpr std::uint32_t kStemCellReserveUnitBytes = 48u * kStemCellBasalBytesPerDay;
-// Four reserve units (~12 camper days): hub must hold baseline parthenogenesis debit + parent
-// reserve (see PARTHENOGENESIS.md).
+// Four reserve units (~12 camper days): the hub's (and an undifferentiated stem cell's) store.
 inline constexpr std::uint32_t kStemCellStorageMaxBytes = kStemCellReserveUnitBytes * 4u;
 // Ticks a neuron may run basal-arrears before death (conveyance/refill happens same frame after viability).
 inline constexpr std::uint32_t kNeuronBasalGraceTicks = 8u;
@@ -87,6 +86,8 @@ inline constexpr float kPerceptorSenseRadiusFactor = 4.0f;
 // Diurnal transduction: night shrinks the receptor's effective radius.
 inline constexpr float kPerceptDiurnalRadiusFloor = 0.35f;
 inline constexpr float kOrganismCampReflexMinValence = 0.12f;
+// Bytes one axon can carry per tick at full feed weight (bandwidth). Per-axon only: it no longer
+// also limits how many axons an organism may have (split 2026-11-25, approved by Paul).
 inline constexpr std::uint32_t kAxonChannelCapacity = 64u;
 // R0 HGT: idle/dangling axon line maintenance debited from downstream dst (or live cap if dst dead).
 inline constexpr std::uint32_t kAxonTransitBasalCostPerTick = 1u;
@@ -94,22 +95,28 @@ inline constexpr std::uint32_t kAxonTransitBasalCostPerTick = 1u;
 inline constexpr float kAxonDockRadiusFactor = 0.5f;
 inline constexpr std::uint32_t kHgtInsertionCostBytes = 4u;
 
-// R1 parthenogenesis — vertical reproduction (see docs/PARTHENOGENESIS.md).
-inline constexpr std::uint32_t kParthenogenesisMinAgeTicks = 600u;
-inline constexpr std::uint32_t kParthenogenesisInitCost = 864u;
+// Reproduction (budding v1, see docs/PARTHENOGENESIS.md for the retired pipeline).
+// Cost of one build step per thing placed (a cell, a bone, an axon), paid by the placenta.
 inline constexpr std::uint32_t kParthenogenesisStepBasalCost = 8u;
+// A child's birth endowment, water-filled across its cells by capacity: gives each cell's
+// starting share (the placenta moves it into the cell when it builds that cell).
 inline constexpr std::uint32_t kParthenogenesisChildEndowmentBytes = kStemCellReserveUnitBytes * 2u;
-// Retain hub reserve floor after birth — aligned with vent steady-state (~6/7 hub cap).
-inline constexpr std::uint32_t kParthenogenesisParentReserveMin = 10750u;
-inline constexpr std::uint32_t kParthenogenesisBaselineCampDebit = 259'200u;
-inline constexpr float kParthenogenesisStructuralRate = kMisalignmentRate;
-inline constexpr std::size_t kCampMorphogenesisMaxNeurons = 8u;
-inline constexpr std::uint32_t kParthenogenesisDuplicationSurcharge = 2'160u;
-inline constexpr std::uint32_t kParthenogenesisDeletionSurcharge = 432u;
-inline constexpr std::uint32_t kParthenogenesisInsertionSurcharge = 4'320u;
+// Cord pump work: paid by the hub per byte pumped, on top of the hop's entropy loss (so a pumped
+// byte costs twice a passive hop). Approved by Paul 2026-11-25.
+inline constexpr float kPumpWorkPerByte = kEntropyRate;
+// Abscission is passive (it costs nothing, so there is no cost constant) and fails with the
+// world entropy rate: the dead placenta stays attached and its cord axon becomes an open end.
+// Approved by Paul 2026-11-25.
+inline constexpr float kAbscissionFailRate = kEntropyRate;
+// Engineering ceilings, not biology (2026-11-25, approved by Paul): body size and wiring are
+// limited by physics (every cell pays basal, every axon pays upkeep, every cell adds drag). These
+// only stop a runaway body from stalling the simulation. They replace an unexplained 8-cell cap
+// and the reuse of kAxonChannelCapacity (64) as an organism-wide axon count.
+inline constexpr std::size_t kOrganismCellCeiling = 256u;
+inline constexpr std::size_t kOrganismAxonCeiling = kOrganismCellCeiling * (kOrganismCellCeiling - 1u);
+// Viewer only (birth celebration in OrganismDrawer).
 inline constexpr float kParthenogenesisSpawnOffsetFactor = 0.8f;
 inline constexpr std::uint32_t kParthenogenesisCelebrationTicks = 180u;
-inline constexpr std::uint32_t kParthenogenesisRefractoryTicks = 3600u;
 // Axon short-term plasticity seeds (Tsodyks-Markram; heritable per axon, jittered at birth).
 // Recovery ~ one world cell of travel at gen-0 speed (~0.034 units/tick measured 2026-11-22).
 inline constexpr float kAxonStpRecoveryTicksSeed = 32.0f;
@@ -127,16 +134,19 @@ inline constexpr float kMouthContactRadiusFactor = 0.65f;
 // co-advect all use this radius. Match neuron billboard diameter on screen (~8px); was 3.5×
 // cellSize and hoovered patches. Slightly wider than bite contact so near-misses latch.
 inline constexpr float kMouthStickyRadiusFactor = 0.75f;
-// Extra-oral taste buds: omnidirectional chemo sampling at the mouth (barbel / olfaction
-// analogue). Medium reach — fixed 4× cellSize (was 2×P when P was 2×; decoupled for ram nose).
-inline constexpr float kMouthTasteRadiusFactor = 4.0f * 1.33f;
-// Coarse taste grid byte weights (sunfall ≫ distress blue — cannibal cue when nothing better).
-inline constexpr float kMouthTasteSunfallGridWeight = 1.0f;
-inline constexpr float kMouthTasteFragmentGridWeight = 0.85f;
-inline constexpr float kMouthTasteDistressCloacaGridWeight = 0.12f;
-inline constexpr float kMouthTasteBaselineCloacaGridWeight = 0.05f;
-// Coarse chemo map for extra-oral taste: world-spanning byte-density field (clumping / mass flux).
-inline constexpr int kMouthTasteSensoryGridResolution = 256;
+// Passive stem taste (2026-11-25, D39/D41/D42, approved by Paul): every live cell except the
+// perceptor and the actuator (whose specialised receptors supersede it) samples dissolved energon
+// omnidirectionally around its own position (barbel / olfaction analogue). The radius is a
+// heritable per-cell gene (SkeletonNode / LocusGenes::tasteRadiusFactor, in cell sizes); this is
+// its gen-0 seed: 2/3 of a nominal bone, so neighbouring discs overlap by about 1/3 of a bone.
+// Replaces the fixed kStemTasteRadiusFactor (4 x 1.33 = 5.32 cell sizes, retired 2026-11-25).
+inline constexpr float kStemTasteRadiusSeedFactor = (2.0f / 3.0f) * kNominalBoneLengthFactor;
+// Sensing is paid (2026-11-25, D42, approved by Paul): storage units per tick a tasting cell pays
+// at the seed radius, charged with its upkeep (fractions by stochastic rounding, as the register).
+inline constexpr float kTasteBaseCostPerTick = 1.0f;
+// Cost scales as (radius / seed radius)^exponent: 2 = by disc area (confirmed by Paul 2026-11-25;
+// linear would let range grow greedily). capacity::tasteCostPerTick is the one place it applies.
+inline constexpr float kTasteCostRadiusExponent = 2.0f;
 inline constexpr int kSunfallEntropyPeriodTicks = 3;
 // Dry-land energon clears faster than wet (TTL + byte entropy); un edible on dry anyway.
 inline constexpr float kEnergonDryDecayMultiplier = 18.0f;

@@ -142,7 +142,7 @@ void closeStemNeuralGraphAmongLoci(Organism& organism) {
       if (organism.findNeuralAxon(src, dst) != nullptr) {
         continue;
       }
-      if (organism.neuralAxons.size() >= kAxonChannelCapacity) {
+      if (organism.neuralAxons.size() >= kOrganismAxonCeiling) {
         return;
       }
       organism.neuralAxons.push_back(makeDevelopmentalAxon(src, dst));
@@ -158,6 +158,7 @@ Organism assembleOrganismFromStemPlan(std::uint32_t id, float wx, float wz, floa
   organism.id = id;
   organism.createdAtTick = createdAtTick;
   seedCampLocomotionBodyYaw(organism, heading);
+  organism.linkFrameYaw = normalizeAngle(heading);
   organism.stemAssembly = plan;
 
   Rng rng =

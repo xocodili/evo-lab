@@ -314,12 +314,15 @@ void CellPopulation::tick(const BarrenWorld& world, EnergonField& energon, float
       stem::learn(organism, streams[i]);
     }
   }
+  // Reproduction runs before the dock pass, so a placenta that died this tick is released (or
+  // left attached by a failed cut) before any open end it leaves can dock.
+  lastReproduction_ = tickParthenogenesisPass(organisms_, energon, world, cellSize, heightScale,
+                                              simTick, nextId_, reproductionOptions_);
   energon.purgeDepletedBlobs();
-  tickHgtDockPass(organisms_, cellSize, world.random());
+  tickHgtDockPass(organisms_, energon, cellSize, world.random());
   for (Organism& organism : organisms_) {
     organism.pruneNeuralAxons();
   }
-  tickParthenogenesisPass(organisms_, world, cellSize, heightScale, simTick, nextId_);
 
   for (Organism& organism : organisms_) {
     for (SkeletonNode& node : organism.nodes) {

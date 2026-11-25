@@ -3,6 +3,7 @@
 #include "sim/Energon.hpp"
 #include "sim/Chaos.hpp"
 #include "sim/Organism.hpp"
+#include "sim/OrganismParthenogenesis.hpp"
 
 #include <cstdint>
 #include <functional>
@@ -51,6 +52,12 @@ public:
   const Organism* findById(std::uint32_t id) const;
   Organism* findById(std::uint32_t id);
 
+  // Reproduction: what the last tick's pass did, and test-only pass options.
+  const ReproductionPassReport& lastReproductionReport() const { return lastReproduction_; }
+  void setReproductionOptions(const ParthenogenesisPassOptions& options) {
+    reproductionOptions_ = options;
+  }
+
 private:
   void seedOnWetTerrain(const BarrenWorld& world, float cellSize, float heightScale, int count,
                         std::uint64_t seedSalt, bool clearFirst, int maxAttemptsPerOrganism,
@@ -59,6 +66,8 @@ private:
 
   std::vector<Organism> organisms_;
   std::uint32_t nextId_ = 1;
+  ReproductionPassReport lastReproduction_{};
+  ParthenogenesisPassOptions reproductionOptions_{};
 };
 
 int countOrganisms(const std::vector<Organism>& organisms);

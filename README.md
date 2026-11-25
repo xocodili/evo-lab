@@ -19,6 +19,7 @@ Public **work-in-progress**: experimental, fun to run, behaviour and APIs will c
 - **Horizontal gene transfer (R0)** — death leaves **partial topology** (dangling axons); rare **uncapped-end INSERTION** when another camper brushes the open stub at a corpse (**death feast**)
 - **Parthenogenesis (R1)** — asexual reproduction with two-layer entropy (structural + parametric) and a unified energon ledger (shipped 2026-08-28)
 - **Axon transit basal** — idle/dangling wires still drain fuel from survivors
+- **Passive stem taste** — every cell but the perceptor and actuator tastes dissolved energon within a heritable per-cell radius (seed 2/3 of a bone), paid as upkeep (2026-11-25)
 - Interactive **SDL + OpenGL** viewer (default ~60 CAMP campers on wet terrain)
 - **Catch2** unit tests (~295 cases) in three tiers — see [tests/TEST_PLAN.md](tests/TEST_PLAN.md)
 - Headless smoke test

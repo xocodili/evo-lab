@@ -262,7 +262,7 @@ void ensureCampDevelopmentalAxons(Organism& organism) {
     if (organism.findNeuralAxon(edge.first, edge.second) != nullptr) {
       continue;
     }
-    if (organism.neuralAxons.size() >= kAxonChannelCapacity) {
+    if (organism.neuralAxons.size() >= kOrganismAxonCeiling) {
       break;
     }
     organism.neuralAxons.push_back(makeDevelopmentalAxon(edge.first, edge.second));

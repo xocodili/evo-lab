@@ -52,4 +52,46 @@ inline constexpr float kLearnCostUnitsPerWeight = 16.0f;
 inline constexpr float kFeedWeightSeed = 0.33f;  // = old developmental trustFeed baseline
 inline constexpr float kFeedLearnRateSeed = 0.05f;
 
+// --- Budding (reproduction v1) -------------------------------------------------------------
+// Gen-0 seed of the cord pump gain: pump effort = clamp01(pumpGain * hub fill fraction).
+// Approved by Paul 2026-11-25.
+inline constexpr float kPumpGainSeed = 1.0f;
+
+// --- Signal register and energy gates v1 (2026-11-25) -------------------------------------
+// Template scale: gate templates are written on a 0..255 byte scale; the received state byte
+// (0..kNeuronConfidenceMax) is read on it as byte * kGateByteScale / kNeuronConfidenceMax.
+// A unit, not a dial: it only lets the approved seeds below be stated on the byte scale.
+inline constexpr float kGateByteScale = 255.0f;
+// Upkeep of the register: storage units per slot per template per tick (world entropy rate).
+inline constexpr float kGateSlotUpkeepPerTick = kEntropyRate;
+// Gen-0 seeds (genome starting values; inherited and jittered thereafter).
+// Mouth: one template, mostly open (it must keep draining to keep biting).
+inline constexpr float kGateMouthPreferredSeed = 128.0f;  // gen-0 seed, approved by Paul 2026-11-25
+inline constexpr float kGateMouthWidthSeed = 64.0f;       // gen-0 seed, approved by Paul 2026-11-25
+inline constexpr float kGateMouthSignSeed = 1.0f;         // gen-0 seed, approved by Paul 2026-11-25
+inline constexpr float kGateMouthBiasSeed = 2.0f;         // gen-0 seed, approved by Paul 2026-11-25
+// Computer: two templates. Feed (open for a low = hungry neighbour) and its mirror, starve
+// (closed for a high = full neighbour); the widths overlap so mid-range is a graded blend.
+inline constexpr float kGateComputerFeedPreferredSeed = 32.0f;     // gen-0 seed, approved by Paul 2026-11-25
+inline constexpr float kGateComputerFeedWidthSeed = 64.0f;         // gen-0 seed, approved by Paul 2026-11-25
+inline constexpr float kGateComputerFeedSignSeed = 1.0f;           // gen-0 seed, approved by Paul 2026-11-25
+inline constexpr float kGateComputerFeedBiasSeed = 0.0f;           // gen-0 seed, approved by Paul 2026-11-25
+inline constexpr float kGateComputerStarvePreferredSeed = 224.0f;  // gen-0 seed, approved by Paul 2026-11-25
+inline constexpr float kGateComputerStarveWidthSeed = 64.0f;       // gen-0 seed, approved by Paul 2026-11-25
+inline constexpr float kGateComputerStarveSignSeed = -1.0f;        // gen-0 seed, approved by Paul 2026-11-25
+inline constexpr float kGateComputerStarveBiasSeed = 0.0f;         // gen-0 seed, approved by Paul 2026-11-25
+// Perceptor: one template, feeds hungry neighbours.
+inline constexpr float kGatePerceptorPreferredSeed = 32.0f;  // gen-0 seed, approved by Paul 2026-11-25
+inline constexpr float kGatePerceptorWidthSeed = 64.0f;      // gen-0 seed, approved by Paul 2026-11-25
+inline constexpr float kGatePerceptorSignSeed = 1.0f;        // gen-0 seed, approved by Paul 2026-11-25
+inline constexpr float kGatePerceptorBiasSeed = 0.0f;        // gen-0 seed, approved by Paul 2026-11-25
+// Actuator: one template, slower and more reluctant to pass energy on.
+inline constexpr float kGateActuatorPreferredSeed = 32.0f;  // gen-0 seed, approved by Paul 2026-11-25
+inline constexpr float kGateActuatorWidthSeed = 96.0f;      // gen-0 seed, approved by Paul 2026-11-25
+inline constexpr float kGateActuatorSignSeed = 1.0f;        // gen-0 seed, approved by Paul 2026-11-25
+inline constexpr float kGateActuatorBiasSeed = -0.5f;       // gen-0 seed, approved by Paul 2026-11-25
+// Per-cell state-byte fuel weight: the perceptor's is tilted towards its own fill (other cells
+// keep kStemStateFuelWeightSeed).
+inline constexpr float kStemStateFuelWeightSeedPerceptor = 0.8f;  // gen-0 seed, approved by Paul 2026-11-25
+
 }  // namespace evolab

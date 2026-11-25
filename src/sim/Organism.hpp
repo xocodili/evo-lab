@@ -8,8 +8,10 @@
 #include "engine/core/kinematics/ArticulatedBodyState.hpp"
 #include "engine/core/kinematics/KinematicSkeleton.hpp"
 #include "sim/CellConstants.hpp"
+#include "sim/Genome.hpp"
 #include "sim/NeuralAxon.hpp"
 #include "sim/NeuronSignal.hpp"
+#include "sim/StemPhysicsConstants.hpp"
 
 
 
@@ -29,42 +31,6 @@ namespace evolab {
 class BarrenWorld;
 
 class EnergonField;
-
-
-
-enum class NeuronType : std::uint8_t { None = 0, Mouth, Perceptor, Computer, Actuator };
-
-// Heritable stem assembly (stem BIND replay — docs/WORLD-BINDING-GRAMMAR.md).
-enum class StemFace : std::uint8_t { North = 0, East = 1, South = 2, West = 3 };
-
-struct StemBindRecord {
-  std::uint32_t hubNodeId = 0;
-  std::uint32_t peripheralNodeId = 0;
-  std::uint8_t hubSlot = 0;
-  std::uint8_t peripheralFace = static_cast<std::uint8_t>(StemFace::North);
-  float restLength = 0.0f;
-  bool muscleBundle = true;
-};
-
-// Colinear chain segment (torpedo): parent → child along heading + segmentAngleOffset.
-struct StemChainRecord {
-  std::uint32_t parentNodeId = 0;
-  std::uint32_t childNodeId = 0;
-  float segmentAngleOffset = 0.0f;
-  float restLength = 0.0f;
-  bool muscleBundle = true;
-};
-
-struct StemLocusSpec {
-  std::uint32_t nodeId = 0;
-  NeuronType type = NeuronType::None;
-};
-
-struct StemAssemblyPlan {
-  std::vector<StemLocusSpec> loci;
-  std::vector<StemBindRecord> binds;
-  std::vector<StemChainRecord> chains;
-};
 
 
 
@@ -91,9 +57,11 @@ struct SkeletonNode {
   bool ateThisTick = false;
 
 
-  // Extra-oral taste receptor (M): omnidirectional energon intensity around the mouth (0-1).
-  // No peak, no bearing; change over time is carried by the outbound axons.
-  float mouthTasteSalience = 0.0f;
+  // Passive stem taste (every live cell except the perceptor and the actuator, whose cone and
+  // resistance receptors supersede it): omnidirectional dissolved-energon intensity around this
+  // cell's own position (0-1). No peak, no bearing; change over time is carried by the outbound
+  // axons. Paid with upkeep (capacity::tasteCostPerTick of tasteRadiusFactor).
+  float tasteSalience = 0.0f;
 
   std::uint8_t lastEmittedByte = 0;
 
@@ -116,6 +84,17 @@ struct SkeletonNode {
   // --- Generic stem-cell core (StemPhysics) ---
   // Heritable: resting activation (the cell's drive with no inbound signal).
   float activationBias = 0.5f;
+  // Heritable: weight of own fill vs own sense drive in the cell's state byte.
+  float stemStateFuelWeight = kStemStateFuelWeightSeed;
+  // Heritable: the cell's energy gates (signal register), one slot per neighbour cell id.
+  EnergyRegister energyRegister;
+  // Heritable: passive taste radius in cell sizes (D42, 2026-11-25). Read and paid for only by
+  // a cell that stem-tastes (capacity::stemTastes); inert on the perceptor and the actuator.
+  float tasteRadiusFactor = kStemTasteRadiusSeedFactor;
+  // Telemetry: cumulative storage units this cell paid as register upkeep (inside ledgerSpent).
+  std::uint64_t registerUpkeepPaidTotal = 0;
+  // Telemetry: cumulative storage units this cell paid as taste upkeep (inside ledgerSpent).
+  std::uint64_t tasteUpkeepPaidTotal = 0;
   // Runtime: this tick's activation (0-1); drives the cell's capacity (scan, bite, stroke).
   float activation = 0.0f;
   // Runtime: unpaid cost carried forward (repaid first from any income).
@@ -133,6 +112,8 @@ struct SkeletonNode {
   std::uint64_t ledgerReleased = 0;  // to the field (death)
   std::uint64_t ledgerBirthIn = 0;
   std::uint64_t ledgerBirthOut = 0;
+  std::uint64_t ledgerGraftIn = 0;   // store this cell brought when grafted onto a new body (HGT)
+  std::uint64_t ledgerGraftOut = 0;  // store that left with this cell when it was grafted away
   std::uint64_t ledgerDiscarded = 0;  // over-cap pushes that found no room (heat)
 
   // Prior-tick store bytes for Black Queen equilibrium (stop sharing while draining).
@@ -167,6 +148,21 @@ struct SkeletonLink {
 };
 
 
+
+// A bud in gestation (budding reproduction v1). The bud is part of the parent's body: the
+// placenta (an undifferentiated stem cell) hangs off the hub on a cord, and the child's cells are
+// built onto the placenta one plan step at a time from the bud's own (copied) genome.
+struct BudState {
+  std::uint32_t hubNodeId = 0;
+  std::uint32_t placentaNodeId = 0;
+  std::uint64_t startTick = 0;
+  Genome genome;
+  // Per morphology locus (same index): the starting share a new cell receives, and the node id
+  // the built cell has in this body (0 = not built yet).
+  std::vector<std::uint32_t> startingShare;
+  std::vector<std::uint32_t> builtNodeIds;
+  std::size_t nextLocus = 0;
+};
 
 struct ColonyAxon {
 
@@ -212,8 +208,8 @@ public:
   // Heritable mitochondrial wallet nominal caps (± jitter at spawn / reproduction).
   float peripheralStoreCapFactor = kDefaultPeripheralStoreCapFactor;
   float hubStoreCapFactor = kDefaultHubStoreCapFactor;
-  // Heritable stem-state weights (fuel vs sense in the stem byte; light vs cone energon in P's sense).
-  float stemStateFuelWeight = kStemStateFuelWeightSeed;
+  // Heritable perceptor weight (light vs cone energon in P's sense). The stem byte's fuel weight
+  // is per cell (SkeletonNode::stemStateFuelWeight).
   float perceptorLightWeight = kPerceptorLightWeightSeed;
 
 
@@ -226,7 +222,8 @@ public:
   float lastMouthBiteDrive = 0.0f;
   bool lastMouthFeedSuppressed = false;
   bool lastMouthHadFoodContact = false;
-  float lastMouthTasteSalience = 0.0f;
+  // Telemetry: the strongest passive taste reading of any cell this tick.
+  float lastTasteSalience = 0.0f;
   bool lastInWater = false;
   float lastTideDelta = 0.0f;
   bool lastStrokePaid = false;
@@ -261,8 +258,19 @@ public:
   // --- Generic stem-cell core genes (heritable, per organism) ---
   float eligibilityTicks = 32.0f;
   float forgetTicks = 1800.0f;
+  // --- Budding genes (heritable, per organism) ---
+  // Cord pump: effort = clamp01(pumpGain * hub fill fraction).
+  float pumpGain = kPumpGainSeed;
+  // Buds in gestation (attached to this body). One per computer at a time: the sac is the
+  // clock (no refractory period, D34).
+  std::vector<BudState> buds;
+  // Body frame the bones' joint angles were written in (set when the body is laid out); the
+  // genome stores bone angles relative to it.
+  float linkFrameYaw = 0.0f;
   // Cumulative heat (storage units) dissipated by this organism: hop loss, mastication, costs.
   std::uint64_t ledgerHeat = 0;
+  // Cumulative storage units this organism returned to the field (cell death releases).
+  std::uint64_t ledgerReleasedToField = 0;
 
   // Articulated-body dynamics (engine E1/E2 — impulse at A, muscle PD flex).
   engine::core::kinematics::ArticulatedBodyState bodyDynamics;

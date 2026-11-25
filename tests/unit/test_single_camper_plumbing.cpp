@@ -1,6 +1,7 @@
 // Single-camper energon plumbing (physics-first baseline, 2026-11-23).
 //
-// One gen-0 camper at the open-water site with the most clearance, no sunfall. Three regimes:
+// Clean room: one gen-0 camper at the open-water site with the most clearance, no sunfall, no
+// tide (still water, no tide drift) and no day-night cycle (constant sun). Three regimes:
 //   optimal  food at the mouth on every tick (feedbag harness)
 //   famine   no food at all: the camper lives on its birth endowment until it dies
 //   pulsed   food on for onTicks, then off for offTicks, repeating
@@ -11,10 +12,12 @@
 
 #include "harness/FeedbagHarness.hpp"
 #include "sim/BarrenWorld.hpp"
+#include "sim/Capacities.hpp"
+#include "sim/OrganismParthenogenesis.hpp"
 #include "sim/CampTopology.hpp"
 #include "sim/CellConstants.hpp"
 #include "sim/CellPopulation.hpp"
-#include "sim/DayCycle.hpp"
+#include "sim/Tide.hpp"
 #include "sim/Energon.hpp"
 #include "sim/SimConfig.hpp"
 #include "sim/StemPhysics.hpp"
@@ -22,10 +25,12 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <optional>
 #include <string>
 #include <utility>
@@ -117,14 +122,19 @@ struct RunResult {
 RunResult runSingleCamper(const std::optional<evolab::harness::FoodSchedule>& feed, int maxTicks,
                           const std::string& logPath) {
   evolab::SimConfig config;
-  evolab::BarrenWorld world(config.seed, config.resolution, evolab::makeTideFromConfig(config));
-  evolab::DayCycle dayCycle(static_cast<float>(evolab::kTicksPerDay));
+  // Clean room: still water at the mean level, constant sun.
+  evolab::TideConfig stillWater;
+  stillWater.amplitude = 0.0f;
+  stillWater.periodTicks = 0.0f;
+  evolab::BarrenWorld world(config.seed, config.resolution, evolab::Tide(stillWater));
+  constexpr float kCleanRoomSun = 1.0f;
   evolab::EnergonConfig energonConfig;
   energonConfig.spawnRateMax = 0.0f;  // no sunfall: the harness is the only food source
   evolab::EnergonField energon(42, energonConfig);
   evolab::CellPopulation population;
   REQUIRE(seedOpenWaterCamper(population, world));
   const std::uint32_t camperId = population.organisms().front().id;
+  population.findById(camperId)->disableTideAdvection = true;
   std::optional<evolab::harness::FeedbagHarness> feedbag;
   if (feed.has_value()) {
     feedbag.emplace(*feed);
@@ -161,12 +171,12 @@ RunResult runSingleCamper(const std::optional<evolab::harness::FoodSchedule>& fe
       log << ',' << cellName(axon.srcNodeId) << '>' << cellName(axon.dstNodeId) << "_carried";
     }
     log << ",heat_cum,ate,attached,mouth_x,mouth_z,heading,displacement,stroke_paid,"
-           "tumbled,in_water,tide_delta\n";
+           "tumbled,in_water,tide_delta,scan_paid\n";
   }
 
   for (int t = 1; t <= maxTicks; ++t) {
     world.tick();
-    const float sun = dayCycle.sunIntensity(world.tickCount());
+    const float sun = kCleanRoomSun;
     energon.tick(world, sun, evolab::kWorldCellSize, evolab::kTerrainHeightScale, 1);
     const bool foodOn = feedbag.has_value() && feedbag->schedule().foodOn(world.tickCount());
     if (feedbag.has_value()) {
@@ -218,7 +228,7 @@ RunResult runSingleCamper(const std::optional<evolab::harness::FoodSchedule>& fe
         << (mouth != nullptr ? mouth->worldZ : 0.0f) << ',' << camper->heading << ','
         << camper->lastDisplacement << ',' << camper->lastStrokeBytesPaid << ','
         << (camper->lastTumbled ? 1 : 0) << ',' << (camper->lastInWater ? 1 : 0) << ','
-        << camper->lastTideDelta << '\n';
+        << camper->lastTideDelta << ',' << camper->lastPerceptBytesPaid << '\n';
     result.bites += ate ? 1 : 0;
     result.storeEnd = 0;
     for (const evolab::SkeletonNode& node : camper->nodes) {
@@ -302,6 +312,276 @@ TEST_CASE("single camper pulse sweep: survival against feeding duty", "[.pulse_s
               << r.ticksRun << ',' << r.bites << ',' << r.storeStart << ',' << r.storeEnd << ','
               << net << ',' << (r.organismDeathTick.has_value() ? *r.organismDeathTick : -1)
               << ',' << r.ledgerBad << '\n';
+  }
+  SUCCEED();
+}
+
+// --- Mouth valve experiment (hidden; test-only, 2026-11-25) -----------------------------------
+// Hypothesis (pulses plus a valve): under passive fill-fraction diffusion, C levels off near M's
+// average fill because C pushes energy back to M (C->M) whenever M dips below C. Remove that
+// back-flow and C should fill towards M's peak fill (less the hop loss), like a diode-capacitor
+// peak detector. Same seed, same clean room, food every tick; only the camper's axons differ,
+// and only in this test. Env: EVOLAB_VALVE_TICKS (default 18000).
+namespace {
+
+enum class ValveVariant { Baseline, Valve, LeakyValve, MouthOneWay };
+
+const char* valveName(ValveVariant v) {
+  switch (v) {
+    case ValveVariant::Baseline:
+      return "baseline";
+    case ValveVariant::Valve:
+      return "valve(-C>M)";
+    case ValveVariant::LeakyValve:
+      return "leaky(C>M@0.01)";
+    case ValveVariant::MouthOneWay:
+      return "oneway(-C>M,P>M,A>M)";
+  }
+  return "?";
+}
+
+void removeAxon(evolab::Organism& o, std::uint32_t src, std::uint32_t dst) {
+  o.neuralAxons.erase(std::remove_if(o.neuralAxons.begin(), o.neuralAxons.end(),
+                                     [&](const evolab::NeuralAxon& a) {
+                                       return a.srcNodeId == src && a.dstNodeId == dst;
+                                     }),
+                      o.neuralAxons.end());
+}
+
+double fillOf(const evolab::Organism& o, std::uint32_t id) {
+  const evolab::SkeletonNode* n = o.findNode(id);
+  if (n == nullptr || !n->alive) {
+    return 0.0;
+  }
+  const auto cap = evolab::capacity::storeCapacity(o, *n);
+  return cap > 0 ? static_cast<double>(n->store.size()) / static_cast<double>(cap) : 0.0;
+}
+
+double meanOf(const std::vector<double>& v, std::size_t from) {
+  double s = 0.0;
+  for (std::size_t i = from; i < v.size(); ++i) {
+    s += v[i];
+  }
+  return v.size() > from ? s / static_cast<double>(v.size() - from) : 0.0;
+}
+
+double percentileOf(std::vector<double> v, std::size_t from, double p) {
+  if (v.size() <= from) {
+    return 0.0;
+  }
+  std::vector<double> w(v.begin() + static_cast<std::ptrdiff_t>(from), v.end());
+  std::sort(w.begin(), w.end());
+  const auto idx = static_cast<std::size_t>(p * static_cast<double>(w.size() - 1));
+  return w[idx];
+}
+
+void runValveVariant(ValveVariant variant, int maxTicks) {
+  using namespace evolab;
+  SimConfig config;
+  TideConfig stillWater;
+  stillWater.amplitude = 0.0f;
+  stillWater.periodTicks = 0.0f;
+  BarrenWorld world(config.seed, config.resolution, Tide(stillWater));
+  constexpr float kCleanRoomSun = 1.0f;
+  EnergonConfig energonConfig;
+  energonConfig.spawnRateMax = 0.0f;
+  EnergonField energon(42, energonConfig);
+  CellPopulation population;
+  REQUIRE(seedOpenWaterCamper(population, world));
+  const std::uint32_t camperId = population.organisms().front().id;
+  Organism* seeded = population.findById(camperId);
+  seeded->disableTideAdvection = true;
+  if (variant == ValveVariant::Valve || variant == ValveVariant::MouthOneWay) {
+    removeAxon(*seeded, kCampComputerId, kCampMouthId);
+  }
+  if (variant == ValveVariant::MouthOneWay) {
+    removeAxon(*seeded, kCampPerceptorId, kCampMouthId);
+    removeAxon(*seeded, kCampActuatorId, kCampMouthId);
+  }
+  harness::FeedbagHarness feedbag(harness::FoodSchedule{});
+  feedbag.attach(camperId);
+
+  std::size_t storeStart = 0;
+  for (const SkeletonNode& n : seeded->nodes) {
+    storeStart += n.store.size();
+  }
+  const std::size_t cCap = capacity::storeCapacity(*seeded, *seeded->findNode(kCampComputerId));
+
+  std::vector<double> cFill, mFill, pFill, aFill;
+  std::vector<double> mPerBite;  // M's max fill between consecutive bites (one per bite cycle)
+  std::vector<double> mPreConvey, mCapSeries, mToCSeries, cToMSeries, cStoreSeries;
+  std::map<std::string, double> hubFlowTail;  // carried bytes on every axon at C, last 10%
+  int hubFlowTicks = 0;
+  std::uint64_t cSpentTailStart = 0, cSpentTailEnd = 0;
+  double mCycleMax = 0.0;
+  std::optional<int> cFullTick;
+  std::optional<int> deathTick;
+  std::vector<std::pair<std::string, int>> cellDeaths;
+  std::vector<bool> wasAlive(5, true);
+  int ledgerBad = 0;
+  int bites = 0;
+  int ticksRun = 0;
+  int budsStarted = 0, births = 0, budsReleased = 0, failedCuts = 0;
+  std::optional<int> firstBudTick;
+  std::uint64_t pumped = 0;
+  std::size_t storeEnd = 0;
+  std::uint64_t ingested = 0;
+
+  for (int t = 1; t <= maxTicks; ++t) {
+    if (variant == ValveVariant::LeakyValve) {
+      if (NeuralAxon* a = population.findById(camperId)->findNeuralAxon(kCampComputerId,
+                                                                       kCampMouthId)) {
+        a->feedWeight = 0.01f;
+        a->feedWeightGene = 0.01f;
+      }
+    }
+    world.tick();
+    energon.tick(world, kCleanRoomSun, kWorldCellSize, kTerrainHeightScale, 1);
+    feedbag.supply(population, energon, kWorldCellSize, world.tickCount());
+    population.tick(world, energon, kWorldCellSize, kTerrainHeightScale, kCleanRoomSun);
+
+    const ReproductionPassReport& rep = population.lastReproductionReport();
+    if (rep.budsStarted > 0 && !firstBudTick.has_value()) {
+      firstBudTick = t;
+    }
+    budsStarted += rep.budsStarted;
+    births += rep.births;
+    budsReleased += rep.budsReleased;
+    failedCuts += rep.failedCuts;
+    pumped += rep.pumpedBytes;
+
+    const Organism* camper = population.findById(camperId);
+    if (camper == nullptr || !camper->alive) {
+      deathTick = t;
+      break;
+    }
+    ++ticksRun;
+    ledgerBad += stem::ledgerImbalancedNodes(*camper);
+    bool ate = false;
+    for (const SkeletonNode& n : camper->nodes) {
+      if (n.id >= 1 && n.id <= 4) {
+        if (wasAlive[n.id] && !n.alive) {
+          cellDeaths.emplace_back(cellName(n.id), t);
+        }
+        wasAlive[n.id] = n.alive;
+        ate = ate || n.ateThisTick;
+      }
+    }
+    bites += ate ? 1 : 0;
+    const SkeletonNode* c = camper->findNode(kCampComputerId);
+    if (c != nullptr && c->alive && !cFullTick.has_value() &&
+        c->store.size() >= capacity::storeCapacity(*camper, *c)) {
+      cFullTick = t;
+    }
+    cFill.push_back(fillOf(*camper, kCampComputerId));
+    const double m = fillOf(*camper, kCampMouthId);
+    mFill.push_back(m);
+    pFill.push_back(fillOf(*camper, kCampPerceptorId));
+    aFill.push_back(fillOf(*camper, kCampActuatorId));
+    if (ate && t > 1) {
+      mPerBite.push_back(mCycleMax);
+      mCycleMax = m;
+    } else {
+      mCycleMax = std::max(mCycleMax, m);
+    }
+    storeEnd = 0;
+    ingested = 0;
+    for (const SkeletonNode& n : camper->nodes) {
+      storeEnd += n.store.size();
+      ingested += n.ledgerIngested;
+    }
+    // M's fill as convey saw it: end-of-tick store plus what M sent, less what it received
+    // (receipts approximated at the hop efficiency); upkeep after convey is ignored.
+    {
+      const SkeletonNode* mouth = camper->findNode(kCampMouthId);
+      double out = 0.0, in = 0.0, mToC = 0.0, cToM = 0.0;
+      for (const NeuralAxon& a : camper->neuralAxons) {
+        if (a.srcNodeId == kCampMouthId) out += a.lastCarriedBytes;
+        if (a.dstNodeId == kCampMouthId) in += a.lastCarriedBytes * kAxonHopEta;
+        if (a.srcNodeId == kCampMouthId && a.dstNodeId == kCampComputerId) mToC = a.lastCarriedBytes;
+        if (a.srcNodeId == kCampComputerId && a.dstNodeId == kCampMouthId) cToM = a.lastCarriedBytes;
+      }
+      const double mCap = mouth != nullptr
+                              ? static_cast<double>(capacity::storeCapacity(*camper, *mouth))
+                              : 1.0;
+      mPreConvey.push_back(mouth != nullptr ? (mouth->store.size() + out - in) / mCap : 0.0);
+      mCapSeries.push_back(mCap);
+      mToCSeries.push_back(mToC);
+      cToMSeries.push_back(cToM);
+      cStoreSeries.push_back(c != nullptr ? static_cast<double>(c->store.size()) : 0.0);
+      if (static_cast<std::size_t>(t) > static_cast<std::size_t>(maxTicks - maxTicks / 10)) {
+        for (const NeuralAxon& a : camper->neuralAxons) {
+          if (a.srcNodeId == kCampComputerId || a.dstNodeId == kCampComputerId) {
+            const std::string key = std::string(cellName(a.srcNodeId)) + ">" + cellName(a.dstNodeId);
+            hubFlowTail[key] += a.lastCarriedBytes;
+          }
+        }
+        ++hubFlowTicks;
+        if (c != nullptr) {
+          if (cSpentTailStart == 0) cSpentTailStart = c->ledgerSpent;
+          cSpentTailEnd = c->ledgerSpent;
+        }
+      }
+    }
+    if (t == 1 || t % std::max(1, maxTicks / 10) == 0) {
+      std::cout << "  [" << valveName(variant) << " t=" << t << "] C=" << cFill.back()
+                << " M=" << m << " Mcap=" << mCapSeries.back() << " P=" << pFill.back()
+                << " A=" << aFill.back() << " total=" << storeEnd << '\n';
+    }
+  }
+
+  const std::size_t tail = cFill.size() - cFill.size() / 10;
+  const std::size_t biteTail = mPerBite.size() - mPerBite.size() / 10;
+  const double cPlateau = meanOf(cFill, tail);
+  const double cMax = cFill.empty() ? 0.0 : *std::max_element(cFill.begin(), cFill.end());
+  const double mMeanTail = meanOf(mFill, tail);
+  const double mP95Tail = percentileOf(mFill, tail, 0.95);
+  const double mBitePeakTail = meanOf(mPerBite, biteTail);
+  const double ticks = ticksRun > 0 ? static_cast<double>(ticksRun) : 1.0;
+  std::cout << "[valve] " << valveName(variant) << " ticks=" << ticksRun << " Ccap=" << cCap
+            << " Cplateau=" << cPlateau << " Cmax=" << cMax << " Cfull="
+            << (cFullTick.has_value() ? std::to_string(*cFullTick) : std::string("never"))
+            << " MmeanTail=" << mMeanTail << " Mp95Tail=" << mP95Tail
+            << " MbitePeakTail=" << mBitePeakTail << " MmeanAll=" << meanOf(mFill, 0)
+            << " bites=" << bites << " ingested/tick=" << static_cast<double>(ingested) / ticks
+            << " net/tick="
+            << (static_cast<double>(storeEnd) - static_cast<double>(storeStart)) / ticks
+            << " PmeanTail=" << meanOf(pFill, tail) << " AmeanTail=" << meanOf(aFill, tail)
+            << " death=" << (deathTick.has_value() ? std::to_string(*deathTick) : "none")
+            << " cellDeaths=";
+  for (const auto& [name, tick] : cellDeaths) {
+    std::cout << name << '@' << tick << ' ';
+  }
+  std::cout << " buds=" << budsStarted << " firstBud="
+            << (firstBudTick.has_value() ? std::to_string(*firstBudTick) : std::string("none"))
+            << " births=" << births << " released=" << budsReleased
+            << " failedCuts=" << failedCuts << " pumped=" << pumped
+            << " ledgerBad=" << ledgerBad << '\n';
+  const double tailTicks = static_cast<double>(cStoreSeries.size() - tail);
+  std::cout << "  [" << valveName(variant) << " tail] MpreConveyMean=" << meanOf(mPreConvey, tail)
+            << " MpreConveyP95=" << percentileOf(mPreConvey, tail, 0.95)
+            << " MpreConveyMax=" << percentileOf(mPreConvey, tail, 1.0)
+            << " McapMean=" << meanOf(mCapSeries, tail) << " M>C/tick=" << meanOf(mToCSeries, tail)
+            << " C>M/tick=" << meanOf(cToMSeries, tail) << " Cslope/tick="
+            << (tailTicks > 1 ? (cStoreSeries.back() - cStoreSeries[tail]) / (tailTicks - 1) : 0.0)
+            << '\n';
+  std::cout << "  [" << valveName(variant) << " tail hub flows/tick]";
+  for (const auto& [key, sum] : hubFlowTail) {
+    std::cout << ' ' << key << '=' << sum / std::max(1, hubFlowTicks);
+  }
+  std::cout << " Cspent/tick="
+            << static_cast<double>(cSpentTailEnd - cSpentTailStart) / std::max(1, hubFlowTicks - 1)
+            << '\n';
+  CHECK(ledgerBad == 0);
+}
+
+}  // namespace
+
+TEST_CASE("single camper mouth valve: one-way M->C fills C to M's peak", "[.valve]") {
+  const int ticks = envInt("EVOLAB_VALVE_TICKS", 18000);
+  for (ValveVariant v : {ValveVariant::Baseline, ValveVariant::Valve, ValveVariant::LeakyValve,
+                         ValveVariant::MouthOneWay}) {
+    runValveVariant(v, ticks);
   }
   SUCCEED();
 }

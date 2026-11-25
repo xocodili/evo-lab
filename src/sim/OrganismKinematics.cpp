@@ -93,9 +93,36 @@ std::vector<engine::core::kinematics::KinematicBone> buildAuthoredBones(const Or
   return bones;
 }
 
+// SkeletonLink::jointAngle is the bone's direction in the body's link frame (linkFrameYaw +
+// the genome's segment offset, as assembly, birth layout and budding write it). FK reads
+// bindLocalYaw as a turn from the parent bone, with rootWorldYaw carried by the root joint only.
+// Turn the authored directions into those turns: a bone off the FK root turns from the frame,
+// every other bone from its parent's bone. Without this every joint bent by the spawn heading.
+engine::core::kinematics::KinematicSkeleton buildAuthoredSkeleton(const Organism& organism,
+                                                                  std::uint32_t fkRootId) {
+  const std::vector<engine::core::kinematics::KinematicBone> authored = buildAuthoredBones(organism);
+  engine::core::kinematics::KinematicSkeleton skeleton =
+      engine::core::kinematics::KinematicSkeleton::buildFromBones(authored, fkRootId);
+  const std::size_t jointCount = skeleton.jointCount();
+  std::vector<float> frameDirection(jointCount, organism.linkFrameYaw);
+  for (std::size_t jointIndex = 0; jointIndex < jointCount; ++jointIndex) {
+    frameDirection[jointIndex] = skeleton.joint(jointIndex).parentIndex < 0
+                                     ? organism.linkFrameYaw
+                                     : skeleton.joint(jointIndex).bindLocalYaw;
+  }
+  for (std::size_t jointIndex = 0; jointIndex < jointCount; ++jointIndex) {
+    engine::core::kinematics::KinematicSkeleton::Joint& joint = skeleton.joint(jointIndex);
+    if (joint.parentIndex < 0) {
+      continue;
+    }
+    joint.bindLocalYaw = engine::core::kinematics::normalizeAngle(
+        frameDirection[jointIndex] - frameDirection[static_cast<std::size_t>(joint.parentIndex)]);
+  }
+  return skeleton;
+}
+
 std::vector<engine::core::kinematics::KinematicNodePose> computeRestNodePosesAnchoredAtRoot(
     const Organism& organism, float cellSize, float heightScale, const BarrenWorld& world) {
-  const std::vector<engine::core::kinematics::KinematicBone> authored = buildAuthoredBones(organism);
   std::vector<engine::core::kinematics::KinematicNodePose> poses;
   poses.reserve(organism.nodes.size());
   for (const SkeletonNode& node : organism.nodes) {
@@ -104,13 +131,13 @@ std::vector<engine::core::kinematics::KinematicNodePose> computeRestNodePosesAnc
     }
     poses.push_back({node.id, 0.0f, 0.0f, 0.0f});
   }
-  if (authored.empty() || poses.empty()) {
+  if (organism.links.empty() || poses.empty()) {
     return poses;
   }
 
   const std::uint32_t tailRoot = findAuthoredSkeletonTailRoot(organism);
   engine::core::kinematics::KinematicSkeleton refSkeleton =
-      engine::core::kinematics::KinematicSkeleton::buildFromBones(authored, tailRoot);
+      buildAuthoredSkeleton(organism, tailRoot);
   if (!refSkeleton.valid()) {
     return poses;
   }
@@ -247,9 +274,8 @@ engine::core::kinematics::KinematicSkeleton buildEngineSkeleton(Organism& organi
     return skeleton;
   }
 
-  const std::vector<engine::core::kinematics::KinematicBone> authored = buildAuthoredBones(organism);
   engine::core::kinematics::KinematicSkeleton skeleton =
-      engine::core::kinematics::KinematicSkeleton::buildFromBones(authored, organism.rootNodeId);
+      buildAuthoredSkeleton(organism, organism.rootNodeId);
   if (skeletonHasMuscleBundles(organism)) {
     applyCampJointFlexLimits(skeleton);
   }

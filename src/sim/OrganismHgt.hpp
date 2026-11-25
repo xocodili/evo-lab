@@ -2,6 +2,7 @@
 
 #include "engine/core/random/Random.hpp"
 
+#include "sim/Energon.hpp"
 #include "sim/Organism.hpp"
 
 #include <cstdint>
@@ -15,7 +16,9 @@ struct HgtDockPassOptions {
   float dockRateOverride = -1.0f;
 };
 
-void tickHgtDockPass(std::vector<Organism>& population, float cellSize,
+// A graft that takes a donor's last live functional cell kills the donor by the ordinary
+// organism-death rule (stem::settleOrganismDeath): what it still holds is released to `field`.
+void tickHgtDockPass(std::vector<Organism>& population, EnergonField& field, float cellSize,
                      const engine::core::random::WorldRandom& random,
                      const HgtDockPassOptions& options = {});
 

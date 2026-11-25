@@ -499,3 +499,35 @@ R1 spec: [PARTHENOGENESIS.md](PARTHENOGENESIS.md) — two-layer entropy (structu
 - Docs updated (CLAUDE.md, README layout table, KINEMATICS*, SPRITE-ANIMATION, ART-STYLE, DESIGN-NOTES).
 
 **Verified (Linux GCC):** clean build, no warnings. Dependency graph: `evolab_sim -> engine_core_kinematics` only. Tier 1: the 5 known failures; plumbing, axon STP and nursery pass; smoke OK; marathon identical to before (seed survivors 34/59).
+
+### 2026-11-25 — Taste radius becomes a heritable per-cell gene; sensing is paid; taste grid removed
+
+**Decisions (Paul, D41–D43):** the actuator stays out of passive taste (its stroke-resistance receptor supersedes it); the stem taste radius is a heritable per-cell gene; sensing costs energy; the unread `EnergonTasteSensoryGrid` goes.
+
+**Change:**
+- `SkeletonNode` / `LocusGenes::tasteRadiusFactor` (cell sizes): extracted into the genome, copied with multiplicative jitter at `kChaosJitterRate` (clamped only at ≥ 0), built back into cells, jittered at gen-0 seeding. Seed `kStemTasteRadiusSeedFactor = (2/3) × kNominalBoneLengthFactor` = 0.70 cell sizes (0.84 world units; adjacent discs overlap by 1/3 of a bone). Retires the fixed `kStemTasteRadiusFactor` (5.32 cell sizes).
+- Cost `capacity::tasteCostPerTick(r) = kTasteBaseCostPerTick × (r / r_seed)^kTasteCostRadiusExponent` (1.0 unit/tick, exponent 2 = by area, confirmed by Paul: a linear cost would let range grow greedily). Charged in `stem::payUpkeep` with basal and register upkeep (stochastic rounding of the fraction, unpaid part becomes `debtBytes`), booked in `ledgerSpent` / `ledgerHeat`, telemetry `tasteUpkeepPaidTotal`. Only cells that stem-taste pay (`capacity::stemTastes`: live, not perceptor, not actuator).
+- `EnergonTasteSensoryGrid` (256×256, rebuilt every tick, no readers) and its four byte-weight constants and resolution constant removed. How to rebuild it: [ENERGON-TASTE-GRID.md](ENERGON-TASTE-GRID.md).
+- Viewer: the taste ring is drawn on every tasting cell at its own radius (was the mouth only, at the old fixed radius).
+
+### 2026-11-25 (b) — Review fixes: cord flag, graft donor death, chirality jitter
+
+**From the end-of-day review (approved by Paul):**
+- A grafted or re-docked former cord is now an ordinary energy axon (`becomeOrdinaryEnergyAxon` in `OrganismHgt.cpp`: `cord = false`, gate and carried-bytes reset). Before, it was skipped by convey and register sync and never moved energy.
+- A donor that loses its last live cell to a graft now dies: the organism-death block of `killCells` is factored out as `stem::settleOrganismDeath` and called at the end of `applyGraft`. Leftover stores go to the field, so `tickHgtDockPass` now takes the `EnergonField`.
+- `tumbleChiralityBias` (signed, seed 0) is jittered additively (`jitterSigned`) in the genome copy and at gen-0 spawn. Multiplicative jitter had kept it at exactly 0 forever.
+
+**Observed:** with chirality free to move, a gen-0 camper starts with a slight turn. Headless run (seed 42, 60 campers): full CAMP campers 56 → 29 → 7 at ticks 450 / 2,700 / 5,850, the same decline as before the fixes. Total population is lower because graft donors with no live cells are now removed.
+
+### 2026-11-25 (c) — Body folding at spawn was a joint-frame bug
+
+**Symptom:** in the viewer, bodies sat folded into odd shapes. Gen-0 shape depended on spawn heading (M–C distance 0.16 to 2.51 over 10 seeds), and the fold persisted in motion.
+
+**Cause:** `SkeletonLink::jointAngle` holds a bone's direction in the body's link frame. `buildAuthoredBones` (`OrganismKinematics.cpp`) copied it straight into `KinematicBone::jointAngle`, which forward kinematics reads as a turn from the parent bone, and the root yaw was added again. On the tail-rooted A→C→P→M chain, the bones pointed at 2θ, 3θ, 4θ.
+
+**Fix:** `buildAuthoredSkeleton` converts each bone's direction into a turn: from the link frame for a bone off the root, otherwise from its parent bone. The solver itself was correct. Factory test bodies without stem records now rotate into the spawn frame too (`reconcileLinkJointAnglesFromSpawnYaw`).
+
+**Test:** `test_spawn_pose.cpp` (`[kinematics][birth][spawn-pose]`): across 34 spawn headings and budded children, the body is a straight M—P—C—A chain of nominal bone lengths, identical up to rotation. It fails 275 assertions with the old conversion. `budding 1`, which had failed after the chirality fix, passes again; the fold had been the cause.
+
+**Every run before this fix had heading-dependent bodies.** Treat earlier visual observations of body shape, and anything that depended on it, accordingly. Open: what the rules for folding should be once bodies bend (Q12).
+

@@ -1,6 +1,7 @@
 #include "game/OrganismDrawer.hpp"
 
 #include "engine/core/kinematics/Math.hpp"
+#include "sim/Capacities.hpp"
 #include "sim/CampLocomotionBody.hpp"
 #include "sim/CellConstants.hpp"
 #include "sim/CampTopology.hpp"
@@ -659,17 +660,20 @@ OrganismDrawBatch buildOrganismDrawBatch(const std::vector<Organism>& organisms,
       if (showNeuronDiagnostics && organismUsesCampNeuronPhases(organism)) {
         const float diagY = vy + 0.03f;
         const float lineWidth = std::max(worldPerPx * 1.8f, 0.015f);
+        // Taste ring on every cell that stem-tastes, at its own heritable radius.
+        if (capacity::stemTastes(node)) {
+          appendGroundCircleRing(batch.cellVerts, vx, vz, diagY,
+                                 capacity::tasteRadius(node, cellSize), 48, lineWidth, 0.25f,
+                                 0.92f, 0.95f, 0.42f);
+        }
         if (node.neuron == NeuronType::Mouth) {
-          const float tasteR = cellSize * kMouthTasteRadiusFactor;
           const float stickyR = cellSize * kMouthStickyRadiusFactor;
           const float biteR = cellSize * kMouthContactRadiusFactor;
-          appendGroundCircleRing(batch.cellVerts, vx, vz, diagY, tasteR, 48, lineWidth, 0.25f,
-                                 0.92f, 0.95f, 0.42f);
           appendGroundCircleRing(batch.cellVerts, vx, vz, diagY + 0.004f, stickyR, 36, lineWidth,
                                  0.98f, 0.88f, 0.22f, 0.55f);
           appendGroundCircleRing(batch.cellVerts, vx, vz, diagY + 0.008f, biteR, 28, lineWidth,
                                  1.0f, 0.45f, 0.18f, 0.62f);
-          if (node.mouthTasteSalience > kOrganismCampReflexMinValence) {
+          if (node.tasteSalience > kOrganismCampReflexMinValence) {
             appendGroundCircleRing(batch.cellVerts, vx, vz, diagY + 0.012f, biteR * 1.08f, 28,
                                    lineWidth * 1.35f, 0.35f, 1.0f, 0.55f, 0.75f);
           }

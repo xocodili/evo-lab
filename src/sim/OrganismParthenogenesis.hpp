@@ -1,55 +1,96 @@
 #pragma once
 
+// Budding reproduction v1 (2026-11-25). Replaces the instant cloned-and-endowed child.
+//
+//   1. Initiation (local): a computer cell at its own store capacity, with no bud of its own in
+//      progress (the sac is the clock: one bud per computer at a time, no refractory period), in
+//      water, with no unpaid debt and the four-type set, starts a bud: one undifferentiated stem
+//      cell (the placenta) on a cord from that computer (the hub).
+//   2. Cord: a bone plus one hub -> placenta axon marked as a cord. Each tick the hub pumps
+//      effort x bandwidth bytes onto it (effort = clamp01(pumpGain x hub fill fraction)); each
+//      byte loses the hop's entropy and the hub pays kPumpWorkPerByte per byte as work.
+//   3. Provisioning and build: the placenta pays its own basal and the cord's upkeep. When its
+//      store holds the next step's cost plus the new cell's starting share, it builds one cell of
+//      the copied genome's plan, joined to the bud by a bone and an axon, and moves the share in.
+//   4. Abscission: when the plan is complete, the child's cells leave as a new organism and the
+//      placenta, cut free, dies (its store bursts into the field). The cut is passive and fails
+//      with kAbscissionFailRate: the placenta then dies attached (recycling what it can up the
+//      cord, D35), stays attached and its cord is an open end.
+//   5. If the placenta dies first (debt), or the bud is not viable, the bud dies attached: every
+//      dying cell first passes its store to live neighbours (D35), the rest goes to the field.
+
+#include "sim/Genome.hpp"
 #include "sim/Organism.hpp"
-#include "sim/Chaos.hpp"
 
 #include <cstdint>
-#include <random>
 #include <vector>
 
 namespace evolab {
 
 class BarrenWorld;
+class EnergonField;
 
 struct ParthenogenesisPassOptions {
-  float structuralRateOverride = -1.0f;
-  bool skipEligibilityChecks = false;
-  bool captureRejectedMorphology = false;
+  // Entropy of the genome copy (test-only override; defaults are the world's rates).
+  GenomeCopyRates copyRates{};
+  // Test-only: start a bud without the hub's store being at capacity.
+  bool skipStoreCapacityGate = false;
 };
 
-struct ParthenogenesisResult {
-  bool spawned = false;
-  bool aborted = false;
-  std::uint32_t bytesSpent = 0;
+// What one pass did (telemetry; energyDrift must be zero: the pass only moves energy between
+// stores, heat and the field).
+struct ReproductionPassReport {
+  int budsStarted = 0;
+  int buildSteps = 0;
+  int births = 0;
+  int budsReleased = 0;  // ended without a birth (placenta died, or the child was not viable)
+  int failedCuts = 0;
+  std::uint64_t pumpedBytes = 0;
+  std::int64_t energyDrift = 0;
+};
+
+struct BudReleaseResult {
+  bool born = false;
+  bool cutFailed = false;
   std::uint32_t childId = 0;
-  std::uint32_t stemBindStepsReplayed = 0;
-  bool rejectedMorphologyCaptured = false;
-  Organism child;
-  Organism rejectedMorphology;
 };
 
+bool axonGraphLegal(const Organism& organism);
 bool campGenotypeValid(const Organism& organism);
-
-// Spawn gate: legal genotype + developmental axons + three hub muscle arms.
+// Legacy shape check (torpedo chain or hub arms). No longer on the birth path.
 bool campSpawnMorphologyValid(const Organism& organism);
-std::uint32_t estimateParthenogenesisCostCamp();
-std::uint32_t estimateParthenogenesisRequiredHubBytes();
-bool eligibleForParthenogenesis(const Organism& organism, const BarrenWorld& world,
-                                float cellSize, std::uint64_t simTick);
 
-ParthenogenesisResult attemptParthenogenesis(Organism& parent, const BarrenWorld& world,
-                                             float cellSize, float heightScale,
-                                             std::uint64_t simTick, std::uint32_t& nextOrganismId,
-                                             const ParthenogenesisPassOptions& options = {});
+// True if the node is a placenta or a built cell of one of the organism's buds.
+bool nodeInBud(const Organism& organism, std::uint32_t nodeId);
+// True if this computer is the hub of a bud in progress (one sac per computer at a time).
+bool computerHasBud(const Organism& organism, std::uint32_t computerId);
+// Ids of every placenta and built bud cell.
+std::vector<std::uint32_t> budNodeIds(const Organism& organism);
 
-void tickParthenogenesisPass(std::vector<Organism>& population, const BarrenWorld& world,
-                             float cellSize, float heightScale, std::uint64_t simTick,
-                             std::uint32_t& nextOrganismId,
-                             const ParthenogenesisPassOptions& options = {});
+// Initiation gate for one computer cell (see 1. above).
+bool budInitiationEligible(const Organism& organism, const SkeletonNode& computer,
+                           const BarrenWorld& world, float cellSize, std::uint64_t simTick,
+                           const ParthenogenesisPassOptions& options = {});
+// Start a bud on that computer (no gate check). Returns false if it cannot be placed or paid.
+bool initiateBud(Organism& organism, std::uint32_t computerId, float cellSize,
+                 std::uint64_t simTick, Rng& rng, const ParthenogenesisPassOptions& options = {});
+// One tick of the cord pump. Returns bytes taken from the hub.
+std::uint32_t pumpCord(Organism& organism, BudState& bud, Rng& rng);
+// The placenta builds the next cell of the plan if its store holds the step. Returns true if built.
+bool tryBuildStep(Organism& organism, std::size_t budIndex, Rng& rng);
+// The store the placenta needs before it builds the next cell (step cost + starting share).
+std::uint32_t nextBuildStepNeed(const Organism& organism, const BudState& bud);
+// End a bud: abscission (plan complete and viable) or release (anything else). Removes the bud.
+BudReleaseResult releaseBud(Organism& parent, std::size_t budIndex, std::vector<Organism>& newborns,
+                            EnergonField& field, const BarrenWorld& world, float cellSize,
+                            float heightScale, std::uint64_t simTick,
+                            std::uint32_t& nextOrganismId, Rng& rng);
 
-// Test/oracle helper — production path uses unified morphogenesis in attemptParthenogenesis.
-Organism cloneCampChildFromParent(const Organism& parent, std::uint32_t childId, float wx,
-                                  float wz, float wy, std::uint64_t simTick, Rng& rng,
-                                  float structuralRate);
+ReproductionPassReport tickParthenogenesisPass(std::vector<Organism>& population,
+                                               EnergonField& field, const BarrenWorld& world,
+                                               float cellSize, float heightScale,
+                                               std::uint64_t simTick,
+                                               std::uint32_t& nextOrganismId,
+                                               const ParthenogenesisPassOptions& options = {});
 
 }  // namespace evolab

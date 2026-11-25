@@ -79,15 +79,26 @@ void scan(Organism& organism, SkeletonNode& perceptor, const EnergonField& energ
   mirrorPerceptor(organism, perceptor, true, paid);
 }
 
-// --- Mouth ----------------------------------------------------------------------------------
+// --- Stem: passive taste --------------------------------------------------------------------
 
-void taste(Organism& organism, SkeletonNode& mouth, const EnergonField& energon, float cellSize) {
-  mouth.mouthTasteSalience =
-      energonReceptorIntensity(energon, mouth.worldX, mouth.worldZ,
-                               cellSize * kMouthTasteRadiusFactor, 0.0f, 3.14159265f, true);
-  organism.lastMouthTasteSalience =
-      std::max(organism.lastMouthTasteSalience, mouth.mouthTasteSalience);
+// A cell with a specialised receptor reads that instead of tasting: the perceptor's cone (light
+// plus energon) and the actuator's resistance supersede passive taste.
+bool hasSpecialisedReceptor(const SkeletonNode& node) {
+  return node.neuron == NeuronType::Perceptor || node.neuron == NeuronType::Actuator;
 }
+
+// Every other live cell (mouth, computer, undifferentiated stem cell) tastes the dissolved
+// energon within its own heritable radius: omnidirectional, attenuated with distance, saturating
+// at one chomp. Its cost is upkeep (tasteCostPerTick, charged in stem::payUpkeep), not paid
+// here. Tasting never ingests.
+void taste(Organism& organism, SkeletonNode& cell, const EnergonField& energon, float cellSize) {
+  cell.tasteSalience = energonReceptorIntensity(energon, cell.worldX, cell.worldZ,
+                                                tasteRadius(cell, cellSize), 0.0f, 3.14159265f,
+                                                true);
+  organism.lastTasteSalience = std::max(organism.lastTasteSalience, cell.tasteSalience);
+}
+
+// --- Mouth ----------------------------------------------------------------------------------
 
 enum class ContactKind : std::uint8_t { None, Food, EmptyString };
 
@@ -310,10 +321,21 @@ std::size_t storeCapacity(const Organism& organism, const SkeletonNode& node) {
 
 // --- Receptors ------------------------------------------------------------------------------
 
+bool stemTastes(const SkeletonNode& node) {
+  return node.alive && !hasSpecialisedReceptor(node);
+}
+
+float tasteRadius(const SkeletonNode& node, float cellSize) {
+  return cellSize * std::max(0.0f, node.tasteRadiusFactor);
+}
+
+float tasteCostPerTick(float tasteRadiusFactor) {
+  const float relative = std::max(0.0f, tasteRadiusFactor) / kStemTasteRadiusSeedFactor;
+  return kTasteBaseCostPerTick * std::pow(relative, kTasteCostRadiusExponent);
+}
+
 float senseDrive(const Organism& organism, const SkeletonNode& node) {
   switch (node.neuron) {
-    case NeuronType::Mouth:
-      return clamp01f(node.mouthTasteSalience);
     case NeuronType::Perceptor: {
       // Light and energon intensity both raise the state; the balance is heritable.
       const float lightWeight = clamp01f(organism.perceptorLightWeight);
@@ -322,26 +344,28 @@ float senseDrive(const Organism& organism, const SkeletonNode& node) {
     }
     case NeuronType::Actuator:
       return clamp01f(node.actuatorResistance);
-    default: {
-      const std::size_t cap = std::max<std::size_t>(1, storeCapacity(organism, node));
-      return clamp01f(static_cast<float>(node.store.size()) / static_cast<float>(cap));
-    }
+    default:
+      // Every other cell's receptor is passive stem taste.
+      return clamp01f(node.tasteSalience);
   }
 }
 
 void runReceptors(Organism& organism, const EnergonField& energon, float cellSize,
                   float sunIntensity, Rng& rng) {
-  organism.lastMouthTasteSalience = 0.0f;
+  organism.lastTasteSalience = 0.0f;
   organism.lastPerceptScanPaid = false;
   organism.lastPerceptBytesPaid = 0;
   for (SkeletonNode& node : organism.nodes) {
-    if (!isLiveCell(node)) {
+    if (!node.alive) {
       continue;
     }
+    if (stemTastes(node)) {
+      taste(organism, node, energon, cellSize);  // M, C and undifferentiated cells (not P, A)
+      continue;
+    }
+    node.tasteSalience = 0.0f;  // a specialised receptor supersedes taste: no stale reading
     if (node.neuron == NeuronType::Perceptor) {
       scan(organism, node, energon, cellSize, sunIntensity, rng);
-    } else if (node.neuron == NeuronType::Mouth) {
-      taste(organism, node, energon, cellSize);
     }
   }
 }

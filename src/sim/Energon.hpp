@@ -20,10 +20,8 @@ namespace evolab {
 
 class BarrenWorld;
 class EnergonSpatialIndex;
-class EnergonTasteSensoryGrid;
 class Organism;
 
-struct EnergonTasteSensoryPeak;
 
 
 
@@ -184,6 +182,10 @@ public:
 
   EnergonBiteResult biteAt(std::uint32_t blobId, float mouthX, float mouthZ,
                            int maxBytes = kChompFieldBytes);
+  // The bytes biteAt(blobId, mouthX, mouthZ, maxBytes) would take, without taking them (copied
+  // to out, which holds kEnergonMaxBytesPerBlob). Returns the count (0 if it cannot be bitten).
+  int peekBite(std::uint32_t blobId, float mouthX, float mouthZ, int maxBytes,
+               std::uint8_t* out) const;
 
 
 
@@ -242,10 +244,6 @@ public:
 
                        const std::function<void(const EnergonBlob&)>& fn) const;
 
-  // Coarse zoomed-out taste map rebuilt with prepareSpatialQueries; mouth steers to peak cell.
-  EnergonTasteSensoryPeak queryTasteSensoryPeak(float x, float z, float radius) const;
-  float queryTasteResultantMagSq(float x, float z, float radius) const;
-  float queryTasteCellBytes(float worldX, float worldZ) const;
 
   // Nursery / oracle: keep the eternal cornucopia blob glued to a world anchor (e.g. mouth).
   void anchorCornucopiaBlob(float x, float z, float y);
@@ -281,7 +279,6 @@ private:
   std::vector<EnergonMouthAnchor> mouthAnchors_;
 
   std::unique_ptr<EnergonSpatialIndex> spatialIndex_;
-  std::unique_ptr<EnergonTasteSensoryGrid> tasteSensoryGrid_;
 
   EnergonSunfallTickStats lastSunfallStats_{};
   std::uint64_t cumulativeSunfallSpawns_ = 0;

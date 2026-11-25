@@ -22,7 +22,6 @@ add_library(evolab_sim STATIC
   sim/EnergonString.cpp
   sim/EnergonInformation.cpp
   sim/EnergonSpatialIndex.cpp
-  sim/EnergonTasteSensory.cpp
   sim/EnergonStats.cpp
   sim/SimDiagnostics.cpp
   sim/SimConfig.cpp
@@ -43,6 +42,7 @@ add_library(evolab_sim STATIC
   sim/WorldBinding.cpp
   sim/StemBinding.cpp
   sim/OrganismParthenogenesis.cpp
+  sim/Genome.cpp
   sim/CellPopulation.cpp
   sim/StemPhysics.cpp
   sim/Capacities.cpp

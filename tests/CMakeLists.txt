@@ -13,17 +13,23 @@ add_executable(evo-lab-tests
   unit/test_heightmap.cpp
   unit/test_physics_baseline.cpp
   unit/test_single_camper_plumbing.cpp
+  unit/test_hgt_graft.cpp
+  unit/test_budding.cpp
+  unit/test_death_recycling.cpp
   unit/test_tide.cpp
   unit/test_wetness.cpp
   unit/test_barren_world.cpp
   unit/test_camera.cpp
   unit/test_engine_scaffold.cpp
   unit/test_kinematics.cpp
+  unit/test_spawn_pose.cpp
   unit/test_sprite_animator.cpp
   unit/test_tide_advection.cpp
   unit/test_hydrology.cpp
   unit/test_water_column.cpp
   unit/test_axon_short_term.cpp
+  unit/test_energy_gates.cpp
+  unit/test_stem_taste.cpp
 )
 
 target_include_directories(evo-lab-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
