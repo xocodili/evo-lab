@@ -448,7 +448,7 @@ void runValveVariant(ValveVariant variant, int maxTicks) {
     births += rep.births;
     budsReleased += rep.budsReleased;
     failedCuts += rep.failedCuts;
-    pumped += rep.pumpedBytes;
+    pumped += rep.cordBytes;
 
     const Organism* camper = population.findById(camperId);
     if (camper == nullptr || !camper->alive) {

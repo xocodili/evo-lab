@@ -525,7 +525,6 @@ TEST_CASE("taste 7: sensing is paid as upkeep, by tasting cells only, booked in 
 
   Room room;
   Organism o = room.camper();
-  stem::syncEnergyRegisters(o);
   o.findNode(kCampMouthId)->tasteRadiusFactor = 2.0f * kStemTasteRadiusSeedFactor;
   o.findNode(kCampComputerId)->tasteRadiusFactor = kStemTasteRadiusSeedFactor;
   // Large radius genes on P and A: inert, they do not taste and must not pay.

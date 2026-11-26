@@ -76,13 +76,9 @@ void setStore(evolab::SkeletonNode& node, std::size_t units) {
   node.ledgerBirthIn = units;
 }
 
+// Stores + structural mass (D55) + heat + releases.
 std::int64_t organismEnergy(const evolab::Organism& organism) {
-  std::int64_t total = static_cast<std::int64_t>(organism.ledgerHeat) +
-                       static_cast<std::int64_t>(organism.ledgerReleasedToField);
-  for (const evolab::SkeletonNode& node : organism.nodes) {
-    total += static_cast<std::int64_t>(node.store.size());
-  }
-  return total;
+  return evolab::stem::organismEnergy(organism);
 }
 
 struct Snapshot {
@@ -266,13 +262,18 @@ TEST_CASE("recycle b: a dying cell with no live neighbour (or no room) releases 
     const std::int64_t energyBefore = organismEnergy(camper);
     const std::uint64_t fieldBefore = camper.ledgerReleasedToField;
     const std::uint64_t heatBefore = camper.ledgerHeat;
+    // The organism dies with its last cell: its structural mass goes to the water too (D55).
+    const std::uint64_t structure = evolab::stem::organismStructuralMass(camper);
+    REQUIRE(structure == 4u * evolab::kParthenogenesisStepBasalCost);  // gen-0, one per cell
     evolab::stem::killCell(camper, *hub, field, rng);
     std::cout << "[recycle b ghost] store=" << store
               << " toField=" << camper.ledgerReleasedToField - fieldBefore
               << " heat=" << camper.ledgerHeat - heatBefore << '\n';
     CHECK(hub->ledgerAxonOut == outBefore);  // nothing passed
     CHECK(hub->ledgerReleased == store);     // everything released
-    CHECK(camper.ledgerReleasedToField - fieldBefore + camper.ledgerHeat - heatBefore == store);
+    CHECK(camper.ledgerReleasedToField - fieldBefore + camper.ledgerHeat - heatBefore ==
+          store + structure);
+    CHECK(evolab::stem::organismStructuralMass(camper) == 0u);
     CHECK_FALSE(camper.alive);
     CHECK(evolab::stem::ledgerImbalancedNodes(camper) == 0);
     CHECK(organismEnergy(camper) == energyBefore);
@@ -357,6 +358,7 @@ TEST_CASE("recycle c: a bud aborting while attached recycles into the parent, no
   const std::uint64_t placentaInBefore = parent.findNode(placentaId)->ledgerAxonIn;
   const std::int64_t energyBefore = organismEnergy(parent);
   const std::uint64_t fieldBefore = parent.ledgerReleasedToField;
+  const std::uint64_t structureBefore = evolab::stem::organismStructuralMass(parent);
 
   // The first stage of the abort on its own (a copy): the bud's cells die together and pass
   // what they hold to their live neighbour, the placenta (not to each other).
@@ -404,7 +406,12 @@ TEST_CASE("recycle c: a bud aborting while attached recycles into the parent, no
   // The parent got energy back up the cord from the dying bud (not everything went to the field).
   CHECK(hubGot > 0);
   CHECK(hub->store.size() == hubStoreBefore + hubGot);
-  CHECK(toField < budStore + placentaStore);
+  // What went to the field is the stores less what was passed, plus the structural mass of the
+  // tissue removed (D55: the bud's cells, the placenta and their axons), less entropy.
+  const std::uint64_t structureReleased =
+      structureBefore - evolab::stem::organismStructuralMass(parent);
+  CHECK(structureReleased > 0u);
+  CHECK(toField < budStore + placentaStore + structureReleased);
   CHECK(evolab::stem::ledgerImbalancedNodes(parent) == 0);
   CHECK(organismEnergy(parent) == energyBefore);
   for (std::uint32_t id : budCells) {

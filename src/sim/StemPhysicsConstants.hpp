@@ -52,44 +52,41 @@ inline constexpr float kLearnCostUnitsPerWeight = 16.0f;
 inline constexpr float kFeedWeightSeed = 0.33f;  // = old developmental trustFeed baseline
 inline constexpr float kFeedLearnRateSeed = 0.05f;
 
-// --- Budding (reproduction v1) -------------------------------------------------------------
-// Gen-0 seed of the cord pump gain: pump effort = clamp01(pumpGain * hub fill fraction).
-// Approved by Paul 2026-11-25.
-inline constexpr float kPumpGainSeed = 1.0f;
-
-// --- Signal register and energy gates v1 (2026-11-25) -------------------------------------
-// Template scale: gate templates are written on a 0..255 byte scale; the received state byte
-// (0..kNeuronConfidenceMax) is read on it as byte * kGateByteScale / kNeuronConfidenceMax.
-// A unit, not a dial: it only lets the approved seeds below be stated on the byte scale.
-inline constexpr float kGateByteScale = 255.0f;
-// Upkeep of the register: storage units per slot per template per tick (world entropy rate).
-inline constexpr float kGateSlotUpkeepPerTick = kEntropyRate;
-// Gen-0 seeds (genome starting values; inherited and jittered thereafter).
-// Mouth: one template, mostly open (it must keep draining to keep biting).
-inline constexpr float kGateMouthPreferredSeed = 128.0f;  // gen-0 seed, approved by Paul 2026-11-25
-inline constexpr float kGateMouthWidthSeed = 64.0f;       // gen-0 seed, approved by Paul 2026-11-25
-inline constexpr float kGateMouthSignSeed = 1.0f;         // gen-0 seed, approved by Paul 2026-11-25
-inline constexpr float kGateMouthBiasSeed = 2.0f;         // gen-0 seed, approved by Paul 2026-11-25
-// Computer: two templates. Feed (open for a low = hungry neighbour) and its mirror, starve
-// (closed for a high = full neighbour); the widths overlap so mid-range is a graded blend.
-inline constexpr float kGateComputerFeedPreferredSeed = 32.0f;     // gen-0 seed, approved by Paul 2026-11-25
-inline constexpr float kGateComputerFeedWidthSeed = 64.0f;         // gen-0 seed, approved by Paul 2026-11-25
-inline constexpr float kGateComputerFeedSignSeed = 1.0f;           // gen-0 seed, approved by Paul 2026-11-25
-inline constexpr float kGateComputerFeedBiasSeed = 0.0f;           // gen-0 seed, approved by Paul 2026-11-25
-inline constexpr float kGateComputerStarvePreferredSeed = 224.0f;  // gen-0 seed, approved by Paul 2026-11-25
-inline constexpr float kGateComputerStarveWidthSeed = 64.0f;       // gen-0 seed, approved by Paul 2026-11-25
-inline constexpr float kGateComputerStarveSignSeed = -1.0f;        // gen-0 seed, approved by Paul 2026-11-25
-inline constexpr float kGateComputerStarveBiasSeed = 0.0f;         // gen-0 seed, approved by Paul 2026-11-25
-// Perceptor: one template, feeds hungry neighbours.
-inline constexpr float kGatePerceptorPreferredSeed = 32.0f;  // gen-0 seed, approved by Paul 2026-11-25
-inline constexpr float kGatePerceptorWidthSeed = 64.0f;      // gen-0 seed, approved by Paul 2026-11-25
-inline constexpr float kGatePerceptorSignSeed = 1.0f;        // gen-0 seed, approved by Paul 2026-11-25
-inline constexpr float kGatePerceptorBiasSeed = 0.0f;        // gen-0 seed, approved by Paul 2026-11-25
-// Actuator: one template, slower and more reluctant to pass energy on.
-inline constexpr float kGateActuatorPreferredSeed = 32.0f;  // gen-0 seed, approved by Paul 2026-11-25
-inline constexpr float kGateActuatorWidthSeed = 96.0f;      // gen-0 seed, approved by Paul 2026-11-25
-inline constexpr float kGateActuatorSignSeed = 1.0f;        // gen-0 seed, approved by Paul 2026-11-25
-inline constexpr float kGateActuatorBiasSeed = -0.5f;       // gen-0 seed, approved by Paul 2026-11-25
+// --- Signal register and push rule v2 (D57, 2026-11-26, approved by Paul) ------------------
+// Replaces the register v1 gates and the cord pump (pumpGain). Templates are written on the
+// state-byte scale itself (0..kNeuronConfidenceMax), so no template scale is needed.
+// Upkeep of the register: storage units per template per wired socket (a socket holding at least
+// one outbound axon to a live cell) per tick, at the world entropy rate. For the gen-0 torpedo it
+// is the old per-slot upkeep (a slot was one outbound neighbour per template).
+inline constexpr float kRegisterSlotUpkeepPerTick = kEntropyRate;
+// Gen-0 seeds (genome starting values; inherited and jittered thereafter, D57). A later seed
+// optimisation is expected to replace them.
+// One-template cells (mouth, perceptor, actuator; the placenta): "any pattern". A lone template
+// always wins, so its pattern only matters once a copy error gives it a rival.
+inline constexpr float kPushAnyPatternExpectedSeed = 3.5f;  // mid-scale, every input slot
+inline constexpr float kPushAnyPatternWidthSeed = 7.0f;     // the whole byte range
+// Mouth routing (Paul's example): to the computer's socket 0.67, to the perceptor's 0.17, to the
+// actuator's 0.17.
+inline constexpr float kPushMouthDriveToComputerSeed = 0.67f;
+inline constexpr float kPushMouthDriveToPerceptorSeed = 0.17f;
+inline constexpr float kPushMouthDriveToActuatorSeed = 0.17f;
+// Perceptor and actuator: push any excess to the computer (its socket 1.0, every other 0).
+inline constexpr float kPushPeripheralDriveToComputerSeed = 1.0f;
+// Computer: two templates, the feed/starve mirror pair of v1 in spirit. Both expect the same own
+// byte with the same width, so the own byte cancels and the winner is decided by the neighbours'
+// bytes alone: "hungry" wins while the mean received byte is below the midpoint of the two
+// neighbour values, (hungry + full) / 2.
+inline constexpr float kPushComputerOwnExpectedSeed = 3.5f;     // mid-scale (cancels)
+inline constexpr float kPushComputerHungryExpectedSeed = 1.0f;  // a neighbour sending low bytes
+inline constexpr float kPushComputerFullExpectedSeed = 3.5f;    // a full neighbour after depression
+inline constexpr float kPushComputerWidthSeed = 2.0f;
+inline constexpr float kPushComputerHungryDriveSeed = 1.0f;  // to every neighbour socket
+inline constexpr float kPushComputerFullDriveSeed = 0.0f;
+// Placenta (not in the D57 seed list; a cell without a drive pushes nothing): seeded as a mini
+// computer with the same pair (the computer's seeds above, on every socket), reading its bud cells
+// through their return axons. No constant of its own.
+// Every drive on a socket the gen-0 body leaves empty: 0, so gen-0 does not fruit.
+inline constexpr float kPushEmptySocketDriveSeed = 0.0f;
 // Per-cell state-byte fuel weight: the perceptor's is tilted towards its own fill (other cells
 // keep kStemStateFuelWeightSeed).
 inline constexpr float kStemStateFuelWeightSeedPerceptor = 0.8f;  // gen-0 seed, approved by Paul 2026-11-25

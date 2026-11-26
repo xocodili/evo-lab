@@ -1,0 +1,646 @@
+// Dead cells are deleted (D55, 2026-11-26, step 3 of collision-and-axon-bones-v1).
+//
+// When a cell dies it first recycles (D35: its store passes along its connected axons to live
+// neighbours, the rest goes to the field). At the end of the tick it died in, the deletion pass
+// removes it: its shell (the structural mass its build cost, booked in the cell when it was
+// built, or given to a gen-0 cell as part of its endowment) goes into the water as raw energon
+// less the world entropy rate; the node is freed; each of its axons with a live end left becomes
+// dangling, its bone a free stick on its live cell; an axon with no live end left is deleted and
+// releases its own structural mass; a body left in pieces is split, each piece without the root
+// leaving as its own organism where it was. Gates are physics: every ledger balances, and the
+// world ledger of the living (stores + structure + heat + releases = endowment + intake) holds.
+
+#include "engine/core/kinematics/Math.hpp"
+#include "engine/core/random/Random.hpp"
+#include "sim/AxonBones.hpp"
+#include "sim/BarrenWorld.hpp"
+#include "sim/CampTopology.hpp"
+#include "sim/CellConstants.hpp"
+#include "sim/CellPopulation.hpp"
+#include "sim/Chaos.hpp"
+#include "sim/CollisionRules.hpp"
+#include "sim/DayCycle.hpp"
+#include "sim/Energon.hpp"
+#include "sim/NeuralAxon.hpp"
+#include "sim/OrganismHgt.hpp"
+#include "sim/OrganismKinematicBirth.hpp"
+#include "sim/OrganismParthenogenesis.hpp"
+#include "sim/SimConfig.hpp"
+#include "sim/StemPhysics.hpp"
+#include "sim/StemPhysicsConstants.hpp"
+#include "sim/Tide.hpp"
+#include "sim/WorldConstants.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <iostream>
+#include <map>
+#include <utility>
+#include <vector>
+
+namespace {
+
+using evolab::NeuronType;
+
+constexpr float kCell = evolab::kWorldCellSize;
+constexpr float kHeight = evolab::kTerrainHeightScale;
+constexpr std::uint32_t P = evolab::kCampPerceptorId;
+constexpr std::uint32_t M = evolab::kCampMouthId;
+constexpr std::uint32_t C = evolab::kCampComputerId;
+constexpr std::uint32_t A = evolab::kCampActuatorId;
+constexpr std::uint32_t kCellMass = evolab::kParthenogenesisStepBasalCost;
+
+evolab::EnergonConfig noSunfall() {
+  evolab::EnergonConfig config;
+  config.spawnRateMax = 0.0f;
+  return config;
+}
+
+// A gen-0 camper (all twelve axons, seeded genes, gen-0 structure) laid out at rest at (x, z),
+// heading 0: the chain along +Z, mouth first.
+evolab::Organism restCamper(std::uint32_t id, float x, float z, const evolab::BarrenWorld& world,
+                            std::size_t endowment = 100000) {
+  evolab::Organism organism = evolab::makeCamperOrganism(id, x, z, 1.0f, endowment, 0,
+                                                         evolab::nominalBoneLength(kCell), 0.0f);
+  organism.alive = true;
+  evolab::Rng rng(5);
+  organism.finalizeSpawn(rng);
+  evolab::initializeArticulatedSpawnPose(organism, world, kCell, kHeight, 0.0f);
+  return organism;
+}
+
+// The same, wired along the chain only (M<->P, P<->C, C<->A): no long-range axons, so a dead P
+// leaves nothing joining M to C and A.
+evolab::Organism chainCamper(std::uint32_t id, float x, float z, const evolab::BarrenWorld& world) {
+  evolab::Organism organism = restCamper(id, x, z, world);
+  const auto adjacent = [](std::uint32_t a, std::uint32_t b) {
+    const auto pos = [](std::uint32_t n) { return n == M ? 0 : n == P ? 1 : n == C ? 2 : 3; };
+    return std::abs(pos(a) - pos(b)) == 1;
+  };
+  organism.neuralAxons.erase(std::remove_if(organism.neuralAxons.begin(),
+                                            organism.neuralAxons.end(),
+                                            [&](const evolab::NeuralAxon& axon) {
+                                              return !adjacent(axon.srcNodeId, axon.dstNodeId);
+                                            }),
+                             organism.neuralAxons.end());
+  organism.kinematicsSkeletonScratchValid_ = false;
+  return organism;
+}
+
+std::uint64_t fieldValue(const evolab::EnergonField& field) {
+  std::uint64_t total = 0;
+  for (const evolab::EnergonBlob& blob : field.blobs()) {
+    for (int i = 0; i < blob.remaining; ++i) {
+      total += blob.bytes[i];
+    }
+  }
+  return total;
+}
+
+std::int64_t populationEnergy(const std::vector<evolab::Organism>& population) {
+  std::int64_t total = 0;
+  for (const evolab::Organism& organism : population) {
+    total += evolab::stem::organismEnergy(organism);
+  }
+  return total;
+}
+
+// Cell positions by node id across the population (a split piece keeps its cells' ids, and the
+// ids are unique in these fixtures).
+std::map<std::uint32_t, std::pair<float, float>> poseByNode(
+    const std::vector<evolab::Organism>& population) {
+  std::map<std::uint32_t, std::pair<float, float>> pose;
+  for (const evolab::Organism& organism : population) {
+    for (const evolab::SkeletonNode& node : organism.nodes) {
+      pose[node.id] = {node.worldX, node.worldZ};
+    }
+  }
+  return pose;
+}
+
+float worstMove(const std::map<std::uint32_t, std::pair<float, float>>& before,
+                const std::vector<evolab::Organism>& after) {
+  float worst = 0.0f;
+  for (const evolab::Organism& organism : after) {
+    for (const evolab::SkeletonNode& node : organism.nodes) {
+      const auto it = before.find(node.id);
+      if (it != before.end()) {
+        worst = std::max(worst, std::hypot(node.worldX - it->second.first,
+                                           node.worldZ - it->second.second));
+      }
+    }
+  }
+  return worst;
+}
+
+evolab::TissueDisposalPassReport runDisposal(std::vector<evolab::Organism>& population,
+                                             evolab::EnergonField& field,
+                                             const evolab::BarrenWorld& world,
+                                             std::uint32_t& nextId) {
+  return evolab::disposeDeadTissuePass(population, field, world, kCell, kHeight, 1, nextId);
+}
+
+int freeSticks(const evolab::Organism& organism) {
+  int count = 0;
+  for (const evolab::NeuralAxon& axon : organism.neuralAxons) {
+    count += evolab::axonHasFreeTip(organism, axon) ? 1 : 0;
+  }
+  return count;
+}
+
+}  // namespace
+
+TEST_CASE("deletion 1: a dead cell recycles, its shell goes to the water, its node is freed, its "
+          "axons dangle",
+          "[dead-cell][deletion][recycle]") {
+  evolab::BarrenWorld world(42, 128, evolab::makeTideFromConfig(evolab::SimConfig{}));
+  evolab::EnergonField field(42, noSunfall());
+  std::vector<evolab::Organism> population{restCamper(1, 0.0f, 0.0f, world)};
+  evolab::Organism& camper = population.front();
+  // Gen-0 structural mass: one cell's step cost per cell, booked as endowment; axons none.
+  for (const evolab::SkeletonNode& node : camper.nodes) {
+    CHECK(node.structuralMass == kCellMass);
+    CHECK(node.ledgerStructureIn == kCellMass);
+  }
+  for (const evolab::NeuralAxon& axon : camper.neuralAxons) {
+    CHECK(axon.structuralMass == 0u);
+  }
+  std::uint64_t stores = 0;
+  for (const evolab::SkeletonNode& node : camper.nodes) {
+    stores += node.store.size();
+  }
+  // The factory's water-fill rounding is heat it was given too.
+  CHECK(camper.ledgerEndowment == stores + camper.ledgerHeat + 4u * kCellMass);
+  CHECK(evolab::stem::organismLedgerDrift(camper) == 0);
+
+  // Death: the last act is recycling (D35), as before.
+  evolab::SkeletonNode* victim = camper.findNode(P);
+  const std::size_t victimStore = victim->store.size();
+  REQUIRE(victimStore > 0);
+  const float px = victim->worldX;
+  const float pz = victim->worldZ;
+  evolab::Rng rng(7);
+  const std::int64_t energyBefore = evolab::stem::organismEnergy(camper);
+  evolab::stem::killCell(camper, *victim, field, rng);
+  victim = camper.findNode(P);
+  REQUIRE(victim != nullptr);  // still there until the tick's deletion pass
+  CHECK_FALSE(victim->alive);
+  CHECK(victim->store.empty());
+  CHECK(victim->ledgerAxonOut > 0);  // passed to its live neighbours
+  CHECK(victim->ledgerAxonOut + victim->ledgerReleased == victimStore);
+  CHECK(victim->structuralMass == kCellMass);  // the shell is held until deletion
+
+  const std::uint64_t heatBefore = camper.ledgerHeat;
+  const std::uint64_t releasedBefore = camper.ledgerReleasedToField;
+  const std::uint64_t valueBefore = fieldValue(field);
+  const int blobsBefore = field.activeCount();
+  std::uint32_t nextId = 100;
+  const evolab::TissueDisposalPassReport report = runDisposal(population, field, world, nextId);
+  evolab::Organism& after = population.front();
+
+  // The node is gone; nothing else was.
+  CHECK(report.cellsRemoved == 1);
+  CHECK(report.piecesSplit == 0);  // M still joined to C and A by its long-range axons
+  REQUIRE(population.size() == 1);
+  CHECK(after.findNode(P) == nullptr);
+  CHECK(after.nodes.size() == 3);
+  for (const evolab::SkeletonNode& node : after.nodes) {
+    CHECK(node.alive);
+  }
+  // The shell: its build cost, less the world entropy rate, into the water where the cell was.
+  CHECK(report.structureReleased == kCellMass);
+  CHECK(after.ledgerHeat - heatBefore + after.ledgerReleasedToField - releasedBefore == kCellMass);
+  REQUIRE(field.activeCount() == blobsBefore + 1);
+  const evolab::EnergonBlob& shell = field.blobs().back();
+  CHECK(shell.x == px);
+  CHECK(shell.z == pz);
+  const std::uint64_t valueAdded = fieldValue(field) - valueBefore;
+  // kEntropyRate of 8 units is 0.24, rounded stochastically to 0 or 1 unit of heat; the rest
+  // enters the field at the exchange rate (whole field bytes).
+  const auto shellValue = [](std::uint32_t entropy) {
+    return static_cast<std::uint64_t>(
+        std::floor(static_cast<double>(kCellMass - entropy) * evolab::kStorageUnitFieldValue));
+  };
+  std::cout << "[deletion 1] shell=" << kCellMass << " fieldValueAdded=" << valueAdded
+            << " heat=" << after.ledgerHeat - heatBefore
+            << " toField=" << after.ledgerReleasedToField - releasedBefore << '\n';
+  CHECK((valueAdded == shellValue(0) || valueAdded == shellValue(1)));
+
+  // Its six axons (M<->P, P<->C, P<->A) dangle from their live cells as free sticks, each one
+  // rest length from its live cell; no axon was deleted (each had a live end).
+  CHECK(report.axonsFreed == 6);
+  CHECK(report.axonsRemoved == 0);
+  CHECK(after.neuralAxons.size() == 12);
+  CHECK(freeSticks(after) == 6);
+  CHECK(evolab::countDanglingAxons(after) == 6);
+  for (const evolab::NeuralAxon& axon : after.neuralAxons) {
+    if (!evolab::axonHasFreeTip(after, axon)) {
+      continue;
+    }
+    CHECK(axon.uncappedNodeId == P);
+    const evolab::SkeletonNode* live = after.findNode(evolab::axonLiveEndNodeId(after, axon));
+    REQUIRE(live != nullptr);
+    const float reach =
+        std::hypot(axon.uncappedWorldX - live->worldX, axon.uncappedWorldZ - live->worldZ);
+    CHECK(std::abs(reach - axon.boneRestLength) < 1.0e-4f);
+  }
+  // A dead cell's id is never handed out again while its dangling axons hold it.
+  CHECK(after.freshNodeId() > P);
+  CHECK(after.freshNodeId() > A);
+
+  // Ledgers balance; nothing was made or lost.
+  CHECK(evolab::stem::ledgerImbalancedNodes(after) == 0);
+  CHECK(report.energyDrift == 0);
+  CHECK(evolab::stem::organismEnergy(after) == energyBefore);
+  CHECK(evolab::stem::organismLedgerDrift(after) == 0);
+}
+
+TEST_CASE("deletion 2: structural mass goes to the water at its cost less the entropy rate",
+          "[dead-cell][deletion]") {
+  evolab::Organism body;
+  body.id = 1;
+  evolab::EnergonField field(3, noSunfall());
+  evolab::Rng rng(11);
+  constexpr std::uint64_t kUnits = 100000;
+  evolab::stem::releaseStructureAt(body, 0.0f, 0.0f, 0.0f, kUnits, field, rng);
+  const double units = static_cast<double>(fieldValue(field)) / evolab::kStorageUnitFieldValue;
+  const double expected = static_cast<double>(kUnits) * (1.0 - evolab::kEntropyRate);
+  std::cout << "[deletion 2] released=" << kUnits << " fieldUnits=" << units
+            << " expected=" << expected << " heat=" << body.ledgerHeat << '\n';
+  CHECK(std::abs(units - expected) <= 2.0);
+  CHECK(body.ledgerHeat + body.ledgerReleasedToField == kUnits);
+}
+
+TEST_CASE("deletion 3: a torpedo whose perceptor dies splits into M and C-A, where they were",
+          "[dead-cell][deletion][split][kinematics]") {
+  evolab::BarrenWorld world(42, 128, evolab::makeTideFromConfig(evolab::SimConfig{}));
+  evolab::EnergonField field(42, noSunfall());
+  // Chain wiring only: with gen-0's all-to-all wiring M stays joined to C and A (deletion 1).
+  std::vector<evolab::Organism> population{chainCamper(1, 0.0f, 0.0f, world)};
+  REQUIRE(population.front().neuralAxons.size() == 6);
+  REQUIRE(population.front().rootNodeId == M);
+  // Bend it first, so a re-layout at rest would show.
+  for (int t = 0; t < 5; ++t) {
+    population.front().bodyDynamics.ensureJointCount(3);
+    for (float& delta : population.front().bodyDynamics.jointYawDelta) {
+      delta = 0.2f;
+    }
+    population.front().syncKinematicsPose(world, kCell, kHeight);
+  }
+  evolab::Rng rng(3);
+  evolab::stem::killCell(population.front(), *population.front().findNode(P), field, rng);
+  const auto before = poseByNode(population);
+  const std::int64_t energyBefore = populationEnergy(population);
+
+  std::uint32_t nextId = 100;
+  const evolab::TissueDisposalPassReport report = runDisposal(population, field, world, nextId);
+  CHECK(report.cellsRemoved == 1);
+  CHECK(report.piecesSplit == 1);
+  REQUIRE(population.size() == 2);
+  const evolab::Organism& head = population[0];
+  const evolab::Organism& tail = population[1];
+  // The piece with the root (the mouth) is the body that stays; C-A leaves as its own organism.
+  CHECK(head.id == 1u);
+  REQUIRE(head.nodes.size() == 1);
+  CHECK(head.nodes.front().id == M);
+  CHECK(head.alive);
+  CHECK(tail.id == 100u);
+  REQUIRE(tail.nodes.size() == 2);
+  CHECK(tail.findNode(C) != nullptr);
+  CHECK(tail.findNode(A) != nullptr);
+  CHECK(tail.alive);
+  CHECK(tail.rootNodeId == C);  // the existing rule: no mouth, so its computer
+  // Each keeps the dead cell's axons on its side as free sticks (M->P, P->M; C->P, P->C).
+  CHECK(freeSticks(head) == 2);
+  CHECK(freeSticks(tail) == 2);
+  // No teleport: every cell is exactly where it was.
+  const float moved = worstMove(before, population);
+  std::cout << "[deletion 3] split moved=" << moved << '\n';
+  CHECK(moved == 0.0f);
+  // Energy moved with the cells; the pass made or lost none.
+  CHECK(report.energyDrift == 0);
+  CHECK(populationEnergy(population) == energyBefore);
+  CHECK(evolab::stem::ledgerImbalancedNodes(head) == 0);
+  CHECK(evolab::stem::ledgerImbalancedNodes(tail) == 0);
+
+  // The next body step is an ordinary one for both: the piece's joint state was measured from
+  // where its cells are, and the body that stays re-measures its own (it lost nodes).
+  const auto atSplit = poseByNode(population);
+  for (evolab::Organism& organism : population) {
+    organism.updateKinematics(world, kCell, kHeight);
+  }
+  const float step = worstMove(atSplit, population);
+  std::cout << "[deletion 3] first step after split moved=" << step << '\n';
+  CHECK(step < 0.5f * kCell);
+}
+
+TEST_CASE("deletion 4: an axon with no live end left is deleted, with its structural mass",
+          "[dead-cell][deletion]") {
+  evolab::BarrenWorld world(42, 128, evolab::makeTideFromConfig(evolab::SimConfig{}));
+  evolab::EnergonField field(42, noSunfall());
+
+  SECTION("both ends die together") {
+    std::vector<evolab::Organism> population{restCamper(1, 0.0f, 0.0f, world)};
+    evolab::Organism& camper = population.front();
+    // Give the P->C axon a creation cost, as a build step would have booked.
+    evolab::NeuralAxon* built = camper.findNeuralAxon(P, C);
+    REQUIRE(built != nullptr);
+    const std::uint32_t builtId = built->id;
+    built->structuralMass = 2u * kCellMass;  // its own step cost and the step's bone
+    camper.ledgerEndowment += built->structuralMass;
+    evolab::Rng rng(4);
+    evolab::stem::killCells(camper, {P, C}, field, rng);
+    REQUIRE(camper.alive);
+    const std::int64_t energyBefore = evolab::stem::organismEnergy(camper);
+    std::uint32_t nextId = 100;
+    const evolab::TissueDisposalPassReport report = runDisposal(population, field, world, nextId);
+    const evolab::Organism& after = population.front();
+    CHECK(report.cellsRemoved == 2);
+    CHECK(report.axonsRemoved == 2);  // P->C and C->P: no live end left
+    CHECK(after.findNeuralAxonById(builtId) == nullptr);
+    CHECK(report.structureReleased == 2u * kCellMass + 2u * kCellMass);  // two shells + the axon
+    for (const evolab::NeuralAxon& axon : after.neuralAxons) {
+      CHECK(evolab::axonLiveEndNodeId(after, axon) != 0u);  // every axon left has a live end
+    }
+    CHECK(report.energyDrift == 0);
+    CHECK(evolab::stem::organismEnergy(after) == energyBefore);
+    CHECK(evolab::stem::ledgerImbalancedNodes(after) == 0);
+  }
+
+  SECTION("a dangling axon whose live cell dies later") {
+    std::vector<evolab::Organism> population{restCamper(1, 0.0f, 0.0f, world)};
+    evolab::Rng rng(4);
+    std::uint32_t nextId = 100;
+    evolab::stem::killCell(population.front(), *population.front().findNode(P), field, rng);
+    runDisposal(population, field, world, nextId);
+    const evolab::NeuralAxon* stick = population.front().findNeuralAxon(M, P);
+    REQUIRE(stick != nullptr);
+    REQUIRE(evolab::axonHasFreeTip(population.front(), *stick));
+    const std::uint32_t stickId = stick->id;
+    // Now the mouth dies: its free sticks (M->P, P->M) have no live end left and go; its axons
+    // to C and A dangle from those.
+    evolab::stem::killCell(population.front(), *population.front().findNode(M), field, rng);
+    REQUIRE(population.front().alive);
+    const evolab::TissueDisposalPassReport report = runDisposal(population, field, world, nextId);
+    const evolab::Organism& after = population.front();
+    CHECK(report.cellsRemoved == 1);
+    CHECK(report.axonsRemoved == 2);
+    CHECK(report.axonsFreed == 4);  // M<->C, M<->A
+    CHECK(after.findNeuralAxonById(stickId) == nullptr);
+    CHECK(after.nodes.size() == 2);
+    CHECK(after.rootNodeId == C);  // the root died: re-chosen by the existing rule
+    CHECK(evolab::stem::ledgerImbalancedNodes(after) == 0);
+  }
+}
+
+namespace {
+
+// A donor whose perceptor died and was deleted in its own tick: the mouth holds a free stick
+// M->P pointing where P was (so do C and A: all six sticks end where P was). A foreign one-cell
+// body (an actuator) is placed beside the M->P stick, in its tip region (1.1 of its 1.27 from M)
+// and slightly inside its capsule, then the steric pass runs: it is pushed out to touching, and
+// it is a diameter from every donor cell, short of the tips of C's and A's sticks.
+struct CorpseStick {
+  evolab::BarrenWorld world{42, 128, evolab::makeTideFromConfig(evolab::SimConfig{})};
+  evolab::EnergonField field{42, noSunfall()};
+  std::vector<evolab::Organism> population;
+  std::uint32_t nextId = 100;
+  std::uint32_t stickId = 0;
+
+  CorpseStick() {
+    population.push_back(restCamper(1, 0.0f, 0.0f, world));
+    evolab::Rng rng(6);
+    evolab::stem::killCell(population.front(), *population.front().findNode(P), field, rng);
+    runDisposal(population, field, world, nextId);
+    const evolab::Organism& donor = population.front();
+    const evolab::NeuralAxon* stick = donor.findNeuralAxon(M, P);
+    REQUIRE(stick != nullptr);
+    REQUIRE(evolab::axonHasFreeTip(donor, *stick));
+    stickId = stick->id;
+    const evolab::SkeletonNode& mouth = *donor.findNode(M);
+    const float dx = stick->uncappedWorldX - mouth.worldX;
+    const float dz = stick->uncappedWorldZ - mouth.worldZ;
+    const float len = std::hypot(dx, dz);
+    const float along = 1.1f;
+    const float side = evolab::cellColliderRadius(kCell) + evolab::kBoneColliderRadius - 0.04f;
+    evolab::Organism foreign = evolab::makeActuatorOrganism(2, 0.0f, 0.0f, 1.0f, 50000, 0);
+    foreign.alive = true;
+    foreign.nodes.front().worldX = mouth.worldX + dx / len * along - dz / len * side;
+    foreign.nodes.front().worldZ = mouth.worldZ + dz / len * along + dx / len * side;
+    population.push_back(foreign);
+    evolab::PopulationStericScratch scratch;
+    evolab::capturePopulationStartPose(population, scratch);
+    evolab::resolvePopulationStericExclusion(population, world, kCell, kHeight, scratch);
+  }
+};
+
+}  // namespace
+
+TEST_CASE("deletion 5: a corpse's open stick can be grafted again",
+          "[dead-cell][deletion][hgt][graft]") {
+  CorpseStick fixture;
+  std::vector<evolab::Organism>& population = fixture.population;
+  const evolab::Organism& donor = population[0];
+  const evolab::SkeletonNode& cell = population[1].nodes.front();
+  // Reachable: the steric pass keeps the foreign cell a diameter from every donor cell, and it
+  // still touches the stick's tip region (the tip is a capsule, not a cell).
+  float nearest = 1.0e30f;
+  for (const evolab::SkeletonNode& node : donor.nodes) {
+    nearest = std::min(nearest, std::hypot(node.worldX - cell.worldX, node.worldZ - cell.worldZ));
+  }
+  const evolab::NeuralAxon& stick = *donor.findNeuralAxonById(fixture.stickId);
+  const evolab::SkeletonNode& mouth = *donor.findNode(M);
+  // Where the cell touches the stick: its distance to the stick's core and the position along it.
+  const float sx = stick.uncappedWorldX - mouth.worldX;
+  const float sz = stick.uncappedWorldZ - mouth.worldZ;
+  const float len = std::hypot(sx, sz);
+  const float param =
+      std::clamp(((cell.worldX - mouth.worldX) * sx + (cell.worldZ - mouth.worldZ) * sz) /
+                     (len * len),
+                 0.0f, 1.0f);
+  const float toCore = std::hypot(mouth.worldX + sx * param - cell.worldX,
+                                  mouth.worldZ + sz * param - cell.worldZ);
+  std::cout << "[deletion 5] nearestDonorCell=" << nearest << " toStickCore=" << toCore
+            << " param=" << param << '\n';
+  CHECK(nearest >= kCell - 1.0e-3f);
+  CHECK(toCore <= evolab::cellColliderRadius(kCell) + evolab::kBoneColliderRadius +
+                      evolab::kContactTouchTolerance);
+  CHECK(param >= 1.0f - evolab::kAxonDockTipFraction);
+
+  const std::uint64_t storeBefore = [&] {
+    std::uint64_t total = 0;
+    for (const evolab::Organism& o : population) {
+      for (const evolab::SkeletonNode& n : o.nodes) {
+        total += n.store.size();
+      }
+    }
+    return total;
+  }();
+  const std::int64_t energyBefore = populationEnergy(population);
+  engine::core::random::WorldRandom random(9);
+  random.beginTick(2);
+  evolab::HgtDockPassOptions options;
+  options.dockRateOverride = 1.0f;
+  const evolab::HgtDockPassReport report =
+      evolab::tickHgtDockPass(population, fixture.field, kCell, random, options);
+  std::cout << "[deletion 5] candidates=" << report.candidates << " grafts=" << report.grafts
+            << " internal=" << report.internalDocks << '\n';
+  CHECK(report.candidates >= 1);
+  REQUIRE(report.grafts == 1);
+  const evolab::Organism& recipient = population[1];
+  REQUIRE(recipient.nodes.size() == 2);
+  CHECK(recipient.nodes.back().neuron == NeuronType::Mouth);  // the stick's live cell moved
+  // The joining axon holds the insertion as structural mass; the grafted mouth its own shell.
+  CHECK(recipient.nodes.back().structuralMass == kCellMass);
+  bool joined = false;
+  for (const evolab::NeuralAxon& axon : recipient.neuralAxons) {
+    joined = joined || axon.structuralMass == evolab::kHgtInsertionCostBytes;
+  }
+  CHECK(joined);
+  CHECK(population[0].alive);  // C and A still live on the donor
+  CHECK(populationEnergy(population) == energyBefore);
+  CHECK(storeBefore > 0u);
+}
+
+TEST_CASE("deletion 6: a graft donor's placeholder is removed by the same rule",
+          "[dead-cell][deletion][hgt][graft]") {
+  CorpseStick fixture;
+  std::vector<evolab::Organism>& population = fixture.population;
+  engine::core::random::WorldRandom random(9);
+  random.beginTick(2);
+  evolab::HgtDockPassOptions options;
+  options.dockRateOverride = 1.0f;
+  REQUIRE(evolab::tickHgtDockPass(population, fixture.field, kCell, random, options).grafts == 1);
+  {
+    // The donor keeps a dead placeholder where its mouth was, for the rest of the tick. It holds
+    // no store and no structural mass: the cell left whole.
+    const evolab::SkeletonNode* placeholder = population[0].findNode(M);
+    REQUIRE(placeholder != nullptr);
+    CHECK_FALSE(placeholder->alive);
+    CHECK(placeholder->store.empty());
+    CHECK(placeholder->structuralMass == 0u);
+    CHECK(placeholder->ledgerStructureOut == kCellMass);
+  }
+  const std::int64_t energyBefore = populationEnergy(population);
+  const std::uint64_t valueBefore = fieldValue(fixture.field);
+  const evolab::TissueDisposalPassReport report =
+      runDisposal(population, fixture.field, fixture.world, fixture.nextId);
+  const evolab::Organism& donor = population[0];
+  CHECK(report.cellsRemoved == 1);
+  CHECK(report.structureReleased == 0u);  // gen-0 axons and an empty placeholder: nothing
+  CHECK(fieldValue(fixture.field) == valueBefore);
+  CHECK(donor.findNode(M) == nullptr);
+  REQUIRE(donor.nodes.size() == 2);  // C and A
+  for (const evolab::SkeletonNode& node : donor.nodes) {
+    CHECK(node.alive);
+  }
+  // The stub's twin (P->M) had no live end left once the mouth went: deleted. M<->C and M<->A
+  // dangle from C and A; P<->C and P<->A still do.
+  CHECK(report.axonsRemoved == 1);
+  CHECK(report.axonsFreed == 4);
+  CHECK(freeSticks(donor) == 8);
+  CHECK(report.energyDrift == 0);
+  CHECK(populationEnergy(population) == energyBefore);
+  CHECK(evolab::stem::ledgerImbalancedNodes(donor) == 0);
+}
+
+TEST_CASE("deletion 7: the deletion pass does not depend on the population's order",
+          "[dead-cell][deletion]") {
+  evolab::BarrenWorld world(42, 128, evolab::makeTideFromConfig(evolab::SimConfig{}));
+  const auto run = [&](bool reversed) {
+    evolab::EnergonField field(42, noSunfall());
+    std::vector<evolab::Organism> population{restCamper(1, 0.0f, 0.0f, world),
+                                             chainCamper(2, 10.0f, 0.0f, world)};
+    evolab::Rng rng(2);
+    evolab::stem::killCell(population[0], *population[0].findNode(A), field, rng);
+    evolab::stem::killCell(population[1], *population[1].findNode(P), field, rng);
+    if (reversed) {
+      std::swap(population[0], population[1]);
+    }
+    std::uint32_t nextId = 100;
+    runDisposal(population, field, world, nextId);
+    std::map<std::uint32_t, std::pair<std::uint64_t, std::size_t>> byId;
+    for (const evolab::Organism& organism : population) {
+      byId[organism.id] = {organism.ledgerHeat + organism.ledgerReleasedToField,
+                           organism.nodes.size()};
+    }
+    return std::make_pair(byId, fieldValue(field));
+  };
+  const auto forward = run(false);
+  const auto backward = run(true);
+  CHECK(forward.second == backward.second);
+  CHECK(forward.first == backward.first);
+}
+
+TEST_CASE("deletion 8: gen-0 structure is endowment, and the world ledger holds over thousands "
+          "of ticks",
+          "[dead-cell][deletion][invariant]") {
+  // A small headless world (seed 42, tides, sunfall scaled to the population, the debug run's
+  // field settings) with 12 campers: deaths, deletions and splits happen, and every tick the
+  // world ledger of the living balances to the unit.
+  evolab::SimConfig config;
+  config.camperCount = 12;
+  evolab::BarrenWorld world(config.seed, config.resolution, evolab::makeTideFromConfig(config));
+  evolab::DayCycle dayCycle(evolab::kTicksPerDay);
+  evolab::EnergonConfig energonConfig;
+  energonConfig.populationScaledRain = true;
+  energonConfig.rainPopulationBaseline = config.camperCount;
+  energonConfig.maxBlobs = 4000;
+  evolab::EnergonField energon(config.seed, energonConfig);
+  evolab::CellPopulation cells;
+  cells.seedCampers(world, kCell, kHeight, config.camperCount, config.seed);
+  REQUIRE(!cells.organisms().empty());
+
+  // Gen-0 endowment: the stores the factory placed (and its water-fill rounding, heat) plus one
+  // cell's step cost per cell.
+  for (const evolab::Organism& organism : cells.organisms()) {
+    std::uint64_t stores = 0;
+    for (const evolab::SkeletonNode& node : organism.nodes) {
+      stores += node.store.size();
+      CHECK(node.structuralMass == kCellMass);
+    }
+    CHECK(organism.ledgerEndowment ==
+          stores + organism.ledgerHeat + organism.nodes.size() * kCellMass);
+  }
+  CHECK(cells.energyAudit().drift() == 0);
+
+  int worstDrift = 0;
+  int cellsRemoved = 0;
+  int pieces = 0;
+  int passDrift = 0;
+  // Push v2 (2026-11-26 (i)): peripheral cells are fed by the computer's push, so in this world
+  // no cell dies in the first 2,000 ticks any more; the run goes on (up to 9,000 ticks) until
+  // deletions have happened.
+  constexpr int kMinTicks = 2000;
+  constexpr int kMaxTicks = 9000;
+  int kTicks = 0;
+  for (int t = 0; t < kMaxTicks && (t < kMinTicks || cellsRemoved == 0); ++t, ++kTicks) {
+    world.tick();
+    const float sun = dayCycle.sunIntensity(world.tickCount());
+    energon.tick(world, sun, kCell, kHeight, static_cast<int>(cells.organisms().size()));
+    cells.tick(world, energon, kCell, kHeight, sun);
+    const std::int64_t drift = cells.energyAudit().drift();
+    worstDrift = std::max(worstDrift, static_cast<int>(std::abs(drift)));
+    cellsRemoved += cells.lastDisposalReport().cellsRemoved;
+    pieces += cells.lastDisposalReport().piecesSplit;
+    passDrift = std::max(passDrift,
+                         static_cast<int>(std::abs(cells.lastDisposalReport().energyDrift)));
+    for (const evolab::Organism& organism : cells.organisms()) {
+      for (const evolab::SkeletonNode& node : organism.nodes) {
+        REQUIRE(node.alive);  // no dead cell outlives its tick
+      }
+    }
+  }
+  const evolab::PopulationEnergyAudit audit = cells.energyAudit();
+  std::cout << "[deletion 8] ticks=" << kTicks << " organisms=" << cells.organisms().size()
+            << " cellsRemoved=" << cellsRemoved << " pieces=" << pieces
+            << " held=" << audit.held << " endowment=" << audit.endowment
+            << " fromField=" << audit.fromField << " heat=" << audit.heat
+            << " toField=" << audit.toField << " worstDrift=" << worstDrift << '\n';
+  CHECK(worstDrift == 0);
+  CHECK(passDrift == 0);
+  CHECK(cellsRemoved > 0);
+}

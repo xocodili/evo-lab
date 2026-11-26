@@ -1,0 +1,1217 @@
+// Register push v2 (D57, 2026-11-26, approved by Paul).
+//
+// Each cell matches a pattern and pushes energy according to it. Its input pattern is its own
+// state byte plus the byte last received on each of its 8 sockets (empty sockets left out). Each
+// template of its heritable stack holds an expected pattern with one width and a routing vector
+// (a drive per socket); the best-matching template wins the tick:
+//   match = exp(-mean over present slots of ((S - T) / sigma)^2)
+// Every outbound axon in socket s carries drive[s] x its own bandwidth (twins each their own),
+// the fill gradient ignored, limited by the sender's spendable store and the receiver's room, all
+// from start-of-phase stores; each hop pays the world entropy rate. A drive on an empty socket
+// pushes into a bud sac there; a sac that holds the placenta's build cost builds the placenta,
+// cord axon and cord bone at that socket (fruiting); a sac left unfed decays.
+//
+// [push]: unit gates. [push][cleanroom]: the clean-room measurement with the gen-0 seeds (fed
+// every tick, and fed half the time); the numbers are printed, only physics is gated.
+
+#include "harness/FeedbagHarness.hpp"
+#include "sim/AxonBones.hpp"
+#include "sim/BarrenWorld.hpp"
+#include "sim/Capacities.hpp"
+#include "sim/CampTopology.hpp"
+#include "sim/CellConstants.hpp"
+#include "sim/CellPopulation.hpp"
+#include "sim/Energon.hpp"
+#include "sim/Genome.hpp"
+#include "sim/OrganismParthenogenesis.hpp"
+#include "sim/SimConfig.hpp"
+#include "sim/StemPhysics.hpp"
+#include "sim/StemPhysicsConstants.hpp"
+#include "sim/Tide.hpp"
+#include "sim/WorldBinding.hpp"
+#include "sim/WorldConstants.hpp"
+
+#include "engine/core/kinematics/Math.hpp"
+
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <iostream>
+#include <map>
+#include <optional>
+#include <vector>
+
+namespace {
+
+using evolab::NeuronType;
+using evolab::RegisterTemplate;
+
+constexpr float kCell = evolab::kWorldCellSize;
+constexpr float kHeight = evolab::kTerrainHeightScale;
+constexpr std::uint32_t P = evolab::kCampPerceptorId;
+constexpr std::uint32_t M = evolab::kCampMouthId;
+constexpr std::uint32_t C = evolab::kCampComputerId;
+constexpr std::uint32_t A = evolab::kCampActuatorId;
+
+// --- Stem-cell bodies (undifferentiated cells: capacity kStemCellStorageMaxBytes each) --------
+
+evolab::SkeletonNode stemCell(std::uint32_t id, float x, float z, std::size_t store) {
+  evolab::SkeletonNode node;
+  node.id = id;
+  node.neuron = NeuronType::None;
+  node.alive = true;
+  node.worldX = x;
+  node.worldZ = z;
+  node.store.assign(store, evolab::kNeuronConfidenceNeutral);
+  node.ledgerBirthIn = store;
+  return node;
+}
+
+// Cells at the given positions; axons added through addNeuralAxon, so each end is seated in the
+// socket of its bone's direction (e.g. a cell 1.05 north of another sits in its socket 0, east 2).
+evolab::Organism stemBody(const std::vector<evolab::SkeletonNode>& cells,
+                          const std::vector<std::pair<std::uint32_t, std::uint32_t>>& axons) {
+  evolab::Organism o;
+  o.id = 1;
+  o.alive = true;
+  o.nodes = cells;
+  o.rootNodeId = cells.front().id;
+  for (const auto& [src, dst] : axons) {
+    o.addNeuralAxon(evolab::makeDevelopmentalAxon(src, dst));
+  }
+  return o;
+}
+
+RegisterTemplate anyPattern(const std::array<float, evolab::kRegisterSocketCount>& drive) {
+  RegisterTemplate t;
+  t.expected.fill(3.5f);
+  t.width = 7.0f;
+  t.drive = drive;
+  return t;
+}
+
+void route(evolab::Organism& o, std::uint32_t id,
+           const std::array<float, evolab::kRegisterSocketCount>& drive) {
+  evolab::SkeletonNode* node = o.findNode(id);
+  REQUIRE(node != nullptr);
+  node->energyRegister.templates = {anyPattern(drive)};
+}
+
+std::array<float, evolab::kRegisterSocketCount> drives(std::initializer_list<std::pair<int, float>> d) {
+  std::array<float, evolab::kRegisterSocketCount> out{};
+  for (const auto& [s, v] : d) {
+    out[static_cast<std::size_t>(s)] = v;
+  }
+  return out;
+}
+
+std::uint32_t carriedOn(const evolab::Organism& o, std::uint32_t src, std::uint32_t dst) {
+  std::uint32_t total = 0;
+  for (const evolab::NeuralAxon& a : o.neuralAxons) {
+    if (a.srcNodeId == src && a.dstNodeId == dst) {
+      total += a.lastCarriedBytes;
+    }
+  }
+  return total;
+}
+
+const evolab::NeuralAxon* axonFrom(const evolab::Organism& o, std::uint32_t src, std::uint32_t dst) {
+  return o.findNeuralAxon(src, dst);
+}
+
+// --- Clean room (as in test_single_camper_plumbing.cpp) --------------------------------------
+
+float clearanceRadius(const evolab::BarrenWorld& world, float x, float z) {
+  const int res = world.heightmap().resolution;
+  const float half = static_cast<float>(res - 1) * kCell * 0.5f;
+  float minHit = 1.0e9f;
+  for (int i = 0; i < 32; ++i) {
+    const float angle = static_cast<float>(i) * 6.2831853f / 32.0f;
+    for (float r = kCell * 0.5f; r < 40.0f; r += kCell * 0.5f) {
+      const float px = x + std::sin(angle) * r;
+      const float pz = z + std::cos(angle) * r;
+      if (std::abs(px) > half || std::abs(pz) > half || !world.isWetWorld(px, pz, kCell)) {
+        minHit = std::min(minHit, r);
+        break;
+      }
+    }
+  }
+  return minHit;
+}
+
+evolab::TideConfig stillWater() {
+  evolab::TideConfig tide;
+  tide.amplitude = 0.0f;
+  tide.periodTicks = 0.0f;
+  return tide;
+}
+
+evolab::EnergonConfig noSunfall() {
+  evolab::EnergonConfig config;
+  config.spawnRateMax = 0.0f;
+  return config;
+}
+
+struct Room {
+  evolab::SimConfig config;
+  evolab::BarrenWorld world;
+  evolab::EnergonField energon;
+  evolab::CellPopulation population;
+  evolab::harness::FeedbagHarness feedbag;
+  std::uint32_t camperId = 0;
+
+  explicit Room(evolab::harness::FoodSchedule schedule = {})
+      : world(config.seed, config.resolution, evolab::Tide(stillWater())),
+        energon(42, noSunfall()),
+        feedbag(schedule) {
+    const int res = world.heightmap().resolution;
+    const float half = static_cast<float>(res - 1) * kCell * 0.5f;
+    float bestClear = 0.0f;
+    float bestX = 0.0f;
+    float bestZ = 0.0f;
+    for (float x = -half; x <= half; x += kCell) {
+      for (float z = -half; z <= half; z += kCell) {
+        if (!world.isWetWorld(x, z, kCell)) {
+          continue;
+        }
+        const float clear = clearanceRadius(world, x, z);
+        if (clear > bestClear) {
+          bestClear = clear;
+          bestX = x;
+          bestZ = z;
+        }
+      }
+    }
+    REQUIRE(population.seedCamperAt(world, kCell, kHeight, bestX, bestZ, 42));
+    camperId = population.organisms().front().id;
+    population.findById(camperId)->disableTideAdvection = true;
+    feedbag.attach(camperId);
+  }
+  evolab::Organism* camper() { return population.findById(camperId); }
+  void step() {
+    world.tick();
+    energon.tick(world, 1.0f, kCell, kHeight, 1);
+    feedbag.supply(population, energon, kCell, world.tickCount());
+    population.tick(world, energon, kCell, kHeight, 1.0f);
+  }
+};
+
+double fillOf(const evolab::Organism& o, std::uint32_t id) {
+  const evolab::SkeletonNode* n = o.findNode(id);
+  if (n == nullptr || !n->alive) {
+    return 0.0;
+  }
+  const auto cap = evolab::capacity::storeCapacity(o, *n);
+  return cap > 0 ? static_cast<double>(n->store.size()) / static_cast<double>(cap) : 0.0;
+}
+
+bool templatesEqual(const RegisterTemplate& a, const RegisterTemplate& b) {
+  return a.expected == b.expected && a.width == b.width && a.drive == b.drive;
+}
+
+bool registersEqual(const evolab::EnergyRegister& a, const evolab::EnergyRegister& b) {
+  if (a.templates.size() != b.templates.size()) {
+    return false;
+  }
+  for (std::size_t i = 0; i < a.templates.size(); ++i) {
+    if (!templatesEqual(a.templates[i], b.templates[i])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+}  // namespace
+
+// --- 1. The match ------------------------------------------------------------------------------
+
+TEST_CASE("push 1: the best-matching template wins and its routing is applied", "[push]") {
+  using evolab::stem::RegisterInputs;
+  SECTION("the match formula, absent slots left out") {
+    RegisterTemplate t;
+    t.expected.fill(4.0f);
+    t.width = 2.0f;
+    RegisterInputs in{};
+    in[evolab::kRegisterOwnSlot] = 3;
+    in[1 + 2] = 5;  // socket 2
+    // mean of ((3 - 4) / 2)^2 and ((5 - 4) / 2)^2 = 0.25
+    CHECK(evolab::stem::templateMatch(t, in) == Catch::Approx(std::exp(-0.25f)));
+    // What a template expects on an absent slot does not matter.
+    t.expected[1 + 5] = 0.0f;
+    t.expected[1 + 7] = 7.0f;
+    CHECK(evolab::stem::templateMatch(t, in) == Catch::Approx(std::exp(-0.25f)));
+    in = {};
+    CHECK(evolab::stem::templateMatch(t, in) == 0.0f);
+  }
+
+  SECTION("best match, ties to the earlier template, empty register") {
+    RegisterTemplate low = anyPattern(drives({{0, 1.0f}}));
+    RegisterTemplate high = anyPattern(drives({{1, 1.0f}}));
+    low.expected.fill(1.0f);
+    high.expected.fill(5.0f);
+    low.width = high.width = 1.5f;
+    evolab::EnergyRegister reg;
+    reg.templates = {low, high};
+    RegisterInputs in{};
+    in[0] = 5;
+    in[1] = 6;
+    CHECK(evolab::stem::bestTemplate(reg, in) == 1);
+    in[0] = 1;
+    in[1] = 0;
+    CHECK(evolab::stem::bestTemplate(reg, in) == 0);
+    in[0] = 3;  // equidistant: the earlier wins
+    in[1] = std::nullopt;
+    CHECK(evolab::stem::bestTemplate(reg, in) == 0);
+    CHECK(evolab::stem::bestTemplate(evolab::EnergyRegister{}, in) == -1);
+  }
+
+  SECTION("in a body: the winner's drives set which sockets carry") {
+    // X at the centre, Y north (X's socket 0), Z east (X's socket 2); both send to X too.
+    evolab::Organism o = stemBody({stemCell(1, 0, 0, 5000), stemCell(2, 0, 1.05f, 100),
+                                   stemCell(3, 1.05f, 0, 100)},
+                                  {{1, 2}, {1, 3}, {2, 1}, {3, 1}});
+    REQUIRE(axonFrom(o, 1, 2)->srcSocket == 0);
+    REQUIRE(axonFrom(o, 1, 3)->srcSocket == 2);
+    RegisterTemplate feedNorth = anyPattern(drives({{0, 1.0f}}));
+    RegisterTemplate feedEast = anyPattern(drives({{2, 1.0f}}));
+    feedNorth.expected.fill(1.0f);  // a hungry neighbour in the north socket
+    feedEast.expected.fill(6.0f);   // a full one
+    feedNorth.width = feedEast.width = 2.0f;
+    o.findNode(1)->energyRegister.templates = {feedNorth, feedEast};
+    o.findNode(1)->lastEmittedByte = 1;
+    // What X received last on each socket.
+    for (evolab::NeuralAxon& a : o.neuralAxons) {
+      if (a.dstNodeId == 1) {
+        a.lastReceived = {1, true, 7};
+      }
+    }
+    evolab::Rng rng(1);
+    evolab::stem::push(o, 7, rng);
+    CHECK(o.findNode(1)->lastTemplate == 0);
+    CHECK(carriedOn(o, 1, 2) == 21u);  // drive 1 x bandwidth 21 (feed weight 0.33 x 64)
+    CHECK(carriedOn(o, 1, 3) == 0u);
+    CHECK(axonFrom(o, 1, 2)->lastDrive == 1.0f);
+    CHECK(axonFrom(o, 1, 3)->lastDrive == 0.0f);
+    for (evolab::NeuralAxon& a : o.neuralAxons) {
+      if (a.dstNodeId == 1) {
+        a.lastReceived = {6, true, 8};
+      }
+    }
+    o.findNode(1)->lastEmittedByte = 6;
+    evolab::stem::push(o, 8, rng);
+    CHECK(o.findNode(1)->lastTemplate == 1);
+    CHECK(carriedOn(o, 1, 2) == 0u);
+    CHECK(carriedOn(o, 1, 3) > 0u);
+    CHECK(evolab::stem::ledgerImbalancedNodes(o) == 0);
+  }
+}
+
+// --- 2.-7. The push --------------------------------------------------------------------------
+
+TEST_CASE("push 2: the fill gradient is ignored: a cell pushes into a fuller one", "[push]") {
+  const std::size_t full = evolab::kStemCellStorageMaxBytes - 1000;
+  evolab::Organism o = stemBody({stemCell(1, 0, 0, 200), stemCell(2, 0, 1.05f, full)}, {{1, 2}});
+  route(o, 1, drives({{0, 1.0f}}));
+  route(o, 2, drives({}));  // the fuller cell pushes nothing back
+  const std::int64_t before = evolab::stem::organismEnergy(o);
+  evolab::Rng rng(2);
+  evolab::stem::push(o, 1, rng);
+  const evolab::NeuralAxon* a = axonFrom(o, 1, 2);
+  CHECK(a->lastCarriedBytes == 21u);  // up the gradient, the full drive x bandwidth
+  CHECK(o.findNode(1)->store.size() == 200u - 21u);
+  CHECK(o.findNode(2)->store.size() > full);
+  CHECK(evolab::stem::organismEnergy(o) == before);
+  CHECK(evolab::stem::ledgerImbalancedNodes(o) == 0);
+  // A drive of 0.5: half the bandwidth, on average (stochastic rounding of 10.5). From a fresh
+  // body: the push above moved the feed weight (Hebbian bandwidth learning).
+  o = stemBody({stemCell(1, 0, 0, 200), stemCell(2, 0, 1.05f, full)}, {{1, 2}});
+  route(o, 1, drives({{0, 0.5f}}));
+  route(o, 2, drives({}));
+  std::uint64_t sum = 0;
+  constexpr int kTicks = 400;
+  for (int t = 0; t < kTicks; ++t) {
+    evolab::Organism c = o;
+    evolab::Rng r(static_cast<std::uint64_t>(t) + 100);
+    evolab::stem::push(c, 2, r);
+    const std::uint32_t carried = axonFrom(c, 1, 2)->lastCarriedBytes;
+    CHECK((carried == 10u || carried == 11u));
+    sum += carried;
+  }
+  CHECK(static_cast<double>(sum) / kTicks == Catch::Approx(10.5).margin(0.25));
+}
+
+TEST_CASE("push 3: the push is limited by the sender's spendable store and the receiver's room",
+          "[push]") {
+  SECTION("spendable: held less the sender's own one-tick upkeep, shared in proportion") {
+    // X holds 10 and has no inbound axon: upkeep 1, spendable 9, wanted 21 + 21.
+    evolab::Organism o = stemBody({stemCell(1, 0, 0, 10), stemCell(2, 0, 1.05f, 0),
+                                   stemCell(3, 1.05f, 0, 0)},
+                                  {{1, 2}, {1, 3}});
+    route(o, 1, drives({{0, 1.0f}, {2, 1.0f}}));
+    std::uint64_t sum = 0;
+    for (int t = 0; t < 200; ++t) {
+      evolab::Organism c = o;
+      evolab::Rng r(static_cast<std::uint64_t>(t) + 5);
+      evolab::stem::push(c, 1, r);
+      const std::uint32_t a = carriedOn(c, 1, 2);
+      const std::uint32_t b = carriedOn(c, 1, 3);
+      CHECK((a == 4u || a == 5u));  // 4.5 each
+      CHECK((b == 4u || b == 5u));
+      CHECK(a + b <= 10u);  // never past what it holds
+      sum += a + b;
+      CHECK(evolab::stem::ledgerImbalancedNodes(c) == 0);
+    }
+    CHECK(static_cast<double>(sum) / 200.0 == Catch::Approx(9.0).margin(0.3));
+  }
+
+  SECTION("room: a receiver near its capacity takes only its room") {
+    const std::size_t cap = evolab::kStemCellStorageMaxBytes;
+    evolab::Organism o = stemBody({stemCell(1, 0, 0, 5000), stemCell(2, 0, 1.05f, cap - 5),
+                                   stemCell(3, 1.05f, 0, 0)},
+                                  {{1, 2}, {3, 2}});
+    route(o, 1, drives({{0, 1.0f}}));
+    o.findNode(3)->store.assign(5000, evolab::kNeuronConfidenceNeutral);
+    o.findNode(3)->ledgerBirthIn = 5000;
+    REQUIRE(axonFrom(o, 3, 2)->srcSocket == 7);  // Y is north-west of Z
+    route(o, 3, drives({{7, 1.0f}}));
+    evolab::Rng rng(3);
+    evolab::stem::push(o, 1, rng);
+    // Room 5 shared by two senders wanting 21 each: 2.5 each, never past the room.
+    CHECK(carriedOn(o, 1, 2) + carriedOn(o, 3, 2) <= 5u);
+    CHECK(carriedOn(o, 1, 2) >= 2u);
+    CHECK(carriedOn(o, 3, 2) >= 2u);
+    CHECK(o.findNode(2)->store.size() <= cap);
+    CHECK(evolab::stem::ledgerImbalancedNodes(o) == 0);
+  }
+}
+
+TEST_CASE("push 4: the push is order-independent", "[push]") {
+  // A gen-0 camper with routings that drive every wired socket, from deep stores.
+  Room room;
+  evolab::Organism o = *room.camper();
+  for (evolab::SkeletonNode& n : o.nodes) {
+    n.store.resize(std::min<std::size_t>(evolab::capacity::storeCapacity(o, n) / 2 + 10,
+                                         n.store.size() + 100000),
+                   evolab::kNeuronConfidenceNeutral);
+    n.ledgerBirthIn = n.store.size();
+    n.ledgerIngested = n.ledgerAxonIn = n.ledgerAxonOut = n.ledgerSpent = 0;
+    n.ledgerBuiltOut = n.ledgerReleased = n.ledgerDiscarded = 0;
+    route(o, n.id, drives({{0, 0.9f}, {1, 0.6f}, {3, 0.4f}, {4, 1.0f}, {5, 0.3f}, {7, 0.7f}}));
+  }
+  evolab::Organism reversed = o;
+  std::reverse(reversed.neuralAxons.begin(), reversed.neuralAxons.end());
+  evolab::Rng r1(9);
+  evolab::Rng r2(9);
+  evolab::stem::push(o, 1, r1);
+  evolab::stem::push(reversed, 1, r2);
+  int flowing = 0;
+  for (const evolab::NeuralAxon& a : o.neuralAxons) {
+    const evolab::NeuralAxon* b = reversed.findNeuralAxonById(a.id);
+    REQUIRE(b != nullptr);
+    INFO("axon " << a.id << " " << a.srcNodeId << "->" << a.dstNodeId);
+    CHECK(a.lastCarriedBytes == b->lastCarriedBytes);
+    flowing += a.lastCarriedBytes > 0 ? 1 : 0;
+  }
+  CHECK(flowing > 4);
+  for (const evolab::SkeletonNode& n : o.nodes) {
+    CHECK(n.store.size() == reversed.findNode(n.id)->store.size());
+  }
+  CHECK(o.ledgerHeat == reversed.ledgerHeat);
+}
+
+TEST_CASE("push 5: twins share their socket's drive, each carrying drive x its own bandwidth",
+          "[push][twins]") {
+  evolab::Organism o = stemBody({stemCell(1, 0, 0, 5000), stemCell(2, 0, 1.05f, 0)},
+                                {{1, 2}, {1, 2}, {2, 1}});
+  std::vector<evolab::NeuralAxon*> twins;
+  for (evolab::NeuralAxon& a : o.neuralAxons) {
+    if (a.srcNodeId == 1) {
+      twins.push_back(&a);
+    }
+  }
+  REQUIRE(twins.size() == 2);
+  CHECK(twins[0]->id != twins[1]->id);
+  // Twins and the reverse axon sit in the neighbour's one socket at each end.
+  CHECK(twins[0]->srcSocket == 0);
+  CHECK(twins[1]->srcSocket == 0);
+  CHECK(axonFrom(o, 2, 1)->dstSocket == 0);
+  CHECK(twins[0]->dstSocket == axonFrom(o, 2, 1)->srcSocket);
+  // Their own bandwidths: 0.33 -> 21 bytes, 0.75 -> 48.
+  twins[1]->feedWeight = 0.75f;
+  twins[1]->feedWeightGene = 0.75f;
+  route(o, 1, drives({{0, 0.5f}}));
+  std::uint64_t sumA = 0;
+  std::uint64_t sumB = 0;
+  constexpr int kTicks = 300;
+  for (int t = 0; t < kTicks; ++t) {
+    evolab::Organism c = o;
+    evolab::Rng r(static_cast<std::uint64_t>(t) + 1);
+    evolab::stem::push(c, 1, r);
+    const evolab::NeuralAxon* a = c.findNeuralAxonById(twins[0]->id);
+    const evolab::NeuralAxon* b = c.findNeuralAxonById(twins[1]->id);
+    CHECK(a->lastDrive == 0.5f);
+    CHECK(b->lastDrive == 0.5f);
+    CHECK((a->lastCarriedBytes == 10u || a->lastCarriedBytes == 11u));  // 0.5 x 21
+    CHECK(b->lastCarriedBytes == 24u);                                  // 0.5 x 48
+    sumA += a->lastCarriedBytes;
+    sumB += b->lastCarriedBytes;
+  }
+  CHECK(static_cast<double>(sumA) / kTicks == Catch::Approx(10.5).margin(0.3));
+  CHECK(sumB == 24u * kTicks);
+}
+
+TEST_CASE("push 6: the ledger balances and every hop loses exactly the world entropy rate",
+          "[push][heat]") {
+  evolab::Organism o = stemBody({stemCell(1, 0, 0, 200000), stemCell(2, 0, 1.05f, 1000),
+                                 stemCell(3, 1.05f, 0, 1000)},
+                                {{1, 2}, {1, 3}, {2, 1}});
+  for (evolab::NeuralAxon& a : o.neuralAxons) {
+    a.feedWeight = a.feedWeightGene = 1.0f;  // 64 bytes per hop
+  }
+  route(o, 1, drives({{0, 1.0f}, {2, 1.0f}}));
+  route(o, 2, drives({{4, 1.0f}}));
+  route(o, 3, drives({}));
+  const std::int64_t before = evolab::stem::organismEnergy(o);
+  std::uint64_t carriedTotal = 0;
+  std::uint64_t deliveredTotal = 0;
+  evolab::Rng rng(4);
+  for (int t = 1; t <= 500; ++t) {
+    std::map<std::uint32_t, std::uint64_t> inBefore;
+    for (const evolab::SkeletonNode& n : o.nodes) {
+      inBefore[n.id] = n.ledgerAxonIn;
+    }
+    const std::uint64_t heatBefore = o.ledgerHeat;
+    evolab::stem::push(o, static_cast<std::uint64_t>(t), rng);
+    std::uint64_t carried = 0;
+    for (const evolab::NeuralAxon& a : o.neuralAxons) {
+      carried += a.lastCarriedBytes;
+      // Each hop: delivered is the carried bytes x 0.97, rounded (floor or ceiling).
+      if (a.lastCarriedBytes > 0) {
+        const std::uint64_t got = o.findNode(a.dstNodeId)->ledgerAxonIn - inBefore[a.dstNodeId];
+        const double exact = a.lastCarriedBytes * static_cast<double>(evolab::kAxonHopEta);
+        // (Node 1 receives from one axon only, the others from one too.)
+        CHECK(static_cast<double>(got) >= std::floor(exact));
+        CHECK(static_cast<double>(got) <= std::ceil(exact));
+      }
+    }
+    std::uint64_t delivered = 0;
+    for (const evolab::SkeletonNode& n : o.nodes) {
+      delivered += n.ledgerAxonIn - inBefore[n.id];
+    }
+    CHECK(o.ledgerHeat - heatBefore == carried - delivered);  // the loss is heat, paid by the sender
+    carriedTotal += carried;
+    deliveredTotal += delivered;
+  }
+  CHECK(evolab::stem::ledgerImbalancedNodes(o) == 0);
+  CHECK(evolab::stem::organismEnergy(o) == before);
+  const double loss = 1.0 - static_cast<double>(deliveredTotal) / static_cast<double>(carriedTotal);
+  std::cout << "[push 6] carried=" << carriedTotal << " delivered=" << deliveredTotal
+            << " loss=" << loss << '\n';
+  CHECK(loss == Catch::Approx(evolab::kEntropyRate).margin(2.0e-4));
+}
+
+TEST_CASE("push 7: routing through a middle cell pays the hop loss twice", "[push][heat]") {
+  // X -> Y -> Z in a line; Y passes on all it holds above its upkeep.
+  evolab::Organism o = stemBody({stemCell(1, 0, 0, 0), stemCell(2, 0, 1.05f, 0),
+                                 stemCell(3, 0, 2.10f, 0)},
+                                {{1, 2}, {2, 3}});
+  for (evolab::NeuralAxon& a : o.neuralAxons) {
+    a.feedWeight = a.feedWeightGene = 1.0f;
+  }
+  route(o, 1, drives({{0, 1.0f}}));
+  route(o, 2, drives({{0, 1.0f}}));
+  route(o, 3, drives({}));
+  constexpr std::size_t kSent = 10000;
+  o.findNode(1)->store.assign(kSent + 1, evolab::kNeuronConfidenceNeutral);  // + its upkeep
+  o.findNode(1)->ledgerBirthIn = kSent + 1;
+  o.findNode(2)->store.assign(2, evolab::kNeuronConfidenceNeutral);  // its own upkeep (1 + 1)
+  o.findNode(2)->ledgerBirthIn = 2;
+  evolab::Rng rng(6);
+  for (int t = 1; t <= 600; ++t) {
+    evolab::stem::push(o, static_cast<std::uint64_t>(t), rng);
+  }
+  const evolab::SkeletonNode& x = *o.findNode(1);
+  const evolab::SkeletonNode& z = *o.findNode(3);
+  std::cout << "[push 7] sent=" << x.ledgerAxonOut << " arrived=" << z.ledgerAxonIn << " ratio="
+            << static_cast<double>(z.ledgerAxonIn) / static_cast<double>(x.ledgerAxonOut) << '\n';
+  CHECK(x.ledgerAxonOut == kSent);
+  CHECK(static_cast<double>(z.ledgerAxonIn) / static_cast<double>(kSent) ==
+        Catch::Approx(evolab::kAxonHopEta * evolab::kAxonHopEta).margin(1.5e-3));
+  CHECK(evolab::stem::ledgerImbalancedNodes(o) == 0);
+}
+
+// --- 8.-9. Fruiting = a push into an empty socket ----------------------------------------------
+
+TEST_CASE("push 8: an empty-socket drive fills a sac, builds a placenta at that socket, and the "
+          "factory completes a child when fed",
+          "[push][fruiting]") {
+  Room room;
+  evolab::Organism& parent = *room.camper();
+  evolab::SkeletonNode& hub = *parent.findNode(C);
+  // Gen-0 does not fruit: every drive on an empty socket is 0.
+  for (std::uint8_t s = 0; s < evolab::kWorldHubSocketCount; ++s) {
+    if (!evolab::socketEmpty(parent, C, s)) {
+      continue;
+    }
+    for (const RegisterTemplate& t : hub.energyRegister.templates) {
+      CHECK(t.drive[s] == 0.0f);
+    }
+  }
+  // Mutant gene values (not tuned constants): the computer drives its empty socket 1 in both
+  // templates, and the bud's computer starts with a smaller store (the gen-0 seed, 172,737, is
+  // more than this parent's surplus can send down the cord: see the research log, 2026-11-26 (i)).
+  constexpr std::uint8_t kSocket = 1;
+  REQUIRE(evolab::socketEmpty(parent, C, kSocket));
+  for (RegisterTemplate& t : hub.energyRegister.templates) {
+    t.drive[kSocket] = 1.0f;
+  }
+  hub.startingStoreGene = 20000.0f;
+  const std::uint64_t builtOutBefore = hub.ledgerBuiltOut;
+
+  std::optional<std::uint64_t> sacSeen;
+  std::optional<std::uint64_t> placentaBuilt;
+  std::optional<std::uint64_t> born;
+  int ledgerBad = 0;
+  std::int64_t passDrift = 0;
+  std::int64_t auditDrift = 0;
+  std::uint32_t childId = 0;
+  for (int t = 0; t < 4000 && !born; ++t) {
+    room.step();
+    evolab::Organism* o = room.camper();
+    REQUIRE(o != nullptr);
+    ledgerBad += evolab::stem::ledgerImbalancedNodes(*o);
+    passDrift += std::abs(room.population.lastReproductionReport().energyDrift);
+    auditDrift += std::abs(room.population.energyAudit().drift());
+    if (!sacSeen && !o->sacs.empty()) {
+      sacSeen = room.world.tickCount();
+      CHECK(o->sacs.front().cellId == C);
+      CHECK(o->sacs.front().socket == kSocket);
+      CHECK(o->sacs.front().store.size() < 24u);  // not yet the build cost
+    }
+    if (!placentaBuilt && !o->buds.empty()) {
+      placentaBuilt = room.world.tickCount();
+      const evolab::BudState& bud = o->buds.front();
+      CHECK(bud.hubNodeId == C);
+      const evolab::NeuralAxon* cord = o->findNeuralAxonById(bud.cordAxonId);
+      REQUIRE(cord != nullptr);
+      CHECK(cord->cord);
+      CHECK(cord->srcSocket == kSocket);  // built at the driven socket
+      CHECK(cord->boneAngle == Catch::Approx(evolab::hubSocketAngleRad(0.0f, kSocket)));
+      CHECK(cord->structuralMass == 16u);
+      const evolab::SkeletonNode* placenta = o->findNode(bud.placentaNodeId);
+      REQUIRE(placenta != nullptr);
+      CHECK(placenta->structuralMass == 8u);
+      // The sac paid the build, not the hub: the rest of the sac is the placenta's store.
+      CHECK(o->findNode(C)->ledgerBuiltOut == builtOutBefore);
+      CHECK(placenta->ledgerBirthIn > 0u);
+      CHECK(o->sacs.empty());
+      // The placenta is fed by the hub's drive down the cord from now on.
+    }
+    const evolab::ReproductionPassReport& rep = room.population.lastReproductionReport();
+    if (rep.births > 0) {
+      born = room.world.tickCount();
+      for (const evolab::Organism& other : room.population.organisms()) {
+        if (other.id != room.camperId && other.createdAtTick == *born) {
+          childId = other.id;
+        }
+      }
+    }
+  }
+  std::cout << "[push 8] sac=" << (sacSeen ? static_cast<long long>(*sacSeen) : -1)
+            << " placenta=" << (placentaBuilt ? static_cast<long long>(*placentaBuilt) : -1)
+            << " birth=" << (born ? static_cast<long long>(*born) : -1)
+            << " ledgerBad=" << ledgerBad << " passDrift=" << passDrift
+            << " auditDrift=" << auditDrift << '\n';
+  REQUIRE(sacSeen.has_value());
+  REQUIRE(placentaBuilt.has_value());
+  CHECK(*placentaBuilt > *sacSeen);
+  REQUIRE(born.has_value());
+  const evolab::Organism* child = room.population.findById(childId);
+  REQUIRE(child != nullptr);
+  CHECK(evolab::organismHasCampNeuronFloor(*child));
+  CHECK(evolab::countDanglingAxons(*child) == 0);
+  CHECK_FALSE(child->findNode(C)->energyRegister.templates.empty());  // inherited (with entropy)
+  CHECK(ledgerBad == 0);
+  CHECK(passDrift == 0);
+  CHECK(auditDrift == 0);
+}
+
+TEST_CASE("push 9: a drive that stops leaves the sac to decay into the water", "[push][fruiting]") {
+  SECTION("unit: unfed for the forgetting time, the sac's contents go to the field, less entropy") {
+    // A stem cell is not a site that can build (no four-type set), so its sac only fills.
+    evolab::Organism o = stemBody({stemCell(1, 0, 0, 5000), stemCell(2, 0, 1.05f, 0)}, {{1, 2}});
+    o.forgetTicks = 100.0f;
+    route(o, 1, drives({{3, 0.5f}}));  // socket 3 is empty
+    REQUIRE(evolab::socketEmpty(o, 1, 3));
+    evolab::Rng rng(8);
+    const std::int64_t before = evolab::stem::organismEnergy(o);
+    for (std::uint64_t t = 1; t <= 10; ++t) {
+      evolab::stem::push(o, t, rng);
+    }
+    REQUIRE(o.sacs.size() == 1);
+    CHECK(o.sacs.front().socket == 3);
+    CHECK(o.sacs.front().lastFedTick == 10u);
+    const std::size_t held = o.sacs.front().store.size();
+    CHECK(held > 90u);  // ~10.5 a tick less the hop loss
+    CHECK(held < 115u);
+    CHECK(evolab::stem::organismEnergy(o) == before);  // the sac is counted
+    route(o, 1, drives({}));  // the drive stops
+    evolab::EnergonField field(42);
+    for (std::uint64_t t = 11; t < 110; ++t) {
+      evolab::stem::push(o, t, rng);
+      CHECK(evolab::settleBudSacs(o, field, t, rng) == 0);
+    }
+    REQUIRE(o.sacs.size() == 1);
+    CHECK(o.sacs.front().store.size() == held);  // nothing more arrives, nothing leaks yet
+    const std::uint64_t heatBefore = o.ledgerHeat;
+    const std::uint64_t fieldBefore = o.ledgerReleasedToField;
+    CHECK(evolab::settleBudSacs(o, field, 110, rng) == 1);
+    CHECK(o.sacs.empty());
+    const std::uint64_t heat = o.ledgerHeat - heatBefore;
+    const std::uint64_t released = o.ledgerReleasedToField - fieldBefore;
+    CHECK(heat + released == held);
+    CHECK(heat >= static_cast<std::uint64_t>(std::floor(held * evolab::kEntropyRate)));
+    CHECK(evolab::stem::organismEnergy(o) == before);
+    CHECK(evolab::stem::ledgerImbalancedNodes(o) == 0);
+  }
+
+  SECTION("clean room: a short drive, then none: the sac waits a day, then decays") {
+    Room room;
+    evolab::Organism& o = *room.camper();
+    for (RegisterTemplate& t : o.findNode(C)->energyRegister.templates) {
+      t.drive[1] = 0.3f;  // ~6 bytes a tick: under the build cost after one tick
+    }
+    room.step();
+    REQUIRE(room.camper()->sacs.size() == 1);
+    const std::size_t held = room.camper()->sacs.front().store.size();
+    CHECK(held > 0u);
+    CHECK(held < 24u);
+    for (RegisterTemplate& t : room.camper()->findNode(C)->energyRegister.templates) {
+      t.drive[1] = 0.0f;
+    }
+    const auto forget = static_cast<int>(room.camper()->forgetTicks);
+    int decayedAt = -1;
+    std::int64_t auditDrift = 0;
+    for (int t = 1; t <= forget + 5; ++t) {
+      room.step();
+      auditDrift += std::abs(room.population.energyAudit().drift());
+      if (room.population.lastReproductionReport().sacsDecayed > 0) {
+        decayedAt = t;
+        break;
+      }
+      CHECK(room.camper()->sacs.front().store.size() == held);
+      CHECK(room.camper()->buds.empty());
+    }
+    std::cout << "[push 9] forgetTicks=" << forget << " sac=" << held << " decayedAfter="
+              << decayedAt << '\n';
+    CHECK(decayedAt >= forget - 1);
+    CHECK(decayedAt <= forget + 1);
+    CHECK(room.camper()->sacs.empty());
+    CHECK(room.camper()->buds.empty());
+    CHECK(auditDrift == 0);
+  }
+}
+
+// --- 10. Inheritance --------------------------------------------------------------------------
+
+TEST_CASE("push 10: register templates are inherited: exact without entropy, jittered with it",
+          "[push][genome]") {
+  Room room;
+  evolab::Organism parent = *room.camper();
+  // Every template its own values, so a mix-up of cells or templates shows.
+  {
+    float v = 0.0f;
+    for (evolab::SkeletonNode& n : parent.nodes) {
+      for (RegisterTemplate& t : n.energyRegister.templates) {
+        for (float& e : t.expected) {
+          v += 1.0f;
+          e = std::fmod(0.37f * v, 7.0f);
+        }
+        t.width = 0.5f + 0.1f * v;
+        for (std::size_t s = 0; s < t.drive.size(); ++s) {
+          t.drive[s] = std::fmod(0.13f * (v + static_cast<float>(s)), 1.0f);
+        }
+      }
+    }
+  }
+  const evolab::Genome germline = evolab::extractGenome(parent);
+  for (const evolab::LocusGenes& locus : germline.loci) {
+    CHECK(registersEqual(locus.energyRegister, parent.findNode(locus.locusId)->energyRegister));
+  }
+
+  SECTION("entropy off: copy, built body and a born child carry the same templates and sockets") {
+    const evolab::GenomeCopyRates off{0.0f, 0.0f};
+    evolab::Rng rng(1);
+    const evolab::Genome copy = evolab::copyGenomeWithEntropy(germline, rng, off);
+    const evolab::Organism body = evolab::buildBodyFromGenome(copy);
+    for (const evolab::LocusGenes& locus : germline.loci) {
+      CHECK(registersEqual(locus.energyRegister, evolab::genomeLocusGenes(copy, locus.locusId)->energyRegister));
+      CHECK(registersEqual(locus.energyRegister, body.findNode(locus.locusId)->energyRegister));
+    }
+    for (std::size_t k = 0; k < germline.axons.size(); ++k) {
+      CHECK(copy.axons[k].srcSocket == germline.axons[k].srcSocket);
+      CHECK(copy.axons[k].dstSocket == germline.axons[k].dstSocket);
+    }
+    // Through the real bud build (other ids while attached) and abscission.
+    evolab::ParthenogenesisPassOptions options;
+    options.copyRates = off;
+    evolab::Organism mother = parent;
+    evolab::Rng buildRng(3);
+    REQUIRE(evolab::initiateBud(mother, mother.computerNodeId, kCell, 1, buildRng, options));
+    evolab::SkeletonNode* placenta = mother.findNode(mother.buds.front().placentaNodeId);
+    placenta->store.assign(evolab::kParthenogenesisChildEndowmentBytes + 10000u,
+                           evolab::kNeuronConfidenceNeutral);
+    placenta->ledgerBirthIn += placenta->store.size();
+    while (!evolab::budPlanComplete(mother.buds.front())) {
+      REQUIRE(evolab::tryBuildStep(mother, 0, buildRng));
+    }
+    std::vector<evolab::Organism> newborns;
+    std::uint32_t nextId = 500;
+    evolab::BudReleaseResult result;
+    for (std::uint64_t seed = 1; seed < 200 && !result.born; ++seed) {
+      evolab::Organism attempt = mother;
+      newborns.clear();
+      evolab::Rng r(seed);
+      result = evolab::releaseBud(attempt, 0, newborns, room.energon, room.world, kCell, kHeight,
+                                  1, nextId, r);
+    }
+    REQUIRE(result.born);
+    const evolab::Organism& child = newborns.front();
+    for (const evolab::SkeletonNode& n : child.nodes) {
+      const evolab::LocusGenes* g = evolab::genomeLocusGenes(germline, n.id);
+      REQUIRE(g != nullptr);
+      CHECK(registersEqual(n.energyRegister, g->energyRegister));
+    }
+    // The child's axons sit in the parent's sockets.
+    for (const evolab::NeuralAxon& a : child.neuralAxons) {
+      const evolab::NeuralAxon* pa = parent.findNeuralAxon(a.srcNodeId, a.dstNodeId);
+      REQUIRE(pa != nullptr);
+      CHECK(a.srcSocket == pa->srcSocket);
+      CHECK(a.dstSocket == pa->dstSocket);
+    }
+  }
+
+  SECTION("entropy on: patterns and widths jittered, drives jittered additively within [0, 1]") {
+    const float r = evolab::kChaosJitterRate;
+    const evolab::GenomeCopyRates jitterOnly{r, 0.0f};
+    int varied = 0;
+    int outOfBounds = 0;
+    int zeroMoved = 0;
+    const float eps = 1.0e-4f;
+    evolab::Genome zeros = germline;  // every drive 0, as on a gen-0 empty socket
+    for (evolab::LocusGenes& l : zeros.loci) {
+      for (RegisterTemplate& t : l.energyRegister.templates) {
+        t.drive.fill(0.0f);
+      }
+    }
+    for (int i = 0; i < 200; ++i) {
+      evolab::Rng rng(static_cast<std::uint64_t>(i) + 7);
+      const evolab::Genome c = evolab::copyGenomeWithEntropy(germline, rng, jitterOnly);
+      for (std::size_t k = 0; k < c.loci.size(); ++k) {
+        const auto& q = c.loci[k].energyRegister.templates;
+        const auto& p = germline.loci[k].energyRegister.templates;
+        REQUIRE(q.size() == p.size());
+        for (std::size_t t = 0; t < q.size(); ++t) {
+          for (std::size_t s = 0; s < q[t].expected.size(); ++s) {
+            outOfBounds += std::abs(q[t].expected[s] - p[t].expected[s]) <= r * 7.0f + eps ? 0 : 1;
+            outOfBounds += q[t].expected[s] >= 0.0f && q[t].expected[s] <= 7.0f ? 0 : 1;
+            varied += q[t].expected[s] != p[t].expected[s] ? 1 : 0;
+          }
+          outOfBounds += q[t].width >= p[t].width * (1 - r) - eps &&
+                                 q[t].width <= p[t].width * (1 + r) + eps
+                             ? 0
+                             : 1;
+          varied += q[t].width != p[t].width ? 1 : 0;
+          for (std::size_t s = 0; s < q[t].drive.size(); ++s) {
+            outOfBounds += std::abs(q[t].drive[s] - p[t].drive[s]) <= r + eps ? 0 : 1;
+            outOfBounds += q[t].drive[s] >= 0.0f && q[t].drive[s] <= 1.0f ? 0 : 1;
+            varied += q[t].drive[s] != p[t].drive[s] ? 1 : 0;
+          }
+        }
+      }
+      evolab::Rng zr(static_cast<std::uint64_t>(i) + 70000);
+      const evolab::Genome z = evolab::copyGenomeWithEntropy(zeros, zr, jitterOnly);
+      for (const evolab::LocusGenes& l : z.loci) {
+        for (const RegisterTemplate& t : l.energyRegister.templates) {
+          for (float d : t.drive) {
+            zeroMoved += d > 0.0f ? 1 : 0;
+            outOfBounds += d >= 0.0f && d <= r + eps ? 0 : 1;
+          }
+        }
+      }
+    }
+    INFO("varied=" << varied << " zeroMoved=" << zeroMoved);
+    CHECK(outOfBounds == 0);
+    CHECK(varied > 17000);  // 5 templates x 18 genes x 200 copies: nearly all moved
+    CHECK(zeroMoved > 1000);  // a drive of 0 moves (about half the time upward)
+  }
+
+  SECTION("gen-0 spawn: empty-socket drives stay exactly 0 (gen-0 does not fruit)") {
+    for (int i = 0; i < 50; ++i) {
+      evolab::Organism o = evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 0, 0, 1.0f);
+      evolab::Rng rng(static_cast<std::uint64_t>(i) + 501);
+      o.finalizeSpawn(rng);
+      for (const evolab::SkeletonNode& n : o.nodes) {
+        for (std::uint8_t s = 0; s < evolab::kWorldHubSocketCount; ++s) {
+          if (evolab::socketEmpty(o, n.id, s)) {
+            for (const RegisterTemplate& t : n.energyRegister.templates) {
+              CHECK(t.drive[s] == 0.0f);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  SECTION("structure: templates duplicate, delete, insert and copy; a stack never empties") {
+    const evolab::GenomeCopyRates structuralOnly{0.0f, 0.5f};
+    int grew = 0;
+    int shrank = 0;
+    int converted = 0;
+    for (int i = 0; i < 400; ++i) {
+      evolab::Rng rng(static_cast<std::uint64_t>(i) + 4242);
+      const evolab::Genome c = evolab::copyGenomeWithEntropy(germline, rng, structuralOnly);
+      for (const evolab::LocusGenes& q : c.loci) {
+        REQUIRE_FALSE(q.energyRegister.templates.empty());
+        const evolab::LocusGenes* p = evolab::genomeLocusGenes(germline, q.locusId);
+        if (p == nullptr) {
+          continue;  // a duplicated or inserted locus
+        }
+        const std::size_t np = p->energyRegister.templates.size();
+        const std::size_t nq = q.energyRegister.templates.size();
+        grew += nq > np ? 1 : 0;
+        shrank += nq < np ? 1 : 0;
+        if (np == 2 && nq == 2 &&
+            templatesEqual(q.energyRegister.templates[0], q.energyRegister.templates[1])) {
+          ++converted;
+        }
+      }
+    }
+    INFO("grew=" << grew << " shrank=" << shrank << " converted=" << converted);
+    CHECK(grew > 0);
+    CHECK(shrank > 0);
+    CHECK(converted > 0);
+  }
+}
+
+// --- 11. Sockets ------------------------------------------------------------------------------
+
+TEST_CASE("push 11: every axon end sits in a socket, deterministically from its bone", "[push]") {
+  Room room;
+  const evolab::Organism& o = *room.camper();
+  SECTION("gen-0 torpedo: the batch rule (shortest bone first, ties to the negative turn)") {
+    // cell -> {neighbour -> socket}
+    const std::map<std::uint32_t, std::map<std::uint32_t, int>> expected = {
+        {M, {{P, 4}, {C, 3}, {A, 5}}},
+        {P, {{M, 0}, {C, 4}, {A, 3}}},
+        {C, {{P, 0}, {M, 7}, {A, 4}}},
+        {A, {{C, 0}, {P, 7}, {M, 1}}}};
+    for (const evolab::NeuralAxon& a : o.neuralAxons) {
+      INFO(a.srcNodeId << "->" << a.dstNodeId);
+      CHECK(static_cast<int>(a.srcSocket) == expected.at(a.srcNodeId).at(a.dstNodeId));
+      CHECK(static_cast<int>(a.dstSocket) == expected.at(a.dstNodeId).at(a.srcNodeId));
+    }
+    // Gen-0 routing seeds read those sockets: the mouth to C 0.67, to P and A 0.17; P and A to
+    // C; the computer's hungry template to every neighbour (within the gen-0 spawn jitter).
+    const auto& mouth = o.findNode(M)->energyRegister.templates.front().drive;
+    CHECK(mouth[3] == Catch::Approx(0.67f).margin(0.03f));
+    CHECK(mouth[4] == Catch::Approx(0.17f).margin(0.01f));
+    CHECK(mouth[5] == Catch::Approx(0.17f).margin(0.01f));
+    CHECK(o.findNode(P)->energyRegister.templates.front().drive[4] ==
+          Catch::Approx(1.0f).margin(0.031f));
+    CHECK(o.findNode(A)->energyRegister.templates.front().drive[0] ==
+          Catch::Approx(1.0f).margin(0.031f));
+    const auto& hub = o.findNode(C)->energyRegister.templates;
+    REQUIRE(hub.size() == 2);
+    for (int s : {0, 4, 7}) {
+      CHECK(hub[0].drive[static_cast<std::size_t>(s)] == Catch::Approx(1.0f).margin(0.031f));
+      CHECK(hub[1].drive[static_cast<std::size_t>(s)] == 0.0f);
+    }
+  }
+
+  SECTION("a new end: its neighbour's socket if it has one, else the nearest free one") {
+    evolab::Organism b = o;
+    // A twin of C -> M takes M's socket at both ends.
+    const evolab::NeuralAxon& twin = b.addNeuralAxon(*b.findNeuralAxon(C, M));
+    CHECK(twin.srcSocket == 7);
+    CHECK(twin.dstSocket == 3);
+    // An unseated axon from C to a new cell to its east: C's socket 2 is free.
+    b.nodes.push_back([&] {
+      evolab::SkeletonNode n = *b.findNode(C);
+      n.id = 9;
+      return n;
+    }());
+    evolab::NeuralAxon fresh = evolab::makeDevelopmentalAxon(C, 9);
+    fresh.boneRestLength = 1.0f;
+    fresh.boneAngle = 3.14159265f / 2.0f;  // east in the link frame
+    const evolab::NeuralAxon& placed = b.addNeuralAxon(fresh);
+    CHECK(placed.srcSocket == 2);
+    CHECK(placed.dstSocket == 6);
+    // Another one along the body axis forward: socket 0 (P) and 7 (M) are taken, so 1.
+    evolab::NeuralAxon ahead = evolab::makeDevelopmentalAxon(C, 9);
+    b.nodes.back().id = 10;
+    ahead.dstNodeId = 10;
+    ahead.boneRestLength = 1.0f;
+    ahead.boneAngle = 0.0f;
+    CHECK(b.addNeuralAxon(ahead).srcSocket == 1);
+    CHECK_FALSE(evolab::socketEmpty(b, C, 1));
+    CHECK(evolab::socketEmpty(b, C, 3));
+  }
+
+  SECTION("genome: a duplicated locus's new ends take free sockets at its neighbours") {
+    evolab::Genome g = evolab::extractGenome(o);
+    for (int i = 0; i < 400; ++i) {
+      evolab::Rng rng(static_cast<std::uint64_t>(i) + 31);
+      const evolab::Genome c =
+          evolab::copyGenomeWithEntropy(g, rng, evolab::GenomeCopyRates{0.0f, 0.5f});
+      // No two neighbours of one cell share a socket (the gen-0 cells have at most 8).
+      for (const evolab::StemLocusSpec& l : c.morphology.loci) {
+        std::map<int, std::uint32_t> holder;
+        for (const evolab::AxonGenes& a : c.axons) {
+          for (const bool src : {true, false}) {
+            if ((src ? a.srcLocusId : a.dstLocusId) != l.nodeId) {
+              continue;
+            }
+            const std::uint32_t other = src ? a.dstLocusId : a.srcLocusId;
+            const int socket = src ? a.srcSocket : a.dstSocket;
+            REQUIRE(socket < static_cast<int>(evolab::kWorldHubSocketCount));
+            const auto it = holder.find(socket);
+            if (it == holder.end()) {
+              holder[socket] = other;
+            } else if (holder.size() < evolab::kWorldHubSocketCount) {
+              CHECK(it->second == other);
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+// --- 12. Register upkeep ----------------------------------------------------------------------
+
+TEST_CASE("push 12: every template pays the entropy rate per wired socket, booked as spend",
+          "[push]") {
+  Room room;
+  evolab::Organism o = *room.camper();
+  constexpr int kTicks = 4000;
+  for (evolab::SkeletonNode& n : o.nodes) {
+    const std::size_t add = static_cast<std::size_t>(kTicks) * 8u;
+    n.store.insert(n.store.end(), add, evolab::kNeuronConfidenceNeutral);
+    n.ledgerBirthIn += add;
+  }
+  std::map<std::uint32_t, std::uint64_t> regBefore;
+  for (const evolab::SkeletonNode& n : o.nodes) {
+    regBefore[n.id] = n.registerUpkeepPaidTotal;
+  }
+  evolab::Rng rng(11);
+  for (int t = 0; t < kTicks; ++t) {
+    evolab::stem::payUpkeep(o, room.energon, rng);
+  }
+  CHECK(evolab::stem::ledgerImbalancedNodes(o) == 0);
+  for (const evolab::SkeletonNode& n : o.nodes) {
+    const std::size_t slots = evolab::stem::registerSlotCount(o, n);
+    const double expected = static_cast<double>(slots) * evolab::kRegisterSlotUpkeepPerTick * kTicks;
+    const double paid = static_cast<double>(n.registerUpkeepPaidTotal - regBefore[n.id]);
+    INFO(n.id << " slots=" << slots << " expected=" << expected << " paid=" << paid);
+    CHECK(slots == n.energyRegister.templates.size() * 3);  // three wired sockets each
+    CHECK(std::abs(paid - expected) <= 0.15 * expected);
+  }
+  // A socket that loses its outbound axon stops paying (C -> M removed; M -> C stays).
+  o.neuralAxons.erase(std::remove_if(o.neuralAxons.begin(), o.neuralAxons.end(),
+                                     [](const evolab::NeuralAxon& x) {
+                                       return x.srcNodeId == C && x.dstNodeId == M;
+                                     }),
+                      o.neuralAxons.end());
+  CHECK(evolab::stem::registerSlotCount(o, *o.findNode(C)) == 2u * 2u);
+  CHECK(evolab::stem::registerSlotCount(o, *o.findNode(M)) == 1u * 3u);
+}
+
+// --- 13. Twins as wires (from the retired gates 1h) -------------------------------------------
+
+TEST_CASE("push 13: twin axons are built, round-tripped and erased one at a time",
+          "[push][twins]") {
+  Room room;
+  const auto twinsOf = [](const evolab::Organism& o, std::uint32_t src, std::uint32_t dst) {
+    std::vector<const evolab::NeuralAxon*> out;
+    for (const evolab::NeuralAxon& a : o.neuralAxons) {
+      if (a.srcNodeId == src && a.dstNodeId == dst) {
+        out.push_back(&a);
+      }
+    }
+    return out;
+  };
+
+  SECTION("a genome with a duplicated axon builds both twins, and the round trip keeps both") {
+    evolab::Genome genome = evolab::extractGenome(*room.camper());
+    const auto cm = std::find_if(genome.axons.begin(), genome.axons.end(),
+                                 [&](const evolab::AxonGenes& a) {
+                                   return a.srcLocusId == C && a.dstLocusId == M;
+                                 });
+    REQUIRE(cm != genome.axons.end());
+    evolab::AxonGenes twin = *cm;
+    twin.feedWeightGene = 0.61f;
+    const float firstGene = cm->feedWeightGene;
+    genome.axons.push_back(twin);
+    const std::size_t axonCount = genome.axons.size();
+    const evolab::Organism body = evolab::buildBodyFromGenome(genome);
+    const auto built = twinsOf(body, C, M);
+    REQUIRE(built.size() == 2);
+    CHECK(built[0]->id != built[1]->id);
+    CHECK(built[0]->feedWeightGene == firstGene);
+    CHECK(built[1]->feedWeightGene == 0.61f);
+    CHECK(built[0]->srcSocket == built[1]->srcSocket);
+    CHECK(body.neuralAxons.size() == axonCount);
+    evolab::Rng rng(3);
+    const evolab::Genome copy = evolab::copyGenomeWithEntropy(evolab::extractGenome(body), rng,
+                                                              evolab::GenomeCopyRates{0.0f, 0.0f});
+    const auto rebuilt = twinsOf(evolab::buildBodyFromGenome(copy), C, M);
+    CHECK(rebuilt.size() == 2);
+  }
+
+  SECTION("erasing one twin keeps the other") {
+    evolab::Organism o = *room.camper();
+    evolab::NeuralAxon copy = *o.findNeuralAxon(C, M);
+    const std::uint32_t keptId = o.findNeuralAxon(C, M)->id;
+    const std::uint32_t goneId = o.addNeuralAxon(copy).id;
+    REQUIRE(keptId != goneId);
+    o.findNeuralAxonById(goneId)->transitArrearsTicks =
+        static_cast<std::uint16_t>(evolab::kNeuronBasalGraceTicks);
+    o.pruneNeuralAxons();
+    const auto left = twinsOf(o, C, M);
+    REQUIRE(left.size() == 1);
+    CHECK(left[0]->id == keptId);
+  }
+
+  SECTION("ids: placed directly, copied or missing, they are made unique once") {
+    evolab::Organism o = *room.camper();
+    o.neuralAxons.push_back(o.neuralAxons.front());
+    evolab::NeuralAxon bare = o.neuralAxons.back();
+    bare.id = 0;
+    o.neuralAxons.push_back(bare);
+    o.ensureUniqueAxonIds();
+    std::vector<std::uint32_t> ids;
+    for (const evolab::NeuralAxon& a : o.neuralAxons) {
+      CHECK(a.id != 0u);
+      ids.push_back(a.id);
+    }
+    std::sort(ids.begin(), ids.end());
+    CHECK(std::adjacent_find(ids.begin(), ids.end()) == ids.end());
+  }
+}
+
+// --- 14. Clean-room measurement with the gen-0 seeds ------------------------------------------
+
+namespace {
+
+struct CleanRoomResult {
+  int ticks = 0;
+  std::optional<int> deathTick;
+  double hubPlateau = 0.0;  // mean hub fill over the last 10% of the run
+  double hubMax = 0.0;
+  double hubEnd = 0.0;
+  double pMean = 0.0;
+  double mMean = 0.0;
+  double aMean = 0.0;
+  std::int64_t storeStart = 0;
+  std::int64_t storeEnd = 0;
+  int ledgerBad = 0;
+  std::int64_t auditDriftAbs = 0;
+  int cellDeaths = 0;
+  int sacTicks = 0;
+  int budsStarted = 0;
+  double hungryShare = 0.0;  // the hub's "hungry" template won, last 10%
+};
+
+CleanRoomResult runCleanRoom(evolab::harness::FoodSchedule schedule, int ticks) {
+  Room room(schedule);
+  CleanRoomResult r;
+  for (const evolab::SkeletonNode& n : room.camper()->nodes) {
+    r.storeStart += static_cast<std::int64_t>(n.store.size());
+  }
+  double hubSum = 0.0;
+  double pSum = 0.0;
+  double mSum = 0.0;
+  double aSum = 0.0;
+  int tail = 0;
+  int hungry = 0;
+  for (int t = 1; t <= ticks; ++t) {
+    room.step();
+    r.auditDriftAbs += std::abs(room.population.energyAudit().drift());
+    r.budsStarted += room.population.lastReproductionReport().budsStarted;
+    const evolab::Organism* o = room.camper();
+    if (o == nullptr || !o->alive) {
+      r.deathTick = t;
+      break;
+    }
+    ++r.ticks;
+    r.ledgerBad += evolab::stem::ledgerImbalancedNodes(*o);
+    r.sacTicks += o->sacs.empty() ? 0 : 1;
+    const double hub = fillOf(*o, C);
+    r.hubMax = std::max(r.hubMax, hub);
+    r.hubEnd = hub;
+    if (t > ticks - ticks / 10) {
+      hubSum += hub;
+      pSum += fillOf(*o, P);
+      mSum += fillOf(*o, M);
+      aSum += fillOf(*o, A);
+      const evolab::SkeletonNode* c = o->findNode(C);
+      hungry += c != nullptr && c->lastTemplate == 0 ? 1 : 0;
+      ++tail;
+    }
+    r.storeEnd = 0;
+    for (const evolab::SkeletonNode& n : o->nodes) {
+      r.storeEnd += static_cast<std::int64_t>(n.store.size());
+    }
+    r.cellDeaths = 0;
+    for (const evolab::SkeletonNode& n : o->nodes) {
+      r.cellDeaths += n.alive ? 0 : 1;
+    }
+    r.cellDeaths += 4 - static_cast<int>(o->nodes.size());
+  }
+  if (tail > 0) {
+    r.hubPlateau = hubSum / tail;
+    r.pMean = pSum / tail;
+    r.mMean = mSum / tail;
+    r.aMean = aSum / tail;
+    r.hungryShare = static_cast<double>(hungry) / tail;
+  }
+  return r;
+}
+
+void printCleanRoom(const char* label, const CleanRoomResult& r) {
+  std::cout << "[push cleanroom " << label << "] ticks=" << r.ticks << " death="
+            << (r.deathTick ? std::to_string(*r.deathTick) : std::string("none"))
+            << " hubPlateau=" << r.hubPlateau << " hubMax=" << r.hubMax << " hubEnd=" << r.hubEnd
+            << " P=" << r.pMean << " M=" << r.mMean << " A=" << r.aMean
+            << " hungryShare=" << r.hungryShare << " store=" << r.storeStart << "->" << r.storeEnd
+            << " net/tick="
+            << (r.ticks > 0 ? static_cast<double>(r.storeEnd - r.storeStart) / r.ticks : 0.0)
+            << " cellDeaths=" << r.cellDeaths << " ledgerBad=" << r.ledgerBad
+            << " auditDrift=" << r.auditDriftAbs << " sacTicks=" << r.sacTicks
+            << " buds=" << r.budsStarted << '\n';
+}
+
+}  // namespace
+
+TEST_CASE("push 14: clean room with the gen-0 seeds, fed every tick and fed half the time",
+          "[push][cleanroom]") {
+  constexpr int kTicks = 20000;
+  const CleanRoomResult fed = runCleanRoom(evolab::harness::FoodSchedule{}, kTicks);
+  printCleanRoom("fed every tick", fed);
+  evolab::harness::FoodSchedule half;
+  half.onTicks = 300;
+  half.offTicks = 300;
+  const CleanRoomResult pulsed = runCleanRoom(half, kTicks);
+  printCleanRoom("fed half the time (300 on / 300 off)", pulsed);
+  // Physics only: ledgers and the world ledger balance; gen-0 does not fruit.
+  for (const CleanRoomResult* r : {&fed, &pulsed}) {
+    CHECK(r->ledgerBad == 0);
+    CHECK(r->auditDriftAbs == 0);
+    CHECK(r->sacTicks == 0);
+    CHECK(r->budsStarted == 0);
+  }
+}

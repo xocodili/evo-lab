@@ -1,5 +1,7 @@
 #include "sim/StemBinding.hpp"
 
+#include "sim/AxonBones.hpp"
+
 #include "sim/CampLocomotionBody.hpp"
 #include "sim/CampTopology.hpp"
 #include "sim/CellConstants.hpp"
@@ -64,6 +66,7 @@ StemAssemblyPlan defaultCampStemAssemblyPlan() {
 }
 
 StemAssemblyPlan extractStemAssemblyPlan(const Organism& organism) {
+  // The plan as bound (the body's assembly records), its angles read again in the body frame.
   StemAssemblyPlan plan;
   for (const SkeletonNode& node : organism.nodes) {
     if (!node.alive || node.neuron == NeuronType::None) {
@@ -71,51 +74,21 @@ StemAssemblyPlan extractStemAssemblyPlan(const Organism& organism) {
     }
     plan.loci.push_back({node.id, node.neuron});
   }
-
-  if (organismHasCampTorpedoChain(organism)) {
-    const float refYaw =
-        organism.kinematicsBirthApplied_ ? organism.bodyDynamics.rootWorldYaw : organism.heading;
-    for (const auto& edge : kCampTorpedoChainLinks) {
-      for (const SkeletonLink& link : organism.links) {
-        if (link.parentNodeId != edge.first || link.childNodeId != edge.second) {
-          continue;
-        }
-        StemChainRecord record;
-        record.parentNodeId = link.parentNodeId;
-        record.childNodeId = link.childNodeId;
-        record.segmentAngleOffset =
-            normalizeAngle(link.jointAngle - refYaw);
-        record.restLength = link.restLength;
-        record.muscleBundle = link.muscleBundle;
-        plan.chains.push_back(record);
-        break;
-      }
-    }
-    return plan;
-  }
-
-  const SkeletonNode* hub = findComputerHub(organism);
-  if (hub == nullptr) {
-    return plan;
-  }
-
   const float refYaw =
       organism.kinematicsBirthApplied_ ? organism.bodyDynamics.rootWorldYaw : organism.heading;
-
-  for (const SkeletonLink& link : organism.links) {
-    if (link.parentNodeId != hub->id) {
-      continue;
-    }
-    StemBindRecord record;
-    record.hubNodeId = link.parentNodeId;
-    record.peripheralNodeId = link.childNodeId;
-    record.hubSlot = inferStemHubSlotFromAngle(refYaw, link.jointAngle);
+  for (const StemChainRecord& bound : organism.stemAssembly.chains) {
+    StemChainRecord record = bound;
+    const float jointAngle = normalizeAngle(organism.heading + bound.segmentAngleOffset);
+    record.segmentAngleOffset = normalizeAngle(jointAngle - refYaw);
+    plan.chains.push_back(record);
+  }
+  for (const StemBindRecord& bound : organism.stemAssembly.binds) {
+    StemBindRecord record = bound;
+    record.hubSlot =
+        inferStemHubSlotFromAngle(refYaw, hubSocketAngleRad(organism.heading, bound.hubSlot));
     record.peripheralFace = static_cast<std::uint8_t>(StemFace::North);
-    record.restLength = link.restLength;
-    record.muscleBundle = link.muscleBundle;
     plan.binds.push_back(record);
   }
-
   std::sort(plan.binds.begin(), plan.binds.end(),
             [](const StemBindRecord& a, const StemBindRecord& b) { return a.hubSlot < b.hubSlot; });
   return plan;
@@ -217,6 +190,8 @@ Organism assembleOrganismFromStemPlan(std::uint32_t id, float wx, float wz, floa
   endowCampNodes(organism, storageBytes);
   organism.senseRadiusFactor = kPerceptorSenseRadiusFactor;
   organism.stemAssembly = extractStemAssemblyPlan(organism);
+  // Bones live on the axons: every axon takes its bone from the records (AxonBones.hpp).
+  seatAxonBonesFromAssembly(organism);
   return organism;
 }
 
@@ -224,7 +199,7 @@ bool organismStemBindGeometryMatchesCamp(const Organism& organism, float heading
   if (organismHasCampTorpedoChain(organism)) {
     int matched = 0;
     for (const auto& edge : kCampTorpedoChainLinks) {
-      for (const SkeletonLink& link : organism.links) {
+      for (const SkeletonLink& link : organism.skeletonLinks()) {
         if (link.parentNodeId != edge.first || link.childNodeId != edge.second) {
           continue;
         }
@@ -246,7 +221,7 @@ bool organismStemBindGeometryMatchesCamp(const Organism& organism, float heading
     return false;
   }
   int matchedSlots = 0;
-  for (const SkeletonLink& link : organism.links) {
+  for (const SkeletonLink& link : organism.skeletonLinks()) {
     if (link.parentNodeId != hub->id) {
       continue;
     }
@@ -266,43 +241,6 @@ bool organismUsesStemBindRecords(const Organism& organism) {
 std::uint32_t stemBindStepCount(const Organism& organism) {
   return static_cast<std::uint32_t>(organism.stemAssembly.binds.size() +
                                     organism.stemAssembly.chains.size());
-}
-
-void reconcileStemAssemblyLinks(Organism& organism, float heading, Rng& rng) {
-  StemBindAttempt attempt;
-  attempt.requireEntropy = false;
-  attempt.requirePayment = false;
-  for (const StemChainRecord& record : organism.stemAssembly.chains) {
-    bool hasLink = false;
-    for (const SkeletonLink& link : organism.links) {
-      if (link.parentNodeId == record.parentNodeId && link.childNodeId == record.childNodeId) {
-        hasLink = true;
-        break;
-      }
-    }
-    if (hasLink) {
-      continue;
-    }
-    const float length =
-        record.restLength > 0.0f ? record.restLength : nominalBoneLength(kWorldCellSize);
-    tryStemBindChainSegment(organism, record.parentNodeId, record.childNodeId,
-                            record.segmentAngleOffset, length, heading, attempt, rng);
-  }
-  for (const StemBindRecord& record : organism.stemAssembly.binds) {
-    bool hasLink = false;
-    for (const SkeletonLink& link : organism.links) {
-      if (link.parentNodeId == record.hubNodeId && link.childNodeId == record.peripheralNodeId) {
-        hasLink = true;
-        break;
-      }
-    }
-    if (hasLink) {
-      continue;
-    }
-    const float length = record.restLength > 0.0f ? record.restLength : nominalBoneLength(kWorldCellSize);
-    tryStemBindPeripheralToHub(organism, record.hubNodeId, record.peripheralNodeId, record.hubSlot,
-                               length, heading, attempt, rng);
-  }
 }
 
 }  // namespace evolab

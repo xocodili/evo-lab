@@ -74,13 +74,9 @@ evolab::EnergonConfig noSunfall() {
   return config;
 }
 
+// Stores + structural mass (D55: build costs are held, not heat) + heat + releases.
 std::int64_t organismEnergy(const evolab::Organism& organism) {
-  std::int64_t total = static_cast<std::int64_t>(organism.ledgerHeat) +
-                       static_cast<std::int64_t>(organism.ledgerReleasedToField);
-  for (const evolab::SkeletonNode& node : organism.nodes) {
-    total += static_cast<std::int64_t>(node.store.size());
-  }
-  return total;
+  return evolab::stem::organismEnergy(organism);
 }
 
 struct CleanRoom {
@@ -187,7 +183,10 @@ bool axonGenesEqual(const evolab::AxonGenes& a, const evolab::AxonGenes& b) {
          a.ruleA == b.ruleA && a.ruleB == b.ruleB && a.ruleC == b.ruleC && a.ruleD == b.ruleD &&
          a.feedWeightGene == b.feedWeightGene && a.feedLearnRate == b.feedLearnRate &&
          a.stpUse == b.stpUse && a.stpRecoveryTicks == b.stpRecoveryTicks &&
-         a.stpFacilitationTicks == b.stpFacilitationTicks;
+         a.stpFacilitationTicks == b.stpFacilitationTicks &&
+         // Bone genes (2026-11-26: every axon is a bone).
+         a.boneRestLength == b.boneRestLength && a.boneAngle == b.boneAngle &&
+         a.boneMuscle == b.boneMuscle;
 }
 
 void requireOrganismGenesEqual(const evolab::OrganismGenes& a, const evolab::OrganismGenes& b) {
@@ -200,7 +199,6 @@ void requireOrganismGenesEqual(const evolab::OrganismGenes& a, const evolab::Org
   CHECK(a.perceptorLightWeight == b.perceptorLightWeight);
   CHECK(a.eligibilityTicks == b.eligibilityTicks);
   CHECK(a.forgetTicks == b.forgetTicks);
-  CHECK(a.pumpGain == b.pumpGain);
 }
 
 bool locusGenesEqual(const evolab::LocusGenes& a, const evolab::LocusGenes& b) {
@@ -246,19 +244,13 @@ void requireGenomesEqual(const evolab::Genome& a, const evolab::Genome& b, float
     REQUIRE(it != eb.end());
     CHECK(axonGenesEqual(genes, it->second));
   }
-  REQUIRE(a.morphology.chains.size() == b.morphology.chains.size());
-  REQUIRE(a.morphology.binds.size() == b.morphology.binds.size());
-  for (const evolab::StemChainRecord& ca : a.morphology.chains) {
-    const auto it = std::find_if(b.morphology.chains.begin(), b.morphology.chains.end(),
-                                 [&](const evolab::StemChainRecord& cb) {
-                                   return cb.parentNodeId == ca.parentNodeId &&
-                                          cb.childNodeId == ca.childNodeId;
-                                 });
-    REQUIRE(it != b.morphology.chains.end());
-    CHECK(it->restLength == ca.restLength);
-    CHECK(it->muscleBundle == ca.muscleBundle);
-    CHECK(std::abs(it->segmentAngleOffset - ca.segmentAngleOffset) <= angleTol);
-  }
+  // Bones are axon genes since 2026-11-26 (compared with the axons above); a genome carries no
+  // bind or chain records.
+  CHECK(a.morphology.chains.empty());
+  CHECK(a.morphology.binds.empty());
+  CHECK(b.morphology.chains.empty());
+  CHECK(b.morphology.binds.empty());
+  (void)angleTol;
   requireOrganismGenesEqual(a.organism, b.organism);
 }
 
@@ -277,7 +269,7 @@ const evolab::SkeletonLink* cordBone(const evolab::Organism& o) {
   if (o.buds.empty()) {
     return nullptr;
   }
-  for (const evolab::SkeletonLink& link : o.links) {
+  for (const evolab::SkeletonLink& link : o.skeletonLinks()) {
     if (link.parentNodeId == o.buds.front().hubNodeId &&
         link.childNodeId == o.buds.front().placentaNodeId) {
       return &link;
@@ -361,7 +353,7 @@ void printBudState(const char* label, const CleanRoom& room) {
   std::cout << "[" << label << "] tick=" << tick(room) << " hubFill=" << hubFill(*camper)
             << " hubStore=" << (hubOf(*camper) != nullptr ? hubOf(*camper)->store.size() : 0)
             << " buds=" << camper->buds.size()
-            << " pumped=" << room.population.lastReproductionReport().pumpedBytes;
+            << " cordBytes=" << room.population.lastReproductionReport().cordBytes;
   for (const evolab::BudState& bud : camper->buds) {
     const evolab::SkeletonNode* placenta = camper->findNode(bud.placentaNodeId);
     std::cout << " | placentaStore=" << (placenta != nullptr ? placenta->store.size() : 0)
@@ -377,6 +369,17 @@ void printBudState(const char* label, const CleanRoom& room) {
     }
   }
   std::cout << '\n';
+}
+
+// A mutant gene value (not a tuned constant): the organism's computer drives `socket` at
+// `drive` in every template (push v2: the cord carries the hub's drive on its socket, and a drive
+// on an empty socket fills a sac there). The gen-0 seed of every empty-socket drive is 0.
+void driveHubSocket(evolab::Organism& organism, std::uint8_t socket, float drive) {
+  evolab::SkeletonNode* hub = organism.findNode(organism.computerNodeId);
+  REQUIRE(hub != nullptr);
+  for (evolab::RegisterTemplate& t : hub->energyRegister.templates) {
+    t.drive[socket] = drive;
+  }
 }
 
 // Run until the camper's first bud is born or released, or the horizon. Records the timeline.
@@ -442,7 +445,13 @@ TEST_CASE("budding 0: genome round trip, with and without entropy", "[budding]")
   const evolab::Genome germline = evolab::extractGenome(parent);
   REQUIRE(germline.morphology.loci.size() == 4);
   REQUIRE(germline.axons.size() == evolab::kCampDevelopmentalAxonCount);
-  REQUIRE(germline.morphology.chains.size() == evolab::kCampTorpedoChainSegmentCount);
+  // Bones are on the axons (2026-11-26): no chain records; the three chain pairs carry them.
+  CHECK(germline.morphology.chains.empty());
+  int chainBones = 0;
+  for (const evolab::AxonGenes& a : germline.axons) {
+    chainBones += a.boneMuscle ? 1 : 0;  // the gen-0 chain axons (both ways) are the muscles
+  }
+  REQUIRE(chainBones == 2 * static_cast<int>(evolab::kCampTorpedoChainSegmentCount));
   // The genes that used to be lost at birth are in the genome.
   CHECK(germline.organism.eligibilityTicks == parent.eligibilityTicks);
   CHECK(germline.organism.forgetTicks == parent.forgetTicks);
@@ -475,7 +484,6 @@ TEST_CASE("budding 0: genome round trip, with and without entropy", "[budding]")
     requireGenomesEqual(germline, evolab::extractGenome(mother), 0.0f);
     CHECK(child.eligibilityTicks == parent.eligibilityTicks);
     CHECK(child.forgetTicks == parent.forgetTicks);
-    CHECK(child.pumpGain == parent.pumpGain);
     // Nothing learned or stored passes on: learned weights start at the gene, and the child's
     // stores are what the placenta moved in, not copies of the parent's.
     for (const evolab::NeuralAxon& axon : child.neuralAxons) {
@@ -492,7 +500,7 @@ TEST_CASE("budding 0: genome round trip, with and without entropy", "[budding]")
     for (int t = 0; t < 5; ++t) {
       moving.updateKinematics(room.world, kCell, kHeight);
     }
-    for (const evolab::SkeletonLink& bone : moving.links) {
+    for (const evolab::SkeletonLink& bone : moving.skeletonLinks()) {
       const evolab::SkeletonNode* a = moving.findNode(bone.parentNodeId);
       const evolab::SkeletonNode* b = moving.findNode(bone.childNodeId);
       REQUIRE(a != nullptr);
@@ -517,7 +525,7 @@ TEST_CASE("budding 0: genome round trip, with and without entropy", "[budding]")
       const std::vector<std::pair<float, float>> scaled = {
           {q.senseRadiusFactor, p.senseRadiusFactor},   {q.tumbleRateFactor, p.tumbleRateFactor},
           {q.tumbleTurnFactor, p.tumbleTurnFactor},     {q.eligibilityTicks, p.eligibilityTicks},
-          {q.forgetTicks, p.forgetTicks},               {q.pumpGain, p.pumpGain},
+          {q.forgetTicks, p.forgetTicks},
           {q.hubStoreCapFactor, p.hubStoreCapFactor}};
       for (const auto& [child, par] : scaled) {
         outOfBounds += within(child, par, r, false) ? 0 : 1;
@@ -545,11 +553,15 @@ TEST_CASE("budding 0: genome round trip, with and without entropy", "[budding]")
         outOfBounds += within(a.stpRecoveryTicks, b.stpRecoveryTicks, r, false) ? 0 : 1;
         varied += a.believeWeightGene != b.believeWeightGene ? 1 : 0;
       }
-      for (std::size_t k = 0; k < c.morphology.chains.size(); ++k) {
-        outOfBounds += within(c.morphology.chains[k].restLength,
-                              germline.morphology.chains[k].restLength, r, false)
+      for (std::size_t k = 0; k < c.axons.size(); ++k) {
+        // Bone genes (since 2026-11-26 on every axon).
+        outOfBounds += within(c.axons[k].boneRestLength, germline.axons[k].boneRestLength, r,
+                              false)
                            ? 0
                            : 1;
+        const float turn = std::abs(engine::core::kinematics::normalizeAngle(
+            c.axons[k].boneAngle - germline.axons[k].boneAngle));
+        outOfBounds += turn <= r + 1.0e-5f ? 0 : 1;
       }
     }
     INFO("varied=" << varied);
@@ -587,7 +599,11 @@ TEST_CASE("budding 0: genome round trip, with and without entropy", "[budding]")
     CHECK(f.placenta.cell.activationBias == stemCell.activationBias);
     CHECK(f.placenta.cell.stemStateFuelWeight == stemCell.stemStateFuelWeight);
     CHECK(f.placenta.cell.tasteRadiusFactor == stemCell.tasteRadiusFactor);
-    CHECK(f.placenta.cell.energyRegister.templates.empty());  // ungated, as before
+    // Push v2 (D57): the placenta is seeded as a mini computer, the computer's hungry / full pair
+    // on every socket (unjittered), so it feeds its bud cells and can save.
+    REQUIRE(f.placenta.cell.energyRegister.templates.size() == 2);
+    CHECK(f.placenta.cell.energyRegister.templates[0].drive[0] == evolab::kPushComputerHungryDriveSeed);
+    CHECK(f.placenta.cell.energyRegister.templates[1].drive[0] == evolab::kPushComputerFullDriveSeed);
     CHECK(axonGenesEqual(f.placenta.feedAxon, evolab::axonGenesAtSeed()));
     CHECK(f.buildOrder == nodeOrder(parent));
     // Starting stores: the old fixed endowment water-filled by capacity, computed as before.
@@ -614,7 +630,7 @@ TEST_CASE("budding 0: genome round trip, with and without entropy", "[budding]")
     evolab::Rng rng(3);
     evolab::ParthenogenesisPassOptions exact;
     exact.copyRates = evolab::GenomeCopyRates{0.0f, 0.0f};
-    exact.skipStoreCapacityGate = true;
+    exact.forceBudStart = true;
     REQUIRE(evolab::initiateBud(mother, mother.computerNodeId, kCell, tick(room), rng, exact));
     const evolab::SkeletonLink* bone = cordBone(mother);
     REQUIRE(bone != nullptr);
@@ -775,7 +791,7 @@ TEST_CASE("budding 0: genome round trip, with and without entropy", "[budding]")
     }
     evolab::ParthenogenesisPassOptions exact;
     exact.copyRates = evolab::GenomeCopyRates{0.0f, 0.0f};
-    exact.skipStoreCapacityGate = true;
+    exact.forceBudStart = true;
     evolab::Rng rng(5);
     REQUIRE(evolab::initiateBud(mother, mother.computerNodeId, kCell, tick(room), rng, exact));
     const evolab::SkeletonLink* bone = cordBone(mother);
@@ -825,7 +841,7 @@ TEST_CASE("budding 0: genome round trip, with and without entropy", "[budding]")
     mother.fruiting.buildOrder = order;
     evolab::ParthenogenesisPassOptions exact;
     exact.copyRates = evolab::GenomeCopyRates{0.0f, 0.0f};
-    exact.skipStoreCapacityGate = true;
+    exact.forceBudStart = true;
     evolab::Rng buildRng(8);
     startProvisionAndBuild(mother, tick(room), buildRng, exact);
     std::vector<evolab::Organism> newborns;
@@ -938,29 +954,24 @@ TEST_CASE("budding 1: fed every tick, a camper buds, builds a child and abscises
   CleanRoom room;
   BirthTimeline timeline;
 
-  // Natural run: initiation needs the hub at its own capacity.
-  std::cout << "--- budding 1: natural initiation (store at capacity) ---\n";
+  // Gen-0 does not fruit (push v2, D57): there is no trigger, and every gen-0 drive on an empty
+  // socket is 0, so no sac is ever filled.
+  std::cout << "--- budding 1: gen-0 seeds (no drive on an empty socket) ---\n";
   runGestation(room, 20000, timeline, 4000);
-  float peakFill = 0.0f;
-  if (const evolab::Organism* camper = room.camper()) {
-    peakFill = hubFill(*camper);
-  }
   const bool natural = timeline.budStart.has_value();
-  std::cout << "[natural] budStarted=" << (natural ? "yes" : "no") << " hubFillNow=" << peakFill
+  std::cout << "[natural] budStarted=" << (natural ? "yes" : "no")
+            << " hubFillNow=" << (room.camper() != nullptr ? hubFill(*room.camper()) : 0.0f)
             << '\n';
+  CHECK_FALSE(natural);
 
-  if (!timeline.birth) {
-    // The capacity gate is never reached here (reported, not tuned); the rest of the pipeline is
-    // exercised from a bud started without it.
-    std::cout << "--- budding 1: initiation without the capacity gate ---\n";
-    evolab::ParthenogenesisPassOptions options;
-    options.skipStoreCapacityGate = true;
-    room.population.setReproductionOptions(options);
-    timeline = {};
-    runGestation(room, 60000, timeline, 2000);
-  }
+  // A computer that drives its empty socket 1 (a mutant gene value) fruits by the push rule:
+  // the sac fills, the placenta is built there, and the drive then flows down the cord.
+  std::cout << "--- budding 1: the computer drives its empty socket 1 at 1.0 ---\n";
+  driveHubSocket(*room.population.findById(room.camperId), 1, 1.0f);
+  timeline = {};
+  runGestation(room, 60000, timeline, 2000);
 
-  // Physics gates: a bud started, its cord pumped, its placenta built cells.
+  // Physics gates: a bud started, its cord carried the hub's drive, its placenta built cells.
   REQUIRE(timeline.budStart.has_value());
   CHECK(!timeline.buildSteps.empty());
   if (timeline.birth.has_value()) {
@@ -1001,8 +1012,10 @@ TEST_CASE("budding 2: food cut mid-gestation, the bud starves and the parent sur
           "[budding]") {
   SECTION("food cut after the bud's first cell: outcome measured, physics gated") {
     CleanRoom room;
+    // The forced bud's cord takes socket 1; the hub drives it (a mutant gene value).
+    driveHubSocket(*room.population.findById(room.camperId), 1, 1.0f);
     evolab::ParthenogenesisPassOptions options;
-    options.skipStoreCapacityGate = true;
+    options.forceBudStart = true;
     room.population.setReproductionOptions(options);
     BirthTimeline timeline;
     bool released = false;
@@ -1028,12 +1041,13 @@ TEST_CASE("budding 2: food cut mid-gestation, the bud starves and the parent sur
     CHECK(room.conservationDriftAbs == 0);
   }
 
-  SECTION("a parent that does not pump: the placenta dies of debt, is released, parent lives") {
+  SECTION("a parent that does not drive the cord: the placenta dies of debt, is released, parent "
+          "lives") {
     CleanRoom room;
-    // A mutant gene value (not a tuned constant): pumpGain 0, so the cord never carries energy.
-    room.population.findById(room.camperId)->pumpGain = 0.0f;
+    // Push v2: the gen-0 hub's drive on the cord's socket (an empty socket at gen 0) is 0, so the
+    // cord never carries energy (was the mutant pumpGain 0).
     evolab::ParthenogenesisPassOptions options;
-    options.skipStoreCapacityGate = true;
+    options.forceBudStart = true;
     room.population.setReproductionOptions(options);
     BirthTimeline timeline;
     bool released = false;
@@ -1084,7 +1098,7 @@ TEST_CASE("budding 3: the passive cut fails at the world entropy rate", "[buddin
   // drops a locus at kMisalignmentRate) would make every trial a non-viable release instead.
   evolab::ParthenogenesisPassOptions exactCopy;
   exactCopy.copyRates = evolab::GenomeCopyRates{0.0f, 0.0f};
-  exactCopy.skipStoreCapacityGate = true;  // a second fruiting is judged on the socket, not the fill
+  exactCopy.forceBudStart = true;  // a second fruiting is judged on the socket, not the fill
   startProvisionAndBuild(parent, tick(room), setup, exactCopy);
   const std::uint32_t placentaId = parent.buds.front().placentaNodeId;
   const std::uint32_t cordId = parent.buds.front().cordAxonId;
@@ -1097,13 +1111,13 @@ TEST_CASE("budding 3: the passive cut fails at the world entropy rate", "[buddin
   const auto backToBase = [&](const evolab::Organism& o) {
     int bad = 0;
     bad += o.nodes.size() == base.nodes.size() ? 0 : 1;
-    bad += o.links.size() == base.links.size() ? 0 : 1;
+    bad += o.skeletonLinks().size() == base.skeletonLinks().size() ? 0 : 1;
     bad += o.neuralAxons.size() == base.neuralAxons.size() ? 0 : 1;
     bad += o.findNode(placentaId) == nullptr ? 0 : 1;
     for (const evolab::SkeletonNode& node : o.nodes) {
       bad += node.alive ? 0 : 1;  // no dead cell left on the parent
     }
-    for (const evolab::SkeletonLink& link : o.links) {
+    for (const evolab::SkeletonLink& link : o.skeletonLinks()) {
       bad += link.childNodeId == placentaId ? 1 : 0;  // the cord bone is gone: the socket is free
     }
     bad += evolab::countDanglingAxons(o) == 0 ? 0 : 1;  // no open end
@@ -1113,7 +1127,7 @@ TEST_CASE("budding 3: the passive cut fails at the world entropy rate", "[buddin
   const auto colonyKept = [&](const evolab::Organism& o) {
     int bad = 0;
     bad += o.nodes.size() == attached.nodes.size() ? 0 : 1;
-    bad += o.links.size() == attached.links.size() ? 0 : 1;
+    bad += o.skeletonLinks().size() == attached.skeletonLinks().size() ? 0 : 1;
     bad += o.neuralAxons.size() == attached.neuralAxons.size() ? 0 : 1;
     for (const evolab::SkeletonNode& node : o.nodes) {
       bad += node.alive ? 0 : 1;
@@ -1197,7 +1211,7 @@ TEST_CASE("budding 4: one sac per computer: no second bud while its own is in pr
           "[budding]") {
   // Test-only forcing: the capacity gate is skipped, so the sac is the gate that matters.
   evolab::ParthenogenesisPassOptions options;
-  options.skipStoreCapacityGate = true;
+  options.forceBudStart = true;
 
   SECTION("direct: blocked while in progress, free again after the bud is born or fails") {
     CleanRoom room;
@@ -1243,9 +1257,8 @@ TEST_CASE("budding 4: one sac per computer: no second bud while its own is in pr
 
   SECTION("through the pass: a new bud starts only once the last one is released") {
     CleanRoom room;
-    // A mutant gene value (as in budding 2b): pumpGain 0, so every placenta dies of debt soon
-    // and the bud is released, giving several start / release cycles in a short run.
-    room.population.findById(room.camperId)->pumpGain = 0.0f;
+    // As in budding 2b: the gen-0 hub does not drive the cord's socket, so every placenta dies
+    // of debt soon and the bud is released, giving several start / release cycles in a short run.
     room.population.setReproductionOptions(options);
     std::vector<std::uint64_t> starts;
     int releases = 0;
@@ -1411,7 +1424,7 @@ namespace {
 // Connected pieces of a body (by bones).
 int bodyPieceCount(const evolab::Organism& o) {
   std::map<std::uint32_t, std::vector<std::uint32_t>> adjacent;
-  for (const evolab::SkeletonLink& link : o.links) {
+  for (const evolab::SkeletonLink& link : o.skeletonLinks()) {
     adjacent[link.parentNodeId].push_back(link.childNodeId);
     adjacent[link.childNodeId].push_back(link.parentNodeId);
   }
@@ -1459,7 +1472,7 @@ evolab::Organism makeColony(CleanRoom& room, ColonyIds& ids) {
   evolab::Organism parent = *room.camper();
   evolab::ParthenogenesisPassOptions exact;
   exact.copyRates = evolab::GenomeCopyRates{0.0f, 0.0f};
-  exact.skipStoreCapacityGate = true;
+  exact.forceBudStart = true;
   evolab::Rng setup(5);
   startProvisionAndBuild(parent, tick(room), setup, exact);
   const evolab::BudState& bud = parent.buds.front();
@@ -1507,7 +1520,7 @@ TEST_CASE("budding 6: a failed cut makes a colony", "[budding][colony]") {
     CHECK(placenta->neuron == NeuronType::None);  // still undifferentiated living tissue
     const evolab::NeuralAxon* cord = colony.findNeuralAxonById(ids.cord);
     REQUIRE(cord != nullptr);
-    CHECK(cord->cord);  // still a pumped one-way cord, not an ordinary axon
+    CHECK(cord->cord);  // still a one-way cord, not an ordinary axon
     CHECK(cord->srcNodeId == ids.hub);
     CHECK(cord->dstNodeId == ids.placenta);
     CHECK(bodyPieceCount(colony) == 1);  // parent, placenta and child are one body
@@ -1517,7 +1530,11 @@ TEST_CASE("budding 6: a failed cut makes a colony", "[budding][colony]") {
     CHECK(evolab::campGenotypeValid(colony));
 
     evolab::ParthenogenesisPassOptions options;
-    options.skipStoreCapacityGate = true;
+    options.forceBudStart = true;
+    // Copy without structural errors: the check is which cells the genome is read off, and a
+    // deletion drawn by the copy would hide it (since 2026-11-26 the copy draws every axon's
+    // bone genes, so the draw for rng(3) now holds a deletion).
+    options.copyRates = evolab::GenomeCopyRates{evolab::kChaosJitterRate, 0.0f};
     for (std::uint32_t computer : {ids.hub, ids.childComputer}) {
       INFO("computer " << computer);
       evolab::Organism again = colony;
@@ -1533,8 +1550,15 @@ TEST_CASE("budding 6: a failed cut makes a colony", "[budding][colony]") {
     }
   }
 
-  SECTION("fed: the cord keeps pumping under its own physics, the body moves as one") {
-    *room.population.findById(room.camperId) = colony;
+  SECTION("fed: the cord carries the hub's drive on its socket, the body moves as one") {
+    evolab::Organism driven = colony;
+    // A mutant gene value: the parent's hub drives the cord's socket at 0.5 (gen-0: 0).
+    constexpr float kCordDrive = 0.5f;
+    const std::uint8_t cordSocket = driven.findNeuralAxonById(ids.cord)->srcSocket;
+    for (evolab::RegisterTemplate& t : driven.findNode(ids.hub)->energyRegister.templates) {
+      t.drive[cordSocket] = kCordDrive;
+    }
+    *room.population.findById(room.camperId) = driven;
     room.energyTotal = room.recomputeEnergy();
     constexpr int kTicks = 4000;
     std::uint64_t pumped = 0;
@@ -1558,11 +1582,13 @@ TEST_CASE("budding 6: a failed cut makes a colony", "[budding][colony]") {
         break;
       }
       const float fill = hubFill(*o);
-      const float effort = std::clamp(o->pumpGain * fill, 0.0f, 1.0f);
-      // The pump never carries more than effort x bandwidth (rounded up) and only while the hub
-      // has fill: its own physics, nothing else.
+      const float effort = cord->lastDrive;
+      // The cord never carries more than the hub's drive x its bandwidth (rounded up): the push
+      // rule, nothing else. (The bandwidth is read after the push's feed-weight update.)
       const int bandwidth = evolab::stem::axonFeedBandwidth(*cord);
-      bad += cord->lastCarriedBytes <= static_cast<std::uint32_t>(std::ceil(effort * bandwidth)) + 1
+      bad += cord->lastDrive == kCordDrive &&
+                     cord->lastCarriedBytes <=
+                         static_cast<std::uint32_t>(std::ceil(effort * (bandwidth + 1))) + 1
                  ? 0
                  : 1;
       pumped += cord->lastCarriedBytes;
@@ -1597,7 +1623,7 @@ TEST_CASE("budding 6: a failed cut makes a colony", "[budding][colony]") {
     REQUIRE(o != nullptr);
     CHECK(bodyPieceCount(*o) == 1);
     // One body under the kinematics: every bone near its rest length.
-    for (const evolab::SkeletonLink& bone : o->links) {
+    for (const evolab::SkeletonLink& bone : o->skeletonLinks()) {
       const evolab::SkeletonNode* a = o->findNode(bone.parentNodeId);
       const evolab::SkeletonNode* b = o->findNode(bone.childNodeId);
       REQUIRE(a != nullptr);
@@ -1609,7 +1635,11 @@ TEST_CASE("budding 6: a failed cut makes a colony", "[budding][colony]") {
 
   SECTION("a colony placenta that dies later is reabsorbed and the two bodies part") {
     evolab::Organism starving = colony;
-    starving.pumpGain = 0.0f;  // a mutant gene value: the cord no longer feeds the placenta
+    // The gen-0 hub does not drive the cord's socket (push v2): the cord does not feed the
+    // placenta (was the mutant pumpGain 0).
+    for (evolab::RegisterTemplate& t : starving.findNode(ids.hub)->energyRegister.templates) {
+      t.drive[starving.findNeuralAxonById(ids.cord)->srcSocket] = 0.0f;
+    }
     *room.population.findById(room.camperId) = starving;
     room.energyTotal = room.recomputeEnergy();
     int split = 0;
@@ -1627,7 +1657,7 @@ TEST_CASE("budding 6: a failed cut makes a colony", "[budding][colony]") {
     REQUIRE(parent != nullptr);
     CHECK(parent->findNode(ids.placenta) == nullptr);           // reabsorbed (D45)
     CHECK(parent->findNeuralAxonById(ids.cord) == nullptr);     // with its cord
-    for (const evolab::SkeletonLink& link : parent->links) {
+    for (const evolab::SkeletonLink& link : parent->skeletonLinks()) {
       CHECK(link.childNodeId != ids.placenta);                  // and its cord bone
     }
     const evolab::Organism* part = nullptr;
@@ -1682,7 +1712,14 @@ TEST_CASE("budding 7: a reversed-axon insertion can create a twin, a wire of its
         reverseSource = &a;
       }
     }
-    if (reverseSource != nullptr && axonGenesEqual(*reverseSource, extra) &&
+    // The reverse edge's genes, its bone run the other way (bones are axons, 2026-11-26).
+    evolab::AxonGenes reversed;
+    if (reverseSource != nullptr) {
+      reversed = *reverseSource;
+      reversed.boneAngle = engine::core::kinematics::normalizeAngle(
+          reversed.boneAngle + engine::core::kinematics::kPi);
+    }
+    if (reverseSource != nullptr && axonGenesEqual(reversed, extra) &&
         edgeCount(c, extra.srcLocusId, extra.dstLocusId) == 2) {
       found = c;
       inserted = extra;
@@ -1711,8 +1748,14 @@ TEST_CASE("budding 7: a reversed-axon insertion can create a twin, a wire of its
   evolab::SkeletonNode* receiver = body.findNode(d);
   evolab::stem::spendFromCell(body, *receiver, static_cast<std::uint32_t>(receiver->store.size()));
   REQUIRE(body.findNode(s)->store.size() > 0);
+  // The twins share one socket at the sender; it drives it (a mutant gene value, push v2).
+  const std::uint8_t socket = body.findNeuralAxonById(twinIds[0])->srcSocket;
+  CHECK(body.findNeuralAxonById(twinIds[1])->srcSocket == socket);
+  for (evolab::RegisterTemplate& t : body.findNode(s)->energyRegister.templates) {
+    t.drive[socket] = 1.0f;
+  }
   evolab::Rng rng(3);
-  evolab::stem::convey(body, rng);
+  evolab::stem::push(body, 1, rng);
   for (std::uint32_t id : twinIds) {
     INFO("twin id " << id);
     CHECK(body.findNeuralAxonById(id)->lastCarriedBytes > 0);

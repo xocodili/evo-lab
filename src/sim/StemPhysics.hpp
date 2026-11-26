@@ -16,6 +16,7 @@
 #include "sim/Chaos.hpp"
 #include "sim/Organism.hpp"
 
+#include <array>
 #include <cstdint>
 #include <optional>
 #include <random>
@@ -67,35 +68,47 @@ int axonFeedBandwidth(const NeuralAxon& axon);
 std::size_t outboundDrainCapacity(const Organism& organism, const SkeletonNode& node);
 // The feed weight's use-it-or-lose-it update after an axon carried `carried` of `bandwidth`.
 void updateFeedWeight(NeuralAxon& axon, std::uint32_t carried, int bandwidth, float forgetTicks);
-// --- Energy gates (signal register v1, 2026-11-25) ------------------------------------------
-// A received state byte (0..kNeuronConfidenceMax) read on the template scale (0..kGateByteScale).
-float gateInputOnTemplateScale(std::uint8_t receivedByte);
-// One slot: gate = sigmoid(sign * match + bias), match = exp(-((S - T) / width)^2); an absent
-// input (nullopt) has match 0, so the gate sits at its bias-only value.
-float gateSlotValue(const GateSlot& slot, std::optional<float> input);
-// The register's gate towards one neighbour: the slot of the template that best matches the
-// received byte (smallest |S - T| / width; ties to the earlier template; a template without a
-// slot for the neighbour offers its defaults). No input: the first template, bias only. An
-// empty register does not gate (1).
-float registerGate(const EnergyRegister& reg, std::uint32_t neighbourId,
-                   std::optional<std::uint8_t> receivedByte);
-// The state byte `cellId` last received on its own axon from `neighbourId` (capped, not a cord;
-// with duplicate axons, the rounded mean of the latest deliveries), or nullopt.
-std::optional<std::uint8_t> receivedFrom(const Organism& organism, std::uint32_t cellId,
-                                         std::uint32_t neighbourId);
-// Slots in a register (all templates); each pays kGateSlotUpkeepPerTick per tick.
-std::size_t registerSlotCount(const EnergyRegister& reg);
-// Keep every live cell's slots in step with its body: one slot per live neighbour on a capped,
-// non-cord axon in either direction (a new neighbour starts at the template's defaults); slots on
-// a dead or missing cell, or on a live cell no longer joined by such an axon, are dropped. Slots
-// are keyed by neighbour id, so they survive changes elsewhere in the body. Duplicate axons to one
-// neighbour (twins) share that neighbour's one slot: every twin is gated by it.
-void syncEnergyRegisters(Organism& organism);
-// Gradient conveyance on every axon (except cords, which only their pump moves): bytes flow from fuller to emptier cells (fill fraction),
-// limited by the axon's feed bandwidth times the sender's energy gate towards the receiver
-// (a gate only narrows the passive flow); hop loss is heat.
-void convey(Organism& organism, Rng& rng);
-// Basal + register (per slot) + inbound-axon upkeep, with debt. Kills cells / prunes axons past the grace amount.
+
+// --- Signal register and push rule v2 (D57, 2026-11-26) -------------------------------------
+// A cell's input pattern: slot kRegisterOwnSlot is its own state byte (what it emitted this tick),
+// slot 1 + s the state byte last received on socket s (with several axons into the socket, the
+// rounded mean of the latest deliveries); nullopt = nothing there (an empty socket, or one on
+// which nothing has been received). Absent slots are left out of the match.
+using RegisterInputs = std::array<std::optional<std::uint8_t>, kRegisterInputSlots>;
+RegisterInputs registerInputs(const Organism& organism, const SkeletonNode& node);
+// match = exp(-mean over present slots of ((S - T) / sigma)^2); 0 if no slot is present.
+float templateMatch(const RegisterTemplate& t, const RegisterInputs& inputs);
+// The best-matching template (ties: the earlier one), or -1 for an empty register.
+int bestTemplate(const EnergyRegister& reg, const RegisterInputs& inputs, float* match = nullptr);
+// Register upkeep slots: templates x wired sockets (sockets holding an outbound capped axon to a
+// live cell); each pays kRegisterSlotUpkeepPerTick per tick.
+std::size_t registerSlotCount(const Organism& organism, const SkeletonNode& node);
+// A cell may push into its empty sockets (fruit) unless it is a placenta (a cord's destination,
+// in a bud or a colony) or a built cell of a bud in gestation. Before push v2 only a computer
+// outside a bud could start one; in gestation a bud cell's sockets for loci not built yet are
+// empty, and a placenta's seed drives every socket.
+bool cellCanFruit(const Organism& organism, std::uint32_t id);
+// Bytes a drive of 1 pushes into a bud sac per tick: the bandwidth of the cord the sac becomes
+// (the organism's cord axon feed-weight gene, D33), max(1, floor(feedWeight x channel capacity)).
+int sacFeedBandwidth(const Organism& organism);
+// The push (replaces gradient conveyance). Every live cell's best template sets its routing
+// vector; every capped axon to a live cell (cords included) carries drive[its socket at the
+// sender] x its own bandwidth (twins each their own bandwidth, from the socket's one drive), the
+// fill gradient ignored; a drive on an empty socket of a cell not in a bud pushes the same way
+// (x sacFeedBandwidth) into that socket's bud sac. All flows are computed from start-of-phase
+// stores, then each sender's flows are scaled to its spendable store (held less its own one-tick
+// upkeep) and each receiver's to its room (a sac's room: the placenta capacity gene less what it
+// holds); whole bytes by stochastic rounding, never past the sender's store or the receiver's
+// capacity. Every hop pays the world entropy rate (kAxonHopEta) as heat, paid by the sender.
+// Hebbian feed-weight learning updates every axon's bandwidth from what it carried.
+void push(Organism& organism, std::uint64_t simTick, Rng& rng);
+// Units held in the organism's bud sacs.
+std::uint64_t organismSacStore(const Organism& organism);
+// A sac decays (or is dissolved): its contents go into the water at its cell less the world
+// entropy rate (as a shell does). Removes the sac. Returns the units released (before entropy).
+std::uint64_t releaseSac(Organism& organism, std::size_t sacIndex, EnergonField& field, Rng& rng);
+
+// Basal + register (per template per wired socket) + inbound-axon upkeep, with debt. Kills cells / prunes axons past the grace amount.
 void payUpkeep(Organism& organism, EnergonField& field, Rng& rng);
 // Three-factor plasticity on every axon's believe weight; costs the receiving cell energy.
 void learn(Organism& organism, Rng& rng);
@@ -116,7 +129,54 @@ void killCells(Organism& organism, const std::vector<std::uint32_t>& nodeIds, En
 bool settleOrganismDeath(Organism& organism, EnergonField& field, Rng& rng);
 
 // Ledger check: store == ingested + axonIn + birthIn + graftIn - axonOut - spent - released
-// - birthOut - graftOut - discarded, for every node. Returns the number of nodes that do not balance.
+// - birthOut - graftOut - discarded - builtOut, and structuralMass == structureIn - structureOut,
+// for every node. Returns the number of nodes that do not balance.
 int ledgerImbalancedNodes(const Organism& organism);
+
+// --- Structural mass (D55, 2026-11-26) ------------------------------------------------------
+// What a cell, an axon or a bone cost to build is not lost: it is held as structural mass where
+// it was placed (SkeletonNode::structuralMass, NeuralAxon::structuralMass) and goes into the
+// water as raw energon, less the world entropy rate, when that tissue is deleted.
+//
+// Pay `units` from the builder's store into structure (all or nothing; booked ledgerBuiltOut, no
+// heat). The caller books the units where they were placed.
+bool tryBuildFromCell(Organism& organism, SkeletonNode& builder, std::uint32_t units);
+// Book structural mass into a cell (ledgerStructureIn).
+void bookCellStructure(SkeletonNode& cell, std::uint32_t units);
+// Release `units` of structural mass at a point: kEntropyRate of it (stochastic rounding) is
+// heat, the rest goes to the field as every release does. Returns units.
+std::uint64_t releaseStructureAt(Organism& organism, float x, float y, float z,
+                                 std::uint64_t units, EnergonField& field, Rng& rng);
+// Release a cell's structural mass (plus `extraUnits` already taken off removed axons, released
+// with it in one batch) at the cell; booked ledgerStructureOut. Returns units released.
+std::uint64_t releaseNodeStructure(Organism& organism, SkeletonNode& node, EnergonField& field,
+                                   Rng& rng, std::uint64_t extraUnits = 0);
+// Release an axon's structural mass at its live end (or any end still in the body).
+std::uint64_t releaseAxonStructure(Organism& organism, NeuralAxon& axon, EnergonField& field,
+                                   Rng& rng);
+// Every cell's and axon's structural mass.
+std::uint64_t organismStructuralMass(const Organism& organism);
+// Stores (bud sacs included) + structural mass + cumulative heat + cumulative releases to the field.
+std::int64_t organismEnergy(const Organism& organism);
+// organismEnergy - endowment - taken from the field: zero for a body that has not traded energy
+// with another body (a birth, a split, a graft move energy between bodies; summed over the
+// population those cancel).
+std::int64_t organismLedgerDrift(const Organism& organism);
+// Prune every axon marked for pruning (unpaid upkeep), releasing its structural mass.
+int pruneAxons(Organism& organism, EnergonField& field, Rng& rng);
+
+// Dead-cell deletion (D55, 2026-11-26). Every dead cell is removed from the body: what its store
+// still holds goes to the field (it holds none: it recycled at death, D35), its structural mass
+// goes into the water less the world entropy rate, and the node is freed. Each of its axons
+// with a live end left becomes dangling, open at the removed end, its bone a free stick on its
+// live cell; one with no live end left is deleted and its structural mass released with the
+// shell. The body is not split here (see disposeDeadTissuePass).
+struct DisposalReport {
+  int cellsRemoved = 0;
+  int axonsFreed = 0;    // became (or stayed) dangling with a free stick
+  int axonsRemoved = 0;  // no live end left
+  std::uint64_t structureReleased = 0;  // units, before the entropy rate
+};
+DisposalReport disposeDeadCells(Organism& organism, EnergonField& field, Rng& rng);
 
 }  // namespace evolab::stem

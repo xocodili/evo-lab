@@ -33,6 +33,5 @@ bool organismUsesStemBindRecords(const Organism& organism);
 
 std::uint32_t stemBindStepCount(const Organism& organism);
 
-void reconcileStemAssemblyLinks(Organism& organism, float heading, Rng& rng);
 
 }  // namespace evolab

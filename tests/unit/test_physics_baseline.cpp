@@ -96,7 +96,7 @@ TEST_CASE("I1/I3: every cell's energy ledger balances every tick (no teleports)"
   REQUIRE(imbalanced == 0);
 }
 
-TEST_CASE("I4: conveyance loses energy as heat, never creates it", "[invariant][heat]") {
+TEST_CASE("I4: the push loses energy as heat, never creates it", "[invariant][heat]") {
   Tank tank(11, 1, 0.0f);
   evolab::Organism& camper = *tank.cells.findById(tank.cells.organisms().front().id);
   const auto totalStore = [&]() {
@@ -104,6 +104,8 @@ TEST_CASE("I4: conveyance loses energy as heat, never creates it", "[invariant][
     for (const evolab::SkeletonNode& node : camper.nodes) {
       total += node.store.size();
     }
+    // Push v2: a drive on an empty socket fills a bud sac, which is a store too.
+    total += evolab::stem::organismSacStore(camper);
     return total;
   };
   // Create a gradient: empty every cell except the fullest, so energy has to flow.
@@ -120,18 +122,23 @@ TEST_CASE("I4: conveyance loses energy as heat, never creates it", "[invariant][
       node.store.clear();
     }
   }
+  // Push v2 (D57): the fullest cell drives every socket in every template (a mutant gene value),
+  // so energy has to move whichever template wins.
+  for (evolab::RegisterTemplate& t : fullest->energyRegister.templates) {
+    t.drive.fill(1.0f);
+  }
   const std::size_t before = totalStore();
   const std::uint64_t heatBefore = camper.ledgerHeat;
   std::uint64_t carried = 0;
   for (int i = 0; i < 200; ++i) {
     evolab::Rng rng(static_cast<std::uint64_t>(i));
-    evolab::stem::convey(camper, rng);
+    evolab::stem::push(camper, static_cast<std::uint64_t>(i) + 1, rng);
     for (const evolab::NeuralAxon& axon : camper.neuralAxons) {
       carried += axon.lastCarriedBytes;
     }
   }
   const std::size_t after = totalStore();
-  REQUIRE(carried > 0);         // conveyance actually ran
+  REQUIRE(carried > 0);         // the push actually ran
   REQUIRE(after < before);      // and lost something on the way
   REQUIRE(before - after == camper.ledgerHeat - heatBefore);
 }

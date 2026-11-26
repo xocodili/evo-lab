@@ -185,7 +185,7 @@ TEST_CASE("muscle bundle 4: joints bend under traffic and return to bind, no dri
   params.nodeDragDepthGain = evolab::kBodyNodeDragDepthGain;
   params.yawDamping = evolab::kBodyYawDamping;
   params.boneConstraintIterations = evolab::kBoneDistanceConstraintIterations;
-  params.stericMinDistance = kCell;
+  params.cellColliderRadius = 0.5f * kCell;
   const auto flat = [](float, float) { return 0.0f; };
 
   // Full tension (the clamp), opposite signs either side of the bind-pi joint.

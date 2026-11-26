@@ -8,6 +8,7 @@
 #include "sim/Capacities.hpp"
 #include "sim/NeuronSignal.hpp"
 #include "sim/StemPhysicsConstants.hpp"
+#include "sim/AxonBones.hpp"
 
 #include <algorithm>
 #include <array>
@@ -84,8 +85,8 @@ void resetAxonLearned(NeuralAxon& axon) {
   axon.transitArrearsTicks = 0;
 }
 
-void releaseUnitsToField(Organism& organism, SkeletonNode& node, EnergonField& field,
-                         std::uint64_t units, Rng& rng) {
+void releaseUnitsToFieldAt(Organism& organism, float x, float y, float z, EnergonField& field,
+                           std::uint64_t units, Rng& rng) {
   if (units == 0) {
     return;
   }
@@ -109,9 +110,9 @@ void releaseUnitsToField(Organism& organism, SkeletonNode& node, EnergonField& f
     energonBlobAssignBytes(blob, bytes.data() + offset, chunk);
     blob.initialBytes = static_cast<std::uint8_t>(chunk);
     blob.origin = EnergonOrigin::Fragment;
-    blob.x = node.worldX;
-    blob.z = node.worldZ;
-    blob.y = node.worldY;
+    blob.x = x;
+    blob.z = z;
+    blob.y = y;
     blob.grounded = true;
     blob.onWet = true;
     energonAssignGroundedTtl(blob, field.config(), true, 1.0f);
@@ -131,6 +132,33 @@ void releaseUnitsToField(Organism& organism, SkeletonNode& node, EnergonField& f
       units, static_cast<std::uint64_t>(std::floor(releasedValue / kStorageUnitFieldValue)));
   organism.ledgerHeat += units - releasedUnits;
   organism.ledgerReleasedToField += releasedUnits;
+}
+
+void releaseUnitsToField(Organism& organism, SkeletonNode& node, EnergonField& field,
+                         std::uint64_t units, Rng& rng) {
+  releaseUnitsToFieldAt(organism, node.worldX, node.worldY, node.worldZ, field, units, rng);
+}
+
+// Where an axon's structural mass goes into the water: at its live end, else at either cell of
+// it still in the body, else at its open end.
+void axonReleasePoint(const Organism& organism, const NeuralAxon& axon, float& x, float& y,
+                      float& z) {
+  const SkeletonNode* at = organism.findNode(axonLiveEndNodeId(organism, axon));
+  if (at == nullptr) {
+    at = organism.findNode(axon.srcNodeId);
+  }
+  if (at == nullptr) {
+    at = organism.findNode(axon.dstNodeId);
+  }
+  if (at != nullptr) {
+    x = at->worldX;
+    y = at->worldY;
+    z = at->worldZ;
+    return;
+  }
+  x = axon.uncappedWorldX;
+  z = axon.uncappedWorldZ;
+  y = 0.0f;
 }
 
 // Death recycling (D35): every dying cell's last act, all at once. Each passes its store over
@@ -364,6 +392,8 @@ void seedAxonGenes(NeuralAxon& axon, Rng& rng) {
 // --- Endowment ------------------------------------------------------------------------------
 
 std::uint64_t endowOrganism(Organism& organism, std::uint64_t units) {
+  // World ledger (D55): everything given, placed or lost to rounding, is endowment.
+  organism.ledgerEndowment += units;
   std::vector<SkeletonNode*> cells;
   std::uint64_t totalCap = 0;
   for (SkeletonNode& node : organism.nodes) {
@@ -528,260 +558,416 @@ std::size_t outboundDrainCapacity(const Organism& organism, const SkeletonNode& 
   return drain;
 }
 
-// --- Energy gates ----------------------------------------------------------------------------
+// --- Signal register and push rule v2 (D57) ---------------------------------------------------
 
-float gateInputOnTemplateScale(std::uint8_t receivedByte) {
-  return static_cast<float>(receivedByte) * kGateByteScale / static_cast<float>(kNeuronConfidenceMax);
+RegisterInputs registerInputs(const Organism& organism, const SkeletonNode& node) {
+  RegisterInputs inputs{};
+  inputs[kRegisterOwnSlot] = node.lastEmittedByte;
+  // Per socket: the latest deliveries on the axons into this cell that sit in it. With several
+  // (twins, or two neighbours sharing a socket) the reading is their rounded mean, so no axon
+  // wins by its place in the list.
+  std::array<std::uint64_t, kRegisterSocketCount> latest{};
+  std::array<bool, kRegisterSocketCount> any{};
+  const auto counts = [&](const NeuralAxon& axon) {
+    if (axon.dstNodeId != node.id || axon.uncappedNodeId != 0 ||
+        axon.dstSocket >= kRegisterSocketCount || !axon.lastReceived.valid ||
+        !isNeuronConfidenceByte(axon.lastReceived.byte)) {
+      return false;
+    }
+    const SkeletonNode* src = organism.findNode(axon.srcNodeId);
+    return src != nullptr && isCell(*src);
+  };
+  for (const NeuralAxon& axon : organism.neuralAxons) {
+    if (!counts(axon)) {
+      continue;
+    }
+    const std::uint8_t s = axon.dstSocket;
+    latest[s] = any[s] ? std::max(latest[s], axon.lastReceived.tick) : axon.lastReceived.tick;
+    any[s] = true;
+  }
+  std::array<int, kRegisterSocketCount> sum{};
+  std::array<int, kRegisterSocketCount> count{};
+  for (const NeuralAxon& axon : organism.neuralAxons) {
+    if (counts(axon) && axon.lastReceived.tick == latest[axon.dstSocket]) {
+      sum[axon.dstSocket] += axon.lastReceived.byte;
+      ++count[axon.dstSocket];
+    }
+  }
+  for (std::size_t s = 0; s < kRegisterSocketCount; ++s) {
+    if (count[s] > 0) {
+      inputs[1 + s] = static_cast<std::uint8_t>(
+          std::lround(static_cast<float>(sum[s]) / static_cast<float>(count[s])));
+    }
+  }
+  return inputs;
 }
 
-float gateSlotValue(const GateSlot& slot, std::optional<float> input) {
-  float match = 0.0f;
-  if (input.has_value()) {
-    const float z = (*input - slot.preferred) / std::max(1.0e-3f, slot.width);
-    match = std::exp(-z * z);
+float templateMatch(const RegisterTemplate& t, const RegisterInputs& inputs) {
+  const float width = std::max(1.0e-3f, t.width);
+  float sum = 0.0f;
+  int present = 0;
+  for (std::size_t i = 0; i < kRegisterInputSlots; ++i) {
+    if (!inputs[i].has_value()) {
+      continue;
+    }
+    const float z = (static_cast<float>(*inputs[i]) - t.expected[i]) / width;
+    sum += z * z;
+    ++present;
   }
-  return 1.0f / (1.0f + std::exp(-(slot.sign * match + slot.bias)));
+  return present > 0 ? std::exp(-sum / static_cast<float>(present)) : 0.0f;
+}
+
+int bestTemplate(const EnergyRegister& reg, const RegisterInputs& inputs, float* match) {
+  int best = -1;
+  float bestMatch = 0.0f;
+  for (std::size_t i = 0; i < reg.templates.size(); ++i) {
+    const float m = templateMatch(reg.templates[i], inputs);
+    if (best < 0 || m > bestMatch) {
+      best = static_cast<int>(i);
+      bestMatch = m;
+    }
+  }
+  if (match != nullptr) {
+    *match = bestMatch;
+  }
+  return best;
 }
 
 namespace {
 
-const GateSlot& slotFor(const GateTemplate& t, std::uint32_t neighbourId) {
-  for (const GateSlot& slot : t.slots) {
-    if (slot.neighbourId == neighbourId) {
-      return slot;
-    }
+// An outbound, capped axon of `node` to a live cell.
+bool outboundToLiveCell(const Organism& organism, const SkeletonNode& node, const NeuralAxon& axon) {
+  if (axon.srcNodeId != node.id || axon.uncappedNodeId != 0) {
+    return false;
   }
-  return t.defaults;
+  const SkeletonNode* dst = organism.findNode(axon.dstNodeId);
+  return dst != nullptr && isCell(*dst);
 }
 
 }  // namespace
 
-float registerGate(const EnergyRegister& reg, std::uint32_t neighbourId,
-                   std::optional<std::uint8_t> receivedByte) {
-  if (reg.templates.empty()) {
-    return 1.0f;
-  }
-  if (!receivedByte.has_value()) {
-    return gateSlotValue(slotFor(reg.templates.front(), neighbourId), std::nullopt);
-  }
-  const float input = gateInputOnTemplateScale(*receivedByte);
-  const GateSlot* best = nullptr;
-  float bestDistance = 0.0f;
-  for (const GateTemplate& t : reg.templates) {
-    const GateSlot& slot = slotFor(t, neighbourId);
-    const float distance = std::abs(input - slot.preferred) / std::max(1.0e-3f, slot.width);
-    if (best == nullptr || distance < bestDistance) {
-      best = &slot;
-      bestDistance = distance;
+bool cellCanFruit(const Organism& organism, std::uint32_t id) {
+  for (const BudState& bud : organism.buds) {
+    if (bud.placentaNodeId == id ||
+        std::find(bud.builtNodeIds.begin(), bud.builtNodeIds.end(), id) != bud.builtNodeIds.end()) {
+      return false;
     }
   }
-  return gateSlotValue(*best, input);
+  for (const NeuralAxon& axon : organism.neuralAxons) {
+    if (axon.cord && axon.dstNodeId == id) {
+      return false;  // a placenta, a bud's or a colony's
+    }
+  }
+  return true;
 }
 
-std::optional<std::uint8_t> receivedFrom(const Organism& organism, std::uint32_t cellId,
-                                         std::uint32_t neighbourId) {
-  // Duplicate axons from the same neighbour (a copy error) all deliver in the same tick: the
-  // reading is the mean of the latest deliveries, so no axon wins by its place in the list.
-  bool any = false;
-  std::uint64_t latestTick = 0;
+std::size_t registerSlotCount(const Organism& organism, const SkeletonNode& node) {
+  if (node.energyRegister.templates.empty()) {
+    return 0;
+  }
+  std::array<bool, kRegisterSocketCount> wired{};
   for (const NeuralAxon& axon : organism.neuralAxons) {
-    if (axon.srcNodeId != neighbourId || axon.dstNodeId != cellId || axon.cord ||
-        axon.uncappedNodeId != 0 || !axon.lastReceived.valid ||
-        !isNeuronConfidenceByte(axon.lastReceived.byte)) {
+    if (axon.srcSocket < kRegisterSocketCount && outboundToLiveCell(organism, node, axon)) {
+      wired[axon.srcSocket] = true;
+    }
+  }
+  const auto sockets = static_cast<std::size_t>(std::count(wired.begin(), wired.end(), true));
+  return node.energyRegister.templates.size() * sockets;
+}
+
+int sacFeedBandwidth(const Organism& organism) {
+  return std::max(1, static_cast<int>(std::floor(clamp01f(organism.fruiting.cord.axon.feedWeightGene) *
+                                                 static_cast<float>(kAxonChannelCapacity))));
+}
+
+std::uint64_t organismSacStore(const Organism& organism) {
+  std::uint64_t total = 0;
+  for (const BudSac& sac : organism.sacs) {
+    total += sac.store.size();
+  }
+  return total;
+}
+
+std::uint64_t releaseSac(Organism& organism, std::size_t sacIndex, EnergonField& field, Rng& rng) {
+  if (sacIndex >= organism.sacs.size()) {
+    return 0;
+  }
+  const BudSac sac = std::move(organism.sacs[sacIndex]);
+  organism.sacs.erase(organism.sacs.begin() + static_cast<std::ptrdiff_t>(sacIndex));
+  const std::uint64_t units = sac.store.size();
+  if (units == 0) {
+    return 0;
+  }
+  float x = organism.rootWorldX();
+  float y = organism.rootWorldY();
+  float z = organism.rootWorldZ();
+  if (const SkeletonNode* cell = organism.findNode(sac.cellId)) {
+    x = cell->worldX;
+    y = cell->worldY;
+    z = cell->worldZ;
+  }
+  return releaseStructureAt(organism, x, y, z, units, field, rng);
+}
+
+void push(Organism& organism, std::uint64_t simTick, Rng& rng) {
+  const std::size_t nodeCount = organism.nodes.size();
+  const auto indexOf = [&](const SkeletonNode* node) {
+    return static_cast<std::size_t>(node - organism.nodes.data());
+  };
+
+  // 1. Routing: every live cell's best template, from the bytes delivered this tick (set before
+  //    this phase) and its own emitted byte, so the routing does not depend on list order.
+  std::vector<std::array<float, kRegisterSocketCount>> routing(nodeCount);
+  for (std::size_t i = 0; i < nodeCount; ++i) {
+    SkeletonNode& node = organism.nodes[i];
+    routing[i].fill(0.0f);
+    node.lastTemplate = -1;
+    node.lastMatch = 0.0f;
+    if (!isCell(node)) {
       continue;
     }
-    latestTick = any ? std::max(latestTick, axon.lastReceived.tick) : axon.lastReceived.tick;
-    any = true;
-  }
-  if (!any) {
-    return std::nullopt;
-  }
-  int sum = 0;
-  int count = 0;
-  for (const NeuralAxon& axon : organism.neuralAxons) {
-    if (axon.srcNodeId == neighbourId && axon.dstNodeId == cellId && !axon.cord &&
-        axon.uncappedNodeId == 0 && axon.lastReceived.valid &&
-        isNeuronConfidenceByte(axon.lastReceived.byte) && axon.lastReceived.tick == latestTick) {
-      sum += axon.lastReceived.byte;
-      ++count;
+    float match = 0.0f;
+    const int best = bestTemplate(node.energyRegister, registerInputs(organism, node), &match);
+    node.lastTemplate = best;
+    node.lastMatch = match;
+    if (best >= 0) {
+      const RegisterTemplate& t = node.energyRegister.templates[static_cast<std::size_t>(best)];
+      for (std::size_t s = 0; s < kRegisterSocketCount; ++s) {
+        routing[i][s] = clamp01f(t.drive[s]);
+      }
     }
   }
-  return static_cast<std::uint8_t>(std::lround(static_cast<float>(sum) / static_cast<float>(count)));
-}
 
-std::size_t registerSlotCount(const EnergyRegister& reg) {
-  std::size_t count = 0;
-  for (const GateTemplate& t : reg.templates) {
-    count += t.slots.size();
-  }
-  return count;
-}
-
-void syncEnergyRegisters(Organism& organism) {
-  for (SkeletonNode& node : organism.nodes) {
-    if (!isCell(node) || node.energyRegister.templates.empty()) {
-      continue;
-    }
-    // A slot gates only this cell's own outbound flow, so its neighbours are the cells it has a
-    // capped, non-cord axon to. An inbound-only neighbour (its axon to this cell survives, this
-    // cell's axon to it does not) has nothing to gate.
-    std::vector<std::uint32_t> neighbours;
-    for (const NeuralAxon& axon : organism.neuralAxons) {
-      if (axon.cord || axon.uncappedNodeId != 0 || axon.srcNodeId != node.id) {
-        continue;
-      }
-      const std::uint32_t other = axon.dstNodeId;
-      const SkeletonNode* otherNode = other != 0 && other != node.id ? organism.findNode(other)
-                                                                     : nullptr;
-      if (otherNode != nullptr && isCell(*otherNode) &&
-          std::find(neighbours.begin(), neighbours.end(), other) == neighbours.end()) {
-        neighbours.push_back(other);
-      }
-    }
-    for (GateTemplate& t : node.energyRegister.templates) {
-      std::vector<GateSlot> kept;
-      for (const GateSlot& slot : t.slots) {
-        // A slot is kept (with its learned state) only while this cell still has a capped,
-        // non-cord axon out to that live neighbour. A neighbour no longer wired outbound (e.g.
-        // the axon lost to a deletion in the genome copy, even if the reverse axon survives) is
-        // no neighbour: its slot would gate nothing and still pay upkeep every tick.
-        const bool wired =
-            std::find(neighbours.begin(), neighbours.end(), slot.neighbourId) != neighbours.end();
-        const bool duplicate =
-            std::any_of(kept.begin(), kept.end(),
-                        [&](const GateSlot& k) { return k.neighbourId == slot.neighbourId; });
-        if (wired && !duplicate) {
-          kept.push_back(slot);
-        }
-      }
-      for (std::uint32_t id : neighbours) {
-        if (std::none_of(kept.begin(), kept.end(),
-                         [&](const GateSlot& k) { return k.neighbourId == id; })) {
-          GateSlot fresh = t.defaults;
-          fresh.neighbourId = id;
-          kept.push_back(fresh);
-        }
-      }
-      t.slots = std::move(kept);
-    }
-  }
-}
-
-void convey(Organism& organism, Rng& rng) {
-  // Simultaneous flows: every axon's flow is computed from the same start-of-phase stores, then
-  // all are applied together, so no axon gets first claim because of where it sits in the list.
-  // Gates are read from this tick's delivered bytes (set before this phase), not from stores, so
-  // they are order-independent too.
-  syncEnergyRegisters(organism);
+  // 2. Every flow: on an axon, drive x its bandwidth; into a sac, drive x the sac bandwidth. The
+  //    fill gradient plays no part.
+  struct Flow {
+    SkeletonNode* from = nullptr;
+    SkeletonNode* to = nullptr;  // nullptr: a sac
+    std::size_t axon = static_cast<std::size_t>(-1);
+    std::uint8_t socket = 0;  // a sac's socket
+    int bandwidth = 1;
+    double want = 0.0;
+    std::uint32_t carried = 0;
+    // This flow's own random stream, keyed by what it is (the axon's id, or the sac's cell and
+    // socket), so no draw depends on where the flow sits in a list (D11).
+    std::uint64_t key = 0;
+  };
+  std::vector<Flow> flows;
   const std::size_t axonCount = organism.neuralAxons.size();
-  std::vector<SkeletonNode*> srcOf(axonCount, nullptr);
-  std::vector<SkeletonNode*> dstOf(axonCount, nullptr);
   std::vector<int> bandwidthOf(axonCount, 1);
-  std::vector<double> want(axonCount, 0.0);
-
   for (std::size_t k = 0; k < axonCount; ++k) {
     NeuralAxon& axon = organism.neuralAxons[k];
-    if (axon.cord) {
-      continue;  // a cord moves energy only by its pump
-    }
     axon.lastCarriedBytes = 0;
-    axon.lastGate = 1.0f;
+    axon.lastDrive = 0.0f;
     bandwidthOf[k] = axonFeedBandwidth(axon);
     SkeletonNode* src = nullptr;
     SkeletonNode* dst = nullptr;
-    if (!axonConnected(organism, axon, src, dst)) {
+    if (!axonConnected(organism, axon, src, dst) || axon.srcSocket >= kRegisterSocketCount) {
       continue;
     }
-    srcOf[k] = src;
-    dstOf[k] = dst;
-    // The sender's gate towards this receiver, from the byte the receiver last delivered to it.
-    const float gate = clamp01f(registerGate(src->energyRegister, dst->id,
-                                             receivedFrom(organism, src->id, dst->id)));
-    axon.lastGate = gate;
-    const double capS = static_cast<double>(std::max<std::size_t>(1, cellCapacity(organism, *src)));
-    const double capD = static_cast<double>(std::max<std::size_t>(1, cellCapacity(organism, *dst)));
-    const double fillS = static_cast<double>(src->store.size()) / capS;
-    const double fillD = static_cast<double>(dst->store.size()) / capD;
-    if (fillS > fillD) {
-      // Bytes that would equalise this pair's fill fractions (diffusion down the gradient).
-      const double equalise = (fillS - fillD) * capS * capD / (capS + capD);
-      want[k] = std::min(equalise, static_cast<double>(bandwidthOf[k]) * static_cast<double>(gate));
+    const float drive = routing[indexOf(src)][axon.srcSocket];
+    axon.lastDrive = drive;
+    if (drive > 0.0f) {
+      flows.push_back({src, dst, k, 0, bandwidthOf[k],
+                       static_cast<double>(drive) * static_cast<double>(bandwidthOf[k]), 0,
+                       axon.id});
     }
   }
-
-  // A source cannot send more than it holds above its own one-tick upkeep; a destination cannot
-  // take more than its room. Both limits scale that cell's flows down proportionally.
-  const auto scaleBy = [&](auto endOf, auto limitOf) {
+  const int sacBandwidth = sacFeedBandwidth(organism);
+  for (std::size_t i = 0; i < nodeCount; ++i) {
+    SkeletonNode& node = organism.nodes[i];
+    if (!isCell(node) || !cellCanFruit(organism, node.id)) {
+      continue;
+    }
+    for (std::uint8_t s = 0; s < kRegisterSocketCount; ++s) {
+      const float drive = routing[i][s];
+      if (drive > 0.0f && socketEmpty(organism, node.id, s)) {
+        flows.push_back({&node, nullptr, static_cast<std::size_t>(-1), s, sacBandwidth,
+                         static_cast<double>(drive) * static_cast<double>(sacBandwidth), 0,
+                         (1ULL << 63) | (static_cast<std::uint64_t>(node.id) << 8) | s});
+      }
+    }
+  }
+  if (flows.empty()) {
     for (std::size_t k = 0; k < axonCount; ++k) {
-      SkeletonNode* cell = endOf(k);
-      if (cell == nullptr || want[k] <= 0.0) {
+      updateFeedWeight(organism.neuralAxons[k], 0, bandwidthOf[k], organism.forgetTicks);
+    }
+    return;
+  }
+  const auto findSac = [&](const SkeletonNode* cell, std::uint8_t socket) -> BudSac* {
+    for (BudSac& sac : organism.sacs) {
+      if (sac.cellId == cell->id && sac.socket == socket) {
+        return &sac;
+      }
+    }
+    return nullptr;
+  };
+
+  // 3. Limits from start-of-phase stores: each sender's flows scale to its spendable store (held
+  //    less its own one-tick upkeep), each receiver's to its room; proportionally, so no flow
+  //    has first claim.
+  const double sacCapacity =
+      std::max(1.0, static_cast<double>(std::lround(organism.fruiting.placenta.storeCapacity)));
+  const auto scale = [&](auto sameEnd, auto limitOf) {
+    std::vector<bool> done(flows.size(), false);
+    for (std::size_t f = 0; f < flows.size(); ++f) {
+      if (done[f]) {
         continue;
       }
       double total = 0.0;
-      for (std::size_t j = 0; j < axonCount; ++j) {
-        if (endOf(j) == cell) {
-          total += want[j];
+      for (std::size_t g = f; g < flows.size(); ++g) {
+        if (sameEnd(flows[f], flows[g])) {
+          total += flows[g].want;
         }
       }
-      const double limit = limitOf(*cell);
-      if (total > limit) {
-        const double factor = total > 0.0 ? limit / total : 0.0;
-        for (std::size_t j = 0; j < axonCount; ++j) {
-          if (endOf(j) == cell) {
-            want[j] *= factor;
-          }
+      const double limit = std::max(0.0, limitOf(flows[f]));
+      const double factor = total > limit && total > 0.0 ? limit / total : 1.0;
+      for (std::size_t g = f; g < flows.size(); ++g) {
+        if (sameEnd(flows[f], flows[g])) {
+          flows[g].want *= factor;
+          done[g] = true;
         }
       }
     }
   };
-  scaleBy([&](std::size_t k) { return srcOf[k]; },
-          [&](const SkeletonNode& cell) {
-            const double reserve = fixedUpkeepPerTick(organism, cell);
-            const double held = static_cast<double>(cell.store.size());
-            return held > reserve ? held - reserve : 0.0;
-          });
-  scaleBy([&](std::size_t k) { return dstOf[k]; },
-          [&](const SkeletonNode& cell) {
-            const double cap = static_cast<double>(cellCapacity(organism, cell));
-            const double held = static_cast<double>(cell.store.size());
-            return cap > held ? cap - held : 0.0;
-          });
+  scale([](const Flow& a, const Flow& b) { return a.from == b.from; },
+        [&](const Flow& f) {
+          const double reserve = fixedUpkeepPerTick(organism, *f.from);
+          const double held = static_cast<double>(f.from->store.size());
+          return held - reserve;
+        });
+  scale([](const Flow& a, const Flow& b) {
+          return a.to == b.to && (a.to != nullptr || (a.from == b.from && a.socket == b.socket));
+        },
+        [&](const Flow& f) {
+          if (f.to == nullptr) {
+            const BudSac* sac = findSac(f.from, f.socket);
+            return sacCapacity - static_cast<double>(sac != nullptr ? sac->store.size() : 0);
+          }
+          const double cap = static_cast<double>(cellCapacity(organism, *f.to));
+          return cap - static_cast<double>(f.to->store.size());
+        });
 
-  // Take every payload first (from start-of-phase stores), then deliver.
-  std::vector<std::vector<std::uint8_t>> payloads(axonCount);
-  for (std::size_t k = 0; k < axonCount; ++k) {
-    if (srcOf[k] == nullptr || want[k] <= 0.0) {
+  // 4. Whole bytes: stochastic rounding keeps the expected flow at drive x bandwidth (a small
+  //    drive still moves energy). A byte rounded up is taken back if it would take a sender below
+  //    empty or a receiver past its capacity. Each flow draws on its own keyed stream.
+  const Rng base(rng());
+  std::vector<Rng> flowRng;
+  flowRng.reserve(flows.size());
+  for (const Flow& f : flows) {
+    flowRng.push_back(base.fork(f.key));
+  }
+  for (std::size_t i = 0; i < flows.size(); ++i) {
+    Flow& f = flows[i];
+    const double whole = std::floor(f.want);
+    f.carried = static_cast<std::uint32_t>(whole) +
+                flowRng[i].roundStochastic(static_cast<float>(f.want - whole));
+    f.carried = std::min<std::uint32_t>(f.carried, static_cast<std::uint32_t>(f.bandwidth));
+  }
+  std::vector<std::size_t> byKey(flows.size());
+  for (std::size_t i = 0; i < flows.size(); ++i) {
+    byKey[i] = i;
+  }
+  std::sort(byKey.begin(), byKey.end(),
+            [&](std::size_t a, std::size_t b) { return flows[a].key < flows[b].key; });
+  const auto trim = [&](auto sameEnd, auto limitOf) {
+    std::vector<bool> done(flows.size(), false);
+    for (std::size_t f = 0; f < flows.size(); ++f) {
+      if (done[f]) {
+        continue;
+      }
+      std::uint64_t total = 0;
+      for (std::size_t g = f; g < flows.size(); ++g) {
+        if (sameEnd(flows[f], flows[g])) {
+          total += flows[g].carried;
+          done[g] = true;
+        }
+      }
+      const std::uint64_t limit = limitOf(flows[f]);
+      // Taken back in key order (not list order), one byte per flow per round.
+      while (total > limit) {
+        bool cut = false;
+        for (std::size_t g : byKey) {
+          if (total <= limit) {
+            break;
+          }
+          if (sameEnd(flows[f], flows[g]) && flows[g].carried > 0) {
+            --flows[g].carried;
+            --total;
+            cut = true;
+          }
+        }
+        if (!cut) {
+          break;
+        }
+      }
+    }
+  };
+  trim([](const Flow& a, const Flow& b) { return a.from == b.from; },
+       [](const Flow& f) { return static_cast<std::uint64_t>(f.from->store.size()); });
+  trim([](const Flow& a, const Flow& b) { return a.to != nullptr && a.to == b.to; },
+       [&](const Flow& f) -> std::uint64_t {
+         if (f.to == nullptr) {
+           return ~0ULL;
+         }
+         const std::size_t cap = cellCapacity(organism, *f.to);
+         return cap > f.to->store.size() ? cap - f.to->store.size() : 0;
+       });
+
+  // 5. Take every payload first (from start-of-phase stores), then deliver. Each hop pays the
+  //    world entropy rate as heat; the sender paid for the bytes that left it.
+  std::vector<std::vector<std::uint8_t>> payloads(flows.size());
+  for (std::size_t f = 0; f < flows.size(); ++f) {
+    Flow& flow = flows[f];
+    const std::uint32_t carried =
+        std::min<std::uint32_t>(flow.carried, static_cast<std::uint32_t>(flow.from->store.size()));
+    flow.carried = carried;
+    payloads[f].reserve(carried);
+    for (std::uint32_t b = 0; b < carried; ++b) {
+      payloads[f].push_back(flow.from->store.back());
+      flow.from->store.pop_back();
+    }
+    flow.from->ledgerAxonOut += carried;
+    if (flow.axon < axonCount) {
+      organism.neuralAxons[flow.axon].lastCarriedBytes = carried;
+    }
+  }
+  for (std::size_t f = 0; f < flows.size(); ++f) {
+    const Flow& flow = flows[f];
+    const auto carried = static_cast<std::uint32_t>(payloads[f].size());
+    if (carried == 0) {
       continue;
     }
-    SkeletonNode& src = *srcOf[k];
-    const int carried = std::min<int>(
-        static_cast<int>(std::floor(want[k])), static_cast<int>(src.store.size()));
-    for (int i = 0; i < carried; ++i) {
-      payloads[k].push_back(src.store.back());
-      src.store.pop_back();
+    const std::uint32_t delivered = std::min<std::uint32_t>(
+        carried, flowRng[f].roundStochastic(static_cast<float>(carried) * kAxonHopEta));
+    organism.ledgerHeat += carried - delivered;
+    std::vector<std::uint8_t>* into = nullptr;
+    if (flow.to != nullptr) {
+      into = &flow.to->store;
+      flow.to->ledgerAxonIn += delivered;
+      flow.to->conveyInBytesTotal += delivered;
+    } else {
+      BudSac* sac = findSac(flow.from, flow.socket);
+      if (sac == nullptr) {
+        BudSac fresh;
+        fresh.cellId = flow.from->id;
+        fresh.socket = flow.socket;
+        fresh.startTick = simTick;
+        organism.sacs.push_back(std::move(fresh));
+        sac = &organism.sacs.back();
+      }
+      sac->lastFedTick = simTick;
+      into = &sac->store;
     }
-    src.ledgerAxonOut += static_cast<std::uint64_t>(carried);
-    organism.neuralAxons[k].lastCarriedBytes = static_cast<std::uint32_t>(carried);
+    for (std::uint32_t b = 0; b < delivered; ++b) {
+      into->push_back(energonHopCoolByte(payloads[f][b], kAxonHopEta));
+    }
   }
+
+  // 6. Feed-weight learning (D7): every axon's bandwidth follows what it carried.
   for (std::size_t k = 0; k < axonCount; ++k) {
     NeuralAxon& axon = organism.neuralAxons[k];
-    if (axon.cord) {
-      continue;
-    }
-    const auto carried = static_cast<std::uint32_t>(payloads[k].size());
-    if (carried > 0) {
-      SkeletonNode& dst = *dstOf[k];
-      const std::uint32_t delivered = std::min<std::uint32_t>(
-          carried, rng.roundStochastic(static_cast<float>(carried) * kAxonHopEta));
-      organism.ledgerHeat += carried - delivered;
-      for (std::uint32_t i = 0; i < delivered; ++i) {
-        dst.store.push_back(energonHopCoolByte(payloads[k][i], kAxonHopEta));
-      }
-      dst.ledgerAxonIn += delivered;
-      dst.conveyInBytesTotal += delivered;
-    }
-
-    updateFeedWeight(axon, carried, bandwidthOf[k], organism.forgetTicks);
+    updateFeedWeight(axon, axon.lastCarriedBytes, bandwidthOf[k], organism.forgetTicks);
   }
 }
 
@@ -795,16 +981,16 @@ void updateFeedWeight(NeuralAxon& axon, std::uint32_t carried, int bandwidth, fl
 }
 
 void payUpkeep(Organism& organism, EnergonField& field, Rng& rng) {
-  // Basal first (cell life) with the register's upkeep (per slot per template) and, for a cell
+  // Basal first (cell life) with the register's upkeep (per template per wired socket) and, for a cell
   // that stem-tastes, its taste upkeep (D42); then each inbound axon's upkeep (paid by the
   // receiving cell). Fractional costs are charged by stochastic rounding.
   for (SkeletonNode& node : organism.nodes) {
     if (!isCell(node)) {
       continue;
     }
-    const std::size_t slots = registerSlotCount(node.energyRegister);
+    const std::size_t slots = registerSlotCount(organism, node);
     const std::uint32_t registerDue =
-        slots > 0 ? rng.roundStochastic(static_cast<float>(slots) * kGateSlotUpkeepPerTick) : 0;
+        slots > 0 ? rng.roundStochastic(static_cast<float>(slots) * kRegisterSlotUpkeepPerTick) : 0;
     const std::uint32_t tasteDue =
         capacity::stemTastes(node)
             ? rng.roundStochastic(capacity::tasteCostPerTick(node.tasteRadiusFactor))
@@ -830,6 +1016,11 @@ void payUpkeep(Organism& organism, EnergonField& field, Rng& rng) {
     } else {
       const std::uint32_t liveEnd = axonLiveEndNodeId(organism, axon);
       payer = liveEnd != 0 ? organism.findNode(liveEnd) : nullptr;
+    }
+    if (axon.uncappedNodeId != 0 && payer == nullptr) {
+      // An open axon with no live end: a bone of dead tissue (both its cells died). It carries
+      // nothing and costs nothing; it is deleted with its cells at the end of the tick (D55).
+      continue;
     }
     if (payer == nullptr || !isCell(*payer)) {
       axon.transitArrearsTicks = static_cast<std::uint16_t>(kNeuronBasalGraceTicks);
@@ -962,6 +1153,18 @@ bool settleOrganismDeath(Organism& organism, EnergonField& field, Rng& rng) {
       releaseUnitsToField(organism, other, field, rest, rng);
     }
   }
+  // Its bud sacs decay with it (push v2).
+  while (!organism.sacs.empty()) {
+    releaseSac(organism, organism.sacs.size() - 1, field, rng);
+  }
+  // The whole body is tissue that leaves the world of the living (D55): every cell's and every
+  // axon's structural mass goes into the water, less the world entropy rate.
+  for (SkeletonNode& other : organism.nodes) {
+    releaseNodeStructure(organism, other, field, rng);
+  }
+  for (NeuralAxon& axon : organism.neuralAxons) {
+    releaseAxonStructure(organism, axon, field, rng);
+  }
   organism.alive = false;
   return true;
 }
@@ -971,14 +1174,199 @@ int ledgerImbalancedNodes(const Organism& organism) {
   for (const SkeletonNode& node : organism.nodes) {
     const long long credit = static_cast<long long>(node.ledgerIngested + node.ledgerAxonIn +
                                                     node.ledgerBirthIn + node.ledgerGraftIn);
-    const long long debit =
-        static_cast<long long>(node.ledgerAxonOut + node.ledgerSpent + node.ledgerReleased +
-                               node.ledgerBirthOut + node.ledgerGraftOut + node.ledgerDiscarded);
-    if (credit - debit != static_cast<long long>(node.store.size())) {
+    const long long debit = static_cast<long long>(
+        node.ledgerAxonOut + node.ledgerSpent + node.ledgerReleased + node.ledgerBirthOut +
+        node.ledgerGraftOut + node.ledgerDiscarded + node.ledgerBuiltOut);
+    const bool storeBalances = credit - debit == static_cast<long long>(node.store.size());
+    const bool structureBalances =
+        static_cast<long long>(node.ledgerStructureIn) -
+            static_cast<long long>(node.ledgerStructureOut) ==
+        static_cast<long long>(node.structuralMass);
+    if (!storeBalances || !structureBalances) {
       ++bad;
     }
   }
   return bad;
+}
+
+// --- Structural mass (D55) -------------------------------------------------------------------
+
+bool tryBuildFromCell(Organism& /*organism*/, SkeletonNode& builder, std::uint32_t units) {
+  if (builder.store.size() < units) {
+    return false;
+  }
+  builder.store.erase(builder.store.end() - static_cast<std::ptrdiff_t>(units), builder.store.end());
+  builder.ledgerBuiltOut += units;
+  return true;
+}
+
+void bookCellStructure(SkeletonNode& cell, std::uint32_t units) {
+  cell.structuralMass += units;
+  cell.ledgerStructureIn += units;
+}
+
+std::uint64_t releaseStructureAt(Organism& organism, float x, float y, float z,
+                                 std::uint64_t units, EnergonField& field, Rng& rng) {
+  if (units == 0) {
+    return 0;
+  }
+  // The shell goes into the water as raw energon at its build cost, less the world entropy
+  // rate (heat). The field conversion then rounds as every release does (releaseUnitsToField).
+  const std::uint64_t entropy = std::min<std::uint64_t>(
+      units, rng.roundStochastic(static_cast<float>(units) * kEntropyRate));
+  organism.ledgerHeat += entropy;
+  releaseUnitsToFieldAt(organism, x, y, z, field, units - entropy, rng);
+  return units;
+}
+
+std::uint64_t releaseNodeStructure(Organism& organism, SkeletonNode& node, EnergonField& field,
+                                   Rng& rng, std::uint64_t extraUnits) {
+  const std::uint64_t units = node.structuralMass + extraUnits;
+  node.ledgerStructureOut += node.structuralMass;
+  node.structuralMass = 0;
+  return releaseStructureAt(organism, node.worldX, node.worldY, node.worldZ, units, field, rng);
+}
+
+std::uint64_t releaseAxonStructure(Organism& organism, NeuralAxon& axon, EnergonField& field,
+                                   Rng& rng) {
+  const std::uint64_t units = axon.structuralMass;
+  axon.structuralMass = 0;
+  if (units == 0) {
+    return 0;
+  }
+  float x = 0.0f;
+  float y = 0.0f;
+  float z = 0.0f;
+  axonReleasePoint(organism, axon, x, y, z);
+  return releaseStructureAt(organism, x, y, z, units, field, rng);
+}
+
+std::uint64_t organismStructuralMass(const Organism& organism) {
+  std::uint64_t total = 0;
+  for (const SkeletonNode& node : organism.nodes) {
+    total += node.structuralMass;
+  }
+  for (const NeuralAxon& axon : organism.neuralAxons) {
+    total += axon.structuralMass;
+  }
+  return total;
+}
+
+std::int64_t organismEnergy(const Organism& organism) {
+  std::int64_t total = static_cast<std::int64_t>(organism.ledgerHeat) +
+                       static_cast<std::int64_t>(organism.ledgerReleasedToField) +
+                       static_cast<std::int64_t>(organismStructuralMass(organism)) +
+                       static_cast<std::int64_t>(organismSacStore(organism));
+  for (const SkeletonNode& node : organism.nodes) {
+    total += static_cast<std::int64_t>(node.store.size());
+  }
+  return total;
+}
+
+std::int64_t organismLedgerDrift(const Organism& organism) {
+  return organismEnergy(organism) - static_cast<std::int64_t>(organism.ledgerEndowment) -
+         static_cast<std::int64_t>(organism.ledgerFromField);
+}
+
+int pruneAxons(Organism& organism, EnergonField& field, Rng& rng) {
+  int pruned = 0;
+  for (NeuralAxon& axon : organism.neuralAxons) {
+    if (axonMarkedForPruning(axon)) {
+      releaseAxonStructure(organism, axon, field, rng);
+      ++pruned;
+    }
+  }
+  if (pruned > 0) {
+    organism.pruneNeuralAxons();
+  }
+  return pruned;
+}
+
+DisposalReport disposeDeadCells(Organism& organism, EnergonField& field, Rng& rng) {
+  DisposalReport report;
+  std::vector<std::uint32_t> dead;
+  for (const SkeletonNode& node : organism.nodes) {
+    if (!node.alive) {
+      dead.push_back(node.id);
+    }
+  }
+  if (dead.empty()) {
+    return report;
+  }
+  const auto isDead = [&](std::uint32_t id) {
+    return std::find(dead.begin(), dead.end(), id) != dead.end();
+  };
+  // A removed cell's bud sacs decay with it (push v2).
+  for (std::size_t i = organism.sacs.size(); i-- > 0;) {
+    if (isDead(organism.sacs[i].cellId)) {
+      releaseSac(organism, i, field, rng);
+    }
+  }
+  // Each axon on a removed cell: with a live end left it becomes dangling, open at the removed
+  // end, and keeps its bone as a free stick on its live cell (AxonBones.hpp); with no live end
+  // left it is deleted, and its structural mass goes into the water with the shell of the first
+  // removed cell it was on (one release per removed cell).
+  std::vector<std::uint64_t> extra(dead.size(), 0);
+  std::vector<bool> removeAxon(organism.neuralAxons.size(), false);
+  for (std::size_t k = 0; k < organism.neuralAxons.size(); ++k) {
+    NeuralAxon& axon = organism.neuralAxons[k];
+    const bool srcDead = isDead(axon.srcNodeId);
+    const bool dstDead = isDead(axon.dstNodeId);
+    if (!srcDead && !dstDead) {
+      continue;
+    }
+    const std::uint32_t liveEnd = axonLiveEndNodeId(organism, axon);
+    if (liveEnd != 0) {
+      if (axon.uncappedNodeId == 0) {
+        // Opened at death by transitionAxonsOnNeuronDeath; this only guards a cell marked dead
+        // directly (a test): it opens at the removed end.
+        axon.uncappedNodeId = srcDead ? axon.srcNodeId : axon.dstNodeId;
+      }
+      axon.transitArrearsTicks = 0;
+      ++report.axonsFreed;
+      continue;
+    }
+    removeAxon[k] = true;
+    const std::uint32_t at = srcDead ? axon.srcNodeId : axon.dstNodeId;
+    const std::size_t index =
+        static_cast<std::size_t>(std::find(dead.begin(), dead.end(), at) - dead.begin());
+    extra[index] += axon.structuralMass;
+    report.structureReleased += axon.structuralMass;
+    axon.structuralMass = 0;
+    ++report.axonsRemoved;
+  }
+  for (std::size_t i = 0; i < dead.size(); ++i) {
+    SkeletonNode* node = organism.findNode(dead[i]);
+    // Its store went at death (D35 recycling, then the field); a dead cell holds none.
+    if (!node->store.empty()) {
+      const std::uint64_t rest = node->store.size();
+      node->store.clear();
+      node->ledgerReleased += rest;
+      releaseUnitsToField(organism, *node, field, rest, rng);
+    }
+    report.structureReleased += node->structuralMass;
+    releaseNodeStructure(organism, *node, field, rng, extra[i]);
+    ++report.cellsRemoved;
+  }
+  std::size_t k = 0;
+  organism.neuralAxons.erase(std::remove_if(organism.neuralAxons.begin(),
+                                            organism.neuralAxons.end(),
+                                            [&](const NeuralAxon&) { return removeAxon[k++]; }),
+                             organism.neuralAxons.end());
+  organism.nodes.erase(std::remove_if(organism.nodes.begin(), organism.nodes.end(),
+                                      [&](const SkeletonNode& node) { return isDead(node.id); }),
+                       organism.nodes.end());
+  for (BudState& bud : organism.buds) {
+    for (std::uint32_t& id : bud.builtNodeIds) {
+      if (id != 0 && isDead(id)) {
+        id = 0;
+      }
+    }
+  }
+  organism.kinematicsSkeletonScratchValid_ = false;
+  organism.kinematicStateStale_ = true;
+  updateFreeBoneTips(organism);
+  return report;
 }
 
 }  // namespace evolab::stem

@@ -62,7 +62,9 @@ std::map<std::uint32_t, Point> bodyFrameShape(const evolab::Organism& organism) 
 }
 
 // M-P-C-A: each bone at its rest length (nominal within jitter), the ends one chain apart.
-void requireStraightTorpedo(const evolab::Organism& organism) {
+// `jitters`: how many multiplicative copy errors the bone lengths carry (1 for a gen-0 spawn; 2
+// for a budded child: the parent's spawn jitter, then the genome copy's).
+void requireStraightTorpedo(const evolab::Organism& organism, int jitters = 1) {
   const float nominal = evolab::nominalBoneLength(kCell);
   float chainLength = 0.0f;
   for (const auto& edge : evolab::kCampTorpedoChainLinks) {
@@ -71,13 +73,14 @@ void requireStraightTorpedo(const evolab::Organism& organism) {
     REQUIRE(parent != nullptr);
     REQUIRE(child != nullptr);
     const evolab::SkeletonLink* bone = nullptr;
-    for (const evolab::SkeletonLink& link : organism.links) {
+    for (const evolab::SkeletonLink& link : organism.skeletonLinks()) {
       if (link.parentNodeId == edge.first && link.childNodeId == edge.second) {
         bone = &link;
       }
     }
     REQUIRE(bone != nullptr);
-    CHECK(std::fabs(bone->restLength - nominal) <= nominal * evolab::kChaosJitterRate + 1.0e-4f);
+    const float bound = std::pow(1.0f + evolab::kChaosJitterRate, static_cast<float>(jitters)) - 1.0f;
+    CHECK(std::fabs(bone->restLength - nominal) <= nominal * bound + 1.0e-4f);
     CHECK(distanceXZ(*parent, *child) == Catch::Approx(bone->restLength).margin(kPoseTol));
     chainLength += bone->restLength;
   }
@@ -185,7 +188,9 @@ TEST_CASE("spawn pose: a budded child is a colinear torpedo chain whatever its p
         continue;  // the cut failed at the world rate; nothing to check
       }
       REQUIRE(newborns.size() == 1);
-      requireStraightTorpedo(newborns.front());
+      // Two copy errors on its bones: the parent's spawn jitter and the genome copy's (each of a
+      // pair's axons carries its own since 2026-11-26; the edge is their mean).
+      requireStraightTorpedo(newborns.front(), 2);
       ++births;
     }
   }

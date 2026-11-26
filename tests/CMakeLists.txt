@@ -22,17 +22,20 @@ add_executable(evo-lab-tests
   unit/test_camera.cpp
   unit/test_engine_scaffold.cpp
   unit/test_kinematics.cpp
+  unit/test_collision.cpp
   unit/test_spawn_pose.cpp
   unit/test_steric_exclusion.cpp
   unit/test_muscle_bundle.cpp
   unit/test_body_continuity.cpp
+  unit/test_axon_bones.cpp
   unit/test_sprite_animator.cpp
   unit/test_tide_advection.cpp
   unit/test_hydrology.cpp
   unit/test_water_column.cpp
   unit/test_axon_short_term.cpp
-  unit/test_energy_gates.cpp
+  unit/test_push_rule.cpp
   unit/test_stem_taste.cpp
+  unit/test_dead_cell_deletion.cpp
 )
 
 target_include_directories(evo-lab-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
