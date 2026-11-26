@@ -1,11 +1,14 @@
 #include "game/OrganismDrawer.hpp"
 
+#include "sim/AxonBones.hpp"
+
 #include "engine/core/kinematics/Math.hpp"
 #include "sim/Capacities.hpp"
 #include "sim/CampLocomotionBody.hpp"
 #include "sim/CellConstants.hpp"
 #include "sim/CampTopology.hpp"
 #include "sim/Chaos.hpp"
+#include "sim/CollisionRules.hpp"
 #include "sim/NeuralAxon.hpp"
 #include "sim/WorldConstants.hpp"
 
@@ -451,15 +454,15 @@ void appendPerceptorFocusArc(std::vector<CellVertex>& verts, float cx, float cz,
 }
 
 OrganismSpriteInstance makeSpriteInstance(const char* atlasId, const char* clipName, float wx,
-                                          float wy, float wz, float diameterPx, float worldPerPx,
-                                          float alpha, float simTimeSec) {
+                                          float wy, float wz, float halfSizeWorld, float alpha,
+                                          float simTimeSec) {
   OrganismSpriteInstance sprite;
   sprite.atlasId = atlasId;
   sprite.clipName = clipName;
   sprite.draw.worldX = wx;
   sprite.draw.worldY = wy;
   sprite.draw.worldZ = wz;
-  sprite.draw.halfSizeWorld = (diameterPx * 0.5f) * worldPerPx;
+  sprite.draw.halfSizeWorld = halfSizeWorld;
   sprite.draw.tintR = 1.0f;
   sprite.draw.tintG = 1.0f;
   sprite.draw.tintB = 1.0f;
@@ -541,8 +544,40 @@ OrganismDrawBatch buildOrganismDrawBatch(const std::vector<Organism>& organisms,
 
     const bool campVisual = organismUsesCampSkeletonVisual(organism);
 
+    // Bones (2026-11-26: every axon is a bone): each bone collider at its collider thickness in
+    // world units (2 x kBoneColliderRadius), at every zoom: the kinematic tree's edges and the
+    // open bones, a dead cell's and a free tip's included (AxonBones.hpp).
+    {
+      std::vector<BoneSegment> segments;
+      collectBoneSegments(organism, segments);
+      for (const BoneSegment& bone : segments) {
+        const SkeletonNode* a = organism.findNode(bone.keyA);
+        const SkeletonNode* b = bone.keyB != 0 ? organism.findNode(bone.keyB) : nullptr;
+        if (a == nullptr) {
+          continue;
+        }
+        float ax = bone.ax;
+        float ay = a->worldY + kOrganismRenderLiftY;
+        float az = bone.az;
+        if (a->alive) {
+          visualPos(*a, ax, ay, az);
+        }
+        float bx = bone.bx;
+        float by = ay;
+        float bz = bone.bz;
+        if (b != nullptr && b->alive) {
+          visualPos(*b, bx, by, bz);
+        }
+        const bool open = b == nullptr || !a->alive || !b->alive;
+        const float y = (ay + by) * 0.5f;
+        appendGroundLinkStrip(batch.cellVerts, ax, az, bx, bz, y, kBoneColliderRadius,
+                              open ? 0.62f : 0.86f, open ? 0.58f : 0.82f, open ? 0.52f : 0.70f,
+                              alpha * (open ? 0.7f : 0.9f));
+      }
+    }
+
     if (campVisual) {
-      for (const SkeletonLink& link : organism.links) {
+      for (const SkeletonLink& link : organism.skeletonLinks()) {
         const SkeletonNode* parent = organism.findNode(link.parentNodeId);
         const SkeletonNode* child = organism.findNode(link.childNodeId);
         if (parent == nullptr || child == nullptr || !link.muscleBundle || !parent->alive ||
@@ -653,9 +688,20 @@ OrganismDrawBatch buildOrganismDrawBatch(const std::vector<Organism>& organisms,
       float vz = 0.0f;
       visualPos(node, vx, vy, vz);
       const float worldPerPx = worldUnitsPerPixel(mvp, viewportW, viewportH, vx, vy, vz);
-      const float halfSize = (kNeuronDiameterPx * 0.5f) * worldPerPx;
+      // The body: the cell's collider disc at its world radius, whatever the zoom.
+      const float halfSize = cellColliderRadius(cellSize);
       const float simTimeSec =
           fixedSimHz > 0.0f ? static_cast<float>(simTick) / fixedSimHz : 0.0f;
+
+      // Legibility overlay: a cell smaller on screen than the marker gets a thin ring of the
+      // marker's size around it, so it can still be found when zoomed out. It is a ring, not a
+      // fill, and does not collide.
+      const float markerRadius = kCellMarkerMinDiameterPx * 0.5f * worldPerPx;
+      if (markerRadius > halfSize) {
+        appendGroundCircleRing(batch.cellVerts, vx, vz, vy, markerRadius, 20,
+                               std::max(worldPerPx * 0.6f, 1.0e-4f), 0.72f, 0.95f, 1.0f,
+                               alpha * 0.45f);
+      }
 
       if (showNeuronDiagnostics && organismUsesCampNeuronPhases(organism)) {
         const float diagY = vy + 0.03f;
@@ -695,8 +741,7 @@ OrganismDrawBatch buildOrganismDrawBatch(const std::vector<Organism>& organisms,
         b = 0.22f;
         if (spriteSupport.mouthSprites() && !campVisual) {
           batch.spriteInstances.push_back(makeSpriteInstance("mouth", "mouth_idle", vx, vy, vz,
-                                                           kNeuronDiameterPx, worldPerPx,
-                                                           alpha, simTimeSec));
+                                                           halfSize, alpha, simTimeSec));
         } else {
           appendCellBillboard(batch.cellVerts, vx, vy, vz, eyeX, eyeY, eyeZ, r, g, b, alpha,
                               halfSize);
@@ -709,8 +754,7 @@ OrganismDrawBatch buildOrganismDrawBatch(const std::vector<Organism>& organisms,
         b = 0.95f;
         if (spriteSupport.perceptorSprites() && !campVisual) {
           batch.spriteInstances.push_back(makeSpriteInstance("perceptor", "eye_open", vx, vy, vz,
-                                                             kNeuronDiameterPx, worldPerPx,
-                                                             alpha, simTimeSec));
+                                                             halfSize, alpha, simTimeSec));
         } else {
           appendCellBillboard(batch.cellVerts, vx, vy, vz, eyeX, eyeY, eyeZ, r, g, b, alpha,
                               halfSize);
@@ -723,8 +767,7 @@ OrganismDrawBatch buildOrganismDrawBatch(const std::vector<Organism>& organisms,
         b = 0.45f;
         if (spriteSupport.actuatorSprites() && !campVisual) {
           batch.spriteInstances.push_back(makeSpriteInstance("actuator", "flagella_idle", vx, vy, vz,
-                                                             kNeuronDiameterPx, worldPerPx,
-                                                             alpha, simTimeSec));
+                                                             halfSize, alpha, simTimeSec));
         } else {
           appendCellBillboard(batch.cellVerts, vx, vy, vz, eyeX, eyeY, eyeZ, r, g, b, alpha,
                               halfSize);

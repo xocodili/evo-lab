@@ -7,6 +7,8 @@
 
 #include "engine/core/kinematics/ArticulatedBodyState.hpp"
 #include "engine/core/kinematics/KinematicSkeleton.hpp"
+#include "engine/core/collision/Contacts.hpp"
+#include "engine/core/collision/Resolve.hpp"
 #include "sim/CellConstants.hpp"
 #include "sim/Genome.hpp"
 #include "sim/NeuralAxon.hpp"
@@ -86,13 +88,25 @@ struct SkeletonNode {
   float activationBias = 0.5f;
   // Heritable: weight of own fill vs own sense drive in the cell's state byte.
   float stemStateFuelWeight = kStemStateFuelWeightSeed;
-  // Heritable: the cell's energy gates (signal register), one slot per neighbour cell id.
+  // Heritable: the cell's signal register (push v2, D57): a stack of templates, each an expected
+  // pattern over its own byte and its sockets and a routing vector over its sockets.
   EnergyRegister energyRegister;
   // Heritable: passive taste radius in cell sizes (D42, 2026-11-25). Read and paid for only by
   // a cell that stem-tastes (capacity::stemTastes); inert on the perceptor and the actuator.
   float tasteRadiusFactor = kStemTasteRadiusSeedFactor;
+  // Heritable (D33 fruiting factory): the store the placenta gives this cell when it builds it
+  // (LocusGenes::startingStore; negative = not seeded yet).
+  float startingStoreGene = -1.0f;
+  // Store capacity of an undifferentiated stem cell (NeuronType::None, e.g. the placenta): built
+  // from the bud genome's placenta capacity gene (D33). Differentiated cells take theirs from the
+  // organism's cap factors and ignore it. Default: the old fixed kStemCellStorageMaxBytes.
+  std::uint32_t stemStoreCapacity = kStemCellStorageMaxBytes;
   // Telemetry: cumulative storage units this cell paid as register upkeep (inside ledgerSpent).
   std::uint64_t registerUpkeepPaidTotal = 0;
+  // Telemetry (push v2): the template that won the last push (-1 = none, an empty register), and
+  // its match.
+  int lastTemplate = -1;
+  float lastMatch = 0.0f;
   // Telemetry: cumulative storage units this cell paid as taste upkeep (inside ledgerSpent).
   std::uint64_t tasteUpkeepPaidTotal = 0;
   // Runtime: this tick's activation (0-1); drives the cell's capacity (scan, bite, stroke).
@@ -115,6 +129,18 @@ struct SkeletonNode {
   std::uint64_t ledgerGraftIn = 0;   // store this cell brought when grafted onto a new body (HGT)
   std::uint64_t ledgerGraftOut = 0;  // store that left with this cell when it was grafted away
   std::uint64_t ledgerDiscarded = 0;  // over-cap pushes that found no room (heat)
+  // Store this cell paid to build structure (a cell, a bone, an axon it placed, or an HGT
+  // insertion): held as structural mass where it was placed, not lost (D55, 2026-11-26).
+  std::uint64_t ledgerBuiltOut = 0;
+
+  // Structural mass (D55, 2026-11-26): what this cell's own build cost, held in the cell (not in
+  // its store) for as long as the cell exists. When the cell is deleted it is released to the
+  // water as raw energon less the world entropy rate (stem::releaseNodeStructure). Its own
+  // ledger: structuralMass == ledgerStructureIn - ledgerStructureOut. Gen-0 cells are given it as
+  // part of their endowment (Organism::finalizeSpawn).
+  std::uint32_t structuralMass = 0;
+  std::uint64_t ledgerStructureIn = 0;   // booked when built (or endowed, or arrived with a graft)
+  std::uint64_t ledgerStructureOut = 0;  // released at deletion, or left with a graft
 
   // Prior-tick store bytes for Black Queen equilibrium (stop sharing while draining).
   std::size_t storeBytesPriorTick = 0;
@@ -126,7 +152,11 @@ struct SkeletonNode {
 
 
 
-// Coupled mechanical bone (kinematic). Energy on this edge is optional (eta may be 0).
+// A kinematic edge: a derived view of the bones on one pair of cells (2026-11-26, axon bones).
+// Bones live on the axons (NeuralAxon::bone*); there is no separate bone list. One edge per pair
+// of cells joined by at least one axon whose both ends are in the body, in either direction:
+// its rest length and bind direction are the means over every axon on the pair (D52, the bundle
+// averaged). Built by sim/AxonBones.cpp and cached on the organism (Organism::skeletonLinks).
 // Kinematic fields mirror engine::core::kinematics::KinematicBone for FK solvers.
 
 struct SkeletonLink {
@@ -135,15 +165,21 @@ struct SkeletonLink {
 
   std::uint32_t childNodeId = 0;
 
+  // Mean rest length of the pair's bones.
   float restLength = 0.0f;
 
-  // Bind local yaw (radians) relative to parent; used as KinematicBone::jointAngle at FK build.
+  // Mean bind direction parent -> child in the body's link frame (linkFrameYaw + mean offset).
   float jointAngle = 0.0f;
 
-  float energyEta = 0.88f;
-
-  // When true, joint flex follows the bidirectional believe axon bundle on this bone (evo-lab).
+  // Any of the pair's bones is a muscle (the joint follows the fibre bundle).
   bool muscleBundle = false;
+
+  // Axons (bones) on the pair, either direction.
+  int axonCount = 0;
+
+  // The edge is one of the kinematic tree's (the articulated solver's) edges; the others close a
+  // loop and are not held (see AxonBones.hpp).
+  bool inTree = false;
 
 };
 
@@ -155,13 +191,30 @@ struct SkeletonLink {
 struct BudState {
   std::uint32_t hubNodeId = 0;
   std::uint32_t placentaNodeId = 0;
+  // The cord (hub -> placenta) by its axon id.
+  std::uint32_t cordAxonId = 0;
   std::uint64_t startTick = 0;
   Genome genome;
-  // Per morphology locus (same index): the starting share a new cell receives, and the node id
-  // the built cell has in this body (0 = not built yet).
-  std::vector<std::uint32_t> startingShare;
+  // Per morphology locus (same index): the node id the built cell has in this body (0 = not
+  // built yet). Cells are built in the genome's build order (genome.fruiting.buildOrder), each
+  // with its locus's starting-store gene.
   std::vector<std::uint32_t> builtNodeIds;
-  std::size_t nextLocus = 0;
+  // Index of the next step in the build order (== its size when the plan is complete).
+  std::size_t nextStep = 0;
+};
+
+// A bud sac (push v2, D57, 2026-11-26): what a cell has pushed into one of its empty sockets.
+// It is a store of energy (bytes as delivered, after the hop loss), not a cell: it pays nothing
+// and does nothing. When it holds the placenta's build cost the placenta, its cord axon and the
+// cord bone are built at that socket from it, and the rest becomes the placenta's store. A sac
+// left unfed for the organism's forgetting time, or whose socket is no longer empty or whose cell
+// is gone, decays: its contents go to the field less the world entropy rate.
+struct BudSac {
+  std::uint32_t cellId = 0;
+  std::uint8_t socket = 0;
+  std::vector<std::uint8_t> store;
+  std::uint64_t startTick = 0;
+  std::uint64_t lastFedTick = 0;
 };
 
 struct ColonyAxon {
@@ -186,9 +239,15 @@ public:
 
   std::vector<SkeletonNode> nodes;
 
-  std::vector<SkeletonLink> links;
-
+  // Every axon is also a bone (sim/AxonBones.hpp): the body is one graph.
   std::vector<NeuralAxon> neuralAxons;
+
+  // The kinematic tree's edges (one per pair of cells, the means of the pair's bones), derived
+  // from the axons and cached; the order is the order of each pair's first axon. These are the
+  // bones the articulated solver holds.
+  const std::vector<SkeletonLink>& skeletonLinks() const;
+  // Every pair edge: the tree's and the ones that close a loop (inTree false), same order.
+  const std::vector<SkeletonLink>& bonePairs() const;
 
   std::vector<ColonyAxon> colonyAxons;
 
@@ -258,19 +317,28 @@ public:
   // --- Generic stem-cell core genes (heritable, per organism) ---
   float eligibilityTicks = 32.0f;
   float forgetTicks = 1800.0f;
-  // --- Budding genes (heritable, per organism) ---
-  // Cord pump: effort = clamp01(pumpGain * hub fill fraction).
-  float pumpGain = kPumpGainSeed;
-  // Buds in gestation (attached to this body). One per computer at a time: the sac is the
-  // clock (no refractory period, D34).
+  // --- Budding (heritable, per organism) ---
+  // Fruiting factory genes (D33): cord, placenta and build order (ids here are node ids).
+  FruitingGenes fruiting;
+  // Buds in gestation (attached to this body), each on its own socket of its hub cell (push v2:
+  // any cell type; one bud per socket, the sac being the clock).
   std::vector<BudState> buds;
+  // Bud sacs being filled by pushes into empty sockets (push v2, D57).
+  std::vector<BudSac> sacs;
   // Body frame the bones' joint angles were written in (set when the body is laid out); the
   // genome stores bone angles relative to it.
   float linkFrameYaw = 0.0f;
   // Cumulative heat (storage units) dissipated by this organism: hop loss, mastication, costs.
   std::uint64_t ledgerHeat = 0;
-  // Cumulative storage units this organism returned to the field (cell death releases).
+  // Cumulative storage units this organism returned to the field (cell death releases, and
+  // structural mass released when tissue is deleted).
   std::uint64_t ledgerReleasedToField = 0;
+  // World ledger inflows (D55, 2026-11-26). Gen-0 endowment: the stores its factory placed plus
+  // the structural mass of its cells (finalizeSpawn). From the field: the gross units its mouths
+  // took from the field (what a bite yields before its mastication cost). A body made inside the
+  // world (a child, a piece that split off) starts both at zero: its energy came from its parent.
+  std::uint64_t ledgerEndowment = 0;
+  std::uint64_t ledgerFromField = 0;
 
   // Articulated-body dynamics (engine E1/E2 — impulse at A, muscle PD flex).
   engine::core::kinematics::ArticulatedBodyState bodyDynamics;
@@ -284,14 +352,42 @@ public:
   engine::core::kinematics::KinematicSkeleton kinematicsSkeletonScratch_;
   bool kinematicsSkeletonScratchValid_ = false;
   bool kinematicsBirthApplied_ = false;
+  // Root of the skeleton the joint state (bodyDynamics) was last written against; 0 = none yet.
+  std::uint32_t kinematicStateRootId_ = 0;
+  // The skeleton lost nodes since the joint state was written (dead-cell deletion): the next body
+  // step measures the joint state from where the cells are (as on a root change), not by index.
+  bool kinematicStateStale_ = false;
+  // Cache of the derived bone graph (skeletonLinks / bonePairs), keyed by a fingerprint of the
+  // axons, the node ids and the link frame.
+  mutable std::uint64_t boneGraphKey_ = 0;
+  mutable bool boneGraphValid_ = false;
+  mutable std::vector<SkeletonLink> boneGraphPairs_;
+  mutable std::vector<SkeletonLink> boneGraphTree_;
 
   SkeletonNode* findNode(std::uint32_t nodeId);
 
   const SkeletonNode* findNode(std::uint32_t nodeId) const;
 
+  // The first axon from src to dst. Twins share a pair, so this answers only "is there one";
+  // code that acts on one wire holds its id (findNeuralAxonById).
   NeuralAxon* findNeuralAxon(std::uint32_t srcNodeId, std::uint32_t dstNodeId);
 
   const NeuralAxon* findNeuralAxon(std::uint32_t srcNodeId, std::uint32_t dstNodeId) const;
+
+  // Axon identity (twins are distinct wires).
+  NeuralAxon* findNeuralAxonById(std::uint32_t axonId);
+  const NeuralAxon* findNeuralAxonById(std::uint32_t axonId) const;
+  // Append an axon under a fresh id of this body (whatever id it carried) and return it.
+  NeuralAxon& addNeuralAxon(NeuralAxon axon);
+  // Give a fresh id to every axon without one, or whose id an earlier axon in the list already
+  // holds (an axon copied in directly). Idempotent once ids are unique.
+  void ensureUniqueAxonIds();
+  // Highest axon id handed out in this body.
+  std::uint32_t lastAxonId = 0;
+  // A node id no node and no axon end of this body uses (one above the highest). A deleted
+  // cell's id stays on its dangling axons as their open end, so it is never handed out again
+  // while one of them holds it.
+  std::uint32_t freshNodeId() const;
 
 
 
@@ -307,6 +403,11 @@ public:
 
   // FK-only pass from current bodyDynamics joint state (after clamp / pose edits).
   void syncKinematicsPose(const BarrenWorld& world, float cellSize, float heightScale);
+
+  // The cells stay where they are and become the body's pose: root yaw and joint state are
+  // measured from their world positions (no FK, no layout). Body velocities start at rest.
+  void adoptKinematicStateFromWorldPose(const BarrenWorld& world, float cellSize,
+                                        float heightScale);
 
   // Render-only: FK from bodyDynamics without mutating sim node positions.
   using RenderNodePoseMap = std::unordered_map<std::uint32_t, std::array<float, 3>>;
@@ -378,6 +479,88 @@ Organism makeStarMouthOrganism(std::uint32_t id, float wx, float wz, float wy,
                                int mouthCount, float boneLength);
 
 bool organismLandAdjacent(const BarrenWorld& world, float wx, float wz, float cellSize);
+
+// Steric exclusion between bodies (world physics, docs/KINEMATICS.md, sim/CollisionRules.hpp):
+// no two cells of different organisms closer than one cell diameter (the world cell size),
+// centre to centre, and (2026-11-26, axon bones) no bone of one through a cell or a bone of
+// another: every bone is a capsule of radius kBoneColliderRadius (AxonBones.hpp). Energon is not
+// a body. Runs once per tick after every body has moved; each body's own colliders are kept
+// apart inside its body step (ArticulatedStepParams). Detection is continuous over the tick's
+// motion (from capturePopulationStartPose), so two bodies cannot pass through each other within
+// one tick: bodies that would cross are moved along their paths in sub-steps of at most half the
+// smallest mean radius (rA + rB) / 2 of a pair that would cross, excluded at each. A contact shoves the two
+// bodies as wholes (shared by cell count), so it never changes a body's shape.
+struct PopulationStericScratch {
+  // Start-of-tick positions, by organism (capturePopulationStartPose): every node, and the free
+  // tip of every bone that has one.
+  struct BodyStart {
+    std::uint32_t organismId = 0;
+    std::uint32_t offset = 0;
+    std::uint32_t count = 0;
+    std::uint32_t tipOffset = 0;
+    std::uint32_t tipCount = 0;
+  };
+  std::vector<BodyStart> bodyStarts;
+  std::vector<std::uint32_t> startNodeId;
+  std::vector<float> startX;
+  std::vector<float> startZ;
+  std::vector<std::uint32_t> startTipAxonId;
+  std::vector<float> startTipX;
+  std::vector<float> startTipZ;
+  bool hasStart = false;
+
+  // A point of a body this tick: a cell's centre or a bone's free tip. Its path is start -> end;
+  // worldX / worldZ is where it is at the current sub-step.
+  struct Point {
+    float worldX = 0.0f;
+    float worldZ = 0.0f;
+    float startX = 0.0f;
+    float startZ = 0.0f;
+    float endX = 0.0f;
+    float endZ = 0.0f;
+    std::uint32_t body = 0;
+    SkeletonNode* node = nullptr;
+    NeuralAxon* tip = nullptr;
+  };
+  std::vector<Point> points;
+  // Per collider: its point (a circle) or its two end points (a capsule).
+  std::vector<std::uint32_t> colliderPointA;
+  std::vector<std::uint32_t> colliderPointB;
+  std::vector<engine::core::collision::Collider> colliders;  // each shape's path this tick
+  std::vector<engine::core::collision::Collider> atPose;     // where the shapes are, a sub-step
+  engine::core::collision::ContactScratch contacts;
+  std::vector<std::uint32_t> bodyPointBegin;  // by body: its points are contiguous
+  std::vector<std::uint32_t> bodyPointEnd;
+  std::vector<float> bodyCells;  // by body: its cell count (its mass in a shove)
+  std::vector<bool> meets;  // by body: would cross another body this tick (sub-stepped)
+  std::vector<float> shoveX;  // by body: rigid shove so far this tick
+  std::vector<float> shoveZ;
+  std::vector<bool> touched;
+};
+
+struct PopulationStericReport {
+  std::size_t contactPairs = 0;
+  // Contacts first met during the tick's motion (toi > 0): crossings the end pose alone would
+  // have missed or put on the wrong side.
+  std::size_t sweptContacts = 0;
+  // Of those, contacts whose end pose is more than half the two radii deep along their normal
+  // (a radius, for two cells): the end pose alone would resolve them from the wrong side or not
+  // at all (they are sub-stepped).
+  std::size_t crossings = 0;
+  // Sub-steps the pass took (1 = the end pose only).
+  int substeps = 0;
+  int bodiesMoved = 0;
+};
+
+// Record every node's position (and every free bone tip's) at the start of the tick (before any
+// body moves), for the continuous cross-body test. Without it the pass tests the end pose only.
+void capturePopulationStartPose(const std::vector<Organism>& population,
+                                PopulationStericScratch& scratch);
+
+PopulationStericReport resolvePopulationStericExclusion(std::vector<Organism>& population,
+                                                        const BarrenWorld& world, float cellSize,
+                                                        float heightScale,
+                                                        PopulationStericScratch& scratch);
 
 
 

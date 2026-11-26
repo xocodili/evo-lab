@@ -37,6 +37,7 @@ add_library(evolab_sim STATIC
   sim/OrganismKinematicBirth.cpp
   sim/OrganismFactories.cpp
   sim/NeuralAxon.cpp
+  sim/AxonBones.cpp
   sim/Chaos.cpp
   sim/OrganismHgt.cpp
   sim/WorldBinding.cpp
@@ -52,7 +53,7 @@ add_library(evolab_sim STATIC
 )
 
 target_include_directories(evolab_sim PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(evolab_sim PUBLIC engine::core::kinematics engine::core::random)
+target_link_libraries(evolab_sim PUBLIC engine::core::collision engine::core::kinematics engine::core::random)
 
 # Experiment harnesses (e.g. the feedbag food supply). Depends on the sim; the sim never
 # depends on it.

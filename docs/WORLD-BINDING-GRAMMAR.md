@@ -27,8 +27,8 @@ Constants in `WorldBinding.hpp`:
 
 | Constant | Value | Role |
 |----------|-------|------|
-| `kWorldHubSocketCount` | **3** | Peripheral arms on hub (P, M, A) |
-| `kWorldHubSocketSeparationRad` | `kCamperArmSeparationRad` (2π/3) | Slot angular spacing |
+| `kWorldHubSocketCount` | **8** (was 3 until 2026-11-26) | Bind sockets per cell: clock positions and corners |
+| `kWorldHubSocketSeparationRad` | `kTwoPi / kWorldHubSocketCount` (π/4, 45°) | Slot angular spacing (was `kCamperArmSeparationRad`, 120°) |
 | `kStemGlueLabel` | **1** | Single glue type at this stage — all faces/types share it |
 | `kStemBindCooperativeStrength` | **2** | Minimum cooperating contacts (future multi-tile rules) |
 | `kStemBindAssemblyEpsilonFactor` | **0.01** | Proximity gate for bind attempt |
@@ -41,7 +41,7 @@ Constants in `WorldBinding.hpp`:
 hubSocketAngleRad(heading, slot) = heading + slot × kWorldHubSocketSeparationRad
 ```
 
-Slot **0** is the organism forward axis (perceptor arm). Slots **1** and **2** are the ±120° mouth and actuator arms. The Y-star emerges from **slot index + assembly order**, not from a hard-coded type→angle map in the factory.
+Slot **0** is the organism forward axis. Since 2026-11-26 there are 8 sockets, 45° apart (Paul: six touching discs is the 2D limit; the extra two are there to see whether the world finds a use for them). A torpedo chain's front and back bones sit on sockets 0 and 4. The legacy Y-star arms (0°, ±120°) no longer land on sockets: a hub plan bound slot by slot now gets arms at 0°, 45°, 90°, and the dual-computer test factory's hand-set 120° arms are read as the nearest sockets (3 and 5). Before 2026-11-26, slots **1** and **2** were the ±120° mouth and actuator arms.
 
 ---
 
@@ -58,7 +58,7 @@ Each `StemBindRecord` stores:
 | Field | Purpose |
 |-------|---------|
 | `hubNodeId`, `peripheralNodeId` | Endpoints after id remap |
-| `hubSlot` | Which hub socket (0..2) |
+| `hubSlot` | Which hub socket (0..7) |
 | `peripheralFace` | Stem face enum (reserved for multi-face tiles) |
 | `restLength` | Bone length at bind |
 | `muscleBundle` | Whether link participates in stroke bundle |

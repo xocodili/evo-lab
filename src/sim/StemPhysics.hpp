@@ -87,8 +87,9 @@ std::optional<std::uint8_t> receivedFrom(const Organism& organism, std::uint32_t
 std::size_t registerSlotCount(const EnergyRegister& reg);
 // Keep every live cell's slots in step with its body: one slot per live neighbour on a capped,
 // non-cord axon in either direction (a new neighbour starts at the template's defaults); slots on
-// a dead or missing cell are dropped. Slots are keyed by neighbour id, so they survive changes
-// elsewhere in the body.
+// a dead or missing cell, or on a live cell no longer joined by such an axon, are dropped. Slots
+// are keyed by neighbour id, so they survive changes elsewhere in the body. Duplicate axons to one
+// neighbour (twins) share that neighbour's one slot: every twin is gated by it.
 void syncEnergyRegisters(Organism& organism);
 // Gradient conveyance on every axon (except cords, which only their pump moves): bytes flow from fuller to emptier cells (fill fraction),
 // limited by the axon's feed bandwidth times the sender's energy gate towards the receiver

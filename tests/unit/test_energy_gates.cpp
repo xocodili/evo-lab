@@ -541,6 +541,273 @@ TEST_CASE("gates 1f: every slot of every template pays the entropy rate, booked 
   CHECK(o.ledgerHeat - heatBefore == spentTotal);
 }
 
+namespace {
+
+std::size_t slotsFor(const evolab::SkeletonNode& n, std::uint32_t neighbourId) {
+  std::size_t count = 0;
+  for (const GateTemplate& t : n.energyRegister.templates) {
+    for (const GateSlot& s : t.slots) {
+      count += s.neighbourId == neighbourId ? 1 : 0;
+    }
+  }
+  return count;
+}
+
+void eraseAxonsJoining(evolab::Organism& o, std::uint32_t a, std::uint32_t b) {
+  o.neuralAxons.erase(std::remove_if(o.neuralAxons.begin(), o.neuralAxons.end(),
+                                     [&](const evolab::NeuralAxon& x) {
+                                       return (x.srcNodeId == a && x.dstNodeId == b) ||
+                                              (x.srcNodeId == b && x.dstNodeId == a);
+                                     }),
+                      o.neuralAxons.end());
+}
+
+// Register upkeep paid by every live cell over `ticks` of payUpkeep (stores deep enough first).
+std::map<std::uint32_t, std::uint64_t> registerUpkeepOver(evolab::Organism& o,
+                                                          evolab::EnergonField& field, int ticks) {
+  for (evolab::SkeletonNode& n : o.nodes) {
+    const std::size_t add = static_cast<std::size_t>(ticks) * 8u;
+    n.store.insert(n.store.end(), add, evolab::kNeuronConfidenceNeutral);
+    n.ledgerBirthIn += add;
+  }
+  std::map<std::uint32_t, std::uint64_t> before;
+  for (const evolab::SkeletonNode& n : o.nodes) {
+    before[n.id] = n.registerUpkeepPaidTotal;
+  }
+  evolab::Rng rng(17);
+  for (int t = 0; t < ticks; ++t) {
+    evolab::stem::payUpkeep(o, field, rng);
+  }
+  std::map<std::uint32_t, std::uint64_t> paid;
+  for (const evolab::SkeletonNode& n : o.nodes) {
+    paid[n.id] = n.registerUpkeepPaidTotal - before[n.id];
+  }
+  return paid;
+}
+
+}  // namespace
+
+// Review fix (2026-11-25, approved 2026-11-26): a slot is kept only while its neighbour is a live
+// cell still joined by a capped, non-cord axon. A live but unwired neighbour (an axon lost to a
+// deletion in the genome copy) no longer holds a dead gate that pays upkeep every tick.
+TEST_CASE("gates 1g: a live neighbour no longer wired loses its slot, and its upkeep stops",
+          "[gates]") {
+  Room room;
+  const std::uint32_t C = evolab::kCampComputerId;
+  const std::uint32_t M = evolab::kCampMouthId;
+  const std::uint32_t P = evolab::kCampPerceptorId;
+
+  SECTION("in a body: both axons between two live cells removed") {
+    evolab::Organism o = room.camper();
+    evolab::stem::syncEnergyRegisters(o);
+    evolab::SkeletonNode* hub = o.findNode(C);
+    REQUIRE(slotsFor(*hub, M) == hub->energyRegister.templates.size());
+    // Learned state of a slot that stays valid survives the sync.
+    hub->energyRegister.templates[0].slots[0].bias = 1.75f;
+    const std::uint32_t keptId = hub->energyRegister.templates[0].slots[0].neighbourId;
+    REQUIRE(keptId != M);
+    eraseAxonsJoining(o, C, M);
+    REQUIRE(o.findNode(M)->alive);
+    evolab::stem::syncEnergyRegisters(o);
+    hub = o.findNode(C);
+    CHECK(slotsFor(*hub, M) == 0);
+    CHECK(slotsFor(*o.findNode(M), C) == 0);
+    CHECK(slotsFor(*hub, P) == hub->energyRegister.templates.size());
+    const auto& slots0 = hub->energyRegister.templates[0].slots;
+    const auto it = std::find_if(slots0.begin(), slots0.end(),
+                                 [&](const GateSlot& g) { return g.neighbourId == keptId; });
+    REQUIRE(it != slots0.end());
+    CHECK(it->bias == 1.75f);
+  }
+
+  // Review fix (2026-11-26): a slot gates only the cell's own outbound flow, so it is kept only
+  // for a neighbour the cell still has an outbound axon to. An inbound-only neighbour (C -> M
+  // deleted, M -> C surviving) leaves C with no slot for M, while M keeps its slot for C.
+  SECTION("in a body: only C -> M removed: C drops its slot for M, M keeps its slot for C") {
+    evolab::Organism o = room.camper();
+    evolab::stem::syncEnergyRegisters(o);
+    REQUIRE(slotsFor(*o.findNode(C), M) == o.findNode(C)->energyRegister.templates.size());
+    o.neuralAxons.erase(std::remove_if(o.neuralAxons.begin(), o.neuralAxons.end(),
+                                       [&](const evolab::NeuralAxon& x) {
+                                         return x.srcNodeId == C && x.dstNodeId == M;
+                                       }),
+                        o.neuralAxons.end());
+    REQUIRE(o.findNeuralAxon(M, C) != nullptr);  // the reverse axon survives
+    evolab::stem::syncEnergyRegisters(o);
+    const evolab::SkeletonNode& hub = *o.findNode(C);
+    const evolab::SkeletonNode& mouth = *o.findNode(M);
+    CHECK(slotsFor(hub, M) == 0);
+    CHECK(slotsFor(hub, P) == hub.energyRegister.templates.size());
+    CHECK(slotsFor(mouth, C) == mouth.energyRegister.templates.size());
+    CHECK(evolab::stem::registerSlotCount(hub.energyRegister) ==
+          hub.energyRegister.templates.size() * 2);
+    // Its upkeep stops: C pays for its two wired slots per template, not three.
+    constexpr int kTicks = 4000;
+    const auto paid = registerUpkeepOver(o, room.energon, kTicks);
+    const double expected =
+        static_cast<double>(evolab::stem::registerSlotCount(o.findNode(C)->energyRegister)) *
+        evolab::kGateSlotUpkeepPerTick * kTicks;
+    INFO("C paid=" << paid.at(C) << " expected=" << expected);
+    CHECK(std::abs(static_cast<double>(paid.at(C)) - expected) <= 0.15 * expected);
+    CHECK(evolab::stem::ledgerImbalancedNodes(o) == 0);
+  }
+
+  SECTION("through the genome: a child built without the axons pays no upkeep for the slot") {
+    evolab::Organism parent = room.camper();
+    evolab::stem::syncEnergyRegisters(parent);
+    evolab::Genome genome = evolab::extractGenome(parent);
+    // As a deletion in the copy would leave it: the axons are gone, the register slots are not.
+    genome.axons.erase(std::remove_if(genome.axons.begin(), genome.axons.end(),
+                                      [&](const evolab::AxonGenes& a) {
+                                        return (a.srcLocusId == C && a.dstLocusId == M) ||
+                                               (a.srcLocusId == M && a.dstLocusId == C);
+                                      }),
+                       genome.axons.end());
+    evolab::Organism child = evolab::buildBodyFromGenome(genome);
+    REQUIRE(slotsFor(*child.findNode(C), M) > 0);  // the dead gate as built
+    evolab::stem::syncEnergyRegisters(child);
+    for (const evolab::SkeletonNode& n : child.nodes) {
+      INFO(cellName(n.id));
+      const std::size_t wired = (n.id == C || n.id == M) ? 2 : 3;
+      CHECK(evolab::stem::registerSlotCount(n.energyRegister) ==
+            n.energyRegister.templates.size() * wired);
+    }
+    CHECK(slotsFor(*child.findNode(C), M) == 0);
+    CHECK(slotsFor(*child.findNode(M), C) == 0);
+    // Upkeep is paid for the wired slots only (1.5x more would mean the dead gate still paid).
+    constexpr int kTicks = 4000;
+    const auto paid = registerUpkeepOver(child, room.energon, kTicks);
+    for (const evolab::SkeletonNode& n : child.nodes) {
+      const double expected = static_cast<double>(evolab::stem::registerSlotCount(n.energyRegister)) *
+                              evolab::kGateSlotUpkeepPerTick * kTicks;
+      INFO(cellName(n.id) << " paid=" << paid.at(n.id) << " expected=" << expected);
+      CHECK(std::abs(static_cast<double>(paid.at(n.id)) - expected) <= 0.15 * expected);
+    }
+    CHECK(evolab::stem::ledgerImbalancedNodes(child) == 0);
+  }
+}
+
+// Twins (2026-11-26): two axons on the same (src, dst) are legitimate (duplication drives
+// evolution) and each is its own wire, with its own id. Gate slots are keyed by neighbour, so
+// both twins are gated by the sender's one slot for that neighbour (one slot, one upkeep).
+TEST_CASE("gates 1h: twin axons are built, carry energy and are erased one at a time",
+          "[gates][twins]") {
+  Room room;
+  const std::uint32_t C = evolab::kCampComputerId;
+  const std::uint32_t M = evolab::kCampMouthId;
+
+  const auto twinsOf = [](const evolab::Organism& o, std::uint32_t src, std::uint32_t dst) {
+    std::vector<const evolab::NeuralAxon*> out;
+    for (const evolab::NeuralAxon& a : o.neuralAxons) {
+      if (a.srcNodeId == src && a.dstNodeId == dst) {
+        out.push_back(&a);
+      }
+    }
+    return out;
+  };
+
+  SECTION("a genome with a duplicated axon builds both twins, and the round trip keeps both") {
+    evolab::Genome genome = evolab::extractGenome(room.camper());
+    const auto cm = std::find_if(genome.axons.begin(), genome.axons.end(),
+                                 [&](const evolab::AxonGenes& a) {
+                                   return a.srcLocusId == C && a.dstLocusId == M;
+                                 });
+    REQUIRE(cm != genome.axons.end());
+    evolab::AxonGenes twin = *cm;
+    twin.feedWeightGene = 0.61f;  // tell the twins apart
+    const float firstGene = cm->feedWeightGene;
+    genome.axons.push_back(twin);
+    const std::size_t axonCount = genome.axons.size();
+
+    const evolab::Organism body = evolab::buildBodyFromGenome(genome);
+    const auto built = twinsOf(body, C, M);
+    REQUIRE(built.size() == 2);
+    CHECK(built[0]->id != built[1]->id);
+    CHECK(built[0]->id != 0);
+    CHECK(built[0]->feedWeightGene == firstGene);
+    CHECK(built[1]->feedWeightGene == 0.61f);
+    CHECK(body.neuralAxons.size() == axonCount);
+
+    const evolab::Genome extracted = evolab::extractGenome(body);
+    CHECK(extracted.axons.size() == axonCount);
+    evolab::Rng rng(3);
+    const evolab::Genome copy =
+        evolab::copyGenomeWithEntropy(extracted, rng, evolab::GenomeCopyRates{0.0f, 0.0f});
+    const evolab::Organism again = evolab::buildBodyFromGenome(copy);
+    const auto rebuilt = twinsOf(again, C, M);
+    REQUIRE(rebuilt.size() == 2);
+    CHECK(rebuilt[0]->feedWeightGene == firstGene);
+    CHECK(rebuilt[1]->feedWeightGene == 0.61f);
+  }
+
+  SECTION("both twins carry energy, gated by the sender's one slot for the receiver") {
+    evolab::Organism o = room.camper();
+    evolab::NeuralAxon copy = *o.findNeuralAxon(C, M);
+    o.addNeuralAxon(copy);  // a fresh id: its own wire
+    prepareGradient(o);
+    setAllHubSlots(o, 0.0f);  // gate 0.5 on every neighbour, so a gate is visible on both twins
+    evolab::Rng rng(5);
+    evolab::stem::convey(o, rng);
+    const auto twins = twinsOf(o, C, M);
+    REQUIRE(twins.size() == 2);
+    CHECK(twins[0]->id != twins[1]->id);
+    for (const evolab::NeuralAxon* a : twins) {
+      CHECK(a->lastCarriedBytes > 0u);
+      CHECK(a->lastGate == Catch::Approx(0.5f));
+    }
+    CHECK(twins[0]->lastGate == twins[1]->lastGate);
+    // One slot per neighbour, whatever the number of wires to it.
+    for (const evolab::SkeletonNode& n : o.nodes) {
+      CHECK(slotsFor(*o.findNode(C), n.id) <= o.findNode(C)->energyRegister.templates.size());
+    }
+    CHECK(slotsFor(*o.findNode(M), C) == o.findNode(M)->energyRegister.templates.size());
+    CHECK(evolab::stem::ledgerImbalancedNodes(o) == 0);
+  }
+
+  SECTION("erasing one twin keeps the other") {
+    evolab::Organism o = room.camper();
+    evolab::NeuralAxon copy = *o.findNeuralAxon(C, M);
+    const std::uint32_t keptId = o.findNeuralAxon(C, M)->id;
+    const std::uint32_t goneId = o.addNeuralAxon(copy).id;
+    REQUIRE(keptId != goneId);
+    // Pruning (unpaid upkeep) acts on one wire.
+    o.findNeuralAxonById(goneId)->transitArrearsTicks =
+        static_cast<std::uint16_t>(evolab::kNeuronBasalGraceTicks);
+    o.pruneNeuralAxons();
+    const auto left = twinsOf(o, C, M);
+    REQUIRE(left.size() == 1);
+    CHECK(left[0]->id == keptId);
+    CHECK(o.findNeuralAxonById(goneId) == nullptr);
+    // The pair is still wired, so the slots stay.
+    evolab::stem::syncEnergyRegisters(o);
+    CHECK(slotsFor(*o.findNode(C), M) == o.findNode(C)->energyRegister.templates.size());
+  }
+
+  SECTION("ids: placed directly, copied or missing, they are made unique once") {
+    evolab::Organism o = room.camper();
+    o.neuralAxons.push_back(o.neuralAxons.front());  // a copy carrying the same id
+    evolab::NeuralAxon bare = o.neuralAxons.back();
+    bare.id = 0;
+    o.neuralAxons.push_back(bare);
+    o.ensureUniqueAxonIds();
+    std::vector<std::uint32_t> ids;
+    for (const evolab::NeuralAxon& a : o.neuralAxons) {
+      CHECK(a.id != 0u);
+      ids.push_back(a.id);
+    }
+    std::sort(ids.begin(), ids.end());
+    CHECK(std::adjacent_find(ids.begin(), ids.end()) == ids.end());
+    const std::vector<std::uint32_t> before = ids;
+    o.ensureUniqueAxonIds();  // idempotent
+    ids.clear();
+    for (const evolab::NeuralAxon& a : o.neuralAxons) {
+      ids.push_back(a.id);
+    }
+    std::sort(ids.begin(), ids.end());
+    CHECK(ids == before);
+  }
+}
+
 // --- 2. Genome round trip -------------------------------------------------------------------
 
 TEST_CASE("gates 2: the register and per-cell fuel weight are inherited", "[gates]") {
@@ -598,7 +865,7 @@ TEST_CASE("gates 2: the register and per-cell fuel weight are inherited", "[gate
     placenta->store.assign(evolab::kParthenogenesisChildEndowmentBytes + 10000u,
                            evolab::kNeuronConfidenceNeutral);
     placenta->ledgerBirthIn += placenta->store.size();
-    while (mother.buds.front().nextLocus < mother.buds.front().genome.morphology.loci.size()) {
+    while (!evolab::budPlanComplete(mother.buds.front())) {
       REQUIRE(evolab::tryBuildStep(mother, 0, buildRng));
     }
     // While attached, every bud cell's slots name bud cells (their ids in the mother's body).
@@ -839,7 +1106,7 @@ void runGatesPlumbing(int maxTicks) {
         const SkeletonNode* placenta = camper->findNode(bud.placentaNodeId);
         std::cout << " placenta=" << (placenta != nullptr ? placenta->store.size() : 0)
                   << "/" << (placenta != nullptr ? capacity::storeCapacity(*camper, *placenta) : 0)
-                  << " step=" << bud.nextLocus << "/" << bud.genome.morphology.loci.size()
+                  << " step=" << bud.nextStep << "/" << bud.genome.morphology.loci.size()
                   << " need=" << nextBuildStepNeed(*camper, bud);
       }
       std::cout << " organisms=" << room.population.organisms().size() << '\n';

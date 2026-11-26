@@ -4,6 +4,7 @@
 #include "engine/core/kinematics/WorldPoseSync.hpp"
 #include "sim/BarrenWorld.hpp"
 #include "sim/CampLocomotionBody.hpp"
+#include "sim/CampTopology.hpp"
 #include "sim/CellConstants.hpp"
 #include "sim/Chaos.hpp"
 #include "sim/Energon.hpp"
@@ -200,6 +201,7 @@ void bite(Organism& organism, SkeletonNode& mouth, EnergonField& field, float ce
   std::uint32_t shortfall = 0;
   for (int i = 0; i < result.byteCount; ++i) {
     const std::uint32_t gross = stem::unitsFromFieldBytes(&result.bytes[i], 1, rng);
+    organism.ledgerFromField += gross;  // world ledger (D55): what the bite took from the field
     if (gross >= kBiteCost) {
       organism.ledgerHeat += kBiteCost;
       stem::creditIngested(organism, mouth, result.bytes[i], gross - kBiteCost);
@@ -300,7 +302,9 @@ std::size_t storeCapacity(const Organism& organism, const SkeletonNode& node) {
           static_cast<std::size_t>(std::lround(static_cast<float>(kComputerHubStoreMaxBytes) *
                                                organism.hubStoreCapFactor)));
     case NeuronType::None:
-      return kStemCellStorageMaxBytes;
+      // An undifferentiated stem cell's own capacity: the placenta's is a gene of the bud's
+      // genome (D33); any other stem cell keeps the default kStemCellStorageMaxBytes.
+      return std::max<std::size_t>(kStemCellBasalCostPerTick, node.stemStoreCapacity);
     case NeuronType::Mouth: {
       // Symmorphosis (Weibel, Taylor & Hoppeler 1991): intake is matched to what the mouth can
       // pass on. The mouth holds (and so can bite) as much as its live outbound axons can drain
@@ -385,6 +389,9 @@ void runIngestion(Organism& organism, EnergonField& energon, float cellSize, Rng
 
 void runLocomotion(Organism& organism, const BarrenWorld& world, float cellSize,
                    float heightScale, float halfExtent, Rng& rng) {
+  // The root by its rule before anything moves it (a root cell that died this tick hands over
+  // to the next by ensureKinematicRootNodeId; drift and the stroke's travel act on that cell).
+  ensureKinematicRootNodeId(organism);
   SkeletonNode* root = organism.findNode(organism.rootNodeId);
   if (root == nullptr) {
     return;

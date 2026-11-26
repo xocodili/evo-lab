@@ -30,6 +30,63 @@ inline float nodeWeight(std::uint32_t nodeId, const BoneDistanceConstraintParams
 
 }  // namespace bone_distance_detail
 
+namespace bone_distance_detail {
+
+// One Gauss-Seidel sweep over every tree edge. False if a joint's node is missing from the span.
+template <typename NodeLike, std::size_t Extent>
+bool projectBoneDistanceSweep(const KinematicSkeleton& skeleton, std::span<NodeLike, Extent> nodes,
+                              const NodeSpanIndex<NodeLike>& nodeIndex,
+                              const BoneDistanceConstraintParams& params) {
+  const float stiffness = std::clamp(params.stiffness, 0.0f, 1.0f);
+  for (std::size_t jointIndex = 0; jointIndex < skeleton.jointCount(); ++jointIndex) {
+    const KinematicSkeleton::Joint& joint = skeleton.joint(jointIndex);
+    if (joint.parentIndex < 0) {
+      continue;
+    }
+
+    const KinematicSkeleton::Joint& parentJoint =
+        skeleton.joint(static_cast<std::size_t>(joint.parentIndex));
+    const std::size_t parentNodeIndex = nodeIndex.indexOf(parentJoint.nodeId);
+    const std::size_t childNodeIndex = nodeIndex.indexOf(joint.nodeId);
+    if (parentNodeIndex == kInvalidNodeSpanIndex || childNodeIndex == kInvalidNodeSpanIndex) {
+      return false;
+    }
+
+    NodeLike& parentNode = nodes[parentNodeIndex];
+    NodeLike& childNode = nodes[childNodeIndex];
+
+    const float dx = childNode.worldX - parentNode.worldX;
+    const float dz = childNode.worldZ - parentNode.worldZ;
+    const float dist = std::hypot(dx, dz);
+    if (dist <= 1.0e-6f || joint.restLength <= 0.0f) {
+      continue;
+    }
+
+    const float error = dist - joint.restLength;
+    const float correction = error * stiffness;
+    const float nx = dx / dist;
+    const float nz = dz / dist;
+
+    const float parentWeight = nodeWeight(parentJoint.nodeId, params);
+    const float childWeight = nodeWeight(joint.nodeId, params);
+    const float weightSum = parentWeight + childWeight;
+    if (weightSum <= 1.0e-6f) {
+      continue;
+    }
+
+    const float parentScale = parentWeight / weightSum;
+    const float childScale = childWeight / weightSum;
+
+    parentNode.worldX += nx * correction * parentScale;
+    parentNode.worldZ += nz * correction * parentScale;
+    childNode.worldX -= nx * correction * childScale;
+    childNode.worldZ -= nz * correction * childScale;
+  }
+  return true;
+}
+
+}  // namespace bone_distance_detail
+
 // Position-based rest-length constraints along skeleton tree edges.
 // Run after moving a node (e.g. tail stroke) so downstream nodes follow through the chain.
 template <typename NodeLike, std::size_t Extent>
@@ -42,52 +99,10 @@ bool solveBoneDistanceConstraints(const KinematicSkeleton& skeleton,
 
   const NodeSpanIndex<NodeLike> nodeIndex(nodes);
   const int iterations = std::max(1, params.iterationCount);
-  const float stiffness = std::clamp(params.stiffness, 0.0f, 1.0f);
 
   for (int iteration = 0; iteration < iterations; ++iteration) {
-    for (std::size_t jointIndex = 0; jointIndex < skeleton.jointCount(); ++jointIndex) {
-      const KinematicSkeleton::Joint& joint = skeleton.joint(jointIndex);
-      if (joint.parentIndex < 0) {
-        continue;
-      }
-
-      const KinematicSkeleton::Joint& parentJoint =
-          skeleton.joint(static_cast<std::size_t>(joint.parentIndex));
-      const std::size_t parentNodeIndex = nodeIndex.indexOf(parentJoint.nodeId);
-      const std::size_t childNodeIndex = nodeIndex.indexOf(joint.nodeId);
-      if (parentNodeIndex == kInvalidNodeSpanIndex || childNodeIndex == kInvalidNodeSpanIndex) {
-        return false;
-      }
-
-      NodeLike& parentNode = nodes[parentNodeIndex];
-      NodeLike& childNode = nodes[childNodeIndex];
-
-      const float dx = childNode.worldX - parentNode.worldX;
-      const float dz = childNode.worldZ - parentNode.worldZ;
-      const float dist = std::hypot(dx, dz);
-      if (dist <= 1.0e-6f || joint.restLength <= 0.0f) {
-        continue;
-      }
-
-      const float error = dist - joint.restLength;
-      const float correction = error * stiffness;
-      const float nx = dx / dist;
-      const float nz = dz / dist;
-
-      const float parentWeight = bone_distance_detail::nodeWeight(parentJoint.nodeId, params);
-      const float childWeight = bone_distance_detail::nodeWeight(joint.nodeId, params);
-      const float weightSum = parentWeight + childWeight;
-      if (weightSum <= 1.0e-6f) {
-        continue;
-      }
-
-      const float parentScale = parentWeight / weightSum;
-      const float childScale = childWeight / weightSum;
-
-      parentNode.worldX += nx * correction * parentScale;
-      parentNode.worldZ += nz * correction * parentScale;
-      childNode.worldX -= nx * correction * childScale;
-      childNode.worldZ -= nz * correction * childScale;
+    if (!bone_distance_detail::projectBoneDistanceSweep(skeleton, nodes, nodeIndex, params)) {
+      return false;
     }
   }
 

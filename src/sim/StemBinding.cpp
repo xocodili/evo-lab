@@ -145,7 +145,7 @@ void closeStemNeuralGraphAmongLoci(Organism& organism) {
       if (organism.neuralAxons.size() >= kOrganismAxonCeiling) {
         return;
       }
-      organism.neuralAxons.push_back(makeDevelopmentalAxon(src, dst));
+      organism.addNeuralAxon(makeDevelopmentalAxon(src, dst));
     }
   }
 }

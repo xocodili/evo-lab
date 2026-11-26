@@ -95,7 +95,7 @@ bool organismHasCampHubArms(const Organism& organism) {
   bool hasPerceptorArm = false;
   bool hasMouthArm = false;
   bool hasActuatorArm = false;
-  for (const SkeletonLink& link : organism.links) {
+  for (const SkeletonLink& link : organism.skeletonLinks()) {
     if (link.parentNodeId != hub->id) {
       continue;
     }
@@ -121,12 +121,12 @@ bool organismHasCampHubArms(const Organism& organism) {
 }
 
 bool organismHasCampTorpedoSkeleton(const Organism& organism) {
-  if (organism.nodes.size() < 4 || organism.links.size() < kCampTorpedoChainSegmentCount) {
+  if (organism.nodes.size() < 4 || organism.skeletonLinks().size() < kCampTorpedoChainSegmentCount) {
     return false;
   }
   int matched = 0;
   for (const auto& edge : kCampTorpedoChainLinks) {
-    for (const SkeletonLink& link : organism.links) {
+    for (const SkeletonLink& link : organism.skeletonLinks()) {
       if (link.parentNodeId == edge.first && link.childNodeId == edge.second) {
         ++matched;
         break;
@@ -168,7 +168,7 @@ bool organismUsesCampSkeletonVisual(const Organism& organism) {
   }
   if (organismHasCampTorpedoSkeleton(organism)) {
     int muscleSegments = 0;
-    for (const SkeletonLink& link : organism.links) {
+    for (const SkeletonLink& link : organism.skeletonLinks()) {
       if (!link.muscleBundle) {
         continue;
       }
@@ -187,7 +187,7 @@ bool organismUsesCampSkeletonVisual(const Organism& organism) {
     return false;
   }
   int muscleArms = 0;
-  for (const SkeletonLink& link : organism.links) {
+  for (const SkeletonLink& link : organism.skeletonLinks()) {
     if (!link.muscleBundle || link.parentNodeId != hub->id) {
       continue;
     }
@@ -231,7 +231,7 @@ std::string campTorpedoMorphologyLabel(const Organism& organism) {
     }
     label.push_back(campNeuronLetter(node->neuron));
     std::uint32_t parentId = 0;
-    for (const SkeletonLink& link : organism.links) {
+    for (const SkeletonLink& link : organism.skeletonLinks()) {
       if (link.childNodeId == nodeId) {
         parentId = link.parentNodeId;
         break;
@@ -274,7 +274,7 @@ bool organismUsesArticulatedLocomotion(const Organism& organism) {
     return false;
   }
   bool hasMuscleLink = false;
-  for (const SkeletonLink& link : organism.links) {
+  for (const SkeletonLink& link : organism.skeletonLinks()) {
     if (link.muscleBundle) {
       hasMuscleLink = true;
       break;

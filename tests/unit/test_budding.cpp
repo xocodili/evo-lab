@@ -14,6 +14,7 @@
 #include "sim/CellPopulation.hpp"
 #include "sim/Energon.hpp"
 #include "sim/Genome.hpp"
+#include "sim/NeuronStem.hpp"
 #include "sim/OrganismHgt.hpp"
 #include "sim/OrganismParthenogenesis.hpp"
 #include "sim/SimConfig.hpp"
@@ -21,6 +22,8 @@
 #include "sim/StemPhysicsConstants.hpp"
 #include "sim/Tide.hpp"
 #include "sim/WorldConstants.hpp"
+
+#include "engine/core/kinematics/Math.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -200,6 +203,23 @@ void requireOrganismGenesEqual(const evolab::OrganismGenes& a, const evolab::Org
   CHECK(a.pumpGain == b.pumpGain);
 }
 
+bool locusGenesEqual(const evolab::LocusGenes& a, const evolab::LocusGenes& b) {
+  return a.activationBias == b.activationBias && a.stemStateFuelWeight == b.stemStateFuelWeight &&
+         a.tasteRadiusFactor == b.tasteRadiusFactor &&
+         a.energyRegister.templates.size() == b.energyRegister.templates.size();
+}
+
+// The fruiting factory genes (D33), exactly.
+void requireFruitingGenesEqual(const evolab::FruitingGenes& a, const evolab::FruitingGenes& b) {
+  CHECK(a.cord.restLength == b.cord.restLength);
+  CHECK(a.cord.exitSocket == b.cord.exitSocket);
+  CHECK(axonGenesEqual(a.cord.axon, b.cord.axon));
+  CHECK(a.placenta.storeCapacity == b.placenta.storeCapacity);
+  CHECK(locusGenesEqual(a.placenta.cell, b.placenta.cell));
+  CHECK(axonGenesEqual(a.placenta.feedAxon, b.placenta.feedAxon));
+  CHECK(a.buildOrder == b.buildOrder);
+}
+
 // Exact equality of every gene; bone angles to float rounding of the frame change (the angle is
 // stored relative to the body frame and the child's frame differs from the parent's).
 void requireGenomesEqual(const evolab::Genome& a, const evolab::Genome& b, float angleTol) {
@@ -214,7 +234,9 @@ void requireGenomesEqual(const evolab::Genome& a, const evolab::Genome& b, float
     CHECK(ga->activationBias == gb->activationBias);
     CHECK(ga->stemStateFuelWeight == gb->stemStateFuelWeight);
     CHECK(ga->tasteRadiusFactor == gb->tasteRadiusFactor);
+    CHECK(ga->startingStore == gb->startingStore);
   }
+  requireFruitingGenesEqual(a.fruiting, b.fruiting);
   const auto ea = axonsByEdge(a);
   const auto eb = axonsByEdge(b);
   REQUIRE(a.axons.size() == b.axons.size());
@@ -246,6 +268,37 @@ bool within(float child, float parent, float rate, bool additive) {
     return std::abs(child - parent) <= rate + eps;
   }
   return child >= parent * (1.0f - rate) - eps && child <= parent * (1.0f + rate) + eps;
+}
+
+// --- fruiting factory (D33) ----------------------------------------------------------------
+
+// The cord bone (hub -> placenta) of the organism's first bud.
+const evolab::SkeletonLink* cordBone(const evolab::Organism& o) {
+  if (o.buds.empty()) {
+    return nullptr;
+  }
+  for (const evolab::SkeletonLink& link : o.links) {
+    if (link.parentNodeId == o.buds.front().hubNodeId &&
+        link.childNodeId == o.buds.front().placentaNodeId) {
+      return &link;
+    }
+  }
+  return nullptr;
+}
+
+// The socket a bone leaves the hub by, in the body frame.
+int socketOf(const evolab::Organism& o, const evolab::SkeletonLink& bone) {
+  return evolab::inferStemHubSlotFromAngle(o.linkFrameYaw, bone.jointAngle);
+}
+
+std::vector<std::uint32_t> nodeOrder(const evolab::Organism& o) {
+  std::vector<std::uint32_t> ids;
+  for (const evolab::SkeletonNode& node : o.nodes) {
+    if (node.alive && node.neuron != NeuronType::None) {
+      ids.push_back(node.id);
+    }
+  }
+  return ids;
 }
 
 // --- bud observation ------------------------------------------------------------------------
@@ -293,7 +346,7 @@ void startProvisionAndBuild(evolab::Organism& parent, std::uint64_t simTick, evo
   placenta->store.assign(evolab::kParthenogenesisChildEndowmentBytes + 10000u,
                          evolab::kNeuronConfidenceNeutral);
   placenta->ledgerBirthIn += placenta->store.size();
-  while (parent.buds.front().nextLocus < parent.buds.front().genome.morphology.loci.size()) {
+  while (!evolab::budPlanComplete(parent.buds.front())) {
     REQUIRE(evolab::tryBuildStep(parent, 0, rng));
   }
   REQUIRE(evolab::stem::ledgerImbalancedNodes(parent) == 0);
@@ -312,7 +365,7 @@ void printBudState(const char* label, const CleanRoom& room) {
   for (const evolab::BudState& bud : camper->buds) {
     const evolab::SkeletonNode* placenta = camper->findNode(bud.placentaNodeId);
     std::cout << " | placentaStore=" << (placenta != nullptr ? placenta->store.size() : 0)
-              << " step=" << bud.nextLocus << "/" << bud.genome.morphology.loci.size()
+              << " step=" << bud.nextStep << "/" << bud.genome.morphology.loci.size()
               << " need=" << evolab::nextBuildStepNeed(*camper, bud) << " cells=";
     for (std::uint32_t id : bud.builtNodeIds) {
       const evolab::SkeletonNode* cell = id != 0 ? camper->findNode(id) : nullptr;
@@ -343,8 +396,8 @@ void runGestation(CleanRoom& room, int horizon, BirthTimeline& timeline, int log
       // A bud forced past the capacity gate is the only one: later buds face the real gate.
       room.population.setReproductionOptions({});
     }
-    if (timeline.budStart && !camper->buds.empty() && camper->buds.front().nextLocus > lastStep) {
-      lastStep = camper->buds.front().nextLocus;
+    if (timeline.budStart && !camper->buds.empty() && camper->buds.front().nextStep > lastStep) {
+      lastStep = camper->buds.front().nextStep;
       timeline.buildSteps.push_back(tick(room));
       printBudState("build step", room);
       if (cutFoodAfterSteps >= 0 && static_cast<int>(lastStep) >= cutFoodAfterSteps) {
@@ -514,11 +567,308 @@ TEST_CASE("budding 0: genome round trip, with and without entropy", "[budding]")
                         ? 1
                         : 0;
     }
-    // P(change) per copy = 1 - (1 - rate)^(loci + axons) ~ 0.39 at gen 0 (reversal of an
-    // existing edge is a no-op, so a little lower).
+    // P(change) per copy = 1 - (1 - rate)^(loci + axons) ~ 0.39 at gen 0 (since D46 the reversal
+    // of an edge whose reverse exists adds a twin, so it counts too).
     INFO("structural=" << structural << "/400");
     CHECK(structural > 60);
     CHECK(structural < 220);
+  }
+
+  // --- Fruiting factory genes (D33, 2026-11-26) ---------------------------------------------
+
+  SECTION("factory genes: gen-0 seeds are the values the factory used before they were genes") {
+    const evolab::FruitingGenes& f = germline.fruiting;
+    CHECK(f.cord.restLength == evolab::nominalBoneLength(kCell));
+    CHECK(f.cord.exitSocket == 0);
+    CHECK(axonGenesEqual(f.cord.axon, evolab::axonGenesAtSeed()));
+    CHECK(f.placenta.storeCapacity == static_cast<float>(evolab::kStemCellStorageMaxBytes));
+    CHECK(f.placenta.storeCapacity == 345600.0f);  // 4 x 48 stem-cell days x 1,800 ticks x 1 B
+    const evolab::SkeletonNode stemCell;  // what the placenta was before: a default stem cell
+    CHECK(f.placenta.cell.activationBias == stemCell.activationBias);
+    CHECK(f.placenta.cell.stemStateFuelWeight == stemCell.stemStateFuelWeight);
+    CHECK(f.placenta.cell.tasteRadiusFactor == stemCell.tasteRadiusFactor);
+    CHECK(f.placenta.cell.energyRegister.templates.empty());  // ungated, as before
+    CHECK(axonGenesEqual(f.placenta.feedAxon, evolab::axonGenesAtSeed()));
+    CHECK(f.buildOrder == nodeOrder(parent));
+    // Starting stores: the old fixed endowment water-filled by capacity, computed as before.
+    evolab::Organism sizing = evolab::buildBodyFromGenome(germline);
+    for (evolab::SkeletonNode& n : sizing.nodes) {
+      n.store.clear();
+    }
+    evolab::stem::endowOrganism(sizing, evolab::kParthenogenesisChildEndowmentBytes);
+    double total = 0.0;
+    for (const evolab::LocusGenes& locus : germline.loci) {
+      INFO("locus " << locus.locusId);
+      CHECK(locus.startingStore ==
+            static_cast<float>(sizing.findNode(locus.locusId)->store.size()));
+      total += locus.startingStore;
+    }
+    CHECK(total <= static_cast<double>(evolab::kParthenogenesisChildEndowmentBytes));
+    // The body carries them (so the next extraction reads the same values).
+    for (const evolab::SkeletonNode& node : parent.nodes) {
+      CHECK(node.startingStoreGene == evolab::genomeLocusGenes(germline, node.id)->startingStore);
+    }
+    // The cord's socket under the 8-socket rule: the torpedo computer's front and back bones
+    // take sockets 0 and 4, so the lowest free socket is 1 (45 degrees from the body axis).
+    evolab::Organism mother = parent;
+    evolab::Rng rng(3);
+    evolab::ParthenogenesisPassOptions exact;
+    exact.copyRates = evolab::GenomeCopyRates{0.0f, 0.0f};
+    exact.skipStoreCapacityGate = true;
+    REQUIRE(evolab::initiateBud(mother, mother.computerNodeId, kCell, tick(room), rng, exact));
+    const evolab::SkeletonLink* bone = cordBone(mother);
+    REQUIRE(bone != nullptr);
+    std::cout << "[budding 0 seeds] cord socket=" << socketOf(mother, *bone) << " angle to body axis="
+              << engine::core::kinematics::normalizeAngle(bone->jointAngle - mother.linkFrameYaw) *
+                     180.0f / 3.14159265f
+              << " deg"
+              << " splits=";
+    for (const evolab::LocusGenes& locus : germline.loci) {
+      std::cout << locus.locusId << ":" << locus.startingStore << ' ';
+    }
+    std::cout << '\n';
+    CHECK(socketOf(mother, *bone) == 1);
+    CHECK(bone->restLength == evolab::nominalBoneLength(kCell));
+    const evolab::SkeletonNode* placenta = mother.findNode(mother.buds.front().placentaNodeId);
+    CHECK(evolab::capacity::storeCapacity(mother, *placenta) == evolab::kStemCellStorageMaxBytes);
+  }
+
+  SECTION("factory genes, entropy off: every one is copied exactly through a real birth") {
+    // Move every factory gene off its seed first, so an exact copy is not a reseed in disguise.
+    evolab::Organism mother = parent;
+    evolab::FruitingGenes& f = mother.fruiting;
+    f.cord.restLength *= 1.37f;
+    f.cord.exitSocket = 2;
+    f.cord.axon.feedWeightGene = 0.47f;
+    f.cord.axon.ruleB = 0.11f;
+    f.placenta.storeCapacity = 280000.0f;
+    f.placenta.cell.tasteRadiusFactor = 0.5f;
+    f.placenta.cell.activationBias = 0.31f;
+    f.placenta.feedAxon.feedWeightGene = 0.29f;
+    std::reverse(f.buildOrder.begin(), f.buildOrder.end());
+    for (evolab::SkeletonNode& node : mother.nodes) {
+      node.startingStoreGene += static_cast<float>(node.id) * 3.0f;
+    }
+    const evolab::Genome before = evolab::extractGenome(mother);
+    evolab::ParthenogenesisPassOptions options;
+    options.copyRates = evolab::GenomeCopyRates{0.0f, 0.0f};
+    evolab::Rng buildRng(3);
+    startProvisionAndBuild(mother, tick(room), buildRng, options);
+    requireGenomesEqual(before, mother.buds.front().genome, 0.0f);
+    std::vector<evolab::Organism> newborns;
+    std::uint32_t nextId = 500;
+    evolab::BudReleaseResult result;
+    for (std::uint64_t seed = 1; seed < 200 && !result.born; ++seed) {
+      evolab::Organism attempt = mother;
+      newborns.clear();
+      evolab::Rng rng(seed);
+      result = evolab::releaseBud(attempt, 0, newborns, room.energon, room.world, kCell, kHeight,
+                                  tick(room), nextId, rng);
+    }
+    REQUIRE(result.born);
+    const evolab::Organism& child = newborns.front();
+    requireGenomesEqual(before, evolab::extractGenome(child), 1.0e-5f);
+    requireFruitingGenesEqual(before.fruiting, child.fruiting);
+  }
+
+  SECTION("factory genes, entropy on: each varies within jitter; order and socket mutate") {
+    const float r = evolab::kChaosJitterRate;
+    const evolab::GenomeCopyRates jitterOnly{r, 0.0f};
+    int varied = 0;
+    int outOfBounds = 0;
+    for (int i = 0; i < 200; ++i) {
+      evolab::Rng rng(static_cast<std::uint64_t>(i) + 77);
+      const evolab::Genome c = evolab::copyGenomeWithEntropy(germline, rng, jitterOnly);
+      const evolab::FruitingGenes& p = germline.fruiting;
+      const evolab::FruitingGenes& q = c.fruiting;
+      const std::vector<std::tuple<float, float, bool>> genes = {
+          {q.cord.restLength, p.cord.restLength, false},
+          {q.cord.axon.feedWeightGene, p.cord.axon.feedWeightGene, false},
+          {q.cord.axon.feedLearnRate, p.cord.axon.feedLearnRate, false},
+          {q.cord.axon.believeWeightGene, p.cord.axon.believeWeightGene, true},
+          {q.cord.axon.stpRecoveryTicks, p.cord.axon.stpRecoveryTicks, false},
+          {q.placenta.storeCapacity, p.placenta.storeCapacity, false},
+          {q.placenta.cell.tasteRadiusFactor, p.placenta.cell.tasteRadiusFactor, false},
+          {q.placenta.cell.stemStateFuelWeight, p.placenta.cell.stemStateFuelWeight, false},
+          {q.placenta.cell.activationBias, p.placenta.cell.activationBias, true},
+          {q.placenta.feedAxon.feedWeightGene, p.placenta.feedAxon.feedWeightGene, false},
+          {q.placenta.feedAxon.ruleA, p.placenta.feedAxon.ruleA, true}};
+      for (const auto& [child, par, additive] : genes) {
+        outOfBounds += within(child, par, r, additive) ? 0 : 1;
+        varied += child != par ? 1 : 0;
+      }
+      for (std::size_t k = 0; k < c.loci.size(); ++k) {
+        outOfBounds +=
+            within(c.loci[k].startingStore, germline.loci[k].startingStore, r, false) ? 0 : 1;
+        varied += c.loci[k].startingStore != germline.loci[k].startingStore ? 1 : 0;
+      }
+      // Jitter alone never moves the discrete genes.
+      outOfBounds += q.buildOrder == p.buildOrder ? 0 : 1;
+      outOfBounds += q.cord.exitSocket == p.cord.exitSocket ? 0 : 1;
+    }
+    INFO("varied=" << varied);
+    CHECK(outOfBounds == 0);
+    CHECK(varied > 2500);  // 15 continuous genes x 200 copies, nearly all moved
+
+    // Build order: one transposition of two adjacent steps per copy at kMisalignmentRate (the
+    // world entropy rate). Counted on the source's own loci, so locus deletions and
+    // duplications (which only drop or append steps) do not count.
+    constexpr int kCopies = 4000;
+    int transposed = 0;
+    int socketMoved = 0;
+    for (int i = 0; i < kCopies; ++i) {
+      evolab::Rng rng(static_cast<std::uint64_t>(i) + 31000);
+      const evolab::Genome c = evolab::copyGenomeWithEntropy(
+          germline, rng, evolab::GenomeCopyRates{0.0f, evolab::kMisalignmentRate});
+      std::vector<std::uint32_t> kept;
+      for (std::uint32_t id : c.fruiting.buildOrder) {
+        if (std::find(germline.fruiting.buildOrder.begin(), germline.fruiting.buildOrder.end(),
+                      id) != germline.fruiting.buildOrder.end()) {
+          kept.push_back(id);
+        }
+      }
+      std::vector<std::uint32_t> source;
+      for (std::uint32_t id : germline.fruiting.buildOrder) {
+        if (evolab::genomeLocus(c, id) != nullptr) {
+          source.push_back(id);
+        }
+      }
+      transposed += kept != source ? 1 : 0;
+      socketMoved += c.fruiting.cord.exitSocket != germline.fruiting.cord.exitSocket ? 1 : 0;
+      // Always a permutation of the copy's loci.
+      std::vector<std::uint32_t> a = c.fruiting.buildOrder;
+      std::vector<std::uint32_t> b;
+      for (const evolab::StemLocusSpec& l : c.morphology.loci) {
+        b.push_back(l.nodeId);
+      }
+      std::sort(a.begin(), a.end());
+      std::sort(b.begin(), b.end());
+      outOfBounds += a == b ? 0 : 1;
+    }
+    const double p = evolab::kMisalignmentRate;
+    const double mean = kCopies * p;
+    const double sd = std::sqrt(kCopies * p * (1.0 - p));
+    std::cout << "[budding 0 order] copies=" << kCopies << " transposed=" << transposed
+              << " socketMoved=" << socketMoved << " expected=" << mean << " sd=" << sd << '\n';
+    CHECK(outOfBounds == 0);
+    // A swap of an original step with a step appended by a duplication is not seen, so the
+    // observed count may sit a little under the rate.
+    CHECK(transposed >= mean - 5.0 * sd);
+    CHECK(transposed <= mean + 4.0 * sd);
+    CHECK(std::abs(static_cast<double>(socketMoved) - mean) <= 4.0 * sd);
+  }
+
+  SECTION("factory genes, hand-mutated: the child is built in that order, with those stores, "
+          "on a cord of that length, by a placenta of that capacity") {
+    evolab::Organism mother = parent;
+    // Mutant gene values (not tuned constants), set on the body the genome is read from.
+    std::vector<std::uint32_t> order = nodeOrder(mother);
+    std::reverse(order.begin(), order.end());
+    std::swap(order[1], order[2]);
+    mother.fruiting.buildOrder = order;
+    mother.fruiting.cord.restLength = evolab::nominalBoneLength(kCell) * 1.6f;
+    mother.fruiting.placenta.storeCapacity = 250000.0f;
+    std::map<std::uint32_t, std::uint32_t> share;
+    for (evolab::SkeletonNode& node : mother.nodes) {
+      node.startingStoreGene = 100.0f + 1000.0f * static_cast<float>(node.id);  // not the split
+      share[node.id] = static_cast<std::uint32_t>(node.startingStoreGene);
+    }
+    evolab::ParthenogenesisPassOptions exact;
+    exact.copyRates = evolab::GenomeCopyRates{0.0f, 0.0f};
+    exact.skipStoreCapacityGate = true;
+    evolab::Rng rng(5);
+    REQUIRE(evolab::initiateBud(mother, mother.computerNodeId, kCell, tick(room), rng, exact));
+    const evolab::SkeletonLink* bone = cordBone(mother);
+    REQUIRE(bone != nullptr);
+    CHECK(bone->restLength == mother.fruiting.cord.restLength);
+    evolab::SkeletonNode* placenta = mother.findNode(mother.buds.front().placentaNodeId);
+    CHECK(evolab::capacity::storeCapacity(mother, *placenta) == 250000u);
+    placenta->store.assign(200000u, evolab::kNeuronConfidenceNeutral);
+    placenta->ledgerBirthIn += placenta->store.size();
+    std::vector<std::uint32_t> builtLoci;
+    while (!evolab::budPlanComplete(mother.buds.front())) {
+      const evolab::BudState& bud = mother.buds.front();
+      const std::uint64_t outBefore = mother.findNode(bud.placentaNodeId)->ledgerBirthOut;
+      REQUIRE(evolab::tryBuildStep(mother, 0, rng));
+      // The cell just built: the one whose node id is newest.
+      std::uint32_t locus = 0;
+      std::uint32_t newest = 0;
+      const evolab::BudState& after = mother.buds.front();
+      for (std::size_t i = 0; i < after.builtNodeIds.size(); ++i) {
+        if (after.builtNodeIds[i] > newest) {
+          newest = after.builtNodeIds[i];
+          locus = after.genome.morphology.loci[i].nodeId;
+        }
+      }
+      builtLoci.push_back(locus);
+      const std::uint64_t moved = mother.findNode(after.placentaNodeId)->ledgerBirthOut - outBefore;
+      INFO("locus " << locus);
+      CHECK(moved == share[locus]);  // the locus's own starting store left the placenta
+      const evolab::SkeletonNode* cell = mother.findNode(newest);
+      CHECK(cell->ledgerBirthIn <= share[locus]);  // less the hop's entropy
+      CHECK(static_cast<double>(cell->ledgerBirthIn) >= share[locus] * 0.9);
+    }
+    CHECK(builtLoci == order);
+    CHECK(evolab::stem::ledgerImbalancedNodes(mother) == 0);
+  }
+
+  SECTION("factory genes: a child's own bud uses its inherited genes, not the seeds") {
+    evolab::Organism mother = parent;
+    mother.fruiting.cord.restLength = evolab::nominalBoneLength(kCell) * 0.8f;
+    mother.fruiting.cord.exitSocket = 6;
+    mother.fruiting.cord.axon.feedWeightGene = 0.52f;
+    mother.fruiting.placenta.storeCapacity = 300001.0f;
+    mother.fruiting.placenta.cell.tasteRadiusFactor = 0.4f;
+    mother.fruiting.placenta.feedAxon.feedWeightGene = 0.27f;
+    std::vector<std::uint32_t> order = nodeOrder(mother);
+    std::rotate(order.begin(), order.begin() + 1, order.end());
+    mother.fruiting.buildOrder = order;
+    evolab::ParthenogenesisPassOptions exact;
+    exact.copyRates = evolab::GenomeCopyRates{0.0f, 0.0f};
+    exact.skipStoreCapacityGate = true;
+    evolab::Rng buildRng(8);
+    startProvisionAndBuild(mother, tick(room), buildRng, exact);
+    std::vector<evolab::Organism> newborns;
+    std::uint32_t nextId = 600;
+    evolab::BudReleaseResult result;
+    for (std::uint64_t seed = 1; seed < 200 && !result.born; ++seed) {
+      evolab::Organism attempt = mother;
+      newborns.clear();
+      evolab::Rng rng(seed);
+      result = evolab::releaseBud(attempt, 0, newborns, room.energon, room.world, kCell, kHeight,
+                                  tick(room), nextId, rng);
+    }
+    REQUIRE(result.born);
+    evolab::Organism child = newborns.front();
+    CHECK(child.fruiting.buildOrder == order);
+    // The child fruits: its cord, placenta and plan come from its inherited genes.
+    evolab::Rng rng(9);
+    REQUIRE(evolab::initiateBud(child, child.computerNodeId, kCell, tick(room), rng, exact));
+    const evolab::SkeletonLink* bone = cordBone(child);
+    REQUIRE(bone != nullptr);
+    CHECK(bone->restLength == mother.fruiting.cord.restLength);
+    CHECK(socketOf(child, *bone) == 6);
+    const evolab::BudState& bud = child.buds.front();
+    const evolab::NeuralAxon* cord = child.findNeuralAxonById(bud.cordAxonId);
+    REQUIRE(cord != nullptr);
+    CHECK(cord->cord);
+    CHECK(cord->feedWeightGene == 0.52f);
+    const evolab::SkeletonNode* placenta = child.findNode(bud.placentaNodeId);
+    CHECK(evolab::capacity::storeCapacity(child, *placenta) == 300001u);
+    CHECK(placenta->tasteRadiusFactor == 0.4f);
+    CHECK(bud.genome.fruiting.buildOrder == order);
+    CHECK(bud.genome.fruiting.placenta.feedAxon.feedWeightGene == 0.27f);
+    // Its first build step (fed by the placenta) uses the placenta's feed-axon gene.
+    evolab::SkeletonNode* p = child.findNode(bud.placentaNodeId);
+    p->store.assign(200000u, evolab::kNeuronConfidenceNeutral);
+    p->ledgerBirthIn += p->store.size();
+    REQUIRE(evolab::tryBuildStep(child, 0, rng));
+    bool fedByFeedGene = false;
+    for (const evolab::NeuralAxon& a : child.neuralAxons) {
+      fedByFeedGene = fedByFeedGene || (a.srcNodeId == bud.placentaNodeId && !a.cord &&
+                                        a.feedWeightGene == 0.27f);
+    }
+    CHECK(fedByFeedGene);
   }
 }
 
@@ -700,12 +1050,12 @@ TEST_CASE("budding 2: food cut mid-gestation, the bud starves and the parent sur
       liveStem += node.alive && node.neuron == NeuronType::None ? 1 : 0;
     }
     CHECK(liveStem == 0);
-    // Clean cut: the body is back to its four cells. Failed cut (kAbscissionFailRate): one dead
-    // placenta stays on the cord, which is the only open end.
+    // Clean or failed cut (2026-11-26: a dead placenta is reabsorbed by the host), the body is
+    // back to its four cells with no open end.
     const int dangling = evolab::countDanglingAxons(*parent);
     INFO("nodes=" << parent->nodes.size() << " dangling=" << dangling);
-    CHECK(((parent->nodes.size() == 4 && dangling == 0) ||
-           (parent->nodes.size() == 5 && dangling == 1)));
+    CHECK(parent->nodes.size() == 4);
+    CHECK(dangling == 0);
     for (int t = 0; t < 600; ++t) {
       room.step();
     }
@@ -720,32 +1070,85 @@ TEST_CASE("budding 2: food cut mid-gestation, the bud starves and the parent sur
   }
 }
 
+// The passive cut fails at the world entropy rate. A clean cut releases the child and the host
+// reabsorbs the dead placenta (D45: node, cord bone and cord axon removed, so the socket is free
+// and no open end remains). A failed cut makes a colony (2026-11-26, Paul; supersedes D28's
+// dead-placenta outcome): nothing is released, the child stays bonded through the live placenta
+// on its pumped cord, and either computer can fruit again (covered in budding 6).
 TEST_CASE("budding 3: the passive cut fails at the world entropy rate", "[budding]") {
   CleanRoom room;
-  evolab::Organism parent = *room.camper();
+  const evolab::Organism base = *room.camper();
+  evolab::Organism parent = base;
   evolab::Rng setup(5);
   // The copy's entropy off: this test is about the cut, and a structural copy error (which
   // drops a locus at kMisalignmentRate) would make every trial a non-viable release instead.
   evolab::ParthenogenesisPassOptions exactCopy;
   exactCopy.copyRates = evolab::GenomeCopyRates{0.0f, 0.0f};
+  exactCopy.skipStoreCapacityGate = true;  // a second fruiting is judged on the socket, not the fill
   startProvisionAndBuild(parent, tick(room), setup, exactCopy);
   const std::uint32_t placentaId = parent.buds.front().placentaNodeId;
+  const std::uint32_t cordId = parent.buds.front().cordAxonId;
+  const std::uint32_t hubId = parent.computerNodeId;
+  const std::size_t budCells = parent.buds.front().builtNodeIds.size();
+  const std::size_t placentaStoreAtCut = parent.findNode(placentaId)->store.size();
+  const evolab::Organism attached = parent;
+
+  // After a clean cut the parent is the body it had before it fruited: same cells, bones, axons.
+  const auto backToBase = [&](const evolab::Organism& o) {
+    int bad = 0;
+    bad += o.nodes.size() == base.nodes.size() ? 0 : 1;
+    bad += o.links.size() == base.links.size() ? 0 : 1;
+    bad += o.neuralAxons.size() == base.neuralAxons.size() ? 0 : 1;
+    bad += o.findNode(placentaId) == nullptr ? 0 : 1;
+    for (const evolab::SkeletonNode& node : o.nodes) {
+      bad += node.alive ? 0 : 1;  // no dead cell left on the parent
+    }
+    for (const evolab::SkeletonLink& link : o.links) {
+      bad += link.childNodeId == placentaId ? 1 : 0;  // the cord bone is gone: the socket is free
+    }
+    bad += evolab::countDanglingAxons(o) == 0 ? 0 : 1;  // no open end
+    return bad;
+  };
+  // After a failed cut the body is the attached bud, kept whole: every cell, bone and axon.
+  const auto colonyKept = [&](const evolab::Organism& o) {
+    int bad = 0;
+    bad += o.nodes.size() == attached.nodes.size() ? 0 : 1;
+    bad += o.links.size() == attached.links.size() ? 0 : 1;
+    bad += o.neuralAxons.size() == attached.neuralAxons.size() ? 0 : 1;
+    for (const evolab::SkeletonNode& node : o.nodes) {
+      bad += node.alive ? 0 : 1;
+    }
+    const evolab::NeuralAxon* cord = o.findNeuralAxonById(cordId);
+    bad += cord != nullptr && cord->cord && cord->srcNodeId == hubId &&
+                   cord->dstNodeId == placentaId
+               ? 0
+               : 1;
+    bad += o.buds.empty() ? 0 : 1;
+    bad += evolab::countDanglingAxons(o) == 0 ? 0 : 1;
+    return bad;
+  };
 
   constexpr int kTrials = 4000;
   int failed = 0;
   int born = 0;
+  int colonies = 0;
   int bad = 0;
-  int failedWithChildInDockRange = 0;
-  int hubGraftedOntoChild = 0;
+  std::uint64_t fieldOnClean = 0;
+  int clean = 0;
   std::uint32_t nextId = 1000;
   for (int trial = 0; trial < kTrials; ++trial) {
     evolab::Organism copy = parent;
     std::vector<evolab::Organism> newborns;
     evolab::Rng rng(static_cast<std::uint64_t>(trial) + 1);
     const std::int64_t before = organismEnergy(copy);
+    const std::uint64_t hubInBefore = copy.findNode(hubId)->ledgerAxonIn;
+    const std::uint64_t fieldBefore = copy.ledgerReleasedToField;
     const evolab::BudReleaseResult result = evolab::releaseBud(
         copy, 0, newborns, room.energon, room.world, kCell, kHeight, tick(room), nextId, rng);
     born += result.born ? 1 : 0;
+    colonies += result.colony ? 1 : 0;
+    bad += result.born == result.colony ? 1 : 0;  // a viable bud is one or the other
+    bad += result.colony == result.cutFailed ? 0 : 1;
     std::int64_t after = organismEnergy(copy);
     for (const evolab::Organism& child : newborns) {
       after += organismEnergy(child);
@@ -753,40 +1156,25 @@ TEST_CASE("budding 3: the passive cut fails at the world entropy rate", "[buddin
       bad += evolab::stem::ledgerImbalancedNodes(child) != 0 ? 1 : 0;
       bad += evolab::axonGraphLegal(child) ? 0 : 1;
     }
-    bad += after != before ? 1 : 0;  // abscission is free: nothing is lost or made
+    // Abscission is free: nothing is lost or made (stores + booked heat + booked field release).
+    bad += after != before ? 1 : 0;
     bad += evolab::stem::ledgerImbalancedNodes(copy) != 0 ? 1 : 0;
     bad += evolab::axonGraphLegal(copy) ? 0 : 1;
-    const evolab::SkeletonNode* dead = copy.findNode(placentaId);
+    bad += copy.buds.empty() ? 0 : 1;
+    const std::uint64_t hubGot = copy.findNode(hubId)->ledgerAxonIn - hubInBefore;
+    const std::uint64_t toField = copy.ledgerReleasedToField - fieldBefore;
     if (result.cutFailed) {
       ++failed;
-      // A dead placenta stays attached with its cord as the only open end.
-      const bool attached = std::any_of(copy.links.begin(), copy.links.end(),
-                                        [&](const evolab::SkeletonLink& link) {
-                                          return link.childNodeId == placentaId;
-                                        });
-      bad += (dead != nullptr && !dead->alive && attached) ? 0 : 1;
-      bad += evolab::countDanglingAxons(copy) == 1 ? 0 : 1;
-      // Adversarial: the open cord sits at the dead placenta. Is the child within a dock radius
-      // of it, and what does a dock (forced at rate 1 here) do?
-      if (dead != nullptr && !newborns.empty()) {
-        const float radius = kCell * evolab::kAxonDockRadiusFactor;
-        bool near = false;
-        for (const evolab::SkeletonNode& node : newborns.front().nodes) {
-          near = near || std::hypot(node.worldX - dead->worldX, node.worldZ - dead->worldZ) <= radius;
-        }
-        failedWithChildInDockRange += near ? 1 : 0;
-        std::vector<evolab::Organism> pair{copy, newborns.front()};
-        engine::core::random::WorldRandom random(static_cast<std::uint64_t>(trial) + 77);
-        random.beginTick(1);
-        evolab::HgtDockPassOptions dock;
-        dock.dockRateOverride = 1.0f;
-        evolab::tickHgtDockPass(pair, room.energon, kCell, random, dock);
-        const evolab::SkeletonNode* hub = pair[0].findNode(copy.computerNodeId);
-        hubGraftedOntoChild += (hub == nullptr || !hub->alive) ? 1 : 0;
-      }
+      bad += newborns.empty() ? 0 : 1;  // nothing released
+      bad += colonyKept(copy);
+      bad += toField == 0 ? 0 : 1;
+      bad += hubGot == 0 ? 0 : 1;
     } else {
-      bad += dead == nullptr ? 0 : 1;
-      bad += evolab::countDanglingAxons(copy) == 0 ? 0 : 1;
+      ++clean;
+      fieldOnClean += toField;
+      bad += newborns.size() == 1 ? 0 : 1;
+      bad += backToBase(copy);
+      bad += hubGot == 0 ? 0 : 1;  // cut free: nothing returns to the hub
     }
     room.energon.purgeDepletedBlobs();
   }
@@ -794,10 +1182,13 @@ TEST_CASE("budding 3: the passive cut fails at the world entropy rate", "[buddin
   const double mean = kTrials * p;
   const double sd = std::sqrt(kTrials * p * (1.0 - p));
   std::cout << "[budding 3] trials=" << kTrials << " failedCuts=" << failed
-            << " expected=" << mean << " sd=" << sd << " born=" << born << " bad=" << bad
-            << " failedWithChildInDockRange=" << failedWithChildInDockRange
-            << " hubGraftedOntoChildAtDockRate1=" << hubGraftedOntoChild << '\n';
-  CHECK(born == kTrials);
+            << " expected=" << mean << " sd=" << sd << " born=" << born
+            << " colonies=" << colonies << " bad=" << bad
+            << " placentaStoreAtCut=" << placentaStoreAtCut << " budCells=" << budCells
+            << " meanFieldOnClean="
+            << (clean > 0 ? static_cast<double>(fieldOnClean) / clean : 0.0) << '\n';
+  CHECK(born + colonies == kTrials);
+  CHECK(colonies == failed);
   CHECK(bad == 0);
   CHECK(std::abs(static_cast<double>(failed) - mean) <= 4.0 * sd);
 }
@@ -954,4 +1345,379 @@ TEST_CASE("budding 4: one sac per computer: no second bud while its own is in pr
     CHECK(r1.energyDrift == 0);
     CHECK(r2.energyDrift == 0);
   }
+}
+
+// Twins (2026-11-26): a duplicated axon is a wire of its own. A parent carrying twins passes both
+// on through the genome, the bud's build and abscission.
+TEST_CASE("budding 5: twin axons pass through fruiting as two wires", "[budding][twins]") {
+  CleanRoom room;
+  evolab::Organism parent = *room.camper();
+  const std::uint32_t C = evolab::kCampComputerId;
+  const std::uint32_t M = evolab::kCampMouthId;
+  evolab::NeuralAxon twin = *parent.findNeuralAxon(C, M);
+  twin.feedWeightGene = 0.61f;
+  parent.addNeuralAxon(twin);
+  const evolab::Genome germline = evolab::extractGenome(parent);
+  const auto countEdge = [](const evolab::Genome& g, std::uint32_t s, std::uint32_t d) {
+    return std::count_if(g.axons.begin(), g.axons.end(), [&](const evolab::AxonGenes& a) {
+      return a.srcLocusId == s && a.dstLocusId == d;
+    });
+  };
+  REQUIRE(countEdge(germline, C, M) == 2);
+
+  evolab::ParthenogenesisPassOptions exactCopy;
+  exactCopy.copyRates = evolab::GenomeCopyRates{0.0f, 0.0f};
+  evolab::Rng rng(31);
+  startProvisionAndBuild(parent, tick(room), rng, exactCopy);
+  // While attached: two wires between the bud's computer and mouth (other ids in the parent).
+  const evolab::BudState& bud = parent.buds.front();
+  std::uint32_t budC = 0;
+  std::uint32_t budM = 0;
+  for (std::size_t i = 0; i < bud.genome.morphology.loci.size(); ++i) {
+    budC = bud.genome.morphology.loci[i].nodeId == C ? bud.builtNodeIds[i] : budC;
+    budM = bud.genome.morphology.loci[i].nodeId == M ? bud.builtNodeIds[i] : budM;
+  }
+  int attachedTwins = 0;
+  for (const evolab::NeuralAxon& a : parent.neuralAxons) {
+    attachedTwins += a.srcNodeId == budC && a.dstNodeId == budM ? 1 : 0;
+  }
+  CHECK(attachedTwins == 2);
+
+  std::vector<evolab::Organism> newborns;
+  std::uint32_t nextId = 1200;
+  const evolab::BudReleaseResult result = evolab::releaseBud(
+      parent, 0, newborns, room.energon, room.world, kCell, kHeight, tick(room), nextId, rng);
+  REQUIRE(result.born);
+  const evolab::Organism& child = newborns.front();
+  std::vector<const evolab::NeuralAxon*> twins;
+  for (const evolab::NeuralAxon& a : child.neuralAxons) {
+    if (a.srcNodeId == C && a.dstNodeId == M) {
+      twins.push_back(&a);
+    }
+  }
+  REQUIRE(twins.size() == 2);
+  CHECK(twins[0]->id != twins[1]->id);
+  CHECK((twins[0]->feedWeightGene == 0.61f) != (twins[1]->feedWeightGene == 0.61f));
+  CHECK(countEdge(evolab::extractGenome(child), C, M) == 2);
+  CHECK(evolab::extractGenome(child).axons.size() == germline.axons.size());
+  CHECK(evolab::stem::ledgerImbalancedNodes(child) == 0);
+  CHECK(evolab::stem::ledgerImbalancedNodes(parent) == 0);
+}
+
+// --- Colonies (2026-11-26, Paul: a failed cut makes a colony) ---------------------------------
+
+namespace {
+
+// Connected pieces of a body (by bones).
+int bodyPieceCount(const evolab::Organism& o) {
+  std::map<std::uint32_t, std::vector<std::uint32_t>> adjacent;
+  for (const evolab::SkeletonLink& link : o.links) {
+    adjacent[link.parentNodeId].push_back(link.childNodeId);
+    adjacent[link.childNodeId].push_back(link.parentNodeId);
+  }
+  std::vector<std::uint32_t> seen;
+  int pieces = 0;
+  for (const evolab::SkeletonNode& node : o.nodes) {
+    if (std::find(seen.begin(), seen.end(), node.id) != seen.end()) {
+      continue;
+    }
+    ++pieces;
+    std::vector<std::uint32_t> open{node.id};
+    seen.push_back(node.id);
+    while (!open.empty()) {
+      const std::uint32_t id = open.back();
+      open.pop_back();
+      for (std::uint32_t next : adjacent[id]) {
+        if (std::find(seen.begin(), seen.end(), next) == seen.end()) {
+          seen.push_back(next);
+          open.push_back(next);
+        }
+      }
+    }
+  }
+  return pieces;
+}
+
+int computersIn(const evolab::Organism& o) {
+  int n = 0;
+  for (const evolab::SkeletonNode& node : o.nodes) {
+    n += node.alive && node.neuron == NeuronType::Computer ? 1 : 0;
+  }
+  return n;
+}
+
+struct ColonyIds {
+  std::uint32_t hub = 0;
+  std::uint32_t childComputer = 0;
+  std::uint32_t placenta = 0;
+  std::uint32_t cord = 0;
+};
+
+// A colony: a full bud built on the camper (the copy's entropy off), then cuts drawn until one
+// fails. Returns the colony body.
+evolab::Organism makeColony(CleanRoom& room, ColonyIds& ids) {
+  evolab::Organism parent = *room.camper();
+  evolab::ParthenogenesisPassOptions exact;
+  exact.copyRates = evolab::GenomeCopyRates{0.0f, 0.0f};
+  exact.skipStoreCapacityGate = true;
+  evolab::Rng setup(5);
+  startProvisionAndBuild(parent, tick(room), setup, exact);
+  const evolab::BudState& bud = parent.buds.front();
+  ids.hub = bud.hubNodeId;
+  ids.placenta = bud.placentaNodeId;
+  ids.cord = bud.cordAxonId;
+  for (std::size_t i = 0; i < bud.genome.morphology.loci.size(); ++i) {
+    if (bud.genome.morphology.loci[i].type == NeuronType::Computer) {
+      ids.childComputer = bud.builtNodeIds[i];
+    }
+  }
+  std::uint32_t nextId = 3000;
+  for (std::uint64_t seed = 1; seed < 2000; ++seed) {
+    evolab::Organism attempt = parent;
+    std::vector<evolab::Organism> newborns;
+    evolab::Rng rng(seed);
+    const evolab::BudReleaseResult result = evolab::releaseBud(
+        attempt, 0, newborns, room.energon, room.world, kCell, kHeight, tick(room), nextId, rng);
+    if (result.colony) {
+      REQUIRE(newborns.empty());
+      return attempt;
+    }
+  }
+  FAIL("no failed cut in 2000 draws");
+  return parent;
+}
+
+}  // namespace
+
+TEST_CASE("budding 6: a failed cut makes a colony", "[budding][colony]") {
+  CleanRoom room;
+  ColonyIds ids;
+  const evolab::Organism colony = makeColony(room, ids);
+
+  SECTION("joined and alive, one body, ledgers balanced, either computer can fruit again") {
+    CHECK(colony.alive);
+    CHECK(colony.buds.empty());  // the bud's bookkeeping ended
+    CHECK(colony.nodes.size() == 4 + 1 + 4);  // both CAMP sets plus the placenta
+    CHECK(computersIn(colony) == 2);
+    for (const evolab::SkeletonNode& node : colony.nodes) {
+      CHECK(node.alive);
+    }
+    const evolab::SkeletonNode* placenta = colony.findNode(ids.placenta);
+    REQUIRE(placenta != nullptr);
+    CHECK(placenta->neuron == NeuronType::None);  // still undifferentiated living tissue
+    const evolab::NeuralAxon* cord = colony.findNeuralAxonById(ids.cord);
+    REQUIRE(cord != nullptr);
+    CHECK(cord->cord);  // still a pumped one-way cord, not an ordinary axon
+    CHECK(cord->srcNodeId == ids.hub);
+    CHECK(cord->dstNodeId == ids.placenta);
+    CHECK(bodyPieceCount(colony) == 1);  // parent, placenta and child are one body
+    CHECK(evolab::countDanglingAxons(colony) == 0);
+    CHECK(evolab::axonGraphLegal(colony));
+    CHECK(evolab::stem::ledgerImbalancedNodes(colony) == 0);
+    CHECK(evolab::campGenotypeValid(colony));
+
+    evolab::ParthenogenesisPassOptions options;
+    options.skipStoreCapacityGate = true;
+    for (std::uint32_t computer : {ids.hub, ids.childComputer}) {
+      INFO("computer " << computer);
+      evolab::Organism again = colony;
+      REQUIRE(evolab::budInitiationEligible(again, *again.findNode(computer), room.world, kCell,
+                                            tick(room), options));
+      evolab::Rng rng(computer);
+      REQUIRE(evolab::initiateBud(again, computer, kCell, tick(room), rng, options));
+      CHECK(again.buds.size() == 1);
+      CHECK(again.buds.front().hubNodeId == computer);
+      // The new bud's genome is read off the whole colony (both CAMP sets), not the placenta.
+      CHECK(again.buds.front().genome.morphology.loci.size() == 8);
+      CHECK(evolab::stem::ledgerImbalancedNodes(again) == 0);
+    }
+  }
+
+  SECTION("fed: the cord keeps pumping under its own physics, the body moves as one") {
+    *room.population.findById(room.camperId) = colony;
+    room.energyTotal = room.recomputeEnergy();
+    constexpr int kTicks = 4000;
+    std::uint64_t pumped = 0;
+    std::uint64_t pumpedFirstHalf = 0;
+    int pumpTicks = 0;
+    int budsStarted = 0;
+    int bad = 0;
+    std::cout << "[budding 6 colony] tick hubStore hubFill effort cordBytes placentaStore "
+                 "childComputerStore childTotal parentTotal\n";
+    for (int t = 0; t < kTicks; ++t) {
+      room.step();
+      const evolab::Organism* o = room.camper();
+      REQUIRE(o != nullptr);
+      REQUIRE(o->alive);
+      budsStarted += room.population.lastReproductionReport().budsStarted;
+      const evolab::NeuralAxon* cord = o->findNeuralAxonById(ids.cord);
+      const evolab::SkeletonNode* hub = o->findNode(ids.hub);
+      const evolab::SkeletonNode* placenta = o->findNode(ids.placenta);
+      if (cord == nullptr || hub == nullptr || placenta == nullptr || !placenta->alive) {
+        std::cout << "[budding 6 colony] the placenta is gone at tick " << t << '\n';
+        break;
+      }
+      const float fill = hubFill(*o);
+      const float effort = std::clamp(o->pumpGain * fill, 0.0f, 1.0f);
+      // The pump never carries more than effort x bandwidth (rounded up) and only while the hub
+      // has fill: its own physics, nothing else.
+      const int bandwidth = evolab::stem::axonFeedBandwidth(*cord);
+      bad += cord->lastCarriedBytes <= static_cast<std::uint32_t>(std::ceil(effort * bandwidth)) + 1
+                 ? 0
+                 : 1;
+      pumped += cord->lastCarriedBytes;
+      pumpedFirstHalf += t < kTicks / 2 ? cord->lastCarriedBytes : 0;
+      pumpTicks += cord->lastCarriedBytes > 0 ? 1 : 0;
+      if (t % 500 == 0 || t == kTicks - 1) {
+        std::size_t childTotal = 0;
+        std::size_t parentTotal = 0;
+        for (const evolab::SkeletonNode& n : o->nodes) {
+          const bool child = n.id > ids.placenta;  // the bud's cells got the newest ids
+          (child ? childTotal : parentTotal) += n.id == ids.placenta ? 0 : n.store.size();
+        }
+        const evolab::SkeletonNode* cc = o->findNode(ids.childComputer);
+        std::cout << "[budding 6 colony] " << t << ' ' << hub->store.size() << ' ' << fill << ' '
+                  << effort << ' ' << cord->lastCarriedBytes << ' ' << placenta->store.size()
+                  << ' ' << (cc != nullptr ? cc->store.size() : 0) << ' ' << childTotal << ' '
+                  << parentTotal << '\n';
+      }
+    }
+    std::cout << "[budding 6 colony] pumped=" << pumped << " firstHalf=" << pumpedFirstHalf
+              << " secondHalf=" << (pumped - pumpedFirstHalf) << " pumpTicks=" << pumpTicks
+              << " budsStarted=" << budsStarted << " organisms=" << room.population.organisms().size()
+              << " ledgerBad=" << room.ledgerBad << " passDrift=" << room.passDriftAbs
+              << " noBiteDrift=" << room.conservationDriftAbs << '\n';
+    CHECK(pumped > 0);
+    CHECK(bad == 0);
+    CHECK(room.ledgerBad == 0);
+    CHECK(room.nonFinitePoses == 0);
+    CHECK(room.passDriftAbs == 0);
+    CHECK(room.conservationDriftAbs == 0);
+    const evolab::Organism* o = room.camper();
+    REQUIRE(o != nullptr);
+    CHECK(bodyPieceCount(*o) == 1);
+    // One body under the kinematics: every bone near its rest length.
+    for (const evolab::SkeletonLink& bone : o->links) {
+      const evolab::SkeletonNode* a = o->findNode(bone.parentNodeId);
+      const evolab::SkeletonNode* b = o->findNode(bone.childNodeId);
+      REQUIRE(a != nullptr);
+      REQUIRE(b != nullptr);
+      CHECK(std::hypot(a->worldX - b->worldX, a->worldZ - b->worldZ) <=
+            bone.restLength * 1.5f + 1.0e-3f);
+    }
+  }
+
+  SECTION("a colony placenta that dies later is reabsorbed and the two bodies part") {
+    evolab::Organism starving = colony;
+    starving.pumpGain = 0.0f;  // a mutant gene value: the cord no longer feeds the placenta
+    *room.population.findById(room.camperId) = starving;
+    room.energyTotal = room.recomputeEnergy();
+    int split = 0;
+    int t = 0;
+    for (; t < 40000 && split == 0; ++t) {
+      room.step();
+      split += room.population.lastReproductionReport().coloniesSplit;
+    }
+    std::cout << "[budding 6 split] tick=" << t << " split=" << split
+              << " organisms=" << room.population.organisms().size()
+              << " ledgerBad=" << room.ledgerBad << " passDrift=" << room.passDriftAbs
+              << " noBiteDrift=" << room.conservationDriftAbs << '\n';
+    REQUIRE(split == 1);
+    const evolab::Organism* parent = room.camper();
+    REQUIRE(parent != nullptr);
+    CHECK(parent->findNode(ids.placenta) == nullptr);           // reabsorbed (D45)
+    CHECK(parent->findNeuralAxonById(ids.cord) == nullptr);     // with its cord
+    for (const evolab::SkeletonLink& link : parent->links) {
+      CHECK(link.childNodeId != ids.placenta);                  // and its cord bone
+    }
+    const evolab::Organism* part = nullptr;
+    for (const evolab::Organism& org : room.population.organisms()) {
+      if (org.id != room.camperId && org.findNode(ids.childComputer) != nullptr) {
+        part = &org;
+      }
+    }
+    REQUIRE(part != nullptr);
+    for (const evolab::Organism* body : {parent, part}) {
+      CHECK(body->alive);
+      CHECK(bodyPieceCount(*body) == 1);
+      CHECK(computersIn(*body) == 1);
+      CHECK(evolab::organismHasCampNeuronFloor(*body));
+      CHECK(evolab::countDanglingAxons(*body) == 0);
+      CHECK(evolab::stem::ledgerImbalancedNodes(*body) == 0);
+    }
+    CHECK(room.ledgerBad == 0);
+    CHECK(room.passDriftAbs == 0);
+    CHECK(room.conservationDriftAbs == 0);
+  }
+}
+
+// D46 (2026-11-26, Paul): duplicate axons are a feature. The genome copy's reversed-axon
+// insertion (B -> A from A -> B) used to be skipped when a B -> A existed; now it adds a twin.
+TEST_CASE("budding 7: a reversed-axon insertion can create a twin, a wire of its own",
+          "[budding][twins]") {
+  CleanRoom room;
+  const evolab::Genome germline = evolab::extractGenome(*room.camper());
+  const auto edgeCount = [](const evolab::Genome& g, std::uint32_t s, std::uint32_t d) {
+    return std::count_if(g.axons.begin(), g.axons.end(), [&](const evolab::AxonGenes& a) {
+      return a.srcLocusId == s && a.dstLocusId == d;
+    });
+  };
+  // Find a copy whose only structural change is one reversed insertion: one extra record, on an
+  // edge whose reverse is in the genome, carrying the reverse edge's genes (a duplication would
+  // carry its own edge's genes; every gen-0 axon's genes differ).
+  std::optional<evolab::Genome> found;
+  evolab::AxonGenes inserted;
+  for (int i = 0; i < 20000 && !found; ++i) {
+    evolab::Rng rng(static_cast<std::uint64_t>(i) + 70000);
+    const evolab::Genome c = evolab::copyGenomeWithEntropy(
+        germline, rng, evolab::GenomeCopyRates{0.0f, evolab::kMisalignmentRate});
+    if (c.morphology.loci.size() != germline.morphology.loci.size() ||
+        c.axons.size() != germline.axons.size() + 1) {
+      continue;
+    }
+    const evolab::AxonGenes& extra = c.axons.back();
+    const evolab::AxonGenes* reverseSource = nullptr;
+    for (const evolab::AxonGenes& a : germline.axons) {
+      if (a.srcLocusId == extra.dstLocusId && a.dstLocusId == extra.srcLocusId) {
+        reverseSource = &a;
+      }
+    }
+    if (reverseSource != nullptr && axonGenesEqual(*reverseSource, extra) &&
+        edgeCount(c, extra.srcLocusId, extra.dstLocusId) == 2) {
+      found = c;
+      inserted = extra;
+    }
+  }
+  REQUIRE(found.has_value());
+  const std::uint32_t s = inserted.srcLocusId;
+  const std::uint32_t d = inserted.dstLocusId;
+  CHECK(edgeCount(germline, s, d) == 1);
+
+  // Built: two wires on (s, d), two ids, and both carry energy.
+  evolab::Organism body = evolab::buildBodyFromGenome(*found);
+  std::vector<std::uint32_t> twinIds;
+  for (const evolab::NeuralAxon& a : body.neuralAxons) {
+    if (a.srcNodeId == s && a.dstNodeId == d) {
+      twinIds.push_back(a.id);
+    }
+  }
+  REQUIRE(twinIds.size() == 2);
+  CHECK(twinIds[0] != twinIds[1]);
+  for (evolab::SkeletonNode& n : body.nodes) {  // every cell full (booked as a birth credit)
+    const std::size_t cap = evolab::capacity::storeCapacity(body, n);
+    n.store.assign(cap, evolab::kNeuronConfidenceNeutral);
+    n.ledgerBirthIn += cap;
+  }
+  evolab::SkeletonNode* receiver = body.findNode(d);
+  evolab::stem::spendFromCell(body, *receiver, static_cast<std::uint32_t>(receiver->store.size()));
+  REQUIRE(body.findNode(s)->store.size() > 0);
+  evolab::Rng rng(3);
+  evolab::stem::convey(body, rng);
+  for (std::uint32_t id : twinIds) {
+    INFO("twin id " << id);
+    CHECK(body.findNeuralAxonById(id)->lastCarriedBytes > 0);
+  }
+  CHECK(evolab::stem::ledgerImbalancedNodes(body) == 0);
+  // The round trip keeps both.
+  CHECK(edgeCount(evolab::extractGenome(body), s, d) == 2);
 }

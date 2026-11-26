@@ -1,5 +1,6 @@
 #pragma once
 
+#include "engine/core/kinematics/BodyCollisionScratch.hpp"
 #include "engine/core/kinematics/ForwardKinematicsScratch.hpp"
 
 #include <cstddef>
@@ -19,6 +20,9 @@ struct ArticulatedBodyState {
   std::vector<float> jointYawDelta;
   std::vector<float> jointYawVel;
   mutable ForwardKinematicsScratch fkScratch;
+  // The step's own collision workspace; holds the node positions at the start of the last
+  // stepArticulatedBody (continuous detection over that step's motion).
+  mutable BodyCollisionScratch collisionScratch;
 
   static ArticulatedBodyState zeros(std::size_t jointCount, float rootWorldYaw = 0.0f) {
     ArticulatedBodyState state;

@@ -130,7 +130,7 @@ for each numeric field F in cloned element:
 |-------|-----------------|---------------|
 | Axon `trustBelieve[]`, `trustFeed` | `chaosJitterTrust` | `NeuralAxon.cpp` |
 | Axon `η_signal`, `η_energy` | `chaosJitterFloat` | `Chaos.hpp` |
-| Link `restLength`, `jointAngle`, `energyEta` | `chaosJitterFloat` | `finalizeSpawn` pattern |
+| Bone rest length (on the axons since 2026-11-26; angle and `energyEta` draws kept, values dropped) | `chaosJitterFloat` | `finalizeSpawn` pattern |
 | `senseRadiusFactor` | `chaosJitterFloat` | `Organism::finalizeSpawn` |
 | `computerRegister[i]` | ±1 byte chaos | `finalizeSpawn` |
 | `heading` | `chaosJitterHeading` | `Chaos.hpp` |

@@ -48,12 +48,12 @@ Keep **≤ 16 colours per atlas** for consistency and small PNG size.
 |------|--------|
 | Frame cell | **16×16 px** |
 | Atlas layout | Horizontal strip or power-of-two sheet |
-| Neuron billboard diameter | **8 px** (`kNeuronDiameterPx`) |
+| Cell billboard | **World size** at every zoom: the cell's collider radius, 0.6 world units (half `kWorldCellSize`; `cellColliderRadius`), so what you see is what collides (2026-11-26). Below `kCellMarkerMinDiameterPx` (12 px) on screen, a thin ring of that size marks the cell (a legibility overlay, not the body). |
 | Mouth sprite diameter | **8 px** (`kMouthSpriteDiameterPx`) — same scale as neuron |
 | Mouth **sticky** adhesion (sim) | Anchor discovery, prune, and chew co-advect all use `kMouthStickyRadiusFactor` (0.75× cellSize). Co-advect while approaching uses bite contact; while chewing, tether stays within sticky radius. Taste homing drives locomotion only — it does not widen the vacuum. |
 | Pivot | Center of frame (billboard anchor at node world position) |
 
-**Screen ↔ world:** `OrganismDrawer` sets `halfSizeWorld = (diameterPx × 0.5) × worldPerPx`. Sticky radius is tuned in sim constants so adhesion matches the **mouth sprite footprint**, not the taste horizon.
+**Screen ↔ world:** `OrganismDrawer` draws a cell (billboard or sprite) with `halfSizeWorld` = the collider radius, independent of zoom (until 2026-11-26 it was a fixed pixel size, `(diameterPx × 0.5) × worldPerPx`). Sticky radius is tuned in sim constants so adhesion matches the **mouth sprite footprint**, not the taste horizon.
 
 ### 2.4 Clip naming
 

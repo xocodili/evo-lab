@@ -65,7 +65,13 @@ std::uint8_t inferStemHubSlotFromAngle(float heading, float jointAngle) {
 }
 
 bool hubSlotTaken(const Organism& organism, std::uint32_t hubNodeId, std::uint8_t slot) {
-  for (const SkeletonLink& link : organism.links) {
+  // A bind record at that socket (assembly), or a bone already leaving the hub through it.
+  for (const StemBindRecord& record : organism.stemAssembly.binds) {
+    if (record.hubNodeId == hubNodeId && record.hubSlot == slot) {
+      return true;
+    }
+  }
+  for (const SkeletonLink& link : organism.bonePairs()) {
     if (link.parentNodeId != hubNodeId) {
       continue;
     }
@@ -105,8 +111,8 @@ StemBindResult tryStemBindPeripheralToHub(Organism& organism, std::uint32_t hubN
   if (hub->id == peripheral->id) {
     return result;
   }
-  for (const SkeletonLink& link : organism.links) {
-    if (link.parentNodeId == hubNodeId && link.childNodeId == peripheralNodeId) {
+  for (const StemBindRecord& record : organism.stemAssembly.binds) {
+    if (record.hubNodeId == hubNodeId && record.peripheralNodeId == peripheralNodeId) {
       return result;
     }
   }
@@ -119,15 +125,9 @@ StemBindResult tryStemBindPeripheralToHub(Organism& organism, std::uint32_t hubN
     return result;
   }
 
-  SkeletonLink link;
-  link.parentNodeId = hubNodeId;
-  link.childNodeId = peripheralNodeId;
-  link.restLength = restLength;
-  link.jointAngle = hubSocketAngleRad(heading, hubSlot);
-  link.energyEta = 0.0f;
-  link.muscleBundle = true;
-  organism.links.push_back(link);
-
+  // The bone is recorded; it is seated on the pair's axons once the body is wired
+  // (seatAxonBonesFromAssembly; bones live on the axons).
+  (void)heading;
   StemBindRecord record;
   record.hubNodeId = hubNodeId;
   record.peripheralNodeId = peripheralNodeId;
@@ -159,8 +159,8 @@ StemChainBindResult tryStemBindChainSegment(Organism& organism, std::uint32_t pa
   if (parent->id == child->id) {
     return result;
   }
-  for (const SkeletonLink& link : organism.links) {
-    if (link.parentNodeId == parentNodeId && link.childNodeId == childNodeId) {
+  for (const StemChainRecord& record : organism.stemAssembly.chains) {
+    if (record.parentNodeId == parentNodeId && record.childNodeId == childNodeId) {
       result.ok = true;
       return result;
     }
@@ -174,16 +174,8 @@ StemChainBindResult tryStemBindChainSegment(Organism& organism, std::uint32_t pa
     return result;
   }
 
-  using engine::core::kinematics::normalizeAngle;
-  SkeletonLink link;
-  link.parentNodeId = parentNodeId;
-  link.childNodeId = childNodeId;
-  link.restLength = restLength;
-  link.jointAngle = normalizeAngle(heading + segmentAngleOffset);
-  link.energyEta = 0.0f;
-  link.muscleBundle = true;
-  organism.links.push_back(link);
-
+  // The bone is recorded; it is seated on the pair's axons once the body is wired.
+  (void)heading;
   StemChainRecord record;
   record.parentNodeId = parentNodeId;
   record.childNodeId = childNodeId;

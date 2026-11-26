@@ -62,7 +62,7 @@ void syncJointYawDeltasFromWorld(const KinematicSkeleton& skeleton, std::span<No
         parentNode.worldX, parentNode.worldZ, childNode.worldX, childNode.worldZ);
     const float parentYaw = jointWorldYaw[static_cast<std::size_t>(joint.parentIndex)];
     const float measuredLocal = normalizeAngle(segmentYaw - parentYaw);
-    const float clampedLocal = joint.constraint.clampLocalYaw(measuredLocal);
+    const float clampedLocal = joint.constraint.clampMeasuredLocalYaw(measuredLocal);
     state.jointYawDelta[jointIndex] = clampedLocal - joint.bindLocalYaw;
     jointWorldYaw[jointIndex] = segmentYaw;
   }

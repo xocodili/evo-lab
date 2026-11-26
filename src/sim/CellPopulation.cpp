@@ -170,6 +170,7 @@ void CellPopulation::seedOnWetTerrain(
 void CellPopulation::clear() {
   organisms_.clear();
   nextId_ = 1;
+  retired_ = {};
 }
 
 void CellPopulation::seedStemCells(const BarrenWorld& world, float cellSize, float heightScale,
@@ -293,6 +294,8 @@ void CellPopulation::tick(const BarrenWorld& world, EnergonField& energon, float
     energon.applyMouthStickiness({organism}, cellSize);
   }
   energon.syncMouthAttachments(organisms_, world, cellSize, heightScale);
+  // Where every cell starts the tick's motion: the cross-body pass sweeps from here.
+  capturePopulationStartPose(organisms_, stericScratch_);
   for (std::size_t i = 0; i < organisms_.size(); ++i) {
     Organism& organism = organisms_[i];
     if (organism.alive) {
@@ -301,13 +304,17 @@ void CellPopulation::tick(const BarrenWorld& world, EnergonField& energon, float
       capacity::runLocomotion(organism, world, cellSize, heightScale, halfExtent, streams[i]);
     }
   }
+  // Excluded volume between bodies, once every body has moved (before anchored food follows
+  // its mouth, so the food follows the corrected mouth).
+  lastSteric_ =
+      resolvePopulationStericExclusion(organisms_, world, cellSize, heightScale, stericScratch_);
   energon.syncMouthAttachments(organisms_, world, cellSize, heightScale);
   energon.pruneMouthAnchors(organisms_, cellSize);
 
   for (std::size_t i = 0; i < organisms_.size(); ++i) {
     Organism& organism = organisms_[i];
     if (organism.alive) {
-      stem::convey(organism, streams[i]);
+      stem::push(organism, simTick, streams[i]);  // register push v2 (D57)
       stem::payUpkeep(organism, energon, streams[i]);
     }
     if (organism.alive) {
@@ -319,10 +326,14 @@ void CellPopulation::tick(const BarrenWorld& world, EnergonField& energon, float
   lastReproduction_ = tickParthenogenesisPass(organisms_, energon, world, cellSize, heightScale,
                                               simTick, nextId_, reproductionOptions_);
   energon.purgeDepletedBlobs();
-  tickHgtDockPass(organisms_, energon, cellSize, world.random());
-  for (Organism& organism : organisms_) {
-    organism.pruneNeuralAxons();
-  }
+  lastHgt_ = tickHgtDockPass(organisms_, energon, cellSize, world.random());
+  // Dead cells are deleted on the tick they die (D55, 2026-11-26), after every pass that can
+  // kill a cell this tick (upkeep, bud release, a graft's placeholder): each recycled its store
+  // when it died (D35), so the deletion moves no store, only structural mass to the water. Then
+  // pruned axons go, and a body left without a bone between two of its parts (a deletion, a
+  // graft, a dock or a pruned axon: every axon is a bone) is split by its bones.
+  lastDisposal_ = disposeDeadTissuePass(organisms_, energon, world, cellSize, heightScale, simTick,
+                                        nextId_);
 
   for (Organism& organism : organisms_) {
     for (SkeletonNode& node : organism.nodes) {
@@ -330,9 +341,44 @@ void CellPopulation::tick(const BarrenWorld& world, EnergonField& energon, float
     }
   }
 
+  // The world ledger keeps what a dead organism booked (it holds nothing any more: its stores
+  // and structure went to the field when it died).
+  for (const Organism& organism : organisms_) {
+    if (!organism.alive) {
+      retired_.add(organism);
+    }
+  }
   organisms_.erase(std::remove_if(organisms_.begin(), organisms_.end(),
                                   [](const Organism& organism) { return !organism.alive; }),
                    organisms_.end());
+}
+
+void PopulationEnergyAudit::add(const Organism& organism) {
+  for (const SkeletonNode& node : organism.nodes) {
+    held += static_cast<std::int64_t>(node.store.size());
+  }
+  held += static_cast<std::int64_t>(stem::organismStructuralMass(organism));
+  held += static_cast<std::int64_t>(stem::organismSacStore(organism));  // bud sacs (push v2)
+  endowment += organism.ledgerEndowment;
+  fromField += organism.ledgerFromField;
+  heat += organism.ledgerHeat;
+  toField += organism.ledgerReleasedToField;
+}
+
+void PopulationEnergyAudit::add(const PopulationEnergyAudit& other) {
+  held += other.held;
+  endowment += other.endowment;
+  fromField += other.fromField;
+  heat += other.heat;
+  toField += other.toField;
+}
+
+PopulationEnergyAudit CellPopulation::energyAudit() const {
+  PopulationEnergyAudit audit = retired_;
+  for (const Organism& organism : organisms_) {
+    audit.add(organism);
+  }
+  return audit;
 }
 
 int CellPopulation::liveCamperCount() const {
@@ -353,11 +399,11 @@ CellPopulationStats CellPopulation::stats() const {
     if (organism.isCamper()) {
       ++out.camperOrganisms;
       out.mouthNeurons += organism.mouthCount();
-      out.skeletonLinks += static_cast<int>(organism.links.size());
+      out.skeletonLinks += static_cast<int>(organism.skeletonLinks().size());
       out.neuralAxons += static_cast<int>(organism.neuralAxons.size());
     } else if (organism.hasPerceptorNeurons()) {
       ++out.degradedCamperOrganisms;
-      out.skeletonLinks += static_cast<int>(organism.links.size());
+      out.skeletonLinks += static_cast<int>(organism.skeletonLinks().size());
       out.neuralAxons += static_cast<int>(organism.neuralAxons.size());
     } else if (organism.hasActuatorNeurons()) {
       ++out.actuatorOrganisms;
@@ -367,7 +413,7 @@ CellPopulationStats CellPopulation::stats() const {
     } else {
       ++out.mouthOrganisms;
       out.mouthNeurons += organism.mouthCount();
-      out.skeletonLinks += static_cast<int>(organism.links.size());
+      out.skeletonLinks += static_cast<int>(organism.skeletonLinks().size());
       out.neuralAxons += static_cast<int>(organism.neuralAxons.size());
     }
   }

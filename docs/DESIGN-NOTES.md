@@ -769,7 +769,7 @@ Do **not** jitter the same parameter twice (e.g. bone `restLength` pre- and post
 | Layer | Jittered parameters |
 |-------|---------------------|
 | **Neural axon** | `trustBelieve`, `trustFeed`, `η_signal`, `η_energy` |
-| **Skeleton link** | `restLength`, `jointAngle`, `energyEta` |
+| **Bone** (since 2026-11-26 on the axons, `NeuralAxon::bone*`) | rest length, per gen-0 assembly bone (the angle and retired `energyEta` draws are kept, their values dropped) |
 | **Organism** | `heading` (micro, after macro random) |
 | **Spawn site** | surface Y offset above terrain/water |
 | **Initial storage** | 1–3 day byte budget |

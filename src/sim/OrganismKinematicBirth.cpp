@@ -1,5 +1,7 @@
 #include "sim/OrganismKinematicBirth.hpp"
 
+#include "sim/AxonBones.hpp"
+
 #include "engine/core/kinematics/Math.hpp"
 #include "sim/BarrenWorld.hpp"
 #include "sim/CampTopology.hpp"
@@ -38,38 +40,10 @@ void resetArticulatedBodyStateAtSpawn(Organism& organism, float spawnWorldYaw) {
 
 }  // namespace
 
-// Link angles are directions in the link frame (linkFrameYaw + body-frame offset). Birth moves
-// the frame to the spawn yaw: record-backed bones are rebuilt from their record's offset; any
-// other bone (factory test morphologies) keeps its offset from the frame it was written in.
-void reconcileLinkJointAnglesFromSpawnYaw(Organism& organism, float spawnWorldYaw) {
-  const float yaw = normalizeAngle(spawnWorldYaw);
-  const float previousFrameYaw = organism.linkFrameYaw;
-  for (SkeletonLink& link : organism.links) {
-    bool matched = false;
-    for (const StemChainRecord& record : organism.stemAssembly.chains) {
-      if (record.parentNodeId != link.parentNodeId || record.childNodeId != link.childNodeId) {
-        continue;
-      }
-      link.jointAngle = normalizeAngle(yaw + record.segmentAngleOffset);
-      matched = true;
-      break;
-    }
-    if (matched) {
-      continue;
-    }
-    for (const StemBindRecord& record : organism.stemAssembly.binds) {
-      if (record.hubNodeId != link.parentNodeId || record.peripheralNodeId != link.childNodeId) {
-        continue;
-      }
-      link.jointAngle = hubSocketAngleRad(yaw, record.hubSlot);
-      matched = true;
-      break;
-    }
-    if (!matched) {
-      link.jointAngle = normalizeAngle(yaw + (link.jointAngle - previousFrameYaw));
-    }
-  }
-}
+// Bone directions are turns from the link frame (NeuralAxon::boneAngle), so moving the frame to
+// the spawn yaw turns every bone with it: nothing to rewrite since 2026-11-26 (axon bones). Kept
+// for callers; the frame itself is set by initializeArticulatedSpawnPose.
+void reconcileLinkJointAnglesFromSpawnYaw(Organism& /*organism*/, float /*spawnWorldYaw*/) {}
 
 void layoutNodesFromSkeletonLinks(Organism& organism) {
   SkeletonNode* anchor = organism.findNode(organism.rootNodeId);
@@ -115,7 +89,7 @@ void layoutNodesFromSkeletonLinks(Organism& organism) {
   bool progress = true;
   while (progress) {
     progress = false;
-    for (const SkeletonLink& link : organism.links) {
+    for (const SkeletonLink& link : organism.skeletonLinks()) {
       if (placeFromChildToParent(link) || placeFromParentToChild(link)) {
         progress = true;
       }
@@ -131,10 +105,12 @@ void initializeArticulatedSpawnPose(Organism& organism, const BarrenWorld& world
   organism.linkFrameYaw = normalizeAngle(spawnWorldYaw);
   layoutNodesFromSkeletonLinks(organism);
   refreshNodeHeightsFromTerrain(organism, world, cellSize, heightScale);
+  updateFreeBoneTips(organism);
 
   organism.bodyDynamics.jointYawDelta.clear();
   organism.bodyDynamics.jointYawVel.clear();
   organism.kinematicsBirthApplied_ = true;
+  organism.kinematicStateRootId_ = organism.rootNodeId;
 
   organism.syncKinematicsPose(world, cellSize, heightScale);
 }

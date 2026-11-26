@@ -622,17 +622,15 @@ void syncEnergyRegisters(Organism& organism) {
     if (!isCell(node) || node.energyRegister.templates.empty()) {
       continue;
     }
+    // A slot gates only this cell's own outbound flow, so its neighbours are the cells it has a
+    // capped, non-cord axon to. An inbound-only neighbour (its axon to this cell survives, this
+    // cell's axon to it does not) has nothing to gate.
     std::vector<std::uint32_t> neighbours;
     for (const NeuralAxon& axon : organism.neuralAxons) {
-      if (axon.cord || axon.uncappedNodeId != 0) {
+      if (axon.cord || axon.uncappedNodeId != 0 || axon.srcNodeId != node.id) {
         continue;
       }
-      std::uint32_t other = 0;
-      if (axon.srcNodeId == node.id) {
-        other = axon.dstNodeId;
-      } else if (axon.dstNodeId == node.id) {
-        other = axon.srcNodeId;
-      }
+      const std::uint32_t other = axon.dstNodeId;
       const SkeletonNode* otherNode = other != 0 && other != node.id ? organism.findNode(other)
                                                                      : nullptr;
       if (otherNode != nullptr && isCell(*otherNode) &&
@@ -643,11 +641,16 @@ void syncEnergyRegisters(Organism& organism) {
     for (GateTemplate& t : node.energyRegister.templates) {
       std::vector<GateSlot> kept;
       for (const GateSlot& slot : t.slots) {
-        const SkeletonNode* other = organism.findNode(slot.neighbourId);
+        // A slot is kept (with its learned state) only while this cell still has a capped,
+        // non-cord axon out to that live neighbour. A neighbour no longer wired outbound (e.g.
+        // the axon lost to a deletion in the genome copy, even if the reverse axon survives) is
+        // no neighbour: its slot would gate nothing and still pay upkeep every tick.
+        const bool wired =
+            std::find(neighbours.begin(), neighbours.end(), slot.neighbourId) != neighbours.end();
         const bool duplicate =
             std::any_of(kept.begin(), kept.end(),
                         [&](const GateSlot& k) { return k.neighbourId == slot.neighbourId; });
-        if (other != nullptr && isCell(*other) && !duplicate) {
+        if (wired && !duplicate) {
           kept.push_back(slot);
         }
       }

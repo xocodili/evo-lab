@@ -41,7 +41,7 @@ Tier decision flow: [tests/TEST_PLAN.md](tests/TEST_PLAN.md).
 | `src/sim/` | Simulation: world, tides, energon, organisms, neurons, HGT, parthenogenesis |
 | `src/game/` | Viewer: terrain, renderer, HUD, inspector |
 | `src/app/` | App entry, visual app, headless smoke |
-| `engine/core/<module>/` | Reusable game engine, one target per module mirroring the C++ namespace `engine::core::<module>`: `kinematics` (articulated bodies, FK; std only), `time` (fixed-step clock), `random` (world seed -> tick seed -> keyed streams; std only), `gfx` (OpenGL, camera, text, sprites). `engine::core` = umbrella. No simulation code. |
+| `engine/core/<module>/` | Reusable game engine, one target per module mirroring the C++ namespace `engine::core::<module>`: `collision` (circle and capsule colliders, spatial-hash broad phase, discrete and continuous narrow phase, contact list, resolution helpers; std only), `kinematics` (articulated bodies, FK; std only, links `collision`), `time` (fixed-step clock), `random` (world seed -> tick seed -> keyed streams; std only), `gfx` (OpenGL, camera, text, sprites). `engine::core` = umbrella. No simulation code. |
 | `platform/` | SDL window/input layer (used by `engine::core::gfx` and the app) |
 | `tests/unit/` | Catch2 tests (`evo-lab-tests`); tiers in `tests/TEST_PLAN.md` |
 | `tools/bench/` | Ad-hoc benchmark and probe sources (not built by CMake) |

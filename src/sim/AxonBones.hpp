@@ -1,0 +1,138 @@
+#pragma once
+
+// Axon bones (2026-11-26, collision-and-axon-bones-v1 step 2, approved by Paul).
+//
+// Every axon is both a wire and a structural bone between its two cells: the body is one graph.
+// There is no separate bone list. An axon's bone genes are its rest length, its direction (a
+// turn from the body's link frame) and whether its joint is a muscle (NeuralAxon::bone*,
+// AxonGenes::bone*). Each bone end sits in the socket of its cell nearest the bone's direction
+// at that end (8 sockets, D49, WorldBinding.hpp; boneEndSocket).
+//
+// Kinematic graph (derived from the axons, cached on the organism: Organism::bonePairs and
+// Organism::skeletonLinks):
+//   - one edge per pair of cells joined by at least one axon whose both ends are in the body,
+//     in either direction. Twins and reverse axons are each a bone of their own; on one pair they
+//     overlap exactly.
+//   - The edge's rest length is the mean of the pair's bones and its bind direction their
+//     circular mean, a reverse axon turned by pi (D52: the fibre bundle is averaged). Directions
+//     within kBoneAngleSnapRad of the first are the same direction (float round trip of a turn
+//     by pi), so the mean of agreeing bones is exactly their value. The edge is a muscle if any
+//     bone on it is; a cord never is.
+//   - The articulated solver needs a tree: it is the minimum spanning tree of the edges by mean
+//     rest length (ties: the pair whose first axon comes first). Every other edge closes a loop
+//     (e.g. the gen-0 torpedo is wired every cell to every other, so its M-C, M-A and P-A axons
+//     close loops over the chain): it is not held, it has no collider of its own and it lies
+//     along the tree path between its cells. A straight, held bone there would make the torpedo
+//     a rigid truss and would run through the cells between its ends.
+//   - An edge points parent -> child the way of the first of its axons that points within a
+//     quarter turn of the link frame's forward (else the first axon's way). This only sets the
+//     walk order; it is chosen so the gen-0 torpedo's tree is the one it had (A->C->P->M).
+//
+// Open ends (NeuralAxon::uncappedNodeId):
+//   - while the dead cell is still in the body (the rest of the tick it died in), the open bone
+//     holds it like any other bone (a dying cell keeps its bones, 2026-11-26 (d));
+//   - with no cell at the open end (dead-cell deletion, D55, step 3; or a test), the bone is a
+//     passive stick fixed at its live cell, a leaf: its free tip is one rest length from the live
+//     cell, rigid at its direction relative to the live cell (cellLinkToWorldYaw). No drag. It
+//     collides with other bodies, not with its own (CollisionRules.hpp).
+
+#include <cstdint>
+#include <vector>
+
+namespace evolab {
+
+class Organism;
+struct NeuralAxon;
+struct SkeletonLink;
+
+// Directions within this of each other are one direction when bones are averaged (engineering
+// tolerance for the float round trip of a reversed direction, not physics).
+inline constexpr float kBoneAngleSnapRad = 1.0e-5f;
+
+// The axon's bone direction leaving `fromNodeId` (one of its ends), as a turn from the link frame.
+float axonBoneDirectionFrom(const NeuralAxon& axon, std::uint32_t fromNodeId);
+
+// The socket (0..kWorldHubSocketCount-1) nearest the bone's direction leaving `nodeId`, in the
+// link frame (geometry only; where the end actually sits is axonEndSocket).
+std::uint8_t boneEndSocket(const NeuralAxon& axon, std::uint32_t nodeId);
+
+// --- Sockets (push v2, D57, 2026-11-26) --------------------------------------------------------
+// Every axon end sits in one of its cell's 8 sockets (NeuralAxon::srcSocket / dstSocket, genes in
+// AxonGenes). The register's input slots and routing vector are indexed by socket. Rule:
+//   - an end whose cell already has an axon (either direction, any state) to the same neighbour
+//     takes that neighbour's socket: twins and reverse axons share it;
+//   - otherwise it takes the free socket nearest its bone direction at that cell (free: no other
+//     neighbour's axon end in it); between two equally near sockets, the one on the negative
+//     turn (e.g. 7 before 1 for a bone at 0); if all 8 are taken, the nearest (shared).
+//   - a gen-0 body is seated in one batch (seatAxonSocketsFromAssembly): per cell, its neighbours
+//     in order of their bone's rest length (shortest first; ties by neighbour id), so the direct
+//     bone of a chain takes the socket on its line and a longer bone along the same line takes
+//     the next free one. Gen-0 torpedo (M-P-C-A, all bones on the body axis): M: P 4, C 3, A 5;
+//     P: M 0, C 4, A 3; C: P 0, M 7, A 4; A: C 0, P 7, M 1.
+// The socket of the end of `axon` at `nodeId` (kNoSocket if not seated, or not an end).
+std::uint8_t axonEndSocket(const NeuralAxon& axon, std::uint32_t nodeId);
+// Seat every unseated end of `axon` (already in, or about to join, `organism`).
+void seatAxonSockets(const Organism& organism, NeuralAxon& axon);
+// Re-seat one end (e.g. after an internal dock moved it to another cell).
+void reseatAxonEndSocket(const Organism& organism, NeuralAxon& axon, std::uint32_t nodeId);
+// Gen-0 batch rule (above): clears and seats every axon end of the body.
+void seatAxonSocketsFromAssembly(Organism& organism);
+// True if no axon end of the body sits in that socket of that cell.
+bool socketEmpty(const Organism& organism, std::uint32_t nodeId, std::uint8_t socket);
+// The pick shared by bodies and genomes: the free socket nearest `direction` (a turn from the
+// link frame), with `taken[s]` marking sockets other neighbours hold.
+std::uint8_t nearestFreeSocket(float direction, const bool* taken);
+
+// Derived graph (see above). `pairs` is every edge in first-axon order with inTree set; `tree`
+// the tree's edges in the same order.
+void buildBoneGraph(const Organism& organism, std::vector<SkeletonLink>& pairs,
+                    std::vector<SkeletonLink>& tree);
+// Everything the graph depends on: node ids, every axon's ends and bone genes, the link frame.
+std::uint64_t boneGraphFingerprint(const Organism& organism);
+
+// Rotation from the link frame to the world at one cell: the circular mean, over its tree edges,
+// of each edge's measured world direction less its bind direction. A cell with no edge takes the
+// body's (root yaw, or heading before birth, less the link frame).
+float cellLinkToWorldYaw(const Organism& organism, std::uint32_t nodeId);
+
+// An open axon whose open end has no cell in the body (and whose other end does).
+bool axonHasFreeTip(const Organism& organism, const NeuralAxon& axon);
+// The free tip's rigid pose: its live cell plus one rest length along its direction there.
+bool freeBoneTipPose(const Organism& organism, const NeuralAxon& axon, float& x, float& z);
+// Write every free tip's pose into NeuralAxon::uncappedWorldX/Z.
+void updateFreeBoneTips(Organism& organism);
+
+// The open end of an open bone, as the segment its tip region lies on (dock on contact,
+// OrganismHgt.hpp): from (x0, z0) to the open end (x1, z1). A free tip: its stick, live cell to
+// tip. An open end at a dead cell still in the body: the tree edge that reaches the dead cell on
+// the way from the live cell (the bone itself when it is a tree edge; a loop-closing bone lies
+// along the tree path, so its last stretch is that edge). False if the axon is not open.
+bool openBoneEndSegment(const Organism& organism, const NeuralAxon& axon, float& x0, float& z0,
+                        float& x1, float& z1);
+
+// The core segment of every bone collider of the body: one per tree edge (both cells), one per
+// free-tipped axon (keyB = 0: no cell at the tip). Loop-closing edges have none.
+struct BoneSegment {
+  std::uint32_t keyA = 0;    // first end cell (the live cell of a free tip)
+  std::uint32_t keyB = 0;    // second end cell; 0 = free tip
+  std::uint32_t axonId = 0;  // free tip: its axon; tree edge: 0
+  float ax = 0.0f;
+  float az = 0.0f;
+  float bx = 0.0f;
+  float bz = 0.0f;
+};
+void collectBoneSegments(const Organism& organism, std::vector<BoneSegment>& out);
+
+// Give an axon not yet seated (boneRestLength < 0) its bone: the mean of the bones already on
+// its pair, or where its cells are now (length, direction in the link frame; nominal length if
+// they are on one spot). Not a muscle.
+void seatAxonBone(const Organism& organism, NeuralAxon& axon);
+
+// Gen-0 assembly: every axon's bone from the body's assembly records (stemAssembly chains and
+// binds, as bound). An axon on a recorded pair takes that bone (turned by pi when it runs the
+// other way); any other axon takes the rest geometry between its cells along the recorded bones
+// (length and direction of the straight line; not a muscle). Used where gen-0 bodies are built
+// and after their spawn jitter.
+void seatAxonBonesFromAssembly(Organism& organism);
+
+}  // namespace evolab

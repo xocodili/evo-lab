@@ -316,16 +316,20 @@ TEST_CASE("HGT graft: a grafted or re-docked cord stub is an ordinary energy axo
 
     const evolab::NeuralAxon joinCopy = *join;
     CHECK(conveyOnce(recipient, joinCopy, 5) > 0);
-    // The register sync gave both ends ordinary gate slots for each other.
-    CHECK(registerHasSlotFor(*recipient.findNode(grafted.id), bone.parentNodeId));
-    CHECK(registerHasSlotFor(*recipient.findNode(bone.parentNodeId), grafted.id));
+    // The register sync gave the sender an ordinary gate slot for the receiver. A slot gates
+    // only outbound flow (review fix 2026-11-26), so the receiver holds one for the sender only
+    // if it has an axon back.
+    CHECK(registerHasSlotFor(*recipient.findNode(joinCopy.srcNodeId), joinCopy.dstNodeId));
+    CHECK(registerHasSlotFor(*recipient.findNode(joinCopy.dstNodeId), joinCopy.srcNodeId) ==
+          (recipient.findNeuralAxon(joinCopy.dstNodeId, joinCopy.srcNodeId) != nullptr));
     CHECK(evolab::stem::ledgerImbalancedNodes(recipient) == 0);
   }
 
   SECTION("internal re-dock of a cord stub") {
     // The actuator (tail) dies and its stubs are marked cords. Only the mouth sits within dock
     // radius of the open end, and the computer and mouth are not yet joined, so the computer's
-    // stubs re-dock onto the mouth (every other re-dock would duplicate an existing axon).
+    // stubs re-dock onto the mouth. (Since D46 the perceptor's stubs re-dock onto it too, as
+    // twins of the existing P <-> M axons; the mouth's own stubs cannot: no self-loop.)
     evolab::Organism organism = makeCamperAtOrigin(1, kEndowment);
     seedRegisters(organism, 5);
     organism.neuralAxons.erase(
@@ -380,6 +384,67 @@ TEST_CASE("HGT graft: a grafted or re-docked cord stub is an ordinary energy axo
     CHECK(registerHasSlotFor(*docked.findNode(evolab::kCampMouthId), evolab::kCampComputerId));
     CHECK(evolab::stem::ledgerImbalancedNodes(docked) == 0);
   }
+}
+
+// D46 (2026-11-26, Paul): duplicate axons are a feature. An internal re-dock onto a cell its live
+// end is already wired to used to be refused; now it creates a twin, a wire of its own.
+TEST_CASE("HGT graft: an internal re-dock can create a twin, which carries energy on its own",
+          "[hgt][graft][twins]") {
+  const std::uint32_t P = evolab::kCampPerceptorId;
+  const std::uint32_t M = evolab::kCampMouthId;
+  // The actuator dies; only the mouth is within dock radius of its open ends. P is wired to M
+  // already, so P's stubs (P -> A, A -> P) re-dock as twins of P -> M and M -> P.
+  evolab::Organism organism = makeCamperAtOrigin(1, kEndowment);
+  seedRegisters(organism, 5);
+  for (evolab::SkeletonNode& node : organism.nodes) {
+    if (node.id != M && node.id != evolab::kCampActuatorId) {
+      node.worldX = 50.0f;
+      node.worldZ = 50.0f;
+    }
+  }
+  killCell(organism, evolab::kCampActuatorId);
+  const auto countEdge = [](const evolab::Organism& o, std::uint32_t s, std::uint32_t d) {
+    return std::count_if(o.neuralAxons.begin(), o.neuralAxons.end(),
+                         [&](const evolab::NeuralAxon& a) {
+                           return a.srcNodeId == s && a.dstNodeId == d && a.uncappedNodeId == 0;
+                         });
+  };
+  REQUIRE(countEdge(organism, P, M) == 1);
+  std::vector<evolab::Organism> population{organism};
+  engine::core::random::WorldRandom random(42);
+  random.beginTick(1);
+  evolab::HgtDockPassOptions options;
+  options.dockRateOverride = 1.0f;
+  evolab::EnergonField field(42);
+  evolab::tickHgtDockPass(population, field, 1.0f, random, options);
+  evolab::Organism& docked = population[0];
+  CHECK(countEdge(docked, P, M) == 2);
+  CHECK(countEdge(docked, M, P) == 2);
+  // No self-loop: the mouth's own stubs stay open.
+  for (const evolab::NeuralAxon& a : docked.neuralAxons) {
+    CHECK(a.srcNodeId != a.dstNodeId);
+  }
+  // Two wires, two ids, and both carry energy (gated by P's one slot for M).
+  std::vector<std::uint32_t> twinIds;
+  for (const evolab::NeuralAxon& a : docked.neuralAxons) {
+    if (a.srcNodeId == P && a.dstNodeId == M && a.uncappedNodeId == 0) {
+      twinIds.push_back(a.id);
+    }
+  }
+  REQUIRE(twinIds.size() == 2);
+  CHECK(twinIds[0] != twinIds[1]);
+  evolab::SkeletonNode* mouth = docked.findNode(M);
+  evolab::stem::spendFromCell(docked, *mouth, static_cast<std::uint32_t>(mouth->store.size()));
+  REQUIRE(docked.findNode(P)->store.size() > 0);
+  evolab::Rng rng(7);
+  evolab::stem::convey(docked, rng);
+  for (std::uint32_t id : twinIds) {
+    const evolab::NeuralAxon* twin = docked.findNeuralAxonById(id);
+    REQUIRE(twin != nullptr);
+    INFO("twin id " << id);
+    CHECK(twin->lastCarriedBytes > 0);
+  }
+  CHECK(evolab::stem::ledgerImbalancedNodes(docked) == 0);
 }
 
 TEST_CASE("HGT graft: no contact, no graft", "[hgt][graft]") {
@@ -471,4 +536,151 @@ TEST_CASE("HGT graft: the grafted body still moves and can still reproduce", "[h
   // The body is still a valid camper genotype and spawn morphology (it can have children).
   CHECK(evolab::campGenotypeValid(grafted));
   CHECK(evolab::campSpawnMorphologyValid(grafted));
+}
+
+// Review fix (approved 2026-11-26): node ids are unique only within one organism. The self-loop
+// check (an open end may not re-dock onto its own live-end cell) applies to internal docks only;
+// a recipient cell with the same id as the donor's live end (every gen-0 camper numbers its cells
+// the same way) is a different cell and may graft.
+TEST_CASE("HGT graft: a computer grafts another camper's computer of the same id",
+          "[hgt][graft]") {
+  evolab::Organism ghost = makeGhost(1);  // stubs anchored on its live computer
+  evolab::Organism recipient = makeCamperAtOrigin(2, kEndowment);
+  for (evolab::SkeletonNode& node : recipient.nodes) {
+    if (node.id != evolab::kCampComputerId) {
+      node.worldX = 50.0f;  // only the recipient's computer touches the open ends
+      node.worldZ = 50.0f;
+    }
+  }
+  const std::uint32_t liveEnd = evolab::axonLiveEndNodeId(ghost, [&]() {
+    for (const evolab::NeuralAxon& axon : ghost.neuralAxons) {
+      if (evolab::axonIsDangling(axon)) {
+        return axon;
+      }
+    }
+    return evolab::NeuralAxon{};
+  }());
+  REQUIRE(liveEnd == evolab::kCampComputerId);
+  REQUIRE(recipient.computerNodeId == evolab::kCampComputerId);  // the same id in both bodies
+
+  std::vector<evolab::Organism> population{ghost, recipient};
+  REQUIRE(runPass(population, 1.0f, 42));
+  const evolab::Organism& after = population[1];
+  CHECK(liveCount(after, NeuronType::Computer) == 2);
+  const evolab::SkeletonLink& bone = after.links.back();
+  CHECK(bone.parentNodeId == evolab::kCampComputerId);  // grafted onto the touching computer
+  CHECK(after.findNode(bone.childNodeId)->neuron == NeuronType::Computer);
+  CHECK(joiningAxon(after, bone.childNodeId, evolab::kCampComputerId) != nullptr);
+  CHECK(evolab::stem::ledgerImbalancedNodes(after) == 0);
+
+  // The self-loop check still holds inside one organism: an open end never re-docks onto its own
+  // live-end cell (here the only live cell near it).
+  evolab::Organism alone = makeGhost(3);
+  const std::size_t axonsBefore = alone.neuralAxons.size();
+  const int openBefore = evolab::countDanglingAxons(alone);
+  std::vector<evolab::Organism> solo{alone};
+  engine::core::random::WorldRandom random(9);
+  random.beginTick(1);
+  evolab::HgtDockPassOptions options;
+  options.dockRateOverride = 1.0f;
+  evolab::EnergonField field(9);
+  evolab::tickHgtDockPass(solo, field, 1.0f, random, options);
+  CHECK(solo[0].neuralAxons.size() == axonsBefore);
+  CHECK(evolab::countDanglingAxons(solo[0]) == openBefore);
+  for (const evolab::NeuralAxon& axon : solo[0].neuralAxons) {
+    CHECK(axon.srcNodeId != axon.dstNodeId);
+  }
+}
+
+// Twins (2026-11-26): a graft names its stub by axon id, so it acts on exactly one wire.
+TEST_CASE("HGT graft: twins on one pair of cells are separate wires", "[hgt][graft][twins]") {
+  SECTION("twin open ends: the graft moves the cell through one twin, and only one") {
+    evolab::Organism ghost = makeGhost(1);
+    // Keep one open end and give it a twin (told apart by a gene).
+    const auto first = std::find_if(ghost.neuralAxons.begin(), ghost.neuralAxons.end(),
+                                    [](const evolab::NeuralAxon& a) { return evolab::axonIsDangling(a); });
+    REQUIRE(first != ghost.neuralAxons.end());
+    const evolab::NeuralAxon kept = *first;
+    ghost.neuralAxons.erase(
+        std::remove_if(ghost.neuralAxons.begin(), ghost.neuralAxons.end(),
+                       [&](const evolab::NeuralAxon& a) { return evolab::axonIsDangling(a) && a.id != kept.id; }),
+        ghost.neuralAxons.end());
+    evolab::NeuralAxon twin = kept;
+    twin.feedWeightGene = 0.61f;
+    const std::uint32_t twinId = ghost.addNeuralAxon(twin).id;
+    REQUIRE(twinId != kept.id);
+    REQUIRE(evolab::countDanglingAxons(ghost) == 2);
+
+    evolab::Organism recipient = makeCamperAtOrigin(2, kEndowment);
+    const std::size_t axonsBefore = recipient.neuralAxons.size();
+    std::vector<evolab::Organism> population{ghost, recipient};
+    const std::uint64_t storeBefore = totalStore(population);
+    const std::uint64_t heatBefore = totalHeat(population);
+    const std::uint64_t releasedBefore = totalReleasedToField(population);
+    REQUIRE(runPass(population, 1.0f, 42));
+    const evolab::Organism& after = population[1];
+    // One cell, one joining axon: the first twin's genes, not a merge or a double.
+    CHECK(after.neuralAxons.size() == axonsBefore + 1);
+    const evolab::SkeletonLink& bone = after.links.back();
+    int joins = 0;
+    for (const evolab::NeuralAxon& a : after.neuralAxons) {
+      if (a.srcNodeId == bone.childNodeId || a.dstNodeId == bone.childNodeId) {
+        ++joins;
+        CHECK(a.feedWeightGene == kept.feedWeightGene);
+        CHECK(a.id != 0u);
+      }
+    }
+    CHECK(joins == 1);
+    // The other twin is not consumed by the graft. Its live end left with the cell and its far
+    // end is dead, so the ordinary death rule removes it from the donor.
+    CHECK(population[0].findNeuralAxonById(twinId) == nullptr);
+    CHECK(evolab::stem::ledgerImbalancedNodes(population[0]) == 0);
+    CHECK(evolab::stem::ledgerImbalancedNodes(after) == 0);
+    CHECK(storeBefore == totalStore(population) + (totalHeat(population) - heatBefore) +
+                             (totalReleasedToField(population) - releasedBefore));
+  }
+
+  SECTION("a capped twin listed first: the graft takes the open twin, and the capped one stays") {
+    // Constructed state (identity check): a capped C -> P axon listed ahead of its open twin. By
+    // end cells the first match is the capped twin, so the graft used to be refused, and the
+    // erase by end cells used to remove both.
+    evolab::Organism donor = makeCamperAtOrigin(1, kEndowment);
+    for (evolab::SkeletonNode& node : donor.nodes) {
+      if (node.id != evolab::kCampPerceptorId) {
+        node.worldX = 50.0f;
+        node.worldZ = 50.0f;
+      }
+    }
+    const evolab::NeuralAxon* capped =
+        donor.findNeuralAxon(evolab::kCampComputerId, evolab::kCampPerceptorId);
+    REQUIRE(capped != nullptr);
+    const std::uint32_t cappedId = capped->id;
+    evolab::NeuralAxon open = *capped;
+    open.uncappedNodeId = evolab::kCampPerceptorId;
+    const std::uint32_t openId = donor.addNeuralAxon(open).id;
+    REQUIRE(evolab::countDanglingAxons(donor) == 1);
+
+    // The recipient is listed first, so it is the nearest toucher (ties go to the earlier).
+    std::vector<evolab::Organism> population{makeCamperAtOrigin(2, kEndowment), donor};
+    const std::size_t recipientNodes = population[0].nodes.size();
+    engine::core::random::WorldRandom random(42);
+    random.beginTick(1);
+    evolab::HgtDockPassOptions options;
+    options.dockRateOverride = 1.0f;
+    evolab::EnergonField field(42);
+    evolab::tickHgtDockPass(population, field, 1.0f, random, options);
+    const evolab::Organism& recipientAfter = population[0];
+    const evolab::Organism& donorAfter = population[1];
+    REQUIRE(recipientAfter.nodes.size() == recipientNodes + 1);
+    CHECK(liveCount(recipientAfter, NeuronType::Computer) == 2);
+    CHECK(donorAfter.findNeuralAxonById(openId) == nullptr);  // the open twin became the join
+    const evolab::NeuralAxon* stays = donorAfter.findNeuralAxonById(cappedId);
+    REQUIRE(stays != nullptr);  // the capped twin is not erased with it
+    // Its computer end left, so by the ordinary death rule it is now an open end on P.
+    CHECK(evolab::axonIsDangling(*stays));
+    CHECK(stays->uncappedNodeId == evolab::kCampComputerId);
+    CHECK(donorAfter.alive);
+    CHECK(evolab::stem::ledgerImbalancedNodes(donorAfter) == 0);
+    CHECK(evolab::stem::ledgerImbalancedNodes(recipientAfter) == 0);
+  }
 }

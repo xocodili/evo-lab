@@ -337,7 +337,7 @@ TEST_CASE("recycle c: a bud aborting while attached recycles into the parent, no
   // Two of the plan's four cells built: the bud is mid-gestation (not viable if released now).
   REQUIRE(evolab::tryBuildStep(parent, 0, rng));
   REQUIRE(evolab::tryBuildStep(parent, 0, rng));
-  REQUIRE(parent.buds.front().nextLocus < parent.buds.front().genome.morphology.loci.size());
+  REQUIRE(!evolab::budPlanComplete(parent.buds.front()));
   REQUIRE(evolab::stem::ledgerImbalancedNodes(parent) == 0);
 
   const std::uint32_t hubId = parent.computerNodeId;
@@ -410,6 +410,7 @@ TEST_CASE("recycle c: a bud aborting while attached recycles into the parent, no
   for (std::uint32_t id : budCells) {
     CHECK(parent.findNode(id) == nullptr);  // no bud cell id is left behind
   }
-  // Only the failed cut leaves an open end (the dead placenta's cord).
-  CHECK(evolab::countDanglingAxons(parent) == (result.cutFailed ? 1 : 0));
+  // Clean or failed cut, the dead placenta is reabsorbed (2026-11-26): no open end, no node.
+  CHECK(evolab::countDanglingAxons(parent) == 0);
+  CHECK(parent.findNode(placentaId) == nullptr);
 }

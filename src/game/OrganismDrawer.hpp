@@ -33,8 +33,10 @@ struct OrganismDrawBatch {
   std::vector<OrganismSpriteInstance> spriteInstances;
 };
 
-// Screen-space diameter for neuron billboards and sprite scaling (see docs/ART-STYLE.md).
-inline constexpr float kNeuronDiameterPx = 12.0f;
+// Cells are drawn at their true world size, the collider radius (sim/CollisionRules.hpp), at
+// every zoom: what you see is what collides. When a cell is smaller than this on screen, a thin
+// ring of this diameter marks it (an overlay for legibility, not the body).
+inline constexpr float kCellMarkerMinDiameterPx = 12.0f;
 inline constexpr float kNeuralAxonMaxLengthPx = 12.0f;
 inline constexpr float kNeuralAxonWidthPx = 2.5f;
 // Lift campers above energon pillar lines to reduce alpha depth fighting.

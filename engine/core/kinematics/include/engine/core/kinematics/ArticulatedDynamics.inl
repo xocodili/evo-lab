@@ -4,6 +4,7 @@
 #include "engine/core/kinematics/BoneDistanceConstraint.hpp"
 #include "engine/core/kinematics/KinematicNodeLookup.hpp"
 #include "engine/core/kinematics/NodeMediumDrag.hpp"
+#include "engine/core/kinematics/BodyCollision.hpp"
 #include "engine/core/kinematics/WorldPoseSync.hpp"
 #include "engine/core/kinematics/Math.hpp"
 
@@ -138,6 +139,11 @@ bool stepArticulatedBody(const KinematicSkeleton& skeleton, ArticulatedBodyState
     return false;
   }
 
+  // Where every node starts the step: the continuous collision test sweeps from here.
+  captureBodyStartPose(nodes, state.collisionScratch);
+  setBodyStartFrame(nodes, nodeIndex, skeleton.rootNodeId(), state.rootWorldYaw,
+                    state.collisionScratch);
+
   for (const MuscleCommand& muscle : muscles) {
     if (muscle.jointIndex >= skeleton.jointCount()) {
       continue;
@@ -232,15 +238,32 @@ bool stepArticulatedBody(const KinematicSkeleton& skeleton, ArticulatedBodyState
     }
   }
 
-  if (params.solveBoneConstraints && skeleton.jointCount() >= 2) {
+  const bool solveBones = params.solveBoneConstraints && skeleton.jointCount() >= 2;
+  const bool solveCollision = params.cellColliderRadius > 0.0f && skeleton.jointCount() >= 2;
+  if (solveBones || solveCollision) {
     BoneDistanceConstraintParams boneParams;
     boneParams.iterationCount = std::max(1, params.boneConstraintIterations);
     boneParams.stiffness = std::clamp(params.boneConstraintStiffness, 0.0f, 1.0f);
+    BodyCollisionParams collisionParams;
+    collisionParams.cellRadius = solveCollision ? params.cellColliderRadius : 0.0f;
+    collisionParams.detection = params.continuousCollision
+                                    ? engine::core::collision::Detection::Continuous
+                                    : engine::core::collision::Detection::Discrete;
+    collisionParams.pairFilter = params.collisionPairFilter;
+    collisionParams.boneRadius = solveCollision ? params.boneColliderRadius : 0.0f;
+    collisionParams.boneLayer = params.boneColliderLayer;
+    collisionParams.sticks = params.boneSticks;
+    // Sweep the change of shape only: the body's own turn and travel this step are rigid.
+    collisionParams.bodyFrame = true;
+    collisionParams.frameYaw = state.rootWorldYaw;
     if (params.pinKinematicRootDuringBones) {
       boneParams.pinnedNodeId = skeleton.rootNodeId();
       boneParams.hasPinnedNode = true;
+      collisionParams.pinnedNodeId = skeleton.rootNodeId();
+      collisionParams.hasPinnedNode = true;
     }
-    solveBoneDistanceConstraints(skeleton, nodes, boneParams);
+    solveBonesWithCollision(skeleton, nodes, nodeIndex, boneParams, collisionParams,
+                            state.collisionScratch, solveBones);
     worldPoseDeformed = true;
   }
 

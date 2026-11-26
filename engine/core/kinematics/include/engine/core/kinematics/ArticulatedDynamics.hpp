@@ -1,5 +1,6 @@
 #pragma once
 
+#include "engine/core/collision/Contacts.hpp"
 #include "engine/core/kinematics/ArticulatedBodyState.hpp"
 #include "engine/core/kinematics/KinematicSkeleton.hpp"
 
@@ -36,6 +37,21 @@ struct ArticulatedStepParams {
   float boneConstraintStiffness = 1.0f;
   // When false, bone solve can translate the whole chain (tail stroke propulsion).
   bool pinKinematicRootDuringBones = true;
+  // Excluded volume (engine::core::collision): every node is a circle of this radius (caller
+  // geometry, e.g. half a node diameter), so no two responding nodes come closer than twice it,
+  // centre to centre. Solved as hard projections interleaved with the bone constraint sweeps
+  // (same iterations, same root pin); see BodyCollision.hpp. 0 = off.
+  float cellColliderRadius = 0.0f;
+  // Continuous detection over the step's motion (node positions at entry -> before the solve),
+  // so a node cannot cross another within one step. False = the end pose only.
+  bool continuousCollision = true;
+  // Caller policy: which node pairs respond (null = every pair of the body's nodes).
+  const engine::core::collision::PairFilter* collisionPairFilter = nullptr;
+  // Bone colliders (see BodyCollision.hpp): every tree edge a capsule of this radius, plus the
+  // caller's sticks; 0 = none. Layers: nodes 0, bones boneColliderLayer.
+  float boneColliderRadius = 0.0f;
+  std::uint8_t boneColliderLayer = 1;
+  std::span<const BodyStick> boneSticks;
 };
 
 // FK from integrated body state (joint deltas + rootWorldYaw).
@@ -51,7 +67,7 @@ bool resolveSpineAxisAtNode(const KinematicSkeleton& skeleton, std::span<NodeLik
                             std::uint32_t nodeId, float& axisX, float& axisZ);
 
 // One fixed-timestep articulated-body integration: muscle PD → FK → root advection →
-// medium drag → external impulses → optional bone constraints.
+// medium drag → external impulses → optional bone constraints + collision (excluded volume).
 template <typename NodeLike, std::size_t Extent, typename HeightAtXZ>
 bool stepArticulatedBody(const KinematicSkeleton& skeleton, ArticulatedBodyState& state,
                          std::span<NodeLike, Extent> nodes, std::span<const MuscleCommand> muscles,

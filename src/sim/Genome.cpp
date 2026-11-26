@@ -1,8 +1,10 @@
 #include "sim/Genome.hpp"
 
+#include "sim/AxonBones.hpp"
 #include "sim/CellConstants.hpp"
 #include "sim/NeuralAxon.hpp"
 #include "sim/Organism.hpp"
+#include "sim/StemPhysics.hpp"
 #include "sim/StemPhysicsConstants.hpp"
 #include "sim/WorldBinding.hpp"
 
@@ -30,35 +32,39 @@ float jitterSigned(float value, float rate, Rng& rng) {
   return rate > 0.0f ? value + rng.range(-rate, rate) : value;
 }
 
-// --- Energy register genes ------------------------------------------------------------------
+// --- Energy register genes (push v2, D57) ----------------------------------------------------
 
-// Copy error of one gate slot: the preferred byte moves additively by up to the rate of the
-// template scale, the width multiplicatively; sign and bias are signed genes (additive).
-void jitterGateSlot(GateSlot& slot, float rate, Rng& rng) {
+constexpr float kByteScale = static_cast<float>(kNeuronConfidenceMax);
+// Engineering guard on a template's width (a width of 0 would divide by zero).
+constexpr float kMinTemplateWidth = 1.0e-2f;
+
+// Copy error of one template: every expected value moves additively by up to the rate of the
+// byte scale (kept on the scale), the width multiplicatively, and every drive additively by up to
+// the rate (kept in [0, 1]), so a drive of 0 can move (a multiplicative error would hold it at 0).
+void jitterTemplate(RegisterTemplate& t, float rate, Rng& rng) {
   if (rate <= 0.0f) {
     return;
   }
-  slot.preferred =
-      std::clamp(slot.preferred + rng.range(-rate, rate) * kGateByteScale, 0.0f, kGateByteScale);
-  slot.width = std::max(1.0f, jitterScale(slot.width, rate, rng));
-  slot.sign = std::clamp(jitterSigned(slot.sign, rate, rng), -1.0f, 1.0f);
-  slot.bias = jitterSigned(slot.bias, rate, rng);
+  for (float& e : t.expected) {
+    e = std::clamp(e + rng.range(-rate, rate) * kByteScale, 0.0f, kByteScale);
+  }
+  t.width = std::max(kMinTemplateWidth, jitterScale(t.width, rate, rng));
+  for (float& d : t.drive) {
+    d = clamp01f(jitterSigned(d, rate, rng));
+  }
 }
 
 void jitterRegister(EnergyRegister& reg, float rate, Rng& rng) {
-  for (GateTemplate& t : reg.templates) {
-    jitterGateSlot(t.defaults, rate, rng);
-    for (GateSlot& slot : t.slots) {
-      jitterGateSlot(slot, rate, rng);
-    }
+  for (RegisterTemplate& t : reg.templates) {
+    jitterTemplate(t, rate, rng);
   }
 }
 
 // Structural copy errors of the template stack (each template of the source has one chance):
 // deletion (never the last template), duplication, insertion of a novel template (a copy whose
-// preferred bytes are redrawn over the template scale) and copy (gene conversion: the template
-// is overwritten by another template of the same stack). No ceiling: every template's slots pay
-// upkeep, so a longer stack costs more to keep.
+// expected pattern is redrawn over the byte scale) and copy (gene conversion: the template is
+// overwritten by another template of the same stack). No ceiling: every template pays upkeep on
+// every wired socket, so a longer stack costs more to keep.
 enum class TemplateOp : std::uint8_t { Deletion, Duplication, Insertion, Copy };
 
 TemplateOp drawTemplateOp(Rng& rng) {
@@ -79,11 +85,11 @@ void applyRegisterStructuralErrors(EnergyRegister& reg, float rate, Rng& rng) {
   if (rate <= 0.0f || reg.templates.empty()) {
     return;
   }
-  const std::vector<GateTemplate> source = reg.templates;
+  const std::vector<RegisterTemplate> source = reg.templates;
   const std::size_t n = source.size();
-  std::vector<GateTemplate> out;
+  std::vector<RegisterTemplate> out;
   for (std::size_t i = 0; i < n; ++i) {
-    const GateTemplate& t = source[i];
+    const RegisterTemplate& t = source[i];
     if (!rng.chance(rate)) {
       out.push_back(t);
       continue;
@@ -100,10 +106,9 @@ void applyRegisterStructuralErrors(EnergyRegister& reg, float rate, Rng& rng) {
         break;
       case TemplateOp::Insertion: {
         out.push_back(t);
-        GateTemplate novel = t;
-        novel.defaults.preferred = rng.range(0.0f, kGateByteScale);
-        for (GateSlot& slot : novel.slots) {
-          slot.preferred = rng.range(0.0f, kGateByteScale);
+        RegisterTemplate novel = t;
+        for (float& e : novel.expected) {
+          e = rng.range(0.0f, kByteScale);
         }
         out.push_back(novel);
         break;
@@ -125,31 +130,58 @@ void applyRegisterStructuralErrors(EnergyRegister& reg, float rate, Rng& rng) {
   reg.templates = std::move(out);
 }
 
-// Every register in the genome: drop the slots on one neighbour locus.
-void eraseSlotsFor(Genome& genome, std::uint32_t neighbourId) {
-  for (LocusGenes& locus : genome.loci) {
-    for (GateTemplate& t : locus.energyRegister.templates) {
-      t.slots.erase(std::remove_if(t.slots.begin(), t.slots.end(),
-                                   [&](const GateSlot& g) { return g.neighbourId == neighbourId; }),
-                    t.slots.end());
-    }
-  }
+// Copy error of one cell's genes (the per-locus genes; the placenta's per-cell genes too).
+void jitterLocusGenes(LocusGenes& locus, float r, Rng& rng) {
+  locus.activationBias = clamp01f(jitterSigned(locus.activationBias, r, rng));
+  locus.stemStateFuelWeight = clamp01f(jitterScale(locus.stemStateFuelWeight, r, rng));
+  // Positive, so multiplicative; >= 0 is only an engineering guard.
+  locus.tasteRadiusFactor = std::max(0.0f, jitterScale(locus.tasteRadiusFactor, r, rng));
+  jitterRegister(locus.energyRegister, r, rng);
 }
 
-// Every register in the genome: a slot on `sourceId` gains a twin on `copyId` (a duplicated
-// locus repeats the source's wiring, so its neighbours hold a slot for it as for the source).
-void twinSlotsFor(Genome& genome, std::uint32_t sourceId, std::uint32_t copyId) {
-  for (LocusGenes& locus : genome.loci) {
-    for (GateTemplate& t : locus.energyRegister.templates) {
-      const std::size_t count = t.slots.size();
-      for (std::size_t k = 0; k < count; ++k) {
-        if (t.slots[k].neighbourId == sourceId) {
-          GateSlot twin = t.slots[k];
-          twin.neighbourId = copyId;
-          t.slots.push_back(twin);
-        }
-      }
-    }
+// Copy error of one axon's genes (every plan axon; the cord's and the placenta's feed axon too).
+void jitterAxonGenes(AxonGenes& a, float r, Rng& rng) {
+  a.believeWeightGene = std::clamp(jitterSigned(a.believeWeightGene, r, rng), -1.0f, 1.0f);
+  a.believeLearnRate = std::max(0.0f, jitterScale(a.believeLearnRate, r, rng));
+  a.ruleA = jitterSigned(a.ruleA, r, rng);
+  a.ruleB = jitterSigned(a.ruleB, r, rng);
+  a.ruleC = jitterSigned(a.ruleC, r, rng);
+  a.ruleD = jitterSigned(a.ruleD, r, rng);
+  a.feedWeightGene = std::clamp(jitterScale(a.feedWeightGene, r, rng), 0.01f, 1.0f);
+  a.feedLearnRate = std::clamp(jitterScale(a.feedLearnRate, r, rng), 0.0f, 1.0f);
+  a.stpUse = std::clamp(jitterScale(a.stpUse, r, rng), 1.0e-4f, 1.0f);
+  a.stpRecoveryTicks = std::max(jitterScale(a.stpRecoveryTicks, r, rng), 1.0e-2f);
+  a.stpFacilitationTicks = std::max(jitterScale(a.stpFacilitationTicks, r, rng), 1.0e-2f);
+}
+
+// Copy errors of the fruiting factory genes (D33). Drawn after every other gene's, so adding
+// them left the other genes' copy errors as they were.
+void copyFruitingGenes(Genome& copy, const GenomeCopyRates& rates, Rng& rng) {
+  const float r = rates.jitter;
+  FruitingGenes& f = copy.fruiting;
+  // Positive genes: multiplicative jitter.
+  f.cord.restLength = std::max(0.0f, jitterScale(f.cord.restLength, r, rng));
+  jitterAxonGenes(f.cord.axon, r, rng);
+  f.placenta.storeCapacity = std::max(1.0f, jitterScale(f.placenta.storeCapacity, r, rng));
+  jitterLocusGenes(f.placenta.cell, r, rng);
+  jitterAxonGenes(f.placenta.feedAxon, r, rng);
+  for (LocusGenes& locus : copy.loci) {
+    locus.startingStore = std::max(0.0f, jitterScale(locus.startingStore, r, rng));
+  }
+
+  // Discrete genes: structural copy errors, one chance per copy each.
+  normaliseBuildOrder(copy);  // loci deleted, duplicated or inserted by the structural errors
+  const float s = rates.structural;
+  if (s > 0.0f && kWorldHubSocketCount > 1 && rng.chance(s)) {
+    // The cord's first-tried socket moves to any other socket.
+    const int shift = rng.range(1, static_cast<int>(kWorldHubSocketCount) - 1);
+    f.cord.exitSocket = static_cast<std::uint8_t>((f.cord.exitSocket + shift) % kWorldHubSocketCount);
+  }
+  std::vector<std::uint32_t>& order = f.buildOrder;
+  if (s > 0.0f && order.size() >= 2 && rng.chance(s)) {
+    // Transposition: two adjacent build steps swap places.
+    const auto i = static_cast<std::size_t>(rng.range(0, static_cast<int>(order.size()) - 2));
+    std::swap(order[i], order[i + 1]);
   }
 }
 
@@ -183,9 +215,7 @@ StructuralOp drawStructuralOp(Rng& rng) {
 // Joint jitter of a duplicated / inserted bone (value of the retired pipeline, unchanged).
 constexpr float kDuplicateBoneAngleJitter = 0.35f;
 
-float bindOffset(const StemBindRecord& bind) {
-  return hubSocketAngleRad(0.0f, bind.hubSlot);
-}
+constexpr float kHalfTurn = 3.14159265358979323846f;
 
 void deleteLocus(Genome& genome, std::uint32_t id) {
   auto& loci = genome.morphology.loci;
@@ -200,65 +230,8 @@ void deleteLocus(Genome& genome, std::uint32_t id) {
                                       return a.srcLocusId == id || a.dstLocusId == id;
                                     }),
                      genome.axons.end());
-  eraseSlotsFor(genome, id);
-
-  // Bones: the deleted locus's neighbours are bridged to one anchor (its own parent if it has
-  // one, else its first child), so the body stays one piece. Bridged bones keep their angle as a
-  // chain offset.
-  std::uint32_t anchor = 0;
-  for (const StemChainRecord& c : genome.morphology.chains) {
-    if (c.childNodeId == id) {
-      anchor = c.parentNodeId;
-      break;
-    }
-  }
-  if (anchor == 0) {
-    for (const StemBindRecord& b : genome.morphology.binds) {
-      if (b.peripheralNodeId == id) {
-        anchor = b.hubNodeId;
-        break;
-      }
-    }
-  }
-  std::vector<StemChainRecord> bridged;
-  for (const StemChainRecord& c : genome.morphology.chains) {
-    if (c.parentNodeId == id) {
-      bridged.push_back(c);
-    }
-  }
-  for (const StemBindRecord& b : genome.morphology.binds) {
-    if (b.hubNodeId == id) {
-      StemChainRecord c;
-      c.parentNodeId = b.hubNodeId;
-      c.childNodeId = b.peripheralNodeId;
-      c.segmentAngleOffset = bindOffset(b);
-      c.restLength = b.restLength;
-      c.muscleBundle = b.muscleBundle;
-      bridged.push_back(c);
-    }
-  }
-  auto& chains = genome.morphology.chains;
-  chains.erase(std::remove_if(chains.begin(), chains.end(),
-                              [id](const StemChainRecord& c) {
-                                return c.parentNodeId == id || c.childNodeId == id;
-                              }),
-               chains.end());
-  auto& binds = genome.morphology.binds;
-  binds.erase(std::remove_if(binds.begin(), binds.end(),
-                             [id](const StemBindRecord& b) {
-                               return b.hubNodeId == id || b.peripheralNodeId == id;
-                             }),
-              binds.end());
-  if (anchor == 0 && !bridged.empty()) {
-    anchor = bridged.front().childNodeId;
-  }
-  for (StemChainRecord c : bridged) {
-    if (c.childNodeId == anchor) {
-      continue;
-    }
-    c.parentNodeId = anchor;
-    chains.push_back(c);
-  }
+  // No bridge: bones are axons (2026-11-26), so the locus's bones went with its axons. Its
+  // neighbours are held by the axons that remain (gen-0 wiring joins every cell to every other).
 }
 
 void duplicateLocus(Genome& genome, std::uint32_t sourceId, Rng& rng) {
@@ -273,65 +246,29 @@ void duplicateLocus(Genome& genome, std::uint32_t sourceId, Rng& rng) {
   LocusGenes copyGenes = *sourceGenes;
   copyGenes.locusId = newId;
 
-  // A bone where the source hangs, now holding the copy too (slightly off the source's angle);
-  // a source that hangs from nothing holds its copy itself.
-  StemChainRecord bone;
-  bool placed = false;
-  for (const StemChainRecord& c : genome.morphology.chains) {
-    if (c.childNodeId == sourceId) {
-      bone = c;
-      placed = true;
-      break;
-    }
-  }
-  if (!placed) {
-    for (const StemBindRecord& b : genome.morphology.binds) {
-      if (b.peripheralNodeId == sourceId) {
-        bone.parentNodeId = b.hubNodeId;
-        bone.segmentAngleOffset = bindOffset(b);
-        bone.restLength = b.restLength;
-        bone.muscleBundle = b.muscleBundle;
-        placed = true;
-        break;
-      }
-    }
-  }
-  if (!placed) {
-    bone.parentNodeId = sourceId;
-    bone.segmentAngleOffset = 0.0f;
-    bone.restLength = 0.0f;
-    bone.muscleBundle = true;
-    for (const StemChainRecord& c : genome.morphology.chains) {
-      if (c.parentNodeId == sourceId) {
-        bone.restLength = c.restLength;
-        bone.muscleBundle = c.muscleBundle;
-        break;
-      }
-    }
-  }
-  bone.childNodeId = newId;
-  bone.segmentAngleOffset = normalizeAngle(
-      bone.segmentAngleOffset + rng.range(-kDuplicateBoneAngleJitter, kDuplicateBoneAngleJitter));
-
-  // The copy repeats the source's wiring.
+  // The copy repeats the source's wiring, and with it the source's bones, turned together by one
+  // draw (the old duplicate bone's joint jitter), so it hangs beside the source.
+  const float turn = rng.range(-kDuplicateBoneAngleJitter, kDuplicateBoneAngleJitter);
   const std::size_t axonCount = genome.axons.size();
   for (std::size_t i = 0; i < axonCount && genome.axons.size() < kOrganismAxonCeiling; ++i) {
     const AxonGenes axon = genome.axons[i];
     if (axon.srcLocusId == sourceId) {
       AxonGenes copy = axon;
       copy.srcLocusId = newId;
+      copy.boneAngle = normalizeAngle(copy.boneAngle + turn);
       genome.axons.push_back(copy);
     }
     if (axon.dstLocusId == sourceId && genome.axons.size() < kOrganismAxonCeiling) {
       AxonGenes copy = axon;
       copy.dstLocusId = newId;
+      copy.boneAngle = normalizeAngle(copy.boneAngle + turn);
       genome.axons.push_back(copy);
     }
   }
-  twinSlotsFor(genome, sourceId, newId);
+  // The copy's ends on its neighbours carry the source's sockets there; normaliseAxonSockets
+  // moves them to the nearest free socket (each neighbour now has one more neighbour).
   genome.morphology.loci.push_back(copySpec);
   genome.loci.push_back(copyGenes);
-  genome.morphology.chains.push_back(bone);
 }
 
 void insertLocus(Genome& genome, std::uint32_t sourceId, Rng& rng) {
@@ -345,15 +282,20 @@ void insertLocus(Genome& genome, std::uint32_t sourceId, Rng& rng) {
   const std::uint32_t newId = maxLocusId(genome) + 1;
   LocusGenes genes = *sourceGenes;
   genes.locusId = newId;
-  remapRegisterSlots(genes.energyRegister, {});  // no axons yet: no neighbour slots
-  StemChainRecord bone;
-  bone.parentNodeId = sourceId;
-  bone.childNodeId = newId;
-  bone.segmentAngleOffset = rng.range(-kDuplicateBoneAngleJitter, kDuplicateBoneAngleJitter);
-  bone.muscleBundle = true;
+  // Its bone is an axon (2026-11-26: bones are axons): one source -> new axon at the axon gene
+  // seeds, a nominal muscle bone at the old inserted bone's joint jitter.
+  AxonGenes bone = axonGenesAtSeed();
+  bone.srcLocusId = sourceId;
+  bone.dstLocusId = newId;
+  bone.boneAngle = rng.range(-kDuplicateBoneAngleJitter, kDuplicateBoneAngleJitter);
+  bone.boneMuscle = true;
+  bone.srcSocket = kNoSocket;  // seated by normaliseAxonSockets
+  bone.dstSocket = kNoSocket;
   genome.morphology.loci.push_back({newId, type});
   genome.loci.push_back(genes);
-  genome.morphology.chains.push_back(bone);
+  if (genome.axons.size() < kOrganismAxonCeiling) {
+    genome.axons.push_back(bone);
+  }
 }
 
 void mutateAxon(Genome& genome, std::size_t index, StructuralOp op) {
@@ -370,16 +312,15 @@ void mutateAxon(Genome& genome, std::size_t index, StructuralOp op) {
       if (genome.axons.size() >= kOrganismAxonCeiling) {
         return;
       }
+      // The reversed copy of an axon (B -> A from A -> B). If a B -> A already exists the copy
+      // is its twin (D46, 2026-11-26: duplicate axons are a feature; duplicate a cord, reverse
+      // the copy, and there is artery and vein).
       AxonGenes reversed = genome.axons[index];
       std::swap(reversed.srcLocusId, reversed.dstLocusId);
-      const bool exists = std::any_of(genome.axons.begin(), genome.axons.end(),
-                                      [&](const AxonGenes& a) {
-                                        return a.srcLocusId == reversed.srcLocusId &&
-                                               a.dstLocusId == reversed.dstLocusId;
-                                      });
-      if (!exists) {
-        genome.axons.push_back(reversed);
-      }
+      std::swap(reversed.srcSocket, reversed.dstSocket);  // the same ends, the same sockets
+      // The same bone, run the other way.
+      reversed.boneAngle = normalizeAngle(reversed.boneAngle + kHalfTurn);
+      genome.axons.push_back(reversed);
       return;
     }
   }
@@ -444,11 +385,7 @@ Genome extractGenome(const Organism& organism, const std::vector<std::uint32_t>&
     ids.insert(node.id);
     genome.morphology.loci.push_back({node.id, node.neuron});
   }
-  // Per-cell genes; register slots only on neighbours that are part of this genome.
-  std::unordered_map<std::uint32_t, std::uint32_t> inGenome;
-  for (std::uint32_t id : ids) {
-    inGenome[id] = id;
-  }
+  // Per-cell genes.
   for (const StemLocusSpec& locus : genome.morphology.loci) {
     const SkeletonNode* node = organism.findNode(locus.nodeId);
     LocusGenes genes;
@@ -456,36 +393,9 @@ Genome extractGenome(const Organism& organism, const std::vector<std::uint32_t>&
     genes.activationBias = node->activationBias;
     genes.stemStateFuelWeight = node->stemStateFuelWeight;
     genes.tasteRadiusFactor = node->tasteRadiusFactor;
-    genes.energyRegister = node->energyRegister;
-    remapRegisterSlots(genes.energyRegister, inGenome);
+    genes.energyRegister = node->energyRegister;  // indexed by socket: nothing to re-key
+    genes.startingStore = node->startingStoreGene;
     genome.loci.push_back(std::move(genes));
-  }
-
-  for (const SkeletonLink& link : organism.links) {
-    if (ids.count(link.parentNodeId) == 0 || ids.count(link.childNodeId) == 0) {
-      continue;
-    }
-    const StemBindRecord* bind = nullptr;
-    for (const StemBindRecord& record : organism.stemAssembly.binds) {
-      if (record.hubNodeId == link.parentNodeId && record.peripheralNodeId == link.childNodeId) {
-        bind = &record;
-        break;
-      }
-    }
-    if (bind != nullptr) {
-      StemBindRecord record = *bind;
-      record.restLength = link.restLength;
-      record.muscleBundle = link.muscleBundle;
-      genome.morphology.binds.push_back(record);
-      continue;
-    }
-    StemChainRecord record;
-    record.parentNodeId = link.parentNodeId;
-    record.childNodeId = link.childNodeId;
-    record.segmentAngleOffset = normalizeAngle(link.jointAngle - organism.linkFrameYaw);
-    record.restLength = link.restLength;
-    record.muscleBundle = link.muscleBundle;
-    genome.morphology.chains.push_back(record);
   }
 
   for (const NeuralAxon& axon : organism.neuralAxons) {
@@ -507,6 +417,12 @@ Genome extractGenome(const Organism& organism, const std::vector<std::uint32_t>&
     genes.stpUse = axon.stpUse;
     genes.stpRecoveryTicks = axon.stpRecoveryTicks;
     genes.stpFacilitationTicks = axon.stpFacilitationTicks;
+    genes.boneRestLength =
+        axon.boneRestLength >= 0.0f ? axon.boneRestLength : nominalBoneLength(kWorldCellSize);
+    genes.boneAngle = axon.boneAngle;
+    genes.boneMuscle = axon.boneMuscle;
+    genes.srcSocket = axon.srcSocket;
+    genes.dstSocket = axon.dstSocket;
     genome.axons.push_back(genes);
   }
 
@@ -520,7 +436,12 @@ Genome extractGenome(const Organism& organism, const std::vector<std::uint32_t>&
   g.perceptorLightWeight = organism.perceptorLightWeight;
   g.eligibilityTicks = organism.eligibilityTicks;
   g.forgetTicks = organism.forgetTicks;
-  g.pumpGain = organism.pumpGain;
+
+  // The fruiting factory genes; the build order is read in this genome's locus ids.
+  genome.fruiting = organism.fruiting;
+  normaliseBuildOrder(genome);
+  normaliseAxonSockets(genome);  // only a body whose axons were never seated
+  seedStartingStores(genome);  // only loci never seeded (a body made without finalizeSpawn)
   return genome;
 }
 
@@ -542,38 +463,22 @@ Genome copyGenomeWithEntropy(const Genome& source, Rng& rng, const GenomeCopyRat
   g.perceptorLightWeight = clamp01f(jitterScale(g.perceptorLightWeight, r, rng));
   g.eligibilityTicks = std::max(1.0f, jitterScale(g.eligibilityTicks, r, rng));
   g.forgetTicks = std::max(1.0f, jitterScale(g.forgetTicks, r, rng));
-  g.pumpGain = std::max(0.0f, jitterScale(g.pumpGain, r, rng));
 
   for (LocusGenes& locus : copy.loci) {
-    locus.activationBias = clamp01f(jitterSigned(locus.activationBias, r, rng));
-    locus.stemStateFuelWeight = clamp01f(jitterScale(locus.stemStateFuelWeight, r, rng));
-    // Positive, so multiplicative; >= 0 is only an engineering guard.
-    locus.tasteRadiusFactor = std::max(0.0f, jitterScale(locus.tasteRadiusFactor, r, rng));
-    jitterRegister(locus.energyRegister, r, rng);
+    jitterLocusGenes(locus, r, rng);
   }
   for (AxonGenes& a : copy.axons) {
-    a.believeWeightGene = std::clamp(jitterSigned(a.believeWeightGene, r, rng), -1.0f, 1.0f);
-    a.believeLearnRate = std::max(0.0f, jitterScale(a.believeLearnRate, r, rng));
-    a.ruleA = jitterSigned(a.ruleA, r, rng);
-    a.ruleB = jitterSigned(a.ruleB, r, rng);
-    a.ruleC = jitterSigned(a.ruleC, r, rng);
-    a.ruleD = jitterSigned(a.ruleD, r, rng);
-    a.feedWeightGene = std::clamp(jitterScale(a.feedWeightGene, r, rng), 0.01f, 1.0f);
-    a.feedLearnRate = std::clamp(jitterScale(a.feedLearnRate, r, rng), 0.0f, 1.0f);
-    a.stpUse = std::clamp(jitterScale(a.stpUse, r, rng), 1.0e-4f, 1.0f);
-    a.stpRecoveryTicks = std::max(jitterScale(a.stpRecoveryTicks, r, rng), 1.0e-2f);
-    a.stpFacilitationTicks = std::max(jitterScale(a.stpFacilitationTicks, r, rng), 1.0e-2f);
+    jitterAxonGenes(a, r, rng);
   }
-  for (StemChainRecord& c : copy.morphology.chains) {
-    c.restLength = jitterScale(c.restLength, r, rng);
-    c.segmentAngleOffset = r > 0.0f ? normalizeAngle(jitterSigned(c.segmentAngleOffset, r, rng))
-                                    : c.segmentAngleOffset;
-  }
-  for (StemBindRecord& b : copy.morphology.binds) {
-    b.restLength = jitterScale(b.restLength, r, rng);
+  // Bone genes (each axon's bone; before 2026-11-26 one record per bone, drawn here).
+  for (AxonGenes& a : copy.axons) {
+    a.boneRestLength = jitterScale(a.boneRestLength, r, rng);
+    a.boneAngle = r > 0.0f ? normalizeAngle(jitterSigned(a.boneAngle, r, rng)) : a.boneAngle;
   }
 
   applyStructuralErrors(copy, rates.structural, rng);
+  normaliseAxonSockets(copy);  // a duplicated or inserted locus's new ends (no draws)
+  copyFruitingGenes(copy, rates, rng);
   return copy;
 }
 
@@ -606,8 +511,8 @@ SkeletonNode buildCell(const Genome& genome, const StemLocusSpec& locus, std::ui
     node.activationBias = genes->activationBias;
     node.stemStateFuelWeight = genes->stemStateFuelWeight;
     node.tasteRadiusFactor = genes->tasteRadiusFactor;
-    // Slots are keyed by locus ids here; a builder that gives cells other ids re-keys them.
     node.energyRegister = genes->energyRegister;
+    node.startingStoreGene = genes->startingStore;
   }
   return node;
 }
@@ -625,6 +530,11 @@ NeuralAxon buildAxon(const AxonGenes& genes, std::uint32_t srcNodeId, std::uint3
   axon.stpUse = genes.stpUse;
   axon.stpRecoveryTicks = genes.stpRecoveryTicks;
   axon.stpFacilitationTicks = genes.stpFacilitationTicks;
+  axon.boneRestLength = genes.boneRestLength;
+  axon.boneAngle = genes.boneAngle;
+  axon.boneMuscle = genes.boneMuscle;
+  axon.srcSocket = genes.srcSocket;
+  axon.dstSocket = genes.dstSocket;
   // Learned state starts at the genes; short-term state at rest.
   axon.believeWeight = genes.believeWeightGene;
   axon.feedWeight = genes.feedWeightGene;
@@ -632,92 +542,240 @@ NeuralAxon buildAxon(const AxonGenes& genes, std::uint32_t srcNodeId, std::uint3
   return axon;
 }
 
-SkeletonLink buildBone(const StemBindRecord& record, float frameYaw) {
-  SkeletonLink link;
-  link.parentNodeId = record.hubNodeId;
-  link.childNodeId = record.peripheralNodeId;
-  link.restLength = record.restLength > 0.0f ? record.restLength : nominalBoneLength(kWorldCellSize);
-  link.jointAngle = hubSocketAngleRad(frameYaw, record.hubSlot);
-  link.energyEta = 0.0f;
-  link.muscleBundle = record.muscleBundle;
-  return link;
+namespace {
+
+RegisterTemplate anyPatternTemplate(float drive) {
+  RegisterTemplate t;
+  t.expected.fill(kPushAnyPatternExpectedSeed);
+  t.width = kPushAnyPatternWidthSeed;
+  t.drive.fill(drive);
+  return t;
 }
 
-SkeletonLink buildBone(const StemChainRecord& record, float frameYaw) {
-  SkeletonLink link;
-  link.parentNodeId = record.parentNodeId;
-  link.childNodeId = record.childNodeId;
-  link.restLength = record.restLength > 0.0f ? record.restLength : nominalBoneLength(kWorldCellSize);
-  link.jointAngle = normalizeAngle(frameYaw + record.segmentAngleOffset);
-  link.energyEta = 0.0f;
-  link.muscleBundle = record.muscleBundle;
-  return link;
-}
-
-void remapRegisterSlots(EnergyRegister& reg,
-                        const std::unordered_map<std::uint32_t, std::uint32_t>& idMap) {
-  for (GateTemplate& t : reg.templates) {
-    std::vector<GateSlot> kept;
-    for (GateSlot slot : t.slots) {
-      const auto it = idMap.find(slot.neighbourId);
-      if (it != idMap.end()) {
-        slot.neighbourId = it->second;
-        kept.push_back(slot);
-      }
-    }
-    t.slots = std::move(kept);
+// Spawn jitter of a gen-0 template: the pattern and width as in a copy; the drives
+// multiplicatively, so a drive seeded at 0 (an empty socket) stays exactly 0 and gen-0 does not
+// fruit; a copy error later moves it additively (jitterTemplate).
+void jitterSeedTemplate(RegisterTemplate& t, Rng& rng) {
+  const float rate = kChaosJitterRate;
+  for (float& e : t.expected) {
+    e = std::clamp(e + rng.range(-rate, rate) * kByteScale, 0.0f, kByteScale);
+  }
+  t.width = std::max(kMinTemplateWidth, jitterScale(t.width, rate, rng));
+  for (float& d : t.drive) {
+    d = clamp01f(jitterScale(d, rate, rng));
   }
 }
 
-namespace {
+// The cell type a socket of this cell sends to (its first outbound axon there to a live cell).
+NeuronType outboundTypeAt(const Organism& organism, const SkeletonNode& node, std::uint8_t socket) {
+  for (const NeuralAxon& axon : organism.neuralAxons) {
+    if (axon.srcNodeId != node.id || axon.srcSocket != socket || axon.uncappedNodeId != 0) {
+      continue;
+    }
+    const SkeletonNode* dst = organism.findNode(axon.dstNodeId);
+    if (dst != nullptr && dst->alive) {
+      return dst->neuron;
+    }
+  }
+  return NeuronType::None;
+}
 
-GateSlot seedSlot(float preferred, float width, float sign, float bias) {
-  GateSlot slot;
-  slot.preferred = preferred;
-  slot.width = width;
-  slot.sign = sign;
-  slot.bias = bias;
-  return slot;
+bool hasOutboundAt(const Organism& organism, const SkeletonNode& node, std::uint8_t socket) {
+  for (const NeuralAxon& axon : organism.neuralAxons) {
+    if (axon.srcNodeId == node.id && axon.srcSocket == socket && axon.uncappedNodeId == 0) {
+      const SkeletonNode* dst = organism.findNode(axon.dstNodeId);
+      if (dst != nullptr && dst->alive) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 }  // namespace
 
-void seedGen0CellGenes(SkeletonNode& node, Rng& rng) {
-  // Gen-0 seed only (authored starting values, approved by Paul 2026-11-25); evolution moves
-  // every one of them from here.
+void seedGen0CellGenes(const Organism& organism, SkeletonNode& node, Rng& rng) {
+  // Gen-0 seed only (authored starting values, D57); evolution moves every one of them from here.
+  // The routing is written by socket: the seed reads which cell type each socket sends to.
   float fuelWeight = kStemStateFuelWeightSeed;
-  std::vector<GateSlot> defaults;
+  std::vector<RegisterTemplate> seeds;
+  const auto typedRouting = [&](auto driveForType) {
+    RegisterTemplate t = anyPatternTemplate(kPushEmptySocketDriveSeed);
+    for (std::uint8_t s = 0; s < kRegisterSocketCount; ++s) {
+      t.drive[s] = driveForType(outboundTypeAt(organism, node, s));
+    }
+    return t;
+  };
   switch (node.neuron) {
     case NeuronType::Mouth:
-      defaults.push_back(seedSlot(kGateMouthPreferredSeed, kGateMouthWidthSeed, kGateMouthSignSeed,
-                                  kGateMouthBiasSeed));
-      break;
-    case NeuronType::Computer:
-      defaults.push_back(seedSlot(kGateComputerFeedPreferredSeed, kGateComputerFeedWidthSeed,
-                                  kGateComputerFeedSignSeed, kGateComputerFeedBiasSeed));
-      defaults.push_back(seedSlot(kGateComputerStarvePreferredSeed, kGateComputerStarveWidthSeed,
-                                  kGateComputerStarveSignSeed, kGateComputerStarveBiasSeed));
+      seeds.push_back(typedRouting([](NeuronType type) {
+        switch (type) {
+          case NeuronType::Computer:
+            return kPushMouthDriveToComputerSeed;
+          case NeuronType::Perceptor:
+            return kPushMouthDriveToPerceptorSeed;
+          case NeuronType::Actuator:
+            return kPushMouthDriveToActuatorSeed;
+          default:
+            return kPushEmptySocketDriveSeed;
+        }
+      }));
       break;
     case NeuronType::Perceptor:
       fuelWeight = kStemStateFuelWeightSeedPerceptor;
-      defaults.push_back(seedSlot(kGatePerceptorPreferredSeed, kGatePerceptorWidthSeed,
-                                  kGatePerceptorSignSeed, kGatePerceptorBiasSeed));
-      break;
+      [[fallthrough]];
     case NeuronType::Actuator:
-      defaults.push_back(seedSlot(kGateActuatorPreferredSeed, kGateActuatorWidthSeed,
-                                  kGateActuatorSignSeed, kGateActuatorBiasSeed));
+      seeds.push_back(typedRouting([](NeuronType type) {
+        return type == NeuronType::Computer ? kPushPeripheralDriveToComputerSeed
+                                            : kPushEmptySocketDriveSeed;
+      }));
       break;
+    case NeuronType::Computer: {
+      RegisterTemplate hungry;
+      RegisterTemplate full;
+      hungry.expected.fill(kPushComputerHungryExpectedSeed);
+      full.expected.fill(kPushComputerFullExpectedSeed);
+      hungry.expected[kRegisterOwnSlot] = kPushComputerOwnExpectedSeed;
+      full.expected[kRegisterOwnSlot] = kPushComputerOwnExpectedSeed;
+      hungry.width = kPushComputerWidthSeed;
+      full.width = kPushComputerWidthSeed;
+      for (std::uint8_t s = 0; s < kRegisterSocketCount; ++s) {
+        const bool wired = hasOutboundAt(organism, node, s);
+        hungry.drive[s] = wired ? kPushComputerHungryDriveSeed : kPushEmptySocketDriveSeed;
+        full.drive[s] = wired ? kPushComputerFullDriveSeed : kPushEmptySocketDriveSeed;
+      }
+      seeds.push_back(hungry);
+      seeds.push_back(full);
+      break;
+    }
     default:
       break;
   }
   node.stemStateFuelWeight = clamp01f(chaosJitterFloat(fuelWeight, rng));
   node.tasteRadiusFactor = std::max(0.0f, chaosJitterFloat(kStemTasteRadiusSeedFactor, rng));
   node.energyRegister.templates.clear();
-  for (const GateSlot& seed : defaults) {
-    GateTemplate t;
-    t.defaults = seed;
-    jitterGateSlot(t.defaults, kChaosJitterRate, rng);
-    node.energyRegister.templates.push_back(std::move(t));
+  for (RegisterTemplate& t : seeds) {
+    jitterSeedTemplate(t, rng);
+    node.energyRegister.templates.push_back(t);
+  }
+}
+
+LocusGenes placentaCellGenesAtSeed() {
+  // The computer's hungry / full pair (its gen-0 seeds), on every socket: the placenta feeds the
+  // bud cells it is wired to while they read hungry and saves while they read full. Unjittered.
+  LocusGenes genes;
+  RegisterTemplate hungry;
+  RegisterTemplate full;
+  hungry.expected.fill(kPushComputerHungryExpectedSeed);
+  full.expected.fill(kPushComputerFullExpectedSeed);
+  hungry.expected[kRegisterOwnSlot] = kPushComputerOwnExpectedSeed;
+  full.expected[kRegisterOwnSlot] = kPushComputerOwnExpectedSeed;
+  hungry.width = kPushComputerWidthSeed;
+  full.width = kPushComputerWidthSeed;
+  hungry.drive.fill(kPushComputerHungryDriveSeed);
+  full.drive.fill(kPushComputerFullDriveSeed);
+  genes.energyRegister.templates.push_back(hungry);
+  genes.energyRegister.templates.push_back(full);
+  return genes;
+}
+
+void normaliseAxonSockets(Genome& genome) {
+  for (const StemLocusSpec& locus : genome.morphology.loci) {
+    const std::uint32_t id = locus.nodeId;
+    std::vector<std::pair<std::uint32_t, std::uint8_t>> held;  // neighbour -> socket
+    bool taken[kWorldHubSocketCount] = {};
+    for (AxonGenes& a : genome.axons) {
+      if (a.srcLocusId == a.dstLocusId) {
+        continue;
+      }
+      for (const bool src : {true, false}) {
+        if ((src ? a.srcLocusId : a.dstLocusId) != id) {
+          continue;
+        }
+        const std::uint32_t other = src ? a.dstLocusId : a.srcLocusId;
+        std::uint8_t& socket = src ? a.srcSocket : a.dstSocket;
+        const auto it = std::find_if(held.begin(), held.end(),
+                                     [&](const auto& h) { return h.first == other; });
+        if (it != held.end()) {
+          socket = it->second;  // twins and reverse axons share the neighbour's socket
+          continue;
+        }
+        if (socket >= kWorldHubSocketCount || taken[socket]) {
+          const float direction =
+              src ? a.boneAngle : normalizeAngle(a.boneAngle + kHalfTurn);
+          socket = nearestFreeSocket(direction, taken);
+        }
+        taken[socket] = true;
+        held.emplace_back(other, socket);
+      }
+    }
+  }
+}
+
+AxonGenes axonGenesAtSeed() {
+  AxonGenes genes;
+  genes.believeWeightGene = kBelieveWeightSeed;
+  genes.believeLearnRate = kBelieveLearnRateSeed;
+  genes.ruleA = kRuleASeed;
+  genes.ruleB = kRuleBSeed;
+  genes.ruleC = kRuleCSeed;
+  genes.ruleD = kRuleDSeed;
+  genes.feedWeightGene = kFeedWeightSeed;
+  genes.feedLearnRate = kFeedLearnRateSeed;
+  genes.stpUse = kAxonStpUseSeed;
+  genes.stpRecoveryTicks = kAxonStpRecoveryTicksSeed;
+  genes.stpFacilitationTicks = kAxonStpFacilitationTicksSeed;
+  return genes;
+}
+
+void normaliseBuildOrder(Genome& genome) {
+  std::vector<std::uint32_t> order;
+  order.reserve(genome.morphology.loci.size());
+  for (std::uint32_t id : genome.fruiting.buildOrder) {
+    if (genomeLocus(genome, id) != nullptr && !contains(order, id)) {
+      order.push_back(id);
+    }
+  }
+  for (const StemLocusSpec& locus : genome.morphology.loci) {
+    if (!contains(order, locus.nodeId)) {
+      order.push_back(locus.nodeId);
+    }
+  }
+  genome.fruiting.buildOrder = std::move(order);
+}
+
+void seedStartingStores(Genome& genome) {
+  const bool unseeded = std::any_of(genome.loci.begin(), genome.loci.end(),
+                                    [](const LocusGenes& l) { return l.startingStore < 0.0f; });
+  if (!unseeded) {
+    return;
+  }
+  // The old fixed endowment, water-filled across the genome's cells by capacity, as the factory
+  // split it before the split was a gene. Used only here, as the gen-0 seed.
+  Organism sizing = buildBodyFromGenome(genome);
+  stem::endowOrganism(sizing, kParthenogenesisChildEndowmentBytes);
+  for (LocusGenes& locus : genome.loci) {
+    if (locus.startingStore >= 0.0f) {
+      continue;
+    }
+    const SkeletonNode* cell = sizing.findNode(locus.locusId);
+    locus.startingStore = cell != nullptr ? static_cast<float>(cell->store.size()) : 0.0f;
+  }
+}
+
+void seedGen0FruitingGenes(Organism& organism) {
+  organism.fruiting.buildOrder.clear();
+  for (SkeletonNode& node : organism.nodes) {
+    node.startingStoreGene = -1.0f;
+    if (node.alive && node.neuron != NeuronType::None) {
+      organism.fruiting.buildOrder.push_back(node.id);
+    }
+  }
+  const Genome genome = extractGenome(organism);  // seeds every starting store
+  for (const LocusGenes& locus : genome.loci) {
+    if (SkeletonNode* node = organism.findNode(locus.locusId)) {
+      node->startingStoreGene = locus.startingStore;
+    }
   }
 }
 
@@ -731,28 +789,22 @@ void applyOrganismGenes(Organism& organism, const OrganismGenes& g) {
   organism.perceptorLightWeight = g.perceptorLightWeight;
   organism.eligibilityTicks = g.eligibilityTicks;
   organism.forgetTicks = g.forgetTicks;
-  organism.pumpGain = g.pumpGain;
 }
 
 Organism buildBodyFromGenome(const Genome& genome) {
   Organism body;
   body.alive = true;
   applyOrganismGenes(body, genome.organism);
-  body.stemAssembly = genome.morphology;
+  body.fruiting = genome.fruiting;
+  body.stemAssembly.loci = genome.morphology.loci;  // bones are on the axons
   for (const StemLocusSpec& locus : genome.morphology.loci) {
     body.nodes.push_back(buildCell(genome, locus, locus.nodeId));
     if (locus.type == NeuronType::Computer && body.computerNodeId == 0) {
       body.computerNodeId = locus.nodeId;
     }
   }
-  for (const StemChainRecord& record : genome.morphology.chains) {
-    body.links.push_back(buildBone(record, body.linkFrameYaw));
-  }
-  for (const StemBindRecord& record : genome.morphology.binds) {
-    body.links.push_back(buildBone(record, body.linkFrameYaw));
-  }
   for (const AxonGenes& genes : genome.axons) {
-    body.neuralAxons.push_back(buildAxon(genes, genes.srcLocusId, genes.dstLocusId));
+    body.addNeuralAxon(buildAxon(genes, genes.srcLocusId, genes.dstLocusId));  // twins: one each
   }
   body.rootNodeId = body.computerNodeId;
   for (const SkeletonNode& node : body.nodes) {

@@ -31,9 +31,10 @@ Industry pattern we follow: **bind pose → local pose → FK → (future) IK/co
 | `KinematicNodeLookup.hpp` | `NodeSpanIndex` — O(1) node id → span index (built once per tick) |
 | `ForwardKinematicsScratch.hpp` | Reusable FK workspace (no per-solve heap alloc on hot path) |
 | `ArticulatedBodyState.hpp` | Floating-base state: `rootWorldYaw`, rootVel*, joint yaw deltas/velocities |
-| `ArticulatedDynamics.hpp/.inl` | Muscle PD → FK → root integration → medium drag → impulses → constraints |
+| `ArticulatedDynamics.hpp/.inl` | Muscle PD → FK → root integration → medium drag → impulses → bone constraints + collision (excluded volume) → joint state from world pose |
 | `BoneDistanceConstraint.hpp` | Rest-length PBD along tree edges |
 | `NodeMediumDrag.hpp` | Non-root ambient flow coupling (S4) |
+| `BodyCollision.hpp`, `BodyCollisionScratch.hpp` | A body's own excluded volume on `engine::core::collision` (2026-11-26; replaces `StericExclusion.hpp`): every node a circle, continuous detection over the step in the body frame (rigid turn and travel removed), half-space projection along each contact normal plus point exclusion, interleaved with the bone sweeps |
 | `Math.hpp` | `normalizeAngle`, constants |
 
 ---
@@ -76,7 +77,7 @@ Track phases when planning features. Ask “which phase does this use case need?
 
 ### Phase 1–3 behaviour (current)
 
-- **Tree build:** first parent wins per child; closing bones (e.g. M–A triangle base) stay in sim `links` for render but are **not** FK edges.
+- **Tree build (2026-11-26, axon bones):** bones live on the axons (`sim/AxonBones.hpp`); `Organism::skeletonLinks()` is a derived view, one edge per pair of cells (the mean of the pair's bones), and the FK tree is the minimum spanning tree by mean rest length. Loop-closing pairs (`bonePairs()`, `inTree` false) are not FK edges and have no collider.
 - **Bind pose:** `SkeletonLink::jointAngle` = bind local yaw relative to parent; root relative to organism `heading`.
 - **Local pose:** `KinematicLocalPose::yawDelta[i]` — zero today; sim can set per joint when actuators animate.
 - **Constraints:** `JointConstraint` on each skeleton joint; default ±π (no limit). Set on skeleton at build time (future: from genome).
@@ -84,7 +85,7 @@ Track phases when planning features. Ask “which phase does this use case need?
 ### Sim mapping today
 
 ```
-Organism.links  →  KinematicSkeleton::buildFromBones
+Organism::skeletonLinks() (derived from the axons)  →  KinematicSkeleton::buildFromBones
 Organism.heading  →  diagnostic mirror of bodyDynamics.rootWorldYaw (initializeArticulatedSpawnPose)
 bodyDynamics      →  ArticulatedBodyState (integrated root pose + joint state; zeroed at birth)
 WaterColumn       →  heightAtXZ callback (Y only)
@@ -140,6 +141,8 @@ When checking progress, ask:
 | **Effector analog (phase 5)** | Discrete 0/1/2-byte stroke per tick | Continuous or phased joint targets from P/M/C/A confidence — rhythmic stroke cycle (phase 6) |
 | **Tide / advect consistency** | Per-node medium drag + root tide in `stepArticulatedBody` (S4) | Dry vs wet drag coefficients per habitat |
 | **Closing render edges** | M–A triangle base in `links` but not FK tree | Decide: FK edge, constraint-only, or pure render — affects keel triangle stability |
+
+**Excluded volume (2026-11-26):** no two cells closer than one cell diameter (`cellSize`): each cell is a circle collider of radius half the cell size (`engine::core::collision`, rules in `sim/CollisionRules.hpp`). Within a body: `ArticulatedStepParams::cellColliderRadius` (+ `continuousCollision`, `collisionPairFilter`), solved inside the bone-constraint iterations (same pin). Between bodies: `resolvePopulationStericExclusion` once per tick after every body moved (contacts shove bodies as wholes; bodies that would cross are sub-stepped along their paths). Energon is not a body. See RESEARCH-LOG 2026-11-26 (c) and (f).
 
 **Implementation touchpoints:** `queueCampStrokeImpulse`, `buildMuscleCommands`, `stepArticulatedBody`, `OrganismKinematics.cpp`, `OrganismDetail::tickActuatorOrganism`. Phases **4–6** in the rollout table below are the planned closure for mouth reach, analog effectors, and swim rhythm.
 

@@ -8,7 +8,7 @@
 
 ## Problem
 
-Today neuron nodes render as **solid-colour screen-space billboards** (`OrganismDrawer::appendCellBillboard`, `kNeuronDiameterPx`). That is sufficient for prototyping but cannot express:
+Today neuron nodes render as **solid-colour billboards at their world size** (`OrganismDrawer::appendCellBillboard`, radius = the cell's collider radius since 2026-11-26; previously a fixed pixel size, `kNeuronDiameterPx`). That is sufficient for prototyping but cannot express:
 
 - Per-type iconography (mouth, eye, actuator wiggle, CPU electron)
 - **Idle vs active** clips (paid P scan, A stroke, M taste spike, C dispatch)

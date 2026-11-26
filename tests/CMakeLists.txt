@@ -23,6 +23,9 @@ add_executable(evo-lab-tests
   unit/test_engine_scaffold.cpp
   unit/test_kinematics.cpp
   unit/test_spawn_pose.cpp
+  unit/test_steric_exclusion.cpp
+  unit/test_muscle_bundle.cpp
+  unit/test_body_continuity.cpp
   unit/test_sprite_animator.cpp
   unit/test_tide_advection.cpp
   unit/test_hydrology.cpp

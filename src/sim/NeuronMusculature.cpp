@@ -29,9 +29,28 @@ float inboundAxonDrive(const NeuralAxon& axon, std::uint32_t listenerId) {
   return confidenceToUnit(axon.lastReceived.byte) * axon.believeWeight;
 }
 
-const SkeletonLink* findLinkToChild(const Organism& organism, std::uint32_t childId) {
-  for (const SkeletonLink& link : organism.links) {
-    if (link.childNodeId == childId) {
+// Mean believe drive over every axon from src to dst (twins are distinct fibres of the bundle,
+// each counted; a silent fibre counts as slack, 0). The mean keeps the tension independent of
+// the fibre count: more fibres meaning a stronger joint is future, emergent work.
+float meanInboundBundleDrive(const Organism& organism, std::uint32_t srcId, std::uint32_t dstId) {
+  float sum = 0.0f;
+  int fibres = 0;
+  for (const NeuralAxon& axon : organism.neuralAxons) {
+    if (axon.srcNodeId != srcId || axon.dstNodeId != dstId) {
+      continue;
+    }
+    sum += inboundAxonDrive(axon, dstId);
+    ++fibres;
+  }
+  return fibres > 0 ? sum / static_cast<float>(fibres) : 0.0f;
+}
+
+// The bone joining two cells, whichever way it was written. The FK skeleton is rebuilt from the
+// kinematic root (the mouth), so its parent/child order need not match the authored link's.
+const SkeletonLink* findLinkBetween(const Organism& organism, std::uint32_t a, std::uint32_t b) {
+  for (const SkeletonLink& link : organism.skeletonLinks()) {
+    if ((link.parentNodeId == a && link.childNodeId == b) ||
+        (link.parentNodeId == b && link.childNodeId == a)) {
       return &link;
     }
   }
@@ -50,12 +69,8 @@ float campAxonBundleTension(const Organism& organism, std::uint32_t parentId,
 
   // Generic: the state difference across the bone plus the axon bundle's learned coupling.
   float tension = outboundNeuronDrive(*child) - outboundNeuronDrive(*parent);
-  if (const NeuralAxon* parentToChild = organism.findNeuralAxon(parentId, childId)) {
-    tension += inboundAxonDrive(*parentToChild, childId) * 0.35f;
-  }
-  if (const NeuralAxon* childToParent = organism.findNeuralAxon(childId, parentId)) {
-    tension -= inboundAxonDrive(*childToParent, parentId) * 0.35f;
-  }
+  tension += meanInboundBundleDrive(organism, parentId, childId) * 0.35f;
+  tension -= meanInboundBundleDrive(organism, childId, parentId) * 0.35f;
 
   return std::clamp(tension, -1.0f, 1.0f);
 }
@@ -97,8 +112,15 @@ std::vector<engine::core::kinematics::MuscleCommand> buildMuscleCommands(
 
     const engine::core::kinematics::KinematicSkeleton::Joint& parentJoint =
         skeleton.joint(static_cast<std::size_t>(joint.parentIndex));
-    const SkeletonLink* link = findLinkToChild(organism, joint.nodeId);
+    const SkeletonLink* link = findLinkBetween(organism, parentJoint.nodeId, joint.nodeId);
     if (link == nullptr || !link->muscleBundle) {
+      continue;
+    }
+    // A dead cell exerts no muscle force: its bones are passive (only the joint's own
+    // constraint acts, as on every unmuscled bone).
+    const SkeletonNode* parentCell = organism.findNode(parentJoint.nodeId);
+    const SkeletonNode* childCell = organism.findNode(joint.nodeId);
+    if (parentCell == nullptr || childCell == nullptr || !parentCell->alive || !childCell->alive) {
       continue;
     }
 

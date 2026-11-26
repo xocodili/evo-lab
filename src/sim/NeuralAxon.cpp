@@ -52,28 +52,20 @@ void axonUncappedWorldPos(const Organism& organism, const NeuralAxon& axon, floa
 }
 
 void transitionAxonsOnNeuronDeath(Organism& organism, const SkeletonNode& deadNode) {
-  for (auto it = organism.neuralAxons.begin(); it != organism.neuralAxons.end();) {
-    NeuralAxon& axon = *it;
-    const bool touchesDead =
-        axon.srcNodeId == deadNode.id || axon.dstNodeId == deadNode.id;
-    if (!touchesDead) {
-      ++it;
+  // Every axon is also a bone (2026-11-26, AxonBones.hpp), and a dying cell keeps its bones
+  // until it is deleted at the end of its tick (D55, stem::disposeDeadCells, which then frees
+  // its axons or deletes them): no axon on the cell is removed here. A capped axon opens
+  // at the dead cell (as before); one already open (its other end died first) stays, a bone of
+  // dead tissue with no live end, which carries nothing and costs nothing (stem::payUpkeep).
+  for (NeuralAxon& axon : organism.neuralAxons) {
+    if ((axon.srcNodeId != deadNode.id && axon.dstNodeId != deadNode.id) ||
+        axon.uncappedNodeId != 0) {
       continue;
     }
-
-    const std::uint32_t otherId =
-        axon.srcNodeId == deadNode.id ? axon.dstNodeId : axon.srcNodeId;
-    const SkeletonNode* other = organism.findNode(otherId);
-    if (other == nullptr || !other->alive || axon.uncappedNodeId != 0) {
-      it = organism.neuralAxons.erase(it);
-      continue;
-    }
-
     axon.uncappedNodeId = deadNode.id;
     axon.uncappedWorldX = deadNode.worldX;
     axon.uncappedWorldZ = deadNode.worldZ;
     axon.transitArrearsTicks = 0;
-    ++it;
   }
 }
 

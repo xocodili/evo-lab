@@ -70,6 +70,10 @@ inline constexpr float kBodyInvMass = 1.0f;
 inline constexpr float kBodyInvInertia = 0.35f;
 inline constexpr float kMusclePdDamping = 0.28f;
 inline constexpr int kBoneDistanceConstraintIterations = 16;
+// Bone (axon-bundle) thickness: a bone's collider is a capsule of this radius, in world units,
+// around the segment between its two cells (sim/CollisionRules.hpp). Approved by Paul
+// 2026-11-26 (collision-and-axon-bones-v1). Not used until bones collide (step 2 of that plan).
+inline constexpr float kBoneColliderRadius = 0.06f;
 inline constexpr std::uint32_t kComputerHubStoreMaxBytes = kStemCellStorageMaxBytes;
 inline constexpr std::uint8_t kComputerSatiationConfidence = 6u;
 inline constexpr std::uint8_t kSignalTagReservedMin = 0xA0u;
@@ -105,7 +109,8 @@ inline constexpr std::uint32_t kParthenogenesisChildEndowmentBytes = kStemCellRe
 // byte costs twice a passive hop). Approved by Paul 2026-11-25.
 inline constexpr float kPumpWorkPerByte = kEntropyRate;
 // Abscission is passive (it costs nothing, so there is no cost constant) and fails with the
-// world entropy rate: the dead placenta stays attached and its cord axon becomes an open end.
+// world entropy rate: the placenta dies attached, passes what it can back up the cord to the hub
+// (D35) and is reabsorbed (no dead placenta, open end or held socket is left on the parent).
 // Approved by Paul 2026-11-25.
 inline constexpr float kAbscissionFailRate = kEntropyRate;
 // Engineering ceilings, not biology (2026-11-25, approved by Paul): body size and wiring are

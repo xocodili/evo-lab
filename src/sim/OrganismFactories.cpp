@@ -1,4 +1,5 @@
 #include "sim/Organism.hpp"
+#include "sim/AxonBones.hpp"
 #include "sim/Chaos.hpp"
 
 #include "sim/BarrenWorld.hpp"
@@ -40,6 +41,7 @@ Organism makeUndifferentiatedOrganism(std::uint32_t id, float wx, float wz, floa
   root.worldZ = wz;
   root.worldY = wy;
   endowNode(root, std::min<std::size_t>(storageBytes, kStemCellStorageMaxBytes));
+  organism.ledgerEndowment += root.ledgerBirthIn;  // world ledger (D55)
   organism.nodes.push_back(root);
   return organism;
 }
@@ -58,6 +60,7 @@ Organism makeActuatorOrganism(std::uint32_t id, float wx, float wz, float wy,
   root.worldZ = wz;
   root.worldY = wy;
   endowNode(root, std::min<std::size_t>(storageBytes, kStemCellStorageMaxBytes));
+  organism.ledgerEndowment += root.ledgerBirthIn;  // world ledger (D55)
   organism.nodes.push_back(root);
   return organism;
 }
@@ -120,15 +123,15 @@ Organism makeDualComputerCampOrganism(std::uint32_t id, float wx, float wz, floa
   organism.nodes.push_back(computerThreat);
   organism.nodes.push_back(actuator);
 
+  // Bones are axons (2026-11-26): each arm is recorded and seated on the axons below.
   auto addArm = [&](std::uint32_t parentId, std::uint32_t childId, float bindAngle) {
-    SkeletonLink link;
-    link.parentNodeId = parentId;
-    link.childNodeId = childId;
-    link.restLength = boneLength;
-    link.jointAngle = bindAngle;
-    link.energyEta = 0.0f;
-    link.muscleBundle = true;
-    organism.links.push_back(link);
+    StemChainRecord record;
+    record.parentNodeId = parentId;
+    record.childNodeId = childId;
+    record.restLength = boneLength;
+    record.segmentAngleOffset = bindAngle;  // the link frame is 0 here
+    record.muscleBundle = true;
+    organism.stemAssembly.chains.push_back(record);
   };
 
   addArm(3, 1, kCampPerceptorBindAngle);
@@ -141,8 +144,9 @@ Organism makeDualComputerCampOrganism(std::uint32_t id, float wx, float wz, floa
       {3, 1}, {3, 2}, {3, 4}, {3, 5}, {4, 1}, {4, 2}, {4, 3}, {4, 5},
   };
   for (const auto& edge : kDualComputerAxons) {
-    organism.neuralAxons.push_back(makeDevelopmentalAxon(edge.first, edge.second));
+    organism.addNeuralAxon(makeDevelopmentalAxon(edge.first, edge.second));
   }
+  seatAxonBonesFromAssembly(organism);
 
   organism.senseRadiusFactor = kPerceptorSenseRadiusFactor;
   endowCampNodes(organism, storageBytes);
@@ -178,20 +182,21 @@ Organism makeRandomCampMutant(std::uint32_t id, float wx, float wz, float wy,
   }
 
   for (int i = 1; i < neuronCount; ++i) {
-    SkeletonLink link;
-    link.parentNodeId = static_cast<std::uint32_t>(i);
-    link.childNodeId = static_cast<std::uint32_t>(i + 1);
-    link.restLength = boneLength;
-    link.jointAngle = static_cast<float>(i) * 0.4f;
-    link.energyEta = 0.5f;
-    link.muscleBundle = (rng() % 2) == 0;
-    organism.links.push_back(link);
+    StemChainRecord record;
+    record.parentNodeId = static_cast<std::uint32_t>(i);
+    record.childNodeId = static_cast<std::uint32_t>(i + 1);
+    record.restLength = boneLength;
+    record.segmentAngleOffset = static_cast<float>(i) * 0.4f;  // link frame 0
+    record.muscleBundle = (rng() % 2) == 0;
+    organism.stemAssembly.chains.push_back(record);
 
-    organism.neuralAxons.push_back(
+    organism.addNeuralAxon(
         makeDevelopmentalAxon(static_cast<std::uint32_t>(i), static_cast<std::uint32_t>(i + 1)));
-    organism.neuralAxons.push_back(
+    organism.addNeuralAxon(
         makeDevelopmentalAxon(static_cast<std::uint32_t>(i + 1), static_cast<std::uint32_t>(i)));
   }
+
+  seatAxonBonesFromAssembly(organism);  // bones are axons (2026-11-26)
 
   if (organism.computerNodeId != 0) {
     endowCampNodes(organism, storageBytes);
@@ -199,6 +204,7 @@ Organism makeRandomCampMutant(std::uint32_t id, float wx, float wz, float wy,
     SkeletonNode* root = organism.findNode(organism.rootNodeId);
     if (root != nullptr) {
       endowNode(*root, std::min<std::size_t>(storageBytes, kStemCellStorageMaxBytes));
+      organism.ledgerEndowment += root->ledgerBirthIn;  // world ledger (D55)
     }
   }
 
@@ -231,16 +237,20 @@ Organism makeStarMouthOrganism(std::uint32_t id, float wx, float wz, float wy,
     mouth.id = static_cast<std::uint32_t>(2 + i);
     mouth.neuron = NeuronType::Mouth;
 
-    SkeletonLink link;
-    link.parentNodeId = root.id;
-    link.childNodeId = mouth.id;
-    link.restLength = boneLength;
-    link.jointAngle = angle;
-    link.energyEta = 0.88f;
+    StemChainRecord record;
+    record.parentNodeId = root.id;
+    record.childNodeId = mouth.id;
+    record.restLength = boneLength;
+    record.segmentAngleOffset = angle;  // link frame 0
+    record.muscleBundle = false;
 
     organism.nodes.push_back(mouth);
-    organism.links.push_back(link);
+    organism.stemAssembly.chains.push_back(record);
+    // Bones are axons (2026-11-26): each spoke's bone needs a hub -> mouth axon (this legacy
+    // morphology had bones and no axons).
+    organism.addNeuralAxon(makeDevelopmentalAxon(root.id, mouth.id));
   }
+  seatAxonBonesFromAssembly(organism);
   return organism;
 }
 
@@ -265,7 +275,7 @@ void ensureCampDevelopmentalAxons(Organism& organism) {
     if (organism.neuralAxons.size() >= kOrganismAxonCeiling) {
       break;
     }
-    organism.neuralAxons.push_back(makeDevelopmentalAxon(edge.first, edge.second));
+    organism.addNeuralAxon(makeDevelopmentalAxon(edge.first, edge.second));
   }
 }
 

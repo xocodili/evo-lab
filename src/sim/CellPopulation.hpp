@@ -3,6 +3,7 @@
 #include "sim/Energon.hpp"
 #include "sim/Chaos.hpp"
 #include "sim/Organism.hpp"
+#include "sim/OrganismHgt.hpp"
 #include "sim/OrganismParthenogenesis.hpp"
 
 #include <cstdint>
@@ -25,6 +26,25 @@ struct CellPopulationStats {
   int actuatorOrganisms = 0;
   int skeletonLinks = 0;
   int neuralAxons = 0;
+};
+
+// The world ledger of the living (D55, 2026-11-26), in storage units, over every organism the
+// population has held (dead ones included): what bodies hold (stores + structural mass) plus
+// everything they turned to heat or returned to the field equals what they were endowed with at
+// gen-0 plus what they took from the field. Births, splits and grafts move energy between bodies
+// and cancel in the sums. drift() must be zero.
+struct PopulationEnergyAudit {
+  std::int64_t held = 0;
+  std::uint64_t endowment = 0;
+  std::uint64_t fromField = 0;
+  std::uint64_t heat = 0;
+  std::uint64_t toField = 0;
+  std::int64_t drift() const {
+    return held + static_cast<std::int64_t>(heat) + static_cast<std::int64_t>(toField) -
+           static_cast<std::int64_t>(endowment) - static_cast<std::int64_t>(fromField);
+  }
+  void add(const Organism& organism);
+  void add(const PopulationEnergyAudit& other);
 };
 
 class CellPopulation {
@@ -54,6 +74,14 @@ public:
 
   // Reproduction: what the last tick's pass did, and test-only pass options.
   const ReproductionPassReport& lastReproductionReport() const { return lastReproduction_; }
+  // Dock pass (HGT): what the last tick's pass did (telemetry).
+  const HgtDockPassReport& lastHgtReport() const { return lastHgt_; }
+  // Cross-body steric exclusion: what the last tick's pass did (telemetry).
+  const PopulationStericReport& lastStericReport() const { return lastSteric_; }
+  // Dead-cell deletion (D55): what the last tick's pass did (telemetry).
+  const TissueDisposalPassReport& lastDisposalReport() const { return lastDisposal_; }
+  // The world ledger of the living (see PopulationEnergyAudit).
+  PopulationEnergyAudit energyAudit() const;
   void setReproductionOptions(const ParthenogenesisPassOptions& options) {
     reproductionOptions_ = options;
   }
@@ -67,6 +95,11 @@ private:
   std::vector<Organism> organisms_;
   std::uint32_t nextId_ = 1;
   ReproductionPassReport lastReproduction_{};
+  PopulationStericReport lastSteric_{};
+  HgtDockPassReport lastHgt_{};
+  TissueDisposalPassReport lastDisposal_{};
+  PopulationEnergyAudit retired_{};
+  PopulationStericScratch stericScratch_;
   ParthenogenesisPassOptions reproductionOptions_{};
 };
 

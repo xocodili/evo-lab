@@ -170,7 +170,7 @@ TEST_CASE("spawn pose: a budded child is a colinear torpedo chain whatever its p
       placenta->store.assign(evolab::kParthenogenesisChildEndowmentBytes + 10000u,
                              evolab::kNeuronConfidenceNeutral);
       placenta->ledgerBirthIn += placenta->store.size();
-      while (parent.buds.front().nextLocus < parent.buds.front().genome.morphology.loci.size()) {
+      while (!evolab::budPlanComplete(parent.buds.front())) {
         REQUIRE(evolab::tryBuildStep(parent, 0, rng));
       }
       // The attached bud hangs off the hub; the parent's own chain stays straight.
