@@ -273,16 +273,9 @@ float campBodySpanWorld(const Organism& organism) {
   return maxSpan;
 }
 
-float perceptorFocusArcHeading(const SkeletonNode& perceptor, const Organism& organism) {
-  const float heading = perceptor.gazeHeading;
-  if (!organismUsesCampNeuronPhases(organism)) {
-    return campRenderBodyYaw(organism);
-  }
-  return heading;
-}
-
-float perceptorDiagnosticSenseRadius(float cellSize, const Organism& organism) {
-  const float authored = cellSize * organism.senseRadiusFactor;
+float perceptorDiagnosticSenseRadius(float cellSize, const Organism& organism,
+                                     const SkeletonNode& perceptor) {
+  const float authored = capacity::senseConeRange(perceptor, cellSize);
   const float bodySpan = campBodySpanWorld(organism);
   if (bodySpan <= 1.0e-4f) {
     return authored;
@@ -724,13 +717,14 @@ OrganismDrawBatch buildOrganismDrawBatch(const std::vector<Organism>& organisms,
                                    lineWidth * 1.35f, 0.35f, 1.0f, 0.55f, 0.75f);
           }
         } else if (node.neuron == NeuronType::Perceptor) {
-          const float senseR = perceptorDiagnosticSenseRadius(cellSize, organism);
-          const float arcHeading = perceptorFocusArcHeading(node, organism);
-          // Brighter arc = more energon in the cone.
+          const float senseR = perceptorDiagnosticSenseRadius(cellSize, organism, node);
+          // The perceptor's cone, fixed in the body frame (D94). Brighter arc = more energon in
+          // the cone.
+          const float arcHeading = campLocomotionBodyYaw(organism) + node.senseConeDirection;
           const float arcAlpha = 0.38f + 0.24f * node.perceptIntensity;
           const float arcG = 0.72f + 0.26f * node.perceptIntensity;
           appendPerceptorFocusArc(batch.cellVerts, vx, vz, diagY + 0.01f, arcHeading,
-                                  kPerceptorFocusHalfAngle, senseR, lineWidth, 0.35f, arcG, 0.78f,
+                                  node.senseConeHalfAngle, senseR, lineWidth, 0.35f, arcG, 0.78f,
                                   arcAlpha);
         }
       }

@@ -106,8 +106,3 @@ TEST_CASE("actuator sprite manifest and image load from assets", "[engine][sprit
   REQUIRE(stroke->frames.size() == 4);
 }
 
-// The taste radius is a heritable per-cell gene since 2026-11-25 (D42); its seed and cost are
-// covered by behaviour in test_stem_taste.cpp ([taste]).
-TEST_CASE("perceptor sense radius after ram-nose retune", "[camp][mouth]") {
-  REQUIRE(evolab::kPerceptorSenseRadiusFactor == 4.0f);
-}

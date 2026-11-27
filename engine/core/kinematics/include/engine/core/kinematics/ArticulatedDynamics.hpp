@@ -2,6 +2,7 @@
 
 #include "engine/core/collision/Contacts.hpp"
 #include "engine/core/kinematics/ArticulatedBodyState.hpp"
+#include "engine/core/kinematics/BoneDistanceConstraint.hpp"
 #include "engine/core/kinematics/KinematicSkeleton.hpp"
 
 #include <cstdint>
@@ -48,10 +49,13 @@ struct ArticulatedStepParams {
   // Caller policy: which node pairs respond (null = every pair of the body's nodes).
   const engine::core::collision::PairFilter* collisionPairFilter = nullptr;
   // Bone colliders (see BodyCollision.hpp): every tree edge a capsule of this radius, plus the
-  // caller's sticks; 0 = none. Layers: nodes 0, bones boneColliderLayer.
+  // loop bones' and the caller's sticks; 0 = none. Layers: nodes 0, bones boneColliderLayer.
   float boneColliderRadius = 0.0f;
   std::uint8_t boneColliderLayer = 1;
   std::span<const BodyStick> boneSticks;
+  // Bones closing loops over the tree (BoneDistanceConstraint.hpp): held at their rest lengths
+  // in the bone solve and, with bone colliders on, capsules. Empty = a tree only.
+  std::span<const LoopBone> loopBones;
 };
 
 // FK from integrated body state (joint deltas + rootWorldYaw).

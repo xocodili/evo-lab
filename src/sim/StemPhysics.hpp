@@ -24,6 +24,44 @@
 
 namespace evolab::stem {
 
+// --- What wiring and membrane cost (D84, D86, D93, 2026-11-27) ------------------------------
+// Length is priced against the nominal bone, nominalBoneLength(kWorldCellSize) (1.26): a bone or
+// an axon of that length pays today's flat price, a longer one proportionally more, like a
+// resistor. No new constants: every price is an existing constant times the length ratio.
+// Fractions are paid in whole bytes by stochastic rounding (Rng::roundStochastic) on the
+// caller's keyed stream, as the register's 0.03-per-slot upkeep is, so the mean is exact.
+//
+// An axon's (and so its bone's) length: its rest length gene (nominal if not seated yet).
+float axonBoneLength(const NeuralAxon& axon);
+// length / nominalBoneLength(kWorldCellSize).
+float boneLengthRatio(float length);
+// A flat price `base` for a thing of nominal length, scaled to `length`: base x length / 1.26.
+float lengthPricedCost(float base, float length);
+// D84: what a placed thing with a length costs to build (a bone, an axon, the cord):
+// kParthenogenesisStepBasalCost x length / 1.26. A cell itself costs the flat step cost. (An HGT
+// insertion: lengthPricedCost(kHgtInsertionCostBytes, length).)
+float lengthBuildCost(float length);
+// D86 (a): an axon's rent, kAxonTransitBasalCostPerTick x length / 1.26 per tick.
+float axonRentPerTick(const NeuralAxon& axon);
+// D95: the unpaid rent an axon tolerates before it is pruned: the old threshold
+// (kNeuronBasalGraceTicks x kAxonTransitBasalCostPerTick) x length / 1.26 x its grace gene.
+float axonGraceBytes(const NeuralAxon& axon);
+// D86 (b): the fraction of the bytes lost as heat on one hop along a wire of this length,
+// kConversionLossRate x length / 1.26 (at most 1). 1 - this is the hop's efficiency.
+float hopLossRate(float length);
+// D93: a cell's membrane rent, kEntropyRate per socket per tick, wired or sealed (every socket
+// the cell has; socket count will become heritable, D92).
+float socketRentPerTick(const SkeletonNode& node);
+// D96: a cell's basal metabolic cost per tick: kStemCellBasalCostPerTick plus its socket rent
+// (structural, paid by the cell as basal). Everything that treats basal (the due and its debt,
+// the death threshold of kNeuronBasalGraceTicks of basal, the push's one-tick reserve) uses this.
+float cellBasalPerTick(const SkeletonNode& node);
+// The mean upkeep payUpkeep charges a body per tick: every live cell's basal (with socket rent),
+// register and sensing upkeep (taste, or the perceptor's cone: capacity::senseCostPerTick), and
+// every axon's rent that a live cell pays. Activity costs (stroke, plasticity, bites) are not
+// upkeep and are left out. For telemetry (the inspector).
+float meanUpkeepPerTick(const Organism& organism);
+
 // --- Genes ----------------------------------------------------------------------------------
 // Gen-0 seed: write seed values (jittered) into every gene of a freshly built camper.
 void seedGenes(Organism& organism, Rng& rng);
@@ -83,23 +121,22 @@ int bestTemplate(const EnergyRegister& reg, const RegisterInputs& inputs, float*
 // Register upkeep slots: templates x wired sockets (sockets holding an outbound capped axon to a
 // live cell); each pays kRegisterSlotUpkeepPerTick per tick.
 std::size_t registerSlotCount(const Organism& organism, const SkeletonNode& node);
-// A cell may push into its empty sockets (fruit) unless it is a placenta (a cord's destination,
-// in a bud or a colony) or a built cell of a bud in gestation. Before push v2 only a computer
-// outside a bud could start one; in gestation a bud cell's sockets for loci not built yet are
-// empty, and a placenta's seed drives every socket.
-bool cellCanFruit(const Organism& organism, std::uint32_t id);
 // Bytes a drive of 1 pushes into a bud sac per tick: the bandwidth of the cord the sac becomes
 // (the organism's cord axon feed-weight gene, D33), max(1, floor(feedWeight x channel capacity)).
 int sacFeedBandwidth(const Organism& organism);
 // The push (replaces gradient conveyance). Every live cell's best template sets its routing
 // vector; every capped axon to a live cell (cords included) carries drive[its socket at the
 // sender] x its own bandwidth (twins each their own bandwidth, from the socket's one drive), the
-// fill gradient ignored; a drive on an empty socket of a cell not in a bud pushes the same way
-// (x sacFeedBandwidth) into that socket's bud sac. All flows are computed from start-of-phase
+// fill gradient ignored, whatever the socket's type. A drive on a socket with no outbound axon
+// does what the socket's type says (D71, 2026-11-27): on an empty bud site with room it pushes
+// the same way (x sacFeedBandwidth) into that socket's bud sac; on a junction (a planned
+// neighbour not built yet, a broken bond), a vent or a flagellum it moves nothing for now (vent
+// and flagellum: hooks in push), and the energy stays with the sender. All flows are computed from start-of-phase
 // stores, then each sender's flows are scaled to its spendable store (held less its own one-tick
 // upkeep) and each receiver's to its room (a sac's room: the placenta capacity gene less what it
 // holds); whole bytes by stochastic rounding, never past the sender's store or the receiver's
-// capacity. Every hop pays the world entropy rate (kAxonHopEta) as heat, paid by the sender.
+// capacity. Every hop pays the hop loss of its wire as heat (hopLossRate of the axon's length;
+// into a sac, of the cord length the sac becomes; D86), paid by the sender.
 // Hebbian feed-weight learning updates every axon's bandwidth from what it carried.
 void push(Organism& organism, std::uint64_t simTick, Rng& rng);
 // Units held in the organism's bud sacs.
@@ -108,7 +145,8 @@ std::uint64_t organismSacStore(const Organism& organism);
 // entropy rate (as a shell does). Removes the sac. Returns the units released (before entropy).
 std::uint64_t releaseSac(Organism& organism, std::size_t sacIndex, EnergonField& field, Rng& rng);
 
-// Basal + register (per template per wired socket) + inbound-axon upkeep, with debt. Kills cells / prunes axons past the grace amount.
+// Basal + socket rent (D93) + register (per template per wired socket) + inbound-axon rent
+// (length-scaled, D86), with debt. Kills cells / prunes axons past the grace amount.
 void payUpkeep(Organism& organism, EnergonField& field, Rng& rng);
 // Three-factor plasticity on every axon's believe weight; costs the receiving cell energy.
 void learn(Organism& organism, Rng& rng);

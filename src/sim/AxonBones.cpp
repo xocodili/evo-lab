@@ -97,8 +97,11 @@ std::uint8_t boneEndSocket(const NeuralAxon& axon, std::uint32_t nodeId) {
   return socket;
 }
 
-std::uint8_t nearestFreeSocket(float direction, const bool* taken) {
+int handSocketStep(Handedness hand) { return hand == Handedness::Left ? 1 : -1; }
+
+std::uint8_t nearestFreeSocket(float direction, const bool* taken, Handedness hand) {
   constexpr float kTieRad = 1.0e-4f;  // engineering tolerance for float round trips of angles
+  const bool left = hand == Handedness::Left;
   int best = -1;
   float bestAbs = 0.0f;
   float bestSigned = 0.0f;
@@ -113,9 +116,11 @@ std::uint8_t nearestFreeSocket(float direction, const bool* taken) {
     const float delta = normalizeAngle(hubSocketAngleRad(0.0f, slot) - direction);
     const float a = std::fabs(delta);
     const bool nearer = best < 0 || a < bestAbs - kTieRad;
-    // Equally near: the socket on the negative turn first.
-    const bool tieNegative = best >= 0 && std::fabs(a - bestAbs) <= kTieRad && delta < bestSigned;
-    if (nearer || tieNegative) {
+    // Equally near: the organism's hand (D67). Right-handed: the clockwise one (the negative
+    // turn, the old rule); left-handed: the anticlockwise one (the positive turn).
+    const bool tie = best >= 0 && std::fabs(a - bestAbs) <= kTieRad;
+    const bool handWins = tie && (left ? delta > bestSigned : delta < bestSigned);
+    if (nearer || handWins) {
       best = slot;
       bestAbs = a;
       bestSigned = delta;
@@ -163,7 +168,12 @@ void seatEnd(const Organism& organism, NeuralAxon& axon, bool src) {
       taken[socket] = true;
     }
   }
-  endSocketRef(axon, src) = nearestFreeSocket(axonBoneDirectionFrom(axon, nodeId), taken);
+  // The bone's direction in the cell's own socket frame (D88: 0 but for a child's cell in its
+  // parent's body).
+  const SkeletonNode* cell = organism.findNode(nodeId);
+  const float frame = cell != nullptr ? cell->socketFrameTurn : 0.0f;
+  endSocketRef(axon, src) = nearestFreeSocket(
+      normalizeAngle(axonBoneDirectionFrom(axon, nodeId) - frame), taken, organism.handedness);
 }
 
 }  // namespace
@@ -224,7 +234,7 @@ void seatAxonSocketsFromAssembly(Organism& organism) {
                      });
     bool taken[kWorldHubSocketCount] = {};
     for (const Neighbour& n : neighbours) {
-      const std::uint8_t socket = nearestFreeSocket(n.direction, taken);
+      const std::uint8_t socket = nearestFreeSocket(n.direction, taken, organism.handedness);
       taken[socket] = true;
       for (NeuralAxon& axon : organism.neuralAxons) {
         if (axon.srcNodeId == node.id && axon.dstNodeId == n.id) {
@@ -454,41 +464,17 @@ bool openBoneEndSegment(const Organism& organism, const NeuralAxon& axon, float&
   }
   x1 = end->worldX;
   z1 = end->worldZ;
-  // Breadth first over the tree from the open end to the live cell: the first step is the edge.
-  const std::vector<SkeletonLink>& tree = organism.skeletonLinks();
-  std::vector<std::uint32_t> ids{end->id};
-  std::vector<std::uint32_t> firstStep{0u};
-  std::uint32_t step = 0;
-  for (std::size_t k = 0; k < ids.size() && step == 0; ++k) {
-    for (const SkeletonLink& link : tree) {
-      std::uint32_t next = 0;
-      if (link.parentNodeId == ids[k]) {
-        next = link.childNodeId;
-      } else if (link.childNodeId == ids[k]) {
-        next = link.parentNodeId;
-      } else {
-        continue;
-      }
-      if (std::find(ids.begin(), ids.end(), next) != ids.end()) {
-        continue;
-      }
-      ids.push_back(next);
-      firstStep.push_back(k == 0 ? next : firstStep[k]);
-      if (next == liveId) {
-        step = firstStep.back();
-        break;
-      }
-    }
-  }
-  const SkeletonNode* from = step != 0 ? organism.findNode(step) : live;
-  x0 = from->worldX;
-  z0 = from->worldZ;
+  // Every bone is held (D79, 2026-11-27): a loop-closing bone lies straight between its cells,
+  // as a tree edge does, so the open end's segment is the bone itself.
+  x0 = live->worldX;
+  z0 = live->worldZ;
   return true;
 }
 
 void collectBoneSegments(const Organism& organism, std::vector<BoneSegment>& out) {
   out.clear();
-  for (const SkeletonLink& link : organism.skeletonLinks()) {
+  // Every pair edge: the tree's and the loop-closing ones (every bone is held, D79).
+  for (const SkeletonLink& link : organism.bonePairs()) {
     const SkeletonNode* a = organism.findNode(link.parentNodeId);
     const SkeletonNode* b = organism.findNode(link.childNodeId);
     if (a == nullptr || b == nullptr) {
@@ -617,7 +603,7 @@ void seatAxonBonesFromAssembly(Organism& organism) {
         }
       }
     }
-    axon.boneMuscle = false;
+    // Its muscle flag is its own (a fresh axon's is false; a genome-built one's is its gene).
     if (reached && rx * rx + rz * rz > 1.0e-10f) {
       axon.boneRestLength = std::hypot(rx, rz);
       axon.boneAngle = std::atan2(rx, rz);

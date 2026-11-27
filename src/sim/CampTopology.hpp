@@ -9,11 +9,16 @@
 
 namespace evolab {
 
-inline constexpr std::uint32_t kCampPerceptorId = 1;
-inline constexpr std::uint32_t kCampMouthId = 2;
-inline constexpr std::uint32_t kCampComputerId = 3;
-inline constexpr std::uint32_t kCampActuatorId = 4;
+// Gen-0 locus (and node) ids, in the gen-0 kite's build order (D85, 2026-11-27): Mouth, Actuator,
+// Perceptor, Computer. Id 0 is "no cell" everywhere in the body code, so the ids start at 1: the
+// build order is [1, 2, 3, 4], i.e. the loci 0..3 in order. Until 2026-11-27 (the torpedo) they
+// were P 1, M 2, C 3, A 4.
+inline constexpr std::uint32_t kCampMouthId = 1;
+inline constexpr std::uint32_t kCampActuatorId = 2;
+inline constexpr std::uint32_t kCampPerceptorId = 3;
+inline constexpr std::uint32_t kCampComputerId = 4;
 
+// Legacy torpedo chain (A -> C -> P -> M), for bodies built as one by tests; gen-0 is the kite.
 inline constexpr std::pair<std::uint32_t, std::uint32_t> kCampTorpedoChainLinks[] = {
     {kCampActuatorId, kCampComputerId},
     {kCampComputerId, kCampPerceptorId},

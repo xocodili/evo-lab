@@ -9,6 +9,7 @@
 #include "sim/NeuronSignal.hpp"
 #include "sim/StemPhysicsConstants.hpp"
 #include "sim/AxonBones.hpp"
+#include "sim/GrowthPlacement.hpp"
 
 #include <algorithm>
 #include <array>
@@ -16,6 +17,45 @@
 #include <vector>
 
 namespace evolab::stem {
+
+// --- What wiring and membrane cost (D84, D86, D93) ------------------------------------------
+
+float axonBoneLength(const NeuralAxon& axon) {
+  return axon.boneRestLength >= 0.0f ? axon.boneRestLength : nominalBoneLength(kWorldCellSize);
+}
+
+float boneLengthRatio(float length) {
+  return std::max(0.0f, length) / nominalBoneLength(kWorldCellSize);
+}
+
+float lengthPricedCost(float base, float length) {
+  return base * boneLengthRatio(length);
+}
+
+float lengthBuildCost(float length) {
+  return lengthPricedCost(static_cast<float>(kParthenogenesisStepBasalCost), length);
+}
+
+float axonRentPerTick(const NeuralAxon& axon) {
+  return static_cast<float>(kAxonTransitBasalCostPerTick) * boneLengthRatio(axonBoneLength(axon));
+}
+
+float axonGraceBytes(const NeuralAxon& axon) {
+  return static_cast<float>(kNeuronBasalGraceTicks) * axonRentPerTick(axon) *
+         std::max(0.0f, axon.upkeepGraceGene);
+}
+
+float hopLossRate(float length) {
+  return std::min(1.0f, kConversionLossRate * boneLengthRatio(length));
+}
+
+float socketRentPerTick(const SkeletonNode& node) {
+  return static_cast<float>(node.socketTypes.size()) * kEntropyRate;
+}
+
+float cellBasalPerTick(const SkeletonNode& node) {
+  return static_cast<float>(kStemCellBasalCostPerTick) + socketRentPerTick(node);
+}
 
 namespace {
 
@@ -49,12 +89,14 @@ bool axonConnected(Organism& organism, const NeuralAxon& axon, SkeletonNode*& sr
   return src != nullptr && dst != nullptr && isCell(*src) && isCell(*dst);
 }
 
-// Fixed per-tick upkeep the cell must pay: its own basal plus every inbound connected axon.
-std::uint32_t fixedUpkeepPerTick(const Organism& organism, const SkeletonNode& node) {
-  std::uint32_t upkeep = kStemCellBasalCostPerTick;
+// Fixed per-tick upkeep the cell must pay: its own basal (with its socket rent, D96) plus every
+// inbound connected axon's rent (length-scaled, D86; their means, the whole bytes are drawn in
+// payUpkeep).
+float fixedUpkeepPerTick(const Organism& organism, const SkeletonNode& node) {
+  float upkeep = cellBasalPerTick(node);
   for (const NeuralAxon& axon : organism.neuralAxons) {
     if (axon.dstNodeId == node.id && axon.uncappedNodeId == 0) {
-      upkeep += kAxonTransitBasalCostPerTick;
+      upkeep += axonRentPerTick(axon);
     }
   }
   return upkeep;
@@ -350,11 +392,13 @@ void recycleDyingStores(Organism& organism, const std::vector<SkeletonNode*>& dy
       continue;
     }
     SkeletonNode& to = *toOf[k];
+    // The hop loss of this wire's length (D86).
+    const float eta = 1.0f - hopLossRate(axonBoneLength(organism.neuralAxons[k]));
     const std::uint32_t delivered = std::min<std::uint32_t>(
-        carried, rng.roundStochastic(static_cast<float>(carried) * kAxonHopEta));
+        carried, rng.roundStochastic(static_cast<float>(carried) * eta));
     organism.ledgerHeat += carried - delivered;
     for (std::uint32_t i = 0; i < delivered; ++i) {
-      to.store.push_back(energonHopCoolByte(payloads[k][i], kAxonHopEta));
+      to.store.push_back(energonHopCoolByte(payloads[k][i], eta));
     }
     to.ledgerAxonIn += delivered;
     to.conveyInBytesTotal += delivered;
@@ -646,21 +690,6 @@ bool outboundToLiveCell(const Organism& organism, const SkeletonNode& node, cons
 
 }  // namespace
 
-bool cellCanFruit(const Organism& organism, std::uint32_t id) {
-  for (const BudState& bud : organism.buds) {
-    if (bud.placentaNodeId == id ||
-        std::find(bud.builtNodeIds.begin(), bud.builtNodeIds.end(), id) != bud.builtNodeIds.end()) {
-      return false;
-    }
-  }
-  for (const NeuralAxon& axon : organism.neuralAxons) {
-    if (axon.cord && axon.dstNodeId == id) {
-      return false;  // a placenta, a bud's or a colony's
-    }
-  }
-  return true;
-}
-
 std::size_t registerSlotCount(const Organism& organism, const SkeletonNode& node) {
   if (node.energyRegister.templates.empty()) {
     return 0;
@@ -774,17 +803,47 @@ void push(Organism& organism, std::uint64_t simTick, Rng& rng) {
     }
   }
   const int sacBandwidth = sacFeedBandwidth(organism);
+  // A drive on an empty socket fills a sac only where a placenta would fit (GrowthPlacement.hpp,
+  // 2026-11-27): an empty socket with no room is not somewhere a cell can grow, so the drive
+  // there delivers nothing and the energy stays with the sender. A sac already there is then
+  // unfed and decays by the sac rule (forgetTicks). Every live cell may fruit (D65, 2026-11-27:
+  // placentas and cells of a bud in gestation included; valves copy exactly, so whether they
+  // do is left to physics and selection).
+  //
+  // Socket types (D71, 2026-11-27): what a drive on a socket with no outbound axon does depends
+  // on the socket's type. Only a bud site fills a sac. A junction with no axon (a planned
+  // neighbour not built yet, a broken bond), a vent and a flagellum move nothing for now: the
+  // energy stays with the sender. (An axon in a socket carries the drive whatever the type, above.)
+  const float placentaBone = placentaBoneLength(organism);
   for (std::size_t i = 0; i < nodeCount; ++i) {
     SkeletonNode& node = organism.nodes[i];
-    if (!isCell(node) || !cellCanFruit(organism, node.id)) {
+    if (!isCell(node)) {
       continue;
     }
     for (std::uint8_t s = 0; s < kRegisterSocketCount; ++s) {
       const float drive = routing[i][s];
-      if (drive > 0.0f && socketEmpty(organism, node.id, s)) {
-        flows.push_back({&node, nullptr, static_cast<std::size_t>(-1), s, sacBandwidth,
-                         static_cast<double>(drive) * static_cast<double>(sacBandwidth), 0,
-                         (1ULL << 63) | (static_cast<std::uint64_t>(node.id) << 8) | s});
+      if (drive <= 0.0f) {
+        continue;
+      }
+      switch (node.socketTypes[s]) {
+        case SocketType::BudSite:
+          if (socketAvailableForGrowth(organism, node.id, s, placentaBone, kWorldCellSize)) {
+            flows.push_back({&node, nullptr, static_cast<std::size_t>(-1), s, sacBandwidth,
+                             static_cast<double>(drive) * static_cast<double>(sacBandwidth), 0,
+                             (1ULL << 63) | (static_cast<std::uint64_t>(node.id) << 8) | s});
+          }
+          break;
+        case SocketType::Junction:
+          // No axon here (or only inbound ones): nothing to push along. Moves nothing.
+          break;
+        case SocketType::Vent:
+          // HOOK (venting, next agent): a vent emits into the water: a leaky sac, coloured bytes
+          // into the field at the cell. Not built: for now the drive moves nothing.
+          break;
+        case SocketType::Flagellum:
+          // HOOK (flagellum, semantics pending Paul): thrust. Not built: for now the drive moves
+          // nothing.
+          break;
       }
     }
   }
@@ -914,8 +973,9 @@ void push(Organism& organism, std::uint64_t simTick, Rng& rng) {
          return cap > f.to->store.size() ? cap - f.to->store.size() : 0;
        });
 
-  // 5. Take every payload first (from start-of-phase stores), then deliver. Each hop pays the
-  //    world entropy rate as heat; the sender paid for the bytes that left it.
+  // 5. Take every payload first (from start-of-phase stores), then deliver. Each hop pays its
+  //    wire's hop loss as heat (the world entropy rate per nominal bone of length, D86); the
+  //    sender paid for the bytes that left it.
   std::vector<std::vector<std::uint8_t>> payloads(flows.size());
   for (std::size_t f = 0; f < flows.size(); ++f) {
     Flow& flow = flows[f];
@@ -938,8 +998,13 @@ void push(Organism& organism, std::uint64_t simTick, Rng& rng) {
     if (carried == 0) {
       continue;
     }
+    // The hop loss of the wire's length (D86): the axon's bone, or into a sac the cord length the
+    // sac becomes.
+    const float eta = 1.0f - hopLossRate(flow.axon < axonCount
+                                             ? axonBoneLength(organism.neuralAxons[flow.axon])
+                                             : placentaBone);
     const std::uint32_t delivered = std::min<std::uint32_t>(
-        carried, flowRng[f].roundStochastic(static_cast<float>(carried) * kAxonHopEta));
+        carried, flowRng[f].roundStochastic(static_cast<float>(carried) * eta));
     organism.ledgerHeat += carried - delivered;
     std::vector<std::uint8_t>* into = nullptr;
     if (flow.to != nullptr) {
@@ -960,7 +1025,7 @@ void push(Organism& organism, std::uint64_t simTick, Rng& rng) {
       into = &sac->store;
     }
     for (std::uint32_t b = 0; b < delivered; ++b) {
-      into->push_back(energonHopCoolByte(payloads[f][b], kAxonHopEta));
+      into->push_back(energonHopCoolByte(payloads[f][b], eta));
     }
   }
 
@@ -980,25 +1045,63 @@ void updateFeedWeight(NeuralAxon& axon, std::uint32_t carried, int bandwidth, fl
   axon.feedWeight = std::clamp(axon.feedWeight, 0.01f, 1.0f);
 }
 
+namespace {
+
+// Who pays an axon's rent (payUpkeep): a capped axon's receiver; an open one's live end. 0 with
+// `free` set: an open axon with no live end (dead tissue, costs nothing).
+std::uint32_t axonRentPayerId(const Organism& organism, const NeuralAxon& axon, bool& free) {
+  free = false;
+  if (axon.uncappedNodeId == 0) {
+    return axon.dstNodeId;
+  }
+  const std::uint32_t liveEnd = axonLiveEndNodeId(organism, axon);
+  free = liveEnd == 0 || organism.findNode(liveEnd) == nullptr;
+  return liveEnd;
+}
+
+}  // namespace
+
+float meanUpkeepPerTick(const Organism& organism) {
+  float upkeep = 0.0f;
+  for (const SkeletonNode& node : organism.nodes) {
+    if (!isCell(node)) {
+      continue;
+    }
+    upkeep += cellBasalPerTick(node) +
+              static_cast<float>(registerSlotCount(organism, node)) * kRegisterSlotUpkeepPerTick +
+              capacity::senseCostPerTick(node);
+  }
+  for (const NeuralAxon& axon : organism.neuralAxons) {
+    bool free = false;
+    const SkeletonNode* payer = organism.findNode(axonRentPayerId(organism, axon, free));
+    if (!free && payer != nullptr && isCell(*payer)) {
+      upkeep += axonRentPerTick(axon);
+    }
+  }
+  return upkeep;
+}
+
 void payUpkeep(Organism& organism, EnergonField& field, Rng& rng) {
-  // Basal first (cell life) with the register's upkeep (per template per wired socket) and, for a cell
-  // that stem-tastes, its taste upkeep (D42); then each inbound axon's upkeep (paid by the
-  // receiving cell). Fractional costs are charged by stochastic rounding.
+  // Basal first (cell life; with its socket rent, D93/D96: every socket, wired or sealed, is
+  // structural basal), then the register's upkeep (per template per wired socket) and the cell's
+  // sensing upkeep (D42 taste; D94 the perceptor's cone, at the same price per area); then each
+  // inbound axon's rent, scaled by its length (D86; paid by the receiving cell). Fractional costs
+  // are charged by stochastic rounding on the organism's tick stream.
   for (SkeletonNode& node : organism.nodes) {
     if (!isCell(node)) {
       continue;
     }
+    const std::uint32_t basalDue = rng.roundStochastic(cellBasalPerTick(node));
     const std::size_t slots = registerSlotCount(organism, node);
     const std::uint32_t registerDue =
         slots > 0 ? rng.roundStochastic(static_cast<float>(slots) * kRegisterSlotUpkeepPerTick) : 0;
-    const std::uint32_t tasteDue =
-        capacity::stemTastes(node)
-            ? rng.roundStochastic(capacity::tasteCostPerTick(node.tasteRadiusFactor))
-            : 0;
-    const std::uint32_t due = node.debtBytes + kStemCellBasalCostPerTick + registerDue + tasteDue;
+    const float senseCost = capacity::senseCostPerTick(node);
+    const std::uint32_t tasteDue = senseCost > 0.0f ? rng.roundStochastic(senseCost) : 0;
+    const std::uint32_t due = node.debtBytes + basalDue + registerDue + tasteDue;
     const std::uint32_t paid = spendFromCell(organism, node, due);
     node.debtBytes = due - paid;
-    // Telemetry: debt and basal are paid first, then the register, then taste.
+    // Telemetry: debt and basal (socket rent included) are paid first, then the register, then
+    // taste.
     const std::uint32_t aheadOfRegister = due - registerDue - tasteDue;
     const std::uint32_t aheadOfTaste = due - tasteDue;
     node.registerUpkeepPaidTotal +=
@@ -1010,14 +1113,9 @@ void payUpkeep(Organism& organism, EnergonField& field, Rng& rng) {
                            : 0;
   }
   for (NeuralAxon& axon : organism.neuralAxons) {
-    SkeletonNode* payer = nullptr;
-    if (axon.uncappedNodeId == 0) {
-      payer = organism.findNode(axon.dstNodeId);
-    } else {
-      const std::uint32_t liveEnd = axonLiveEndNodeId(organism, axon);
-      payer = liveEnd != 0 ? organism.findNode(liveEnd) : nullptr;
-    }
-    if (axon.uncappedNodeId != 0 && payer == nullptr) {
+    bool free = false;
+    SkeletonNode* payer = organism.findNode(axonRentPayerId(organism, axon, free));
+    if (free) {
       // An open axon with no live end: a bone of dead tissue (both its cells died). It carries
       // nothing and costs nothing; it is deleted with its cells at the end of the tick (D55).
       continue;
@@ -1026,18 +1124,21 @@ void payUpkeep(Organism& organism, EnergonField& field, Rng& rng) {
       axon.transitArrearsTicks = static_cast<std::uint16_t>(kNeuronBasalGraceTicks);
       continue;
     }
-    const std::uint32_t due = axon.upkeepDebtBytes + kAxonTransitBasalCostPerTick;
+    // Its rent scales with its length (D86); so does the debt it tolerates, times its grace
+    // gene (D95).
+    const std::uint32_t due = axon.upkeepDebtBytes + rng.roundStochastic(axonRentPerTick(axon));
     const std::uint32_t paid = spendFromCell(organism, *payer, due);
     axon.upkeepDebtBytes = due - paid;
-    if (axon.upkeepDebtBytes > kNeuronBasalGraceTicks * kAxonTransitBasalCostPerTick) {
+    if (static_cast<float>(axon.upkeepDebtBytes) > axonGraceBytes(axon)) {
       axon.transitArrearsTicks = static_cast<std::uint16_t>(kNeuronBasalGraceTicks);
     }
   }
-  // Every cell past the grace amount dies in the same phase (one simultaneous death).
+  // Every cell past the grace amount (kNeuronBasalGraceTicks of its basal, socket rent included,
+  // D96) dies in the same phase (one simultaneous death).
   std::vector<std::uint32_t> dying;
   for (const SkeletonNode& node : organism.nodes) {
-    if (isCell(node) &&
-        node.debtBytes > kNeuronBasalGraceTicks * kStemCellBasalCostPerTick) {
+    if (isCell(node) && static_cast<float>(node.debtBytes) >
+                            static_cast<float>(kNeuronBasalGraceTicks) * cellBasalPerTick(node)) {
       dying.push_back(node.id);
     }
   }
@@ -1321,6 +1422,9 @@ DisposalReport disposeDeadCells(Organism& organism, EnergonField& field, Rng& rn
         // Opened at death by transitionAxonsOnNeuronDeath; this only guards a cell marked dead
         // directly (a test): it opens at the removed end.
         axon.uncappedNodeId = srcDead ? axon.srcNodeId : axon.dstNodeId;
+      }
+      if (srcDead) {
+        silenceAxonFromDeadCell(axon);  // D66: idempotent after a death through killCells
       }
       axon.transitArrearsTicks = 0;
       ++report.axonsFreed;

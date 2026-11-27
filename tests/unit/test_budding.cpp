@@ -14,8 +14,10 @@
 #include "sim/CellPopulation.hpp"
 #include "sim/Energon.hpp"
 #include "sim/Genome.hpp"
+#include "sim/GrowthPlacement.hpp"
 #include "sim/NeuronStem.hpp"
 #include "sim/OrganismHgt.hpp"
+#include "sim/OrganismKinematicBirth.hpp"
 #include "sim/OrganismParthenogenesis.hpp"
 #include "sim/SimConfig.hpp"
 #include "sim/StemPhysics.hpp"
@@ -192,10 +194,10 @@ bool axonGenesEqual(const evolab::AxonGenes& a, const evolab::AxonGenes& b) {
 void requireOrganismGenesEqual(const evolab::OrganismGenes& a, const evolab::OrganismGenes& b) {
   CHECK(a.peripheralStoreCapFactor == b.peripheralStoreCapFactor);
   CHECK(a.hubStoreCapFactor == b.hubStoreCapFactor);
-  CHECK(a.senseRadiusFactor == b.senseRadiusFactor);
   CHECK(a.tumbleRateFactor == b.tumbleRateFactor);
   CHECK(a.tumbleTurnFactor == b.tumbleTurnFactor);
   CHECK(a.tumbleChiralityBias == b.tumbleChiralityBias);
+  CHECK(a.handedness == b.handedness);
   CHECK(a.perceptorLightWeight == b.perceptorLightWeight);
   CHECK(a.eligibilityTicks == b.eligibilityTicks);
   CHECK(a.forgetTicks == b.forgetTicks);
@@ -204,6 +206,9 @@ void requireOrganismGenesEqual(const evolab::OrganismGenes& a, const evolab::Org
 bool locusGenesEqual(const evolab::LocusGenes& a, const evolab::LocusGenes& b) {
   return a.activationBias == b.activationBias && a.stemStateFuelWeight == b.stemStateFuelWeight &&
          a.tasteRadiusFactor == b.tasteRadiusFactor &&
+         a.senseConeDirection == b.senseConeDirection &&
+         a.senseConeHalfAngle == b.senseConeHalfAngle &&
+         a.senseConeRangeFactor == b.senseConeRangeFactor &&
          a.energyRegister.templates.size() == b.energyRegister.templates.size();
 }
 
@@ -232,6 +237,9 @@ void requireGenomesEqual(const evolab::Genome& a, const evolab::Genome& b, float
     CHECK(ga->activationBias == gb->activationBias);
     CHECK(ga->stemStateFuelWeight == gb->stemStateFuelWeight);
     CHECK(ga->tasteRadiusFactor == gb->tasteRadiusFactor);
+    CHECK(ga->senseConeDirection == gb->senseConeDirection);  // D94 sense cone
+    CHECK(ga->senseConeHalfAngle == gb->senseConeHalfAngle);
+    CHECK(ga->senseConeRangeFactor == gb->senseConeRangeFactor);
     CHECK(ga->startingStore == gb->startingStore);
   }
   requireFruitingGenesEqual(a.fruiting, b.fruiting);
@@ -265,6 +273,45 @@ bool within(float child, float parent, float rate, bool additive) {
 // --- fruiting factory (D33) ----------------------------------------------------------------
 
 // The cord bone (hub -> placenta) of the organism's first bud.
+// Socket types (D71, 2026-11-27): only a bud site holds a sac or a cord. A mutant gene value for
+// fixtures whose test is not about which socket is a bud site: the first socket of `cellId` from
+// socket 0 upward that is available for growth (empty, with room for a placenta) becomes a bud
+// site, or with `every` each such socket (the rule before socket types: any empty socket with
+// room could hold a sac or a cord). Returns the first, or -1.
+// The dual-computer fixture's arms only (C3-P1, C3-M2, C3-C4, C4-A5, both ways). Since every
+// bone is held (D79, 2026-11-27) the factory's long-range wires (P-M, P-C4, M-A5, ...) are held
+// straight across its hub, and a placenta has room at no socket of either computer. The tests that
+// use it are about the per-computer gate, not the wiring.
+void keepDualArmsOnly(evolab::Organism& o) {
+  static constexpr std::pair<std::uint32_t, std::uint32_t> kArms[] = {{3, 1}, {3, 2}, {3, 4}, {4, 5}};
+  o.neuralAxons.erase(
+      std::remove_if(o.neuralAxons.begin(), o.neuralAxons.end(),
+                     [](const evolab::NeuralAxon& a) {
+                       for (const auto& arm : kArms) {
+                         if ((a.srcNodeId == arm.first && a.dstNodeId == arm.second) ||
+                             (a.srcNodeId == arm.second && a.dstNodeId == arm.first)) {
+                           return false;
+                         }
+                       }
+                       return true;
+                     }),
+      o.neuralAxons.end());
+}
+
+int giveBudSite(evolab::Organism& o, std::uint32_t cellId, bool every = false) {
+  int first = -1;
+  for (std::uint8_t s = 0; s < evolab::kWorldHubSocketCount; ++s) {
+    if (evolab::socketAvailableForGrowth(o, cellId, s, evolab::placentaBoneLength(o), kCell)) {
+      o.findNode(cellId)->socketTypes[s] = evolab::SocketType::BudSite;
+      first = first < 0 ? s : first;
+      if (!every) {
+        break;
+      }
+    }
+  }
+  return first;
+}
+
 const evolab::SkeletonLink* cordBone(const evolab::Organism& o) {
   if (o.buds.empty()) {
     return nullptr;
@@ -447,11 +494,13 @@ TEST_CASE("budding 0: genome round trip, with and without entropy", "[budding]")
   REQUIRE(germline.axons.size() == evolab::kCampDevelopmentalAxonCount);
   // Bones are on the axons (2026-11-26): no chain records; the three chain pairs carry them.
   CHECK(germline.morphology.chains.empty());
-  int chainBones = 0;
+  int muscleBones = 0;
   for (const evolab::AxonGenes& a : germline.axons) {
-    chainBones += a.boneMuscle ? 1 : 0;  // the gen-0 chain axons (both ways) are the muscles
+    muscleBones += a.boneMuscle ? 1 : 0;  // every gen-0 kite bone is a muscle (D90)
   }
-  REQUIRE(chainBones == 2 * static_cast<int>(evolab::kCampTorpedoChainSegmentCount));
+  // Since 2026-11-27 gen-0 is the kite (D79) and all six of its bones are muscles, both ways (D90;
+  // was four sides: 8; the torpedo's three chain bones: 6).
+  REQUIRE(muscleBones == 12);
   // The genes that used to be lost at birth are in the genome.
   CHECK(germline.organism.eligibilityTicks == parent.eligibilityTicks);
   CHECK(germline.organism.forgetTicks == parent.forgetTicks);
@@ -523,7 +572,7 @@ TEST_CASE("budding 0: genome round trip, with and without entropy", "[budding]")
       const evolab::OrganismGenes& p = germline.organism;
       const evolab::OrganismGenes& q = c.organism;
       const std::vector<std::pair<float, float>> scaled = {
-          {q.senseRadiusFactor, p.senseRadiusFactor},   {q.tumbleRateFactor, p.tumbleRateFactor},
+          {q.tumbleRateFactor, p.tumbleRateFactor},
           {q.tumbleTurnFactor, p.tumbleTurnFactor},     {q.eligibilityTicks, p.eligibilityTicks},
           {q.forgetTicks, p.forgetTicks},
           {q.hubStoreCapFactor, p.hubStoreCapFactor}};
@@ -543,6 +592,19 @@ TEST_CASE("budding 0: genome round trip, with and without entropy", "[budding]")
             within(c.loci[k].tasteRadiusFactor, germline.loci[k].tasteRadiusFactor, r, false) ? 0
                                                                                               : 1;
         varied += c.loci[k].tasteRadiusFactor != germline.loci[k].tasteRadiusFactor ? 1 : 0;
+        // Sense cone (D94): the direction additive, the half-angle and the range multiplicative.
+        outOfBounds += within(c.loci[k].senseConeDirection, germline.loci[k].senseConeDirection, r,
+                              true)
+                           ? 0
+                           : 1;
+        outOfBounds += within(c.loci[k].senseConeHalfAngle, germline.loci[k].senseConeHalfAngle, r,
+                              false)
+                           ? 0
+                           : 1;
+        outOfBounds += within(c.loci[k].senseConeRangeFactor,
+                              germline.loci[k].senseConeRangeFactor, r, false)
+                           ? 0
+                           : 1;
       }
       for (std::size_t k = 0; k < c.axons.size(); ++k) {
         const evolab::AxonGenes& a = c.axons[k];
@@ -569,16 +631,30 @@ TEST_CASE("budding 0: genome round trip, with and without entropy", "[budding]")
     CHECK(varied > 1000);
 
     // Structural copy errors happen (each record has a kMisalignmentRate chance).
+    // Since 2026-11-27 (e) the copy also mutates socket types at the structural rate, and a bond
+    // whose junction mutated and finds no socket with room fails (D72): those axons are counted by
+    // the copy's report and added back, so this still counts the structural errors alone. Since
+    // (g) the bond migrates to any socket with room, so in gen-0 copies none fails (this asserted
+    // bondsFailed > 0 when only an existing junction would do).
     int structural = 0;
+    int bondsFailed = 0;
+    int bondsReseated = 0;
     for (int i = 0; i < 400; ++i) {
       evolab::Rng rng(static_cast<std::uint64_t>(i) + 9000);
-      const evolab::Genome c =
-          evolab::copyGenomeWithEntropy(germline, rng, evolab::GenomeCopyRates{0.0f, evolab::kMisalignmentRate});
+      evolab::GenomeCopyReport report;
+      const evolab::Genome c = evolab::copyGenomeWithEntropy(
+          germline, rng, evolab::GenomeCopyRates{0.0f, evolab::kMisalignmentRate}, {}, &report);
       structural += (c.morphology.loci.size() != germline.morphology.loci.size() ||
-                     c.axons.size() != germline.axons.size())
+                     c.axons.size() + static_cast<std::size_t>(report.axonsRemoved) !=
+                         germline.axons.size())
                         ? 1
                         : 0;
+      bondsFailed += report.bondsFailed;
+      bondsReseated += report.bondsReseated;
     }
+    INFO("bondsFailed=" << bondsFailed << " bondsReseated=" << bondsReseated);
+    CHECK(bondsReseated > 0);
+    CHECK(bondsFailed == 0);
     // P(change) per copy = 1 - (1 - rate)^(loci + axons) ~ 0.39 at gen 0 (since D46 the reversal
     // of an edge whose reverse exists adds a twin, so it counts too).
     INFO("structural=" << structural << "/400");
@@ -599,11 +675,26 @@ TEST_CASE("budding 0: genome round trip, with and without entropy", "[budding]")
     CHECK(f.placenta.cell.activationBias == stemCell.activationBias);
     CHECK(f.placenta.cell.stemStateFuelWeight == stemCell.stemStateFuelWeight);
     CHECK(f.placenta.cell.tasteRadiusFactor == stemCell.tasteRadiusFactor);
-    // Push v2 (D57): the placenta is seeded as a mini computer, the computer's hungry / full pair
-    // on every socket (unjittered), so it feeds its bud cells and can save.
+    // Push v2 (D57): the placenta is seeded with the computer's hungry / full pair (unjittered).
+    // Its drives and socket types (Question 12 revisited with socket types, 2026-11-27 (e); was:
+    // every drive 0): the gen-0 plan from the computer's bud site (socket 2) puts its cord in its
+    // socket 6 and its one feed axon, into the child's first cell (D89, 2026-11-27), in its
+    // socket 2. Those are junctions, and the hungry template drives the feed junction at 1.0;
+    // every other drive is 0 and every other socket a vent (no bud site). (Until D89 the
+    // placenta fed every cell: feed junctions 2, 3, 4, 1 for the kite's M, A, P, C, all driven.)
     REQUIRE(f.placenta.cell.energyRegister.templates.size() == 2);
-    CHECK(f.placenta.cell.energyRegister.templates[0].drive[0] == evolab::kPushComputerHungryDriveSeed);
-    CHECK(f.placenta.cell.energyRegister.templates[1].drive[0] == evolab::kPushComputerFullDriveSeed);
+    const evolab::SocketType J = evolab::SocketType::Junction;
+    const evolab::SocketType V = evolab::SocketType::Vent;
+    const evolab::SocketTypes expectedTypes = {V, V, J, V, V, V, J, V};
+    CHECK(f.placenta.cell.socketTypes == expectedTypes);
+    for (std::size_t s = 0; s < evolab::kRegisterSocketCount; ++s) {
+      INFO("socket " << s);
+      const bool feed = s == 2;
+      CHECK(f.placenta.cell.energyRegister.templates[0].drive[s] ==
+            (feed ? evolab::kPushComputerHungryDriveSeed : evolab::kPushEmptySocketDriveSeed));
+      CHECK(f.placenta.cell.energyRegister.templates[1].drive[s] ==
+            evolab::kPushEmptySocketDriveSeed);
+    }
     CHECK(axonGenesEqual(f.placenta.feedAxon, evolab::axonGenesAtSeed()));
     CHECK(f.buildOrder == nodeOrder(parent));
     // Starting stores: the old fixed endowment water-filled by capacity, computed as before.
@@ -625,7 +716,9 @@ TEST_CASE("budding 0: genome round trip, with and without entropy", "[budding]")
       CHECK(node.startingStoreGene == evolab::genomeLocusGenes(germline, node.id)->startingStore);
     }
     // The cord's socket under the 8-socket rule: the torpedo computer's front and back bones
-    // take sockets 0 and 4, so the lowest free socket is 1 (45 degrees from the body axis).
+    // take sockets 0 and 4. Since 2026-11-27 a socket counts only where the placenta has room
+    // (GrowthPlacement.hpp): socket 1 (45 degrees) would put it 0.96 from P, inside it, so the
+    // lowest available socket is 2 (90 degrees, perpendicular to the body axis: the H).
     evolab::Organism mother = parent;
     evolab::Rng rng(3);
     evolab::ParthenogenesisPassOptions exact;
@@ -643,7 +736,7 @@ TEST_CASE("budding 0: genome round trip, with and without entropy", "[budding]")
       std::cout << locus.locusId << ":" << locus.startingStore << ' ';
     }
     std::cout << '\n';
-    CHECK(socketOf(mother, *bone) == 1);
+    CHECK(socketOf(mother, *bone) == 2);
     CHECK(bone->restLength == evolab::nominalBoneLength(kCell));
     const evolab::SkeletonNode* placenta = mother.findNode(mother.buds.front().placentaNodeId);
     CHECK(evolab::capacity::storeCapacity(mother, *placenta) == evolab::kStemCellStorageMaxBytes);
@@ -661,7 +754,10 @@ TEST_CASE("budding 0: genome round trip, with and without entropy", "[budding]")
     f.placenta.cell.tasteRadiusFactor = 0.5f;
     f.placenta.cell.activationBias = 0.31f;
     f.placenta.feedAxon.feedWeightGene = 0.29f;
-    std::reverse(f.buildOrder.begin(), f.buildOrder.end());
+    // A mutant order that keeps the mouth first: the child grows back from its first cell with
+    // its north toward the placenta (D88), so a first cell that is not at the kite's north puts
+    // the placenta inside the child (RESEARCH-LOG 2026-11-27 (j)). Was the whole order reversed.
+    std::reverse(f.buildOrder.begin() + 1, f.buildOrder.end());
     for (evolab::SkeletonNode& node : mother.nodes) {
       node.startingStoreGene += static_cast<float>(node.id) * 3.0f;
     }
@@ -779,8 +875,9 @@ TEST_CASE("budding 0: genome round trip, with and without entropy", "[budding]")
     evolab::Organism mother = parent;
     // Mutant gene values (not tuned constants), set on the body the genome is read from.
     std::vector<std::uint32_t> order = nodeOrder(mother);
-    std::reverse(order.begin(), order.end());
-    std::swap(order[1], order[2]);
+    // The mouth kept first (D88; see "entropy off" above): M, C, A, P. Was C, A, P, M.
+    std::reverse(order.begin() + 1, order.end());
+    std::swap(order[2], order[3]);
     mother.fruiting.buildOrder = order;
     mother.fruiting.cord.restLength = evolab::nominalBoneLength(kCell) * 1.6f;
     mother.fruiting.placenta.storeCapacity = 250000.0f;
@@ -830,14 +927,22 @@ TEST_CASE("budding 0: genome round trip, with and without entropy", "[budding]")
 
   SECTION("factory genes: a child's own bud uses its inherited genes, not the seeds") {
     evolab::Organism mother = parent;
-    mother.fruiting.cord.restLength = evolab::nominalBoneLength(kCell) * 0.8f;
-    mother.fruiting.cord.exitSocket = 6;
+    // Off its seed, but no shorter than a cell diameter: since 2026-11-27 a placenta is placed
+    // only where it has room (GrowthPlacement.hpp), and a cord of 0.8 x nominal (1.01, under the
+    // 1.2 diameter) put it inside its hub, so no socket could hold one.
+    mother.fruiting.cord.restLength = evolab::nominalBoneLength(kCell) * 1.15f;
+    mother.fruiting.cord.exitSocket = 3;
+    // Socket types (D71): the forced start scans bud sites only. A mutant second bud site on the
+    // computer's socket 3 lets the inherited exit-socket gene choose between two. (Was socket 6,
+    // the torpedo's free socket; on the kite C 6 holds the bond to P, so it is never empty.)
+    mother.findNode(mother.computerNodeId)->socketTypes[3] = evolab::SocketType::BudSite;
     mother.fruiting.cord.axon.feedWeightGene = 0.52f;
     mother.fruiting.placenta.storeCapacity = 300001.0f;
     mother.fruiting.placenta.cell.tasteRadiusFactor = 0.4f;
     mother.fruiting.placenta.feedAxon.feedWeightGene = 0.27f;
     std::vector<std::uint32_t> order = nodeOrder(mother);
-    std::rotate(order.begin(), order.begin() + 1, order.end());
+    // The mouth kept first (D88; see "entropy off" above): M, P, C, A. Was A, P, C, M.
+    std::rotate(order.begin() + 1, order.begin() + 2, order.end());
     mother.fruiting.buildOrder = order;
     evolab::ParthenogenesisPassOptions exact;
     exact.copyRates = evolab::GenomeCopyRates{0.0f, 0.0f};
@@ -863,7 +968,7 @@ TEST_CASE("budding 0: genome round trip, with and without entropy", "[budding]")
     const evolab::SkeletonLink* bone = cordBone(child);
     REQUIRE(bone != nullptr);
     CHECK(bone->restLength == mother.fruiting.cord.restLength);
-    CHECK(socketOf(child, *bone) == 6);
+    CHECK(socketOf(child, *bone) == 3);
     const evolab::BudState& bud = child.buds.front();
     const evolab::NeuralAxon* cord = child.findNeuralAxonById(bud.cordAxonId);
     REQUIRE(cord != nullptr);
@@ -964,10 +1069,12 @@ TEST_CASE("budding 1: fed every tick, a camper buds, builds a child and abscises
             << '\n';
   CHECK_FALSE(natural);
 
-  // A computer that drives its empty socket 1 (a mutant gene value) fruits by the push rule:
-  // the sac fills, the placenta is built there, and the drive then flows down the cord.
-  std::cout << "--- budding 1: the computer drives its empty socket 1 at 1.0 ---\n";
-  driveHubSocket(*room.population.findById(room.camperId), 1, 1.0f);
+  // A computer that drives its empty socket 2 (a mutant gene value) fruits by the push rule:
+  // the sac fills, the placenta is built there, and the drive then flows down the cord. (Socket 1
+  // until 2026-11-27: it has no room for a placenta, 0.96 from P, so a drive there now delivers
+  // nothing; GrowthPlacement.hpp.)
+  std::cout << "--- budding 1: the computer drives its empty socket 2 at 1.0 ---\n";
+  driveHubSocket(*room.population.findById(room.camperId), 2, 1.0f);
   timeline = {};
   runGestation(room, 60000, timeline, 2000);
 
@@ -1012,8 +1119,9 @@ TEST_CASE("budding 2: food cut mid-gestation, the bud starves and the parent sur
           "[budding]") {
   SECTION("food cut after the bud's first cell: outcome measured, physics gated") {
     CleanRoom room;
-    // The forced bud's cord takes socket 1; the hub drives it (a mutant gene value).
-    driveHubSocket(*room.population.findById(room.camperId), 1, 1.0f);
+    // The forced bud's cord takes socket 2 (the first with room for its placenta since
+    // 2026-11-27; socket 1 before); the hub drives it (a mutant gene value).
+    driveHubSocket(*room.population.findById(room.camperId), 2, 1.0f);
     evolab::ParthenogenesisPassOptions options;
     options.forceBudStart = true;
     room.population.setReproductionOptions(options);
@@ -1212,6 +1320,10 @@ TEST_CASE("budding 4: one sac per computer: no second bud while its own is in pr
   // Test-only forcing: the capacity gate is skipped, so the sac is the gate that matters.
   evolab::ParthenogenesisPassOptions options;
   options.forceBudStart = true;
+  // Exact copies (integrator, 2026-11-27): this test is about the one-sac rule, not copy entropy.
+  // With entropy on, whether the fixture's plan can be placed depends on the seed (about 4% of
+  // kite copies are blocked), and the perceptor's cone genes moved the draws onto a blocked copy.
+  options.copyRates = evolab::GenomeCopyRates{0.0f, 0.0f};
 
   SECTION("direct: blocked while in progress, free again after the bud is born or fails") {
     CleanRoom room;
@@ -1260,27 +1372,55 @@ TEST_CASE("budding 4: one sac per computer: no second bud while its own is in pr
     // As in budding 2b: the gen-0 hub does not drive the cord's socket, so every placenta dies
     // of debt soon and the bud is released, giving several start / release cycles in a short run.
     room.population.setReproductionOptions(options);
+    // The computer's own buds (hub = the computer), by placenta id. Since 2026-11-27 (D65) a
+    // placenta may fruit too, so the organism's bud list also holds its placentas' buds; this
+    // rule is about the computer's.
+    // A bud is identified by its placenta id and its start tick: a placenta released and a new
+    // one started in the same pass can take the same node id (freshNodeId), so the id alone
+    // missed such a restart (2026-11-27 (e): with socket types the placenta no longer fruits, the
+    // forced cycle is a few ticks long and every restart reused the id).
+    using BudKey = std::pair<std::uint32_t, std::uint64_t>;
+    const auto computerBuds = [](const evolab::Organism& o) {
+      std::vector<BudKey> placentas;
+      for (const evolab::BudState& bud : o.buds) {
+        if (bud.hubNodeId == o.computerNodeId) {
+          placentas.emplace_back(bud.placentaNodeId, bud.startTick);
+        }
+      }
+      return placentas;
+    };
     std::vector<std::uint64_t> starts;
     int releases = 0;
     int startsWhileInProgress = 0;
     int moreThanOneBud = 0;
-    std::size_t budsBefore = 0;
+    std::vector<BudKey> budsBefore;
     for (int t = 0; t < 3000; ++t) {
       room.step();
       const evolab::Organism* camper = room.camper();
       REQUIRE(camper != nullptr);
-      const evolab::ReproductionPassReport& report = room.population.lastReproductionReport();
-      releases += report.budsReleased + report.births;
-      if (report.budsStarted > 0) {
+      const std::vector<BudKey> budsNow = computerBuds(*camper);
+      const auto had = [](const std::vector<BudKey>& v, const BudKey& id) {
+        return std::find(v.begin(), v.end(), id) != v.end();
+      };
+      int ended = 0;
+      for (const BudKey& id : budsBefore) {
+        ended += had(budsNow, id) ? 0 : 1;
+      }
+      releases += ended;
+      int started = 0;
+      for (const BudKey& id : budsNow) {
+        started += had(budsBefore, id) ? 0 : 1;
+      }
+      if (started > 0) {
         starts.push_back(tick(room));
         // A start needs the computer's previous bud (if any) to have ended in this pass, before
         // initiation (release runs first).
-        if (budsBefore > static_cast<std::size_t>(report.budsReleased + report.births)) {
+        if (budsBefore.size() > static_cast<std::size_t>(ended)) {
           ++startsWhileInProgress;
         }
       }
-      moreThanOneBud += camper->buds.size() > 1 ? 1 : 0;
-      budsBefore = camper->buds.size();
+      moreThanOneBud += budsNow.size() > 1 ? 1 : 0;
+      budsBefore = budsNow;
     }
     std::cout << "[budding 4] starts=" << starts.size() << " releases=" << releases
               << " startsWhileInProgress=" << startsWhileInProgress
@@ -1308,8 +1448,17 @@ TEST_CASE("budding 4: one sac per computer: no second bud while its own is in pr
     evolab::Organism& dual = population.front();
     evolab::Rng spawn(21);
     dual.finalizeSpawn(spawn);
+    // Laid out at rest: since 2026-11-27 a placenta is placed only where the body has room
+    // (GrowthPlacement.hpp), and the factory leaves every cell on one point.
+    evolab::layoutNodesFromSkeletonLinks(dual);
+    keepDualArmsOnly(dual);
     REQUIRE(dual.findNode(3)->neuron == NeuronType::Computer);
     REQUIRE(dual.findNode(4)->neuron == NeuronType::Computer);
+    // Socket types (D71): the gen-0 seed puts a computer's bud site on its socket 2 unless a bond
+    // holds it, and the dual factory's arms hold it. Mutant bud sites (fixture) on every socket
+    // of each computer with room, so the test is about the per-computer gate.
+    REQUIRE(giveBudSite(dual, 3, true) >= 0);
+    REQUIRE(giveBudSite(dual, 4, true) >= 0);
     const std::uint64_t now = tick(room);
     const auto eligible = [&](std::uint32_t id) {
       return evolab::budInitiationEligible(dual, *dual.findNode(id), room.world, kCell, now,
@@ -1345,6 +1494,10 @@ TEST_CASE("budding 4: one sac per computer: no second bud while its own is in pr
         901, hub->worldX, hub->worldZ, hub->worldY, 400, tick(room), evolab::nominalBoneLength(kCell)));
     evolab::Rng spawn2(23);
     fresh.front().finalizeSpawn(spawn2);
+    evolab::layoutNodesFromSkeletonLinks(fresh.front());  // laid out at rest, as above
+    keepDualArmsOnly(fresh.front());                         // arms only, as above
+    REQUIRE(giveBudSite(fresh.front(), 3, true) >= 0);  // mutant bud sites, as above
+    REQUIRE(giveBudSite(fresh.front(), 4, true) >= 0);
     std::uint32_t passId = 960;
     const evolab::ReproductionPassReport r1 = evolab::tickParthenogenesisPass(
         fresh, room.energon, room.world, kCell, kHeight, now, passId, options);
@@ -1538,6 +1691,18 @@ TEST_CASE("budding 6: a failed cut makes a colony", "[budding][colony]") {
     for (std::uint32_t computer : {ids.hub, ids.childComputer}) {
       INFO("computer " << computer);
       evolab::Organism again = colony;
+      // Socket types (D71): the parent hub's only bud site holds the colony's cord, so it has no
+      // bud site free; a mutant second bud site (fixture) on its first other socket with room.
+      // The child's computer has its own inherited bud site free. The check is that no bud
+      // bookkeeping is left to block either computer.
+      if (computer == ids.hub) {
+        // The kite's computer has no other socket with room for a placenta one nominal cord out
+        // while its first placenta sits on socket 2 (0 and 4 are 0.96 from M and A; 1 and 3 are
+        // 0.96 from that placenta), so the fixture also lengthens the body's cord gene (mutant
+        // value, 2 x nominal) for this second bud. Was: the bud site alone (torpedo).
+        again.fruiting.cord.restLength = 2.0f * evolab::nominalBoneLength(kCell);
+        REQUIRE(giveBudSite(again, computer) >= 0);
+      }
       REQUIRE(evolab::budInitiationEligible(again, *again.findNode(computer), room.world, kCell,
                                             tick(room), options));
       evolab::Rng rng(computer);

@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <span>
 #include <unordered_map>
 #include <utility>
@@ -337,6 +338,32 @@ engine::core::kinematics::KinematicSkeleton takeKinematicsSkeleton(Organism& org
 void syncCampKinematicsPose(Organism& organism, const engine::core::kinematics::KinematicSkeleton& skeleton,
                             const BarrenWorld& world, float cellSize, float heightScale);
 
+// What the joint state is indexed by: each joint's node, its parent's node and its rest length,
+// in joint order. Bind directions are left out: the mouth-rooted skeleton derives them from the
+// rest pose at the current root yaw, so their float bits move with the body's turn.
+std::uint64_t kinematicSkeletonGraphKey(const engine::core::kinematics::KinematicSkeleton& skeleton) {
+  std::uint64_t h = 1469598103934665603ull;
+  const auto add = [&h](std::uint64_t v) {
+    for (int i = 0; i < 8; ++i) {
+      h ^= (v >> (i * 8)) & 0xFFu;
+      h *= 1099511628211ull;
+    }
+  };
+  add(skeleton.jointCount());
+  add(skeleton.rootNodeId());
+  for (std::size_t j = 0; j < skeleton.jointCount(); ++j) {
+    const engine::core::kinematics::KinematicSkeleton::Joint& joint = skeleton.joint(j);
+    const std::uint32_t parentId =
+        joint.parentIndex < 0 ? 0u
+                              : skeleton.joint(static_cast<std::size_t>(joint.parentIndex)).nodeId;
+    std::uint32_t lengthBits = 0;
+    std::memcpy(&lengthBits, &joint.restLength, sizeof(lengthBits));
+    add((static_cast<std::uint64_t>(joint.nodeId) << 32) | parentId);
+    add(lengthBits);
+  }
+  return h;
+}
+
 // Bones with a free tip (no cell at the open end) as sticks fixed at their live cell, at the
 // tip's pose now (AxonBones.hpp). Rigid with the cell within the step.
 std::vector<engine::core::kinematics::BodyStick> freeTipSticks(Organism& organism) {
@@ -362,6 +389,19 @@ std::vector<engine::core::kinematics::BodyStick> freeTipSticks(Organism& organis
 }
 
 constexpr std::uint8_t kBoneLayer = static_cast<std::uint8_t>(ColliderClass::Bone);
+
+// Every bone is held (D79, 2026-11-27): the pair edges that close a loop over the tree, each at
+// its mean rest length, for the body's bone solve and its colliders (AxonBones.hpp).
+std::vector<engine::core::kinematics::LoopBone> heldLoopBones(const Organism& organism) {
+  std::vector<engine::core::kinematics::LoopBone> loops;
+  for (const SkeletonLink& link : organism.bonePairs()) {
+    if (link.inTree) {
+      continue;
+    }
+    loops.push_back({link.parentNodeId, link.childNodeId, link.restLength});
+  }
+  return loops;
+}
 
 void stepCampBodyDynamics(Organism& organism, const engine::core::kinematics::KinematicSkeleton& skeleton,
                           const BarrenWorld& world, float cellSize, float heightScale) {
@@ -399,6 +439,8 @@ void stepCampBodyDynamics(Organism& organism, const engine::core::kinematics::Ki
   params.boneColliderRadius = kBoneColliderRadius;
   params.boneColliderLayer = kBoneLayer;
   params.boneSticks = sticks;
+  const std::vector<engine::core::kinematics::LoopBone> loops = heldLoopBones(organism);
+  params.loopBones = loops;
 
   const auto heightAtXZ = makeHeightAtXZ(world, cellSize, heightScale);
 
@@ -410,22 +452,19 @@ void stepCampBodyDynamics(Organism& organism, const engine::core::kinematics::Ki
     engine::core::kinematics::translateNodesXZ(std::span(organism.nodes), strokeImpulseX * kBodyInvMass,
                                          strokeImpulseZ * kBodyInvMass);
 
-    float axisX = 0.0f;
-    float axisZ = 0.0f;
-    if (engine::core::kinematics::resolveSpineAxisAtNode(skeleton, std::span(organism.nodes),
-                                                    strokeNodeId, axisX, axisZ)) {
-      const float axial = strokeImpulseX * axisX + strokeImpulseZ * axisZ;
-      const float lateralX = strokeImpulseX - axisX * axial;
-      const float lateralZ = strokeImpulseZ - axisZ * axial;
-      const SkeletonNode* root = organism.findNode(skeleton.rootNodeId());
-      const SkeletonNode* effector = organism.findNode(strokeNodeId);
-      if (root != nullptr && effector != nullptr) {
-        const float leverX = effector->worldX - root->worldX;
-        const float leverZ = effector->worldZ - root->worldZ;
-        const float yawDelta = (leverX * lateralZ - leverZ * lateralX) * kBodyInvInertia;
-        organism.bodyDynamics.rootWorldYaw =
-            engine::core::kinematics::normalizeAngle(organism.bodyDynamics.rootWorldYaw + yawDelta);
-      }
+    // The stroke's turn: the torque of the impulse about the root (lever x impulse). Until
+    // 2026-11-27 only the impulse's part lateral to the effector's tree edge counted; on the
+    // torpedo that edge lay along the lever, so the two are the same, but on the kite the
+    // actuator's tree edge is a side, 45 degrees off the mouth-actuator line the stroke is aimed
+    // along, and a straight stroke turned the body every tick.
+    const SkeletonNode* root = organism.findNode(skeleton.rootNodeId());
+    const SkeletonNode* effector = organism.findNode(strokeNodeId);
+    if (root != nullptr && effector != nullptr) {
+      const float leverX = effector->worldX - root->worldX;
+      const float leverZ = effector->worldZ - root->worldZ;
+      const float yawDelta = (leverX * strokeImpulseZ - leverZ * strokeImpulseX) * kBodyInvInertia;
+      organism.bodyDynamics.rootWorldYaw =
+          engine::core::kinematics::normalizeAngle(organism.bodyDynamics.rootWorldYaw + yawDelta);
     }
 
     syncCampKinematicsPose(organism, skeleton, world, cellSize, heightScale);
@@ -443,6 +482,8 @@ void stepCampBodyDynamics(Organism& organism, const engine::core::kinematics::Ki
       collisionParams.boneRadius = params.boneColliderRadius;
       collisionParams.boneLayer = params.boneColliderLayer;
       collisionParams.sticks = params.boneSticks;
+      collisionParams.loopBones = params.loopBones;
+      boneParams.loops = params.loopBones;
       collisionParams.bodyFrame = true;  // the stroke's turn is rigid; sweep the shape only
       collisionParams.frameYaw = organism.bodyDynamics.rootWorldYaw;
       if (params.pinKinematicRootDuringBones) {
@@ -521,6 +562,9 @@ void runStaticForwardKinematics(Organism& organism,
     collisionParams.boneRadius = kBoneColliderRadius;
     collisionParams.boneLayer = kBoneLayer;
     collisionParams.sticks = sticks;
+    const std::vector<engine::core::kinematics::LoopBone> loops = heldLoopBones(organism);
+    collisionParams.loopBones = loops;
+    boneParams.loops = loops;
     collisionParams.pinnedNodeId = skeleton.rootNodeId();
     collisionParams.hasPinnedNode = true;
     engine::core::kinematics::BodyCollisionScratch collision;
@@ -656,11 +700,19 @@ void Organism::updateKinematics(const BarrenWorld& world, float cellSize, float 
   // the new tree wrongly and the body would jump: take the new state from where the cells are.
   // The same when the skeleton lost nodes (dead-cell deletion, D55): the joint state is indexed
   // by the old tree's joints.
+  // And when the bone graph changed under it in any other way (node set, tree edges, edge rest
+  // lengths): a same-size tree indexed by different joints would otherwise be posed with the old
+  // joints' angles.
   const bool rootChanged =
       kinematicStateRootId_ != 0 && kinematicStateRootId_ != skeleton.rootNodeId();
-  const bool stale = kinematicStateStale_;
+  const std::uint64_t graphKey = kinematicSkeletonGraphKey(skeleton);
+  const bool graphChanged =
+      kinematicStateGraphKeyValid_ && kinematicStateGraphKey_ != graphKey;
+  const bool stale = kinematicStateStale_ || graphChanged;
   kinematicStateRootId_ = skeleton.rootNodeId();
   kinematicStateStale_ = false;
+  kinematicStateGraphKey_ = graphKey;
+  kinematicStateGraphKeyValid_ = true;
 
   if (usesArticulatedLocomotion()) {
     if (rootChanged || stale) {
@@ -684,6 +736,8 @@ void Organism::adoptKinematicStateFromWorldPose(const BarrenWorld& world, float 
       buildEngineSkeleton(*this, world, cellSize, heightScale);
   kinematicStateRootId_ = skeleton.valid() ? skeleton.rootNodeId() : 0;
   kinematicStateStale_ = false;
+  kinematicStateGraphKey_ = kinematicSkeletonGraphKey(skeleton);
+  kinematicStateGraphKeyValid_ = skeleton.valid();
   adoptWorldPoseAsJointState(*this, skeleton);
   updateFreeBoneTips(*this);
 }
@@ -727,8 +781,9 @@ namespace {
 
 namespace col = engine::core::collision;
 
-// The colliders of every live body: a circle per cell, a capsule per tree edge and per free tip
-// (AxonBones.hpp), each from its points' start to their end.
+// The colliders of every live body: a circle per cell, a capsule per pair edge (the tree's and
+// the loop-closing ones: every bone is held, D79) and per free tip (AxonBones.hpp), each from its
+// points' start to their end.
 void buildPopulationColliders(std::vector<Organism>& population, float cellSize,
                               PopulationStericScratch& scratch) {
   using Point = PopulationStericScratch::Point;
@@ -800,7 +855,7 @@ void buildPopulationColliders(std::vector<Organism>& population, float cellSize,
           {a.startX, a.startZ}, {b.startX, b.startZ}, {a.endX, a.endZ}, {b.endX, b.endZ},
           kBoneColliderRadius, body, keyA, keyB, static_cast<std::uint8_t>(ColliderClass::Bone)));
     };
-    for (const SkeletonLink& link : organism.skeletonLinks()) {
+    for (const SkeletonLink& link : organism.bonePairs()) {
       const std::uint32_t pa = pointOf(link.parentNodeId);
       const std::uint32_t pb = pointOf(link.childNodeId);
       if (pa != static_cast<std::uint32_t>(-1) && pb != static_cast<std::uint32_t>(-1)) {

@@ -3,6 +3,7 @@
 #include "sim/Capacities.hpp"
 #include "sim/CellConstants.hpp"
 #include "sim/NeuralAxon.hpp"
+#include "sim/StemPhysics.hpp"
 #include "sim/WorldConstants.hpp"
 
 #include <cstdio>
@@ -27,25 +28,16 @@ const char* cellTypeLabel(NeuronType type) {
   }
 }
 
-// Fixed upkeep per tick: every live cell's basal plus every connected axon's upkeep.
-std::size_t upkeepPerTick(const Organism& organism) {
-  std::size_t upkeep = 0;
-  for (const SkeletonNode& node : organism.nodes) {
-    if (node.alive && node.neuron != NeuronType::None) {
-      upkeep += kStemCellBasalCostPerTick;
-    }
-  }
-  for (const NeuralAxon& axon : organism.neuralAxons) {
-    if (axon.uncappedNodeId == 0) {
-      upkeep += kAxonTransitBasalCostPerTick;
-    }
-  }
-  return upkeep;
+// Upkeep per tick, by the sim's own rules (stem::meanUpkeepPerTick): every live cell's basal
+// with its socket rent, register and taste upkeep, and every paid axon's length-scaled rent; the
+// mean of what payUpkeep charges. Activity costs (scan, stroke, plasticity) are not upkeep.
+float upkeepPerTick(const Organism& organism) {
+  return stem::meanUpkeepPerTick(organism);
 }
 
 float daysOfEnergon(const Organism& organism) {
-  const std::size_t upkeep = upkeepPerTick(organism);
-  if (upkeep == 0) {
+  const float upkeep = upkeepPerTick(organism);
+  if (upkeep <= 0.0f) {
     return 0.0f;
   }
   return static_cast<float>(organism.totalFuelBytes()) /
@@ -60,9 +52,9 @@ std::string formatOrganismArchitectureLabel(const Organism& organism, std::uint6
   char line[256];
   const std::uint64_t age = simTick > organism.createdAtTick ? simTick - organism.createdAtTick : 0;
   std::snprintf(line, sizeof(line),
-                "Camper #%u  age %llu ticks  fuel %zu (%.1f days at %zu/tick)  heat %llu\n",
+                "Camper #%u  age %llu ticks  fuel %zu (%.1f days at %.2f/tick)  heat %llu\n",
                 organism.id, static_cast<unsigned long long>(age), organism.totalFuelBytes(),
-                daysOfEnergon(organism), upkeepPerTick(organism),
+                daysOfEnergon(organism), static_cast<double>(upkeepPerTick(organism)),
                 static_cast<unsigned long long>(organism.ledgerHeat));
   out << line;
   out << "Cells: type store/cap  activation  debt  emitted\n";

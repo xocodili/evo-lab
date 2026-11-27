@@ -31,6 +31,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <sstream>
 #include <cstdint>
 #include <iostream>
 #include <vector>
@@ -163,65 +164,82 @@ evolab::Organism restCamper(std::uint32_t id, float x, float z, const evolab::Ba
 
 }  // namespace
 
-TEST_CASE("axon bones 1: a gen-0 torpedo is bit-identical, its bones on its axons",
+TEST_CASE("axon bones 1: a gen-0 kite is bit-identical, its bones on its axons",
           "[axon-bones][kinematics]") {
   Tank tank;
   const std::uint32_t id = tank.seedAt(tank.siteX, tank.siteZ, 42);
   tank.feedbag.attachFirstCamper(tank.population);
   {
     const evolab::Organism& camper = *tank.population.findById(id);
-    // The kinematic tree is the chain, as the bones were (A -> C -> P -> M); the three other pairs
-    // (wired every cell to every other) close loops and are not held.
-    const auto& tree = camper.skeletonLinks();
-    REQUIRE(tree.size() == evolab::kCampTorpedoChainSegmentCount);
-    for (const auto& chain : evolab::kCampTorpedoChainLinks) {
-      const evolab::SkeletonLink* link = edge(camper, chain.first, chain.second);
-      REQUIRE(link != nullptr);
-      CHECK(link->parentNodeId == chain.first);  // the walk order the bones had
-      CHECK(link->muscleBundle);
-      CHECK(link->axonCount == 2);
-      // Its two axons carry the bone the spawn jitter drew for it, exactly (the mean of agreeing
-      // bones is their value).
+    // The gen-0 kite (D79, 2026-11-27; was the torpedo chain): six pairs, every pair wired both
+    // ways. The kinematic tree is three of the four sides (the shortest by jittered length);
+    // the fourth side and both diagonals close loops, and every bone is held (D79).
+    REQUIRE(camper.skeletonLinks().size() == 3);
+    REQUIRE(camper.bonePairs().size() == 6);
+    for (const evolab::SkeletonLink& pair : camper.bonePairs()) {
+      INFO("pair " << pair.parentNodeId << "-" << pair.childNodeId);
+      CHECK(pair.axonCount == 2);
+      const bool diagonal = (pair.parentNodeId == M && pair.childNodeId == A) ||
+                            (pair.parentNodeId == A && pair.childNodeId == M) ||
+                            (pair.parentNodeId == P && pair.childNodeId == C) ||
+                            (pair.parentNodeId == C && pair.childNodeId == P);
+      CHECK(pair.muscleBundle);  // every bone a muscle, diagonals included (D90)
+      if (diagonal) {
+        CHECK_FALSE(pair.inTree);  // the tree is three sides
+      }
+      // Its two axons carry the bone the spawn jitter drew or derived for it (exact on a
+      // recorded pair; a derived pair's two directions are composed separately, to the last bit).
       for (const evolab::NeuralAxon& axon : camper.neuralAxons) {
-        if ((axon.srcNodeId == chain.first && axon.dstNodeId == chain.second) ||
-            (axon.srcNodeId == chain.second && axon.dstNodeId == chain.first)) {
-          CHECK(axon.boneRestLength == link->restLength);
+        if ((axon.srcNodeId == pair.parentNodeId && axon.dstNodeId == pair.childNodeId) ||
+            (axon.srcNodeId == pair.childNodeId && axon.dstNodeId == pair.parentNodeId)) {
+          CHECK(axon.boneRestLength == Catch::Approx(pair.restLength).margin(1.0e-5f));
         }
       }
     }
-    CHECK(camper.bonePairs().size() == 6);
-    // Each bone end sits in the socket nearest its direction (8 sockets, D49): seen from the
-    // computer its front and back bones are sockets 0 and 4, as before.
+    // Each bone end sits in the socket nearest its direction (8 sockets, D49).
     for (const evolab::NeuralAxon& axon : camper.neuralAxons) {
-      if (axon.srcNodeId == C && axon.dstNodeId == P) {
-        CHECK(evolab::boneEndSocket(axon, C) == 0);
-        CHECK(evolab::boneEndSocket(axon, P) == 4);
-      }
-      if (axon.srcNodeId == A && axon.dstNodeId == C) {
-        CHECK(evolab::boneEndSocket(axon, C) == 4);
-      }
-    }
-    for (const evolab::SkeletonLink& pair : camper.bonePairs()) {
-      CHECK(pair.inTree == pair.muscleBundle);  // the loop-closing pairs are the long-range wires
+      CHECK(evolab::boneEndSocket(axon, axon.srcNodeId) == axon.srcSocket);
+      CHECK(evolab::boneEndSocket(axon, axon.dstNodeId) == axon.dstSocket);
     }
   }
 
   // Reference trace: the same tank, the same fed camper, 1000 ticks; every float is equal.
-  // Re-recorded from the push v2 build (2026-11-26 (i)): the push replaced gradient conveyance,
-  // so every energy flow, and through the stores every activation and stroke, changed. Recorded
-  // before from the build with bones as a separate list (axon bones step 2). It now guards
-  // against unintended changes from here on.
+  // Re-recorded 2026-11-27 (perceptor) from the perceptor's sense cone (D94): a cone fixed to the
+  // cell by three per-cell genes (seeded with three more draws per cell), sensing every tick (no
+  // gaze, no activation-gated scan), paid at taste's price per area as upkeep.
+  // Before, re-recorded 2026-11-27 (i) from the gen-0 kite build (D79-D81, D85): a new body, new node
+  // order and ids, every bone held, the stroke's torque about the root. Before, from the push v2
+  // build (2026-11-26 (i)), and before that from the build with bones as a separate list (axon
+  // bones step 2). Re-recorded again 2026-11-27 from the length-priced wiring build (D84, D86,
+  // D93: axon rent and hop loss by length, socket rent): P and A now end the 1000 fed ticks at
+  // store 0 (were 27 and 27), M at 22 (was 23); and again from D95/D96 (socket rent is basal, so
+  // the push's one-tick reserve and the death threshold count it; length-scaled heritable axon
+  // grace): M 21, A 1, P 0. Re-recorded 2026-11-27 from the merged build (perceptor cone D94,
+  // gestation D88/D89, re-dock D76 and the rent wave D84-D96 together; deterministic across two
+  // runs): M 26, A 25, P 24, C 183288. It guards against unintended changes from here on.
   for (int t = 0; t < 1000; ++t) {
     tank.step();
   }
   const evolab::Organism& camper = *tank.population.findById(id);
   REQUIRE(camper.nodes.size() == 4);
-  CHECK(camper.bodyDynamics.rootWorldYaw == 0x1.438952p+1f);
-  const float expected[4][2] = {{0x1.0afd7cp+4f, -0x1.a0f028p+5f},
-                                {0x1.174e34p+4f, -0x1.a91c1p+5f},
-                                {0x1.fb46dcp+3f, -0x1.994a3ap+5f},
-                                {0x1.e28bfp+3f, -0x1.91749ap+5f}};
-  const std::size_t expectedStore[4] = {2, 23, 186909, 2};
+  {
+    // The trace as recorded (to re-record it after an intended change).
+    std::ostringstream trace;
+    trace << std::hexfloat << "[axon bones 1] yaw " << camper.bodyDynamics.rootWorldYaw;
+    for (const evolab::SkeletonNode& n : camper.nodes) {
+      trace << " | " << n.id << ' ' << n.worldX << ' ' << n.worldZ << ' ' << n.store.size();
+    }
+    for (const float d : camper.bodyDynamics.jointYawDelta) {
+      trace << " | " << d;
+    }
+    std::cout << trace.str() << '\n';
+  }
+  CHECK(camper.bodyDynamics.rootWorldYaw == 0x1.64647p-1f);
+  const float expected[4][2] = {{0x1.078aa4p+4f, -0x1.a47f3p+5f},
+                                {0x1.ed127cp+3f, -0x1.af81ccp+5f},
+                                {0x1.e7ccb4p+3f, -0x1.a5c244p+5f},
+                                {0x1.0a2238p+4f, -0x1.ae952cp+5f}};
+  const std::size_t expectedStore[4] = {26, 25, 24, 183288};
   for (std::size_t i = 0; i < 4; ++i) {
     INFO("node " << camper.nodes[i].id);
     CHECK(camper.nodes[i].worldX == expected[i][0]);
@@ -229,9 +247,9 @@ TEST_CASE("axon bones 1: a gen-0 torpedo is bit-identical, its bones on its axon
     CHECK(camper.nodes[i].store.size() == expectedStore[i]);
   }
   REQUIRE(camper.bodyDynamics.jointYawDelta.size() == 4);
-  CHECK(camper.bodyDynamics.jointYawDelta[1] == -0x1.048cp-5f);
-  CHECK(camper.bodyDynamics.jointYawDelta[2] == -0x1.2654p-4f);
-  CHECK(camper.bodyDynamics.jointYawDelta[3] == 0x1.95d48p-5f);
+  CHECK(camper.bodyDynamics.jointYawDelta[1] == -0x1.3b488p-5f);
+  CHECK(camper.bodyDynamics.jointYawDelta[2] == 0x1p-18f);
+  CHECK(camper.bodyDynamics.jointYawDelta[3] == 0x1.2p-19f);
 }
 
 TEST_CASE("axon bones 2: the genome carries every axon's bone genes", "[axon-bones][genome]") {
@@ -313,12 +331,17 @@ TEST_CASE("axon bones 3: twins are bones of their own; the kinematic edge is the
   const float offset0 = kin::normalizeAngle(before.jointAngle - camper.linkFrameYaw);
 
   // A twin P -> M, longer and turned, and a reverse twin M -> P, shorter and turned the other way.
+  // Their lengths average to the pair's (L0 +- 0.3; until 2026-11-27 they were 1.6 and 1.0):
+  // every bone of the kite is held (D79), so the P-M edge can sit at its mean only where the mean
+  // agrees with the rest of the rigid diamond. The mean formula is checked on the lengths as
+  // given.
+  constexpr float kTwinLong = 0.3f;
   evolab::NeuralAxon twin = *camper.findNeuralAxon(P, M);
-  twin.boneRestLength = 1.6f;
+  twin.boneRestLength = L0 + kTwinLong;
   twin.boneAngle = kin::normalizeAngle(offset0 + 0.2f);
   camper.addNeuralAxon(twin);
   evolab::NeuralAxon reverse = *camper.findNeuralAxon(M, P);
-  reverse.boneRestLength = 1.0f;
+  reverse.boneRestLength = L0 - kTwinLong;
   reverse.boneAngle = kin::normalizeAngle(offset0 - 0.1f + kin::kPi);
   camper.addNeuralAxon(reverse);
 
@@ -327,11 +350,12 @@ TEST_CASE("axon bones 3: twins are bones of their own; the kinematic edge is the
   const evolab::SkeletonLink* link = &edgeCopy;
   CHECK(link->axonCount == 4);
   CHECK(link->parentNodeId == P);
-  CHECK(link->restLength == Catch::Approx((2.0f * L0 + 1.6f + 1.0f) / 4.0f).margin(1e-5f));
+  CHECK(link->restLength ==
+        Catch::Approx((2.0f * L0 + (L0 + kTwinLong) + (L0 - kTwinLong)) / 4.0f).margin(1e-5f));
   CHECK(kin::normalizeAngle(link->jointAngle - camper.linkFrameYaw) ==
         Catch::Approx(offset0 + (0.2f - 0.1f) / 4.0f).margin(1e-5f));
-  // Still one edge per pair: the tree is the chain.
-  CHECK(camper.skeletonLinks().size() == evolab::kCampTorpedoChainSegmentCount);
+  // Still one edge per pair: the tree spans the four cells.
+  CHECK(camper.skeletonLinks().size() == 3);
 
   // The articulated solver holds the mean: the joint built for the edge has the mean length.
   camper.updateKinematics(world, kCell, kHeight);
@@ -378,7 +402,7 @@ TEST_CASE("axon bones 4: an open bone with no cell at its tip hangs from its liv
   const std::uint32_t openId = camper.addNeuralAxon(open).id;
   REQUIRE(evolab::axonHasFreeTip(camper, *camper.findNeuralAxonById(openId)));
   // It is not a kinematic edge (no cell to hold) and the body's tree is unchanged.
-  CHECK(camper.skeletonLinks().size() == evolab::kCampTorpedoChainSegmentCount);
+  CHECK(camper.skeletonLinks().size() == 3);
 
   for (int t = 0; t < 30; ++t) {
     camper.updateKinematics(world, kCell, kHeight);
@@ -391,8 +415,10 @@ TEST_CASE("axon bones 4: an open bone with no cell at its tip hangs from its liv
   const evolab::SkeletonNode& perceptor = *camper.findNode(P);
   const float boneYaw = std::atan2(perceptor.worldX - mouth.worldX, perceptor.worldZ - mouth.worldZ);
   const float tipYaw = std::atan2(stick.uncappedWorldX - mouth.worldX, stick.uncappedWorldZ - mouth.worldZ);
-  // M -> P points back (pi from forward); the stick a quarter turn from forward.
-  CHECK(std::abs(kin::normalizeAngle(tipYaw - (boneYaw - kin::kPi) - 0.5f * kin::kPi)) <= 0.05f);
+  // M -> P points along the mouth's socket 5 in the kite (its bone direction; the torpedo's
+  // pointed back, pi); the stick a quarter turn from forward.
+  const float mpTurn = camper.findNeuralAxon(M, P)->boneAngle;
+  CHECK(std::abs(kin::normalizeAngle(tipYaw - (boneYaw - mpTurn) - 0.5f * kin::kPi)) <= 0.05f);
 
   // A foreign cell on the stick is pushed off it (bone-cell is solid between bodies).
   evolab::Organism foreign = evolab::makeActuatorOrganism(2, 0.0f, 0.0f, 1.0f, 100, 0);
@@ -529,7 +555,10 @@ TEST_CASE("axon bones 7: the cord is an axon with its bone, and it drags the bud
   REQUIRE(cord != nullptr);
   CHECK(cord->cord);
   CHECK(cord->boneRestLength == bud.genome.fruiting.cord.restLength);
-  CHECK(evolab::boneEndSocket(*cord, cord->srcNodeId) == 1);  // the gen-0 cord's socket, as before
+  // The gen-0 cord's socket: since 2026-11-27 a socket counts only where the placenta has room
+  // (GrowthPlacement.hpp). Socket 1 (45 degrees) would put it 0.96 from P, inside it; the scan
+  // from the exit-socket gene (0) skips it and takes socket 2, perpendicular to the body axis.
+  CHECK(evolab::boneEndSocket(*cord, cord->srcNodeId) == 2);
   CHECK_FALSE(cord->boneMuscle);
   const std::uint32_t hubId = bud.hubNodeId;
   const std::uint32_t placentaId = bud.placentaNodeId;

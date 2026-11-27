@@ -90,6 +90,9 @@ struct NeuralAxon {
   float lastDrive = 0.0f;
   // Unpaid upkeep carried forward on this axon.
   std::uint32_t upkeepDebtBytes = 0;
+  // Grace gene (D95, AxonGenes::upkeepGraceGene): the debt it tolerates before it is pruned is
+  // stem::axonGraceBytes (grace ticks x its length-scaled rent x this gene). Seed 1.
+  float upkeepGraceGene = 1.0f;
 
   // Short-term plasticity (Tsodyks-Markram): the axon carries "what was". Genes are heritable.
   float stpUse = kAxonStpUseSeed;
@@ -116,6 +119,9 @@ bool axonIsDangling(const NeuralAxon& axon);
 bool axonEndpointLive(const Organism& organism, const NeuralAxon& axon, bool isSrc);
 std::uint32_t axonLiveEndNodeId(const Organism& organism, const NeuralAxon& axon);
 void axonUncappedWorldPos(const Organism& organism, const NeuralAxon& axon, float& wx, float& wz);
+// A dead cell's light goes out (D66): the axon carries 0 (lastSentByte 0, a valid delivered 0,
+// written through writeAxonConfidence). Called on every outbound axon of a cell as it dies.
+void silenceAxonFromDeadCell(NeuralAxon& axon);
 void transitionAxonsOnNeuronDeath(Organism& organism, const SkeletonNode& deadNode);
 
 // An axon whose upkeep went unpaid past the grace amount is pruned (whatever its endpoints).

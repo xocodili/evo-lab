@@ -240,13 +240,31 @@ TEST_CASE("steric 1: a body forced into a fold keeps every cell a diameter apart
     }
   }
 
-  SECTION("a fold placed in one step (cells already crossed) still ends a diameter apart") {
-    // A pose that has already passed through itself cannot be untangled by excluding points
-    // (bones may end the step stretched); the exclusion itself still holds.
+  SECTION("a fold placed in one step (cells already crossed): bones keep their length") {
+    // A pose that has already passed through itself cannot be untangled by excluding points.
+    // Until 2026-11-27 the step ended with exclusion-only sweeps, so this section asserted that
+    // the cells ended a diameter apart: they did, on bones stretched by 0.74 (0.91 after a few
+    // steps), which the next FK put back at rest length, so the body snapped back every tick.
+    // That was the B1 tear (review 2026-11-26 (j)). Now collision and bones are solved
+    // together and the bones have the last word: every step ends at rest length, and the
+    // overlap the jam cannot undo stays visible as overlap (measured: closest pair 0.58-0.60
+    // of a diameter, the same every step: no snapping, nothing worse).
     auto nodes = freshNodes();
     kin::ArticulatedBodyState state = foldedState();
-    runStep(true, true, nodes, state, {});
-    CHECK(minPairDistance(nodes) >= kDiameter - kContactTol);
+    float worstBone = 0.0f;
+    float firstPair = 0.0f;
+    float worstPair = 1.0e30f;
+    for (int tick = 0; tick < 20; ++tick) {
+      runStep(true, true, nodes, state, {});
+      worstBone = std::max(worstBone, kin::maxBoneLengthError(skeleton, std::span(nodes)));
+      if (tick == 0) {
+        firstPair = minPairDistance(nodes);
+      }
+      worstPair = std::min(worstPair, minPairDistance(nodes));
+    }
+    INFO("first pair " << firstPair << " worst pair " << worstPair << " worst bone " << worstBone);
+    CHECK(worstBone < 1.0e-3f);
+    CHECK(worstPair >= firstPair - 0.05f);
   }
 }
 
@@ -367,7 +385,7 @@ TEST_CASE("steric 3: two campers pushed together separate to at least a diameter
   CHECK(worstIntra >= kCell - kContactTol);
 }
 
-TEST_CASE("steric 4: a gen-0 torpedo at rest is unchanged by the exclusion",
+TEST_CASE("steric 4: a gen-0 camper at rest is unchanged by the exclusion",
           "[steric][kinematics]") {
   StillTank tank;
   const std::uint32_t id = tank.seedAt(tank.siteX, tank.siteZ, 42);
@@ -757,7 +775,10 @@ TEST_CASE("steric 9: collision response rules (pair classes)", "[steric][collisi
   CHECK_FALSE(evolab::collidersRespond(cell(0, 2), bone(0, 1, 2)));
   CHECK(evolab::collidersRespond(bone(0, 1, 2), cell(0, 3)));     // another cell: solid
   CHECK_FALSE(evolab::collidersRespond(bone(0, 1, 2), bone(0, 2, 3)));  // share cell 2
-  CHECK(evolab::collidersRespond(bone(0, 1, 2), bone(0, 3, 4)));  // share none: solid
+  // Bones of one body pass over each other (D80, 2026-11-27): until then two bones sharing no
+  // cell were solid against each other.
+  CHECK_FALSE(evolab::collidersRespond(bone(0, 1, 2), bone(0, 3, 4)));  // share none: pass over
+  CHECK_FALSE(evolab::collidersRespond(bone(0, 1, 3), bone(0, 2, 4)));  // the kite's diagonals
   // Between organisms everything is solid, even with matching ids.
   CHECK(evolab::collidersRespond(bone(0, 1, 2), cell(1, 1)));
   CHECK(evolab::collidersRespond(bone(0, 1, 2), bone(1, 2, 3)));

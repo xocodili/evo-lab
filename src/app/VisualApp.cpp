@@ -320,7 +320,7 @@ int runVisualApp(const CliArgs& args) {
     if (input.keyV) {
       showNeuronDiagnostics = !showNeuronDiagnostics;
       renderer.setShowNeuronDiagnostics(showNeuronDiagnostics);
-      std::cout << (showNeuronDiagnostics ? "Neuron diagnostics ON (taste/sticky/bite rings, P focus arc)\n"
+      std::cout << (showNeuronDiagnostics ? "Neuron diagnostics ON (taste/sticky/bite rings, P cone arc)\n"
                                           : "Neuron diagnostics OFF\n");
       std::cout.flush();
     }

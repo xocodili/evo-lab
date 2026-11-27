@@ -63,6 +63,11 @@ public:
           continue;
         }
         for (const std::size_t idx : it->second) {
+          // The index can outlive the vector it was built on (strings removed since the last
+          // rebuild); never read past the end.
+          if (idx >= blobs.size()) {
+            continue;
+          }
           if (visitStamp_[idx] == visitGeneration_) {
             continue;
           }

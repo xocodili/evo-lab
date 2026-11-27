@@ -2,12 +2,15 @@
 
 // Budding reproduction v1 (2026-11-25), fruiting by push (register push v2, D57, 2026-11-26).
 //
-//   1. Initiation = a push into an empty socket (type-blind). A cell whose winning register
-//      template drives one of its empty sockets pushes bytes into a bud sac there (stem::push,
+//   1. Initiation = a push into an empty bud site (type-blind as to cells; socket types, D71,
+//      2026-11-27: only a bud site holds a sac or a cord). A cell whose winning register
+//      template drives one of its empty bud sites pushes bytes into a bud sac there (stem::push,
 //      drive x the cord's bandwidth gene, paying the hop loss). When the sac holds the placenta's
-//      build cost (24: placenta 8, cord 16) and the site is eligible (a live cell not in a bud,
-//      in water, no unpaid debt in the body, the four-type set outside the buds, the socket still
-//      empty), the parent's genome is copied with entropy and the copy builds its own factory
+//      build cost (placenta 8, cord axon and bone 8 x cord length / 1.26 each, D84: 24 at the
+//      nominal 1.26, the fraction rounded up) and the site is eligible (a live cell, any cell,
+//      placentas and bud cells included, D65; in water; the socket still available for growth;
+//      the cell ceiling), the parent's genome is copied with entropy (judging room with the
+//      placenta in the child's planned layout, its bud site being known) and the copy builds its own factory
 //      (D33): one undifferentiated stem cell (the placenta, with the genome's placenta genes and
 //      capacity) on a cord (the genome's cord length and cord axon genes) at that socket. The
 //      sac's remainder is the placenta's store. A sac that stays unfed for the organism's
@@ -17,8 +20,17 @@
 //      pump of its own: it carries the hub's drive on that socket x its bandwidth, like any axon.
 //   3. Provisioning and build: the placenta pays its own basal and the cord's upkeep. When its
 //      store holds the next step's cost plus the new cell's starting store (that locus's gene), it
-//      builds the next cell of the genome's build order, joined to the bud by its plan axons
-//      (each a bone) and a placenta -> cell feed axon, and moves the starting store in.
+//      builds the next cell of the genome's build order and moves the starting store in (one hop
+//      along the feed axon, paying its hop loss). The child grows back from its mouth (D88,
+//      2026-11-27): its frame follows the cord, so its north (turn 0, its first cell's socket 0)
+//      points from its first cell to the placenta and its body grows away from the placenta and
+//      the parent; every step is placed in that turned frame. The first cell hangs off the
+//      placenta along the cord on the placenta's one feed axon (its bone, seated in the cell's
+//      socket facing the placenta); every later cell is joined to the cells already built by its
+//      plan axons (each a bone) only. The placenta feeds only that first cell (D89): no feed or
+//      return axon to any other cell; the child's own axons push the energy on. The step costs 8
+//      for the cell and 8 x length / 1.26 for its bone and each axon (D84, 2026-11-27), whole
+//      bytes by stochastic rounding.
 //   4. Abscission: when the plan is complete and viable, the cut is passive and fails with
 //      kAbscissionFailRate. A clean cut: the child's cells leave as a new organism and the
 //      placenta, cut free, dies (its store bursts into the field); node, cord bone and cord axon
@@ -44,8 +56,8 @@ class EnergonField;
 struct ParthenogenesisPassOptions {
   // Entropy of the genome copy (test-only override; defaults are the world's rates).
   GenomeCopyRates copyRates{};
-  // Test-only: force a bud start on every computer with no bud of its own (at the first free
-  // socket from its exit-socket gene, the hub paying the build cost directly), for factory tests.
+  // Test-only: force a bud start on every computer with no bud of its own (at the first available
+  // bud site from its exit-socket gene, the hub paying the build cost directly), for factory tests.
   // A natural bud starts only from a sac (push v2).
   bool forceBudStart = false;
 };
@@ -55,6 +67,8 @@ struct ParthenogenesisPassOptions {
 struct ReproductionPassReport {
   int budsStarted = 0;
   int buildSteps = 0;
+  // Build steps the placenta could pay for whose planned spot had no room (they wait).
+  int buildStepsBlocked = 0;
   int births = 0;
   int budsReleased = 0;  // ended without a birth (placenta died, or the child was not viable)
   int failedCuts = 0;
@@ -104,12 +118,15 @@ bool initiateBud(Organism& organism, std::uint32_t computerId, float cellSize,
 bool tryBuildPlacentaFromSac(Organism& organism, std::size_t sacIndex, const BarrenWorld& world,
                              float cellSize, std::uint64_t simTick, Rng& rng,
                              const ParthenogenesisPassOptions& options = {});
-// Release every sac whose cell is gone (or in a bud), whose socket is no longer empty, or that
+// Release every sac whose cell is gone, whose socket is no longer empty, or that
 // has gone unfed for the organism's forgetting time (forgetTicks). Returns the number released.
 int settleBudSacs(Organism& organism, EnergonField& field, std::uint64_t simTick, Rng& rng);
-// The placenta builds the next cell of the plan if its store holds the step. Returns true if built.
-bool tryBuildStep(Organism& organism, std::size_t budIndex, Rng& rng);
-// The store the placenta needs before it builds the next cell (step cost + starting share).
+// The placenta builds the next cell of the plan if its store holds the step and the plan's spot
+// has room (GrowthPlacement.hpp; else the step waits and `blocked`, if given, is set). Returns
+// true if built.
+bool tryBuildStep(Organism& organism, std::size_t budIndex, Rng& rng, bool* blocked = nullptr);
+// The store the placenta needs before it builds the next cell (the most the step can cost, its
+// length-priced fractions rounded up, D84, + starting share).
 std::uint32_t nextBuildStepNeed(const Organism& organism, const BudState& bud);
 // End a bud: abscission (plan complete and viable) or release (anything else). Removes the bud.
 // Tissue that does not go on to the child (the placenta, the cord, the feed axons, a dead bud's

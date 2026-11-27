@@ -111,6 +111,7 @@ void initializeArticulatedSpawnPose(Organism& organism, const BarrenWorld& world
   organism.bodyDynamics.jointYawVel.clear();
   organism.kinematicsBirthApplied_ = true;
   organism.kinematicStateRootId_ = organism.rootNodeId;
+  organism.kinematicStateGraphKeyValid_ = false;  // recorded by the first body step
 
   organism.syncKinematicsPose(world, cellSize, heightScale);
 }

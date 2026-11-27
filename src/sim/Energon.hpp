@@ -248,6 +248,22 @@ public:
   // Nursery / oracle: keep the eternal cornucopia blob glued to a world anchor (e.g. mouth).
   void anchorCornucopiaBlob(float x, float z, float y);
 
+  // Ligation (D75, 2026-11-27): free strings clump by end-to-end contact. Passive physics (D12):
+  // no cost, bytes are only re-joined, so the field's byte value is unchanged. A string's head
+  // (last byte) joins another's tail (byte 0) when the two ends lie within one byte pitch
+  // (cellSize * kEnergonSegmentUnitFactor, the string's own geometry), giving one string of the
+  // first's bytes then the second's, tail at the first's tail, head at the second's head.
+  // Head to tail only: head-head and tail-tail contacts never join. Only grounded wet strings
+  // take part; mouth-anchored, falling, dry and cornucopia strings do not, nor pairs whose
+  // joined length would exceed kEnergonMaxBytesPerBlob. Origin does not matter (D75a, energon is
+  // energon): mixed strings join, and the joined string takes the origin (so the decay rate and
+  // mouth stickiness) of the part with more bytes, the lower id's on a tie, and the longer TTL.
+  // Strings are resolved in ascending id order, each joins at most once per call, and the
+  // survivor keeps the lower id. Called once per tick() after decay; returns the number of joins.
+  int ligateTouchingStrings(float cellSize);
+  int lastLigationCount() const { return lastLigations_; }
+  std::uint64_t cumulativeLigations() const { return cumulativeLigations_; }
+
   const EnergonSunfallTickStats& lastSunfallTickStats() const { return lastSunfallStats_; }
   std::uint64_t cumulativeSunfallSpawns() const { return cumulativeSunfallSpawns_; }
   void resetSunfallTelemetry();
@@ -282,6 +298,8 @@ private:
 
   EnergonSunfallTickStats lastSunfallStats_{};
   std::uint64_t cumulativeSunfallSpawns_ = 0;
+  int lastLigations_ = 0;
+  std::uint64_t cumulativeLigations_ = 0;
 
 
 

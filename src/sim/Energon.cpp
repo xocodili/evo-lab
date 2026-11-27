@@ -157,6 +157,8 @@ void EnergonField::clear() {
   blobs_.clear();
   mouthAnchors_.clear();
   nextId_ = 1;
+  lastLigations_ = 0;
+  cumulativeLigations_ = 0;
   resetSunfallTelemetry();
 }
 
@@ -825,6 +827,219 @@ void EnergonField::updateBlob(EnergonBlob& blob, const BarrenWorld& world, float
   }
 }
 
+namespace {
+
+// A free string that may ligate this tick (mouth anchors are checked by the caller).
+bool isLigationCandidate(const EnergonBlob& blob) {
+  return blob.grounded && blob.onWet && !blob.cornucopia && blob.remaining > 0 &&
+         static_cast<int>(blob.remaining) < kEnergonMaxBytesPerBlob && blob.ttl > 0.0f;
+}
+
+float endDistanceSq(float ax, float az, float bx, float bz) {
+  const float dx = ax - bx;
+  const float dz = az - bz;
+  return dx * dx + dz * dz;
+}
+
+// Ligation broad phase: string ends hashed on a grid whose cell is the contact distance, so
+// every end within contact of a point lies in the 3 x 3 cells around it. Sorted by (cell,
+// candidate) for deterministic lookups.
+struct LigationEnd {
+  std::int64_t cell = 0;
+  std::size_t candidate = 0;
+};
+
+// Offset so the key is monotone in each coordinate: the three cells of one row are adjacent.
+std::int64_t ligationCellKey(std::int64_t ix, std::int64_t iz) {
+  constexpr std::int64_t kOffset = std::int64_t{1} << 31;
+  return ((ix + kOffset) << 32) | ((iz + kOffset) & 0xFFFFFFFFll);
+}
+
+std::int64_t ligationCellCoord(float v, float cell) {
+  return static_cast<std::int64_t>(std::floor(v / cell));
+}
+
+template <typename Fn>
+void forEachLigationEndNear(const std::vector<LigationEnd>& ends, float x, float z, float cell,
+                            Fn&& fn) {
+  const std::int64_t cx = ligationCellCoord(x, cell);
+  const std::int64_t cz = ligationCellCoord(z, cell);
+  for (std::int64_t dx = -1; dx <= 1; ++dx) {
+    const std::int64_t first = ligationCellKey(cx + dx, cz - 1);
+    const std::int64_t last = ligationCellKey(cx + dx, cz + 1);
+    auto it = std::lower_bound(ends.begin(), ends.end(), first,
+                               [](const LigationEnd& e, std::int64_t k) { return e.cell < k; });
+    for (; it != ends.end() && it->cell <= last; ++it) {
+      fn(it->candidate);
+    }
+  }
+}
+
+}  // namespace
+
+int EnergonField::ligateTouchingStrings(float cellSize) {
+  lastLigations_ = 0;
+  if (cellSize <= 0.0f || blobs_.size() < 2) {
+    return 0;
+  }
+
+  // Touching = ends within one byte pitch, the spacing of adjacent bytes inside one string.
+  const float contact = cellSize * kEnergonSegmentUnitFactor;
+  const float contactSq = contact * contact;
+
+  std::vector<std::uint32_t> anchored;
+  anchored.reserve(mouthAnchors_.size());
+  for (const EnergonMouthAnchor& anchor : mouthAnchors_) {
+    anchored.push_back(anchor.blobId);
+  }
+  std::sort(anchored.begin(), anchored.end());
+
+  // Candidates in id order, so the outcome does not depend on where strings sit in blobs_.
+  std::vector<std::size_t> slot;  // candidate -> index in blobs_
+  for (std::size_t i = 0; i < blobs_.size(); ++i) {
+    const EnergonBlob& blob = blobs_[i];
+    if (isLigationCandidate(blob) &&
+        !std::binary_search(anchored.begin(), anchored.end(), blob.id)) {
+      slot.push_back(i);
+    }
+  }
+  if (slot.size() < 2) {
+    return 0;
+  }
+  std::sort(slot.begin(), slot.end(),
+            [&](std::size_t a, std::size_t b) { return blobs_[a].id < blobs_[b].id; });
+  std::vector<EnergonBlob> candidates;
+  candidates.reserve(slot.size());
+  int shortest = kEnergonMaxBytesPerBlob;
+  for (const std::size_t i : slot) {
+    candidates.push_back(blobs_[i]);
+    shortest = std::min(shortest, static_cast<int>(blobs_[i].remaining));
+  }
+
+  // Broad phase over string ends (see LigationEnd). The field's shared spatial index is not
+  // used here: it registers each string over its padded bounding box, and rebuilding it for this
+  // pass cost about 10 us per string (5 to 15 ms a tick in the seed-42 world, 2026-11-27); it is
+  // left untouched.
+  std::vector<LigationEnd> tails;
+  std::vector<LigationEnd> heads;
+  tails.reserve(candidates.size());
+  heads.reserve(candidates.size());
+  for (std::size_t c = 0; c < candidates.size(); ++c) {
+    const EnergonBlob& blob = candidates[c];
+    tails.push_back({ligationCellKey(ligationCellCoord(blob.tailX, contact),
+                                     ligationCellCoord(blob.tailZ, contact)),
+                     c});
+    heads.push_back({ligationCellKey(ligationCellCoord(blob.headX, contact),
+                                     ligationCellCoord(blob.headZ, contact)),
+                     c});
+  }
+  const auto byCell = [](const LigationEnd& l, const LigationEnd& r) {
+    return l.cell != r.cell ? l.cell < r.cell : l.candidate < r.candidate;
+  };
+  std::sort(tails.begin(), tails.end(), byCell);
+  std::sort(heads.begin(), heads.end(), byCell);
+
+  // 1 = free to join, 2 = joined (survivor) this call, 3 = absorbed.
+  std::vector<std::uint8_t> state(candidates.size(), 1);
+  std::vector<std::uint8_t> absorbedSlot(blobs_.size(), 0);
+  int joins = 0;
+  for (std::size_t a = 0; a < candidates.size(); ++a) {
+    if (state[a] != 1 ||
+        static_cast<int>(candidates[a].remaining) + shortest > kEnergonMaxBytesPerBlob) {
+      continue;  // no partner could fit
+    }
+    const EnergonBlob& blobA = candidates[a];
+
+    // Nearest compatible end pair wins; ties go to the lower partner id (order independent).
+    // Polarity: a head (last byte) joins a tail (byte 0), so byte order needs no reversal.
+    std::size_t bestB = candidates.size();
+    float bestDistSq = 0.0f;
+    bool bestAFirst = false;
+    const auto consider = [&](std::size_t b, bool aFirst) {
+      if (b == a || state[b] != 1) {
+        return;
+      }
+      const EnergonBlob& candidate = candidates[b];
+      // Origin does not matter (D75a): energon is energon, mixed strings join.
+      if (static_cast<int>(blobA.remaining) + static_cast<int>(candidate.remaining) >
+          kEnergonMaxBytesPerBlob) {
+        return;
+      }
+      const float distSq =
+          aFirst ? endDistanceSq(blobA.headX, blobA.headZ, candidate.tailX, candidate.tailZ)
+                 : endDistanceSq(candidate.headX, candidate.headZ, blobA.tailX, blobA.tailZ);
+      if (distSq > contactSq) {
+        return;
+      }
+      // Candidates are in id order, so a lower index is a lower id; A-first wins a full tie.
+      if (bestB == candidates.size() || distSq < bestDistSq ||
+          (distSq == bestDistSq && (b < bestB || (b == bestB && aFirst)))) {
+        bestB = b;
+        bestDistSq = distSq;
+        bestAFirst = aFirst;
+      }
+    };
+    // A's head against other tails (A then B); A's tail against other heads (B then A).
+    forEachLigationEndNear(tails, blobA.headX, blobA.headZ, contact,
+                           [&](std::size_t b) { consider(b, true); });
+    forEachLigationEndNear(heads, blobA.tailX, blobA.tailZ, contact,
+                           [&](std::size_t b) { consider(b, false); });
+    if (bestB == candidates.size()) {
+      continue;
+    }
+
+    const EnergonBlob& first = bestAFirst ? candidates[a] : candidates[bestB];
+    const EnergonBlob& second = bestAFirst ? candidates[bestB] : candidates[a];
+    const std::size_t survivor = std::min(a, bestB);  // the lower id
+    const std::size_t absorbed = std::max(a, bestB);
+
+    std::uint8_t bytes[kEnergonMaxBytesPerBlob]{};
+    const int firstCount = static_cast<int>(first.remaining);
+    const int secondCount = static_cast<int>(second.remaining);
+    energonCopyBytesFromBlob(first, 0, bytes, firstCount);
+    energonCopyBytesFromBlob(second, 0, bytes + firstCount, secondCount);
+
+    EnergonBlob& joined = blobs_[slot[survivor]];
+    energonBlobAssignBytes(joined, bytes, firstCount + secondCount);
+    joined.initialBytes = static_cast<std::uint8_t>(joined.remaining);
+    joined.tailX = first.tailX;
+    joined.tailZ = first.tailZ;
+    joined.headX = second.headX;
+    joined.headZ = second.headZ;
+    energonBlobSyncCenter(joined);
+    // D75a: decay rate and stickiness follow origin, so the joined string takes the origin of
+    // the part with more bytes; on a tie, that of the lower id (the survivor). TTL: the longer.
+    const EnergonBlob& lower = candidates[survivor];
+    const EnergonBlob& higher = candidates[absorbed];
+    const EnergonBlob& larger = higher.remaining > lower.remaining ? higher : lower;
+    joined.origin = larger.origin;
+    joined.ttl = std::max(first.ttl, second.ttl);
+
+    state[survivor] = 2;
+    state[absorbed] = 3;
+    absorbedSlot[slot[absorbed]] = 1;
+    ++joins;
+  }
+
+  if (joins > 0) {
+    std::size_t write = 0;
+    for (std::size_t i = 0; i < blobs_.size(); ++i) {
+      if (absorbedSlot[i] != 0) {
+        continue;
+      }
+      if (write != i) {
+        blobs_[write] = blobs_[i];
+      }
+      ++write;
+    }
+    blobs_.resize(write);
+  }
+
+  lastLigations_ = joins;
+  cumulativeLigations_ += static_cast<std::uint64_t>(joins);
+  return joins;
+}
+
 void EnergonField::anchorCornucopiaBlob(float x, float z, float y) {
   for (EnergonBlob& blob : blobs_) {
     if (!blob.cornucopia || blob.remaining == 0) {
@@ -854,6 +1069,8 @@ void EnergonField::tick(const BarrenWorld& world, float sunIntensity, float cell
                      }),
       blobs_.end());
   trimToCap();
+
+  ligateTouchingStrings(cellSize);
 
   spawnSunfall(world, sunIntensity, cellSize, liveOrganismCount);
   trimToCap();

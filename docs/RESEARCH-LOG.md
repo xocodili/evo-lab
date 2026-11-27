@@ -908,3 +908,1075 @@ An independent review of everything from (a) to (i), measured against commit e95
 
 The full findings are kept in the project's review notes. Earlier entries' claims about collision ("a cell cannot cross another within one tick") and graft counts are superseded by this entry.
 
+
+### 2026-11-27 (a) — Grown bodies no longer tear (review blocker B1): room is collision physics; bones end every tick at rest length; joint state re-measured when the bone graph changes
+
+**Approved by Paul** (blocker B1 of the 2026-11-26 (j) review). Paul's principle: the build plan lays out where things grow and the cell's routing decides where energy goes; a spot only counts as somewhere a cell can grow if there is physical room there, and room is decided by the collision physics, not by a new rule. No constant was added or changed.
+
+**A. Room is geometric (`sim/GrowthPlacement.*`).** A new cell placed one rest bone length out from an attach cell is clear when, at the body's current pose, neither the new cell (circle, radius 0.6) nor its new bone (capsule, 0.06) overlaps a collider of its own body that the sim's response rules (`CollisionRules.hpp`) make solid against it: every cell (neighbours, the attach cell and dead cells still in the body included) and every tree-edge bone capsule. A free-tipped stick touches nothing of its own body (D55), so it does not block. Overlap means a penetration deeper than `kContactTouchTolerance`. Directions are taken at the attach cell as it actually lies (`frameTurnToWorldDirection`: the genome's turn + the link frame + the cell's measured link-to-world turn). Found on the way: the placenta and every build step were placed with the link frame alone, so a body that had turned since spawn put its new cells off their socket by its turn. That is fixed by the same function. Where it is used:
+- **A push into an empty socket** fills a sac only if the socket is available (empty and clear one cord-length gene out). Otherwise the drive delivers nothing and the energy stays with the sender. A sac already at a socket that loses its room is unfed and decays by the existing rule (`forgetTicks`), so "a sac at a site that can never build never decays" cannot happen for want of room.
+- **A sac's placenta** and the test-only forced start check the same, the forced start scanning from the exit-socket gene for the first available socket. The bud genome's own (jittered) cord length is checked again before the placenta is built.
+- **Each fruiting build step** is judged on a trial body with the cell and its plan axons in place, because placing the cell can change the tree (a long-range M–C bone built before P spans P's spot; once P is in it closes a loop and has no collider). A blocked step **waits** and pays nothing (`ReproductionPassReport::buildStepsBlocked`; `tryBuildStep(..., bool* blocked)`).
+- **A graft** seats the grafted cell one stub rest length from the touching cell, toward where the donor cell actually is (the side away from the toucher), with its bone in that measured direction (before: a random direction, which FK then snapped the cell to). The direction draw is still made, unused, so the move's entropy draw is unchanged. With no room in the recipient's body the graft does not happen that tick and nothing is paid.
+- **Gen-0 bodies** are authored factories laid out at rest (`buildBodyFromGenome` places no cells), so the build step is the only genome-built placement.
+
+**Gen-0 cord.** The exit-socket gene is still 0. Socket 1 (45°) would put the placenta 0.968 from P, so it is skipped. The cord now leaves on **socket 2, at 90° to the body axis**: Paul's H, with the cord perpendicular to the body.
+
+**B. The exclusion no longer stretches bones (`engine/core/kinematics/BodyCollision.hpp`).** The trailing exclusion-only sweeps are gone. When the last joint iteration's exclusion still moved something, the solve runs up to the same number of further bone + exclusion iterations (until the exclusion rests). It then puts every tree edge back at rest length along its current direction (`restoreRestLengthsAlongTree`), which is the pose the next FK builds from the measured joint state. Bones end every step at rest length. An overlap that a jam cannot undo stays visible as overlap instead of hiding in a stretched bone that snapped back the next tick. A body whose exclusion never has the last word (a free gen-0 torpedo) is solved exactly as before: `axon bones 1` is still bit-identical. Continuous detection is unchanged.
+
+**C. Joint state re-measured when the bone graph changes (`OrganismKinematics.cpp`).** Each body step fingerprints the skeleton the joint state is written against: node set, tree edges, edge rest lengths and root. Bind directions are left out because the mouth-rooted skeleton derives them from the rest pose at the current root yaw. When the fingerprint changes (a graft, build step, internal dock, prune, deletion or split), the state is re-measured from the actual pose (`adoptWorldPoseAsJointState`, as on re-rooting) instead of being kept by index. It used to be zeroed only when the joint count changed.
+
+**Other code.** `makeDualComputerCampOrganism` (test-only factory) put its second computer on the 0° arm, the perceptor's since the torpedo seeds, 0.03 from P. It now sits on the third arm with its actuator beyond it.
+
+**Tests.** New `tests/unit/test_growth_placement.cpp` (`[growth]`, 6 cases):
+- `growth 1`:
+  - socket 1 has no room and 2 and 6 do;
+  - a drive on socket 1 for 2,000 ticks fills no sac and leaves every store and axon ledger equal to a control run without the drive;
+  - a sac left there decays after `forgetTicks` (1,814) unfed;
+  - the forced start takes socket 2 at 90°.
+- `growth 2`: clean-room fruiting with a forced drive (exact copy):
+  - placenta at tick 2, birth at 446, 4 steps, 0 blocked;
+  - every new cell at least 1.26 from every other;
+  - closest pair 1.2475 in parent and child;
+  - worst bone error 0.0032 through gestation, birth and 300 ticks after;
+  - shape jump on step ticks 0.055.
+- `growth 3`: a graft seats the cell at its bone from the toucher, 0 from where the donor cell was, a diameter clear, its bind pointing at it, and 50 body steps with jump 0. `growth 3b`: a graft with no room does not happen; nothing paid; the donor keeps its cell.
+- `growth 4`: largest per-tick change of any pairwise cell distance:
+  - build steps: 0.0018. The bound is 0.1: the change itself moves nothing, and quiet world ticks stay under 0.16.
+  - a prune that rebuilds the tree: 0.35 on the first tick, then a few hundredths. The bound there is 0.5, the review's tear threshold, because a muscle bundle handed a new joint takes a PD step toward its target, up to its 0.38 rad flex limit on a 1.27 bone. This is the same with or without the re-measure: the old state's angles were all small.
+- `growth 5`: a step blocked by a cell on its spot waits 5 tries (no store paid, no step taken), then builds exactly on the spot once it clears.
+
+Changed assertions and fixtures (each encoded the old placement):
+- `budding 0` and `axon bones 7`: the gen-0 cord's socket is 2, not 1.
+- `budding 0` (inherited genes): the mutant cord length was 0.8 × nominal (1.01, under a diameter, so the placenta sat inside its hub). It is now 1.15 ×.
+- `budding 1`, `budding 2`, `push 8` and `push 9`: the mutant drive is on socket 2, not 1.
+- `budding 4` (two computers) and `recycle c`: the fixtures are laid out at rest. Their factories left every cell on one point. `recycle c` also uses nominal bones, since its 1.0 bones under the 1.2 diameter gave a plan whose cells overlap.
+- HGT graft tests: the recipient is a laid-out toucher (`makeToucherAtOrigin`), not a body with every cell on one point. One section faces it away from a donor 45° off.
+- `steric 1` (a fold placed in one step) asserted the cells ended a diameter apart. They did, on bones stretched 0.74 (0.91 after a few steps) that snapped back every tick. It now asserts bones within 1e-3 for 20 steps and that the overlap does not get worse. It stays at 0.58–0.60 of a diameter.
+
+**Full suite:** 174 test cases, 363,567 assertions; 173 pass, **1 fails: `push 8`** (no birth; `tier1_diagnostic` fails with it). Both smoke tests pass. The cause is not a regression in what push 8 tests. Its bud's genome copy duplicated a locus, and a duplicated locus copies its source's bones turned by at most ±0.35 rad, so it is planned 0.44 from its source. Its step waits for good and the bud never completes. Before, the duplicate was built inside its source (the tear). `budding 1` now ends with its existing warning (no birth) for the same reason: its copy also has a fifth locus. Static measurement: of 2,000 gen-0 bud copies (default rates), 104 plans have a step that can never be placed, including 101 of the 106 copies that added a locus. In the clean room with an exact copy, 0 build steps were blocked.
+
+**World runs (headless debug world, 6,000 ticks; review probe `probe_world2` plus a bone audit).** "Shape jump" is the largest per-tick change of any pairwise distance between a body's cells.
+
+| | seed 42 before → after | seed 7 | seed 1234 |
+|---|---|---|---|
+| Ticks with a shape jump > 0.5 (worst body) | 12 (org 10: 12) → **0** | 777 (org 11: 777) → **0** | 1,634 (org 63: 953, org 45: 561, org 60: 117) → **0** |
+| Worst shape jump | 1.98 → 0.15 | 3.10 → 0.14 | 4.65 → 0.43 |
+| Audits (every 50 ticks) with two cells of one body closer than a diameter | 0 → 0 | 0 → 0 | 9 (25 pairs, worst 1.041) → **0** |
+| Worst bone error at the end of a tick / edge-ticks over 0.05 | 0.45 / 27 → 0.004 / 0 | 1.58 / 9,127 → 0.006 / 0 | 4.47 / 19,042 → 0.43 / 7 |
+| Organisms at ticks 1,000…6,000 | 59 59 59 59 36 36 → 59 59 59 59 36 36 | 60 59 59 58 43 44 → 60 60 60 56 43 43 | 56 56 60 55 43 44 → 58 58 58 57 42 42 |
+| Sacs built / grafts / internal docks / births | 2 / 1 / 0 / 0 → 1 / 1 / 0 / 0 | 2 / 1 / 0 / 0 → 1 / 1 / 0 / 0 | 9 / 6 / 14 / 0 → 0 / 2 / 4 / 0 |
+| Build steps blocked | – → 0 | – → 0 | – → 0 |
+| World audit drift | 0 → 0 | 0 → 0 | 0 → 0 |
+| ms per tick | 12.4 → 12.7 | 11.7 → 11.8 | 12.8 → 12.3 |
+
+The remaining 0.43 (seed 1234, 7 edge-ticks) are two-cell bodies under static FK, M and C, on the long M–C edge. The edge's rest length is the mean of its bones, and a prune of one bone moved that mean by 0.41. The next pose takes the new rest length. This is a structural change of the shape, not a tear.
+
+**Open (Paul):**
+- **A duplicated (or inserted) locus is planned onto its source, so the bud waits for good.** The genome copy turns the duplicate's bones by at most ±0.35 rad off the source's, which puts it 0.44 from the source. Options:
+  - leave it: a duplication is lethal to that bud;
+  - the copy seats the duplicate's bones at the nearest available socket of its attach cell (a structural copy rule, like the socket re-seating it already does);
+  - a step that waits past some time drops its locus. This needs a time, which is a constant or a gene.
+  `push 8` fails until this is decided.
+- A waiting bud's placenta keeps being fed by the hub's drive on the cord.
+- Room is judged against the body's own colliders only. Another body on the spot is resolved by the cross-body pass after placement (a rigid shove, no shape change).
+- A jam the solver cannot untangle (the one-step fold) now stays as overlap at rest-length bones.
+- The prune case: a muscle handed a new joint by a rebuilt tree steps toward its target at once (0.35 here).
+
+### 2026-11-27 (b) — Valves copy exactly, with rare mutation (review issue "every child fruits from birth")
+
+**Approved by Paul.** A closed socket is part of the inherited geometry, so a template's drives (its valves, one per socket) are copied exactly by default. Before, the genome copy moved **every** drive on **every** copy by up to ±0.03 and clamped at 0: a closed valve (drive 0) almost never stayed closed (2,000 of 2,000 gen-0 bud copies had a positive drive on an empty socket), and the clamp piled values on the bound. No constant was added or changed; the rule uses the copy's jitter rate (`GenomeCopyRates::jitter`, default `kChaosJitterRate` = `kEntropyRate` = 0.03).
+
+**The rule (`copyDrive` in `src/sim/Genome.cpp`, called from `jitterTemplate`).** Per drive, per copy:
+- a mutation event fires with probability = the rate;
+- when it fires, the drive moves by a uniform amount in [−rate, rate);
+- the result is folded back into [0, 1] by reflection (`reflectUnit`): below 0, −x becomes +x; above 1, 1 + x becomes 1 − x. Never a clamp.
+So a drive of 0 stays exactly 0 unless its event fires, and then it opens by at most the rate. Template patterns, widths, the template stack's structural errors and every other gene are unchanged. Gen-0 spawn jitter (`jitterSeedTemplate`) is unchanged: multiplicative, so an empty-socket drive of 0 stays exactly 0 at gen 0.
+
+**Draw order: unchanged.** The old rule made one draw per drive (`rng.range(-rate, rate)`); the new one also makes exactly one (`rng.unit()`): the event fires when u < rate, and given that it fires u / rate is uniform on [0, 1), so the step 2u − rate is uniform on [−rate, rate). The draw count per copy does not depend on the drives or on whether their events fire, so every other gene's copy error is bit-identical to before (tested). The file's signed-jitter helper (`jitterSigned`) is not used for the step: using it after a `chance` draw would make the draw count vary with the events and shift every later gene's draws.
+
+**Measurements.**
+- Review probe (2,000 gen-0 bud copies, default rates incl. structural errors): copies with any positive empty-socket drive **2,000 (100%) → 1,158 (57.9%)**. Drives changed per copy 56.0% → 3.1%; zero drives that opened 49.5% → 3.2%. Jitter only (`push 15`): 25 empty-socket drives per gen-0 body, 1,102 of 2,000 copies (55.1%) open at least one, against 1 − 0.97²⁵ = 53.3% expected. So about half of children still carry one slightly open valve (≤ 0.03, mean 0.015, about 0.3 B/tick into a sac at the gen-0 cord bandwidth of 21).
+- Clean-room forced fruiting (the probe of the review: gen-0 camper fed every tick, hub drive 1.0 forced on socket 2 after a warm-up, computer starting-store gene 20,000, default copy rates, 8,000 ticks; 8 runs, warm-ups 300…370). Before → after, summed: births 40 → 33; placentas started by the parent 116 → 53; buds ended without a birth (all organisms) 356 → 51; sacs started by children at sockets other than the inherited forced one (i.e. from copy errors) 662 → 61. Every child still fruits on the hub's socket 2, because it inherits the forced drive exactly; that is the mutant, not a copy error. Ledger drift 0.
+- Headless world (seed 42, 6,000 ticks; `--headless --debug 1000`): pop / campers / degraded at 0.25…3.25 days: before 59/58/1 ×8, 49/48/1, 36/35/1, 36/36/0 ×3; after 59/58/1 ×5, 59/57/2 ×3, 50/47/3, 36/33/2, 36/34/1 ×3. Fruiting (probe on the same world): before, sacs started 3, placentas built 1, buds started 1, births 0, buds released 1, sacs decayed 1; after, sacs started 1, built 1, started 1, births 0, released 1, decayed 0. The same sac at tick 342 (the grafted computer, org 10, socket 7) builds a placenta at 411 in both; before, the bud released at 4,730 (org 62) then fruited twice from its jittered drives (one sac decayed); after, it releases at 4,745 and does not fruit. World audit drift 0 every tick in both.
+
+**Tests (`tests/unit/test_push_rule.cpp`).** New `push 15` (`[push][genome]`):
+- entropy off: every drive (0, 1 and between) an exact copy;
+- 4,000 copies × 40 drives: changed fraction 0.0297 (bound 0.03 ± 0.0025); a drive of 0 stays exactly 0 in 0.9692 (bound 0.97 ± 0.0025); every moved zero drive positive and ≤ 0.03 (max 0.02999); every step ≤ the rate;
+- from 1.0 and 0.99: never above 1, every moved drive within [start − rate, 1], none landing on exactly 1 (a clamp would put a half or a third of them there);
+- no drift: 500 lineages × 600 generations from 0.5, mean 0.5005 (bound ± 0.0025; sd of the mean 0.0005);
+- draw order: two genomes differing only in their drives, copied with the same stream at default rates, give identical other genes and leave the stream at the same position (200 copies);
+- the gen-0 bud-copy measurement above (bound ± 0.045 of the expected 53.3%).
+Changed assertion (`push 10`, "entropy on"), which encoded the old every-copy drive jitter: `varied > 17000` over patterns, widths and drives became patterns and widths `> 9500` (of 10,000) plus drives changed in 120…400 of 8,000 (about 240 expected); `zeroMoved > 1000` became 120…400. The bounds and range checks are kept.
+
+**Full suite:** 175 test cases, 446,805 assertions; 174 pass, **1 fails: `push 8`**, unchanged (no birth: its bud plan has a duplicated locus that can never be placed, 2026-11-27 (a); the structural draws are unchanged, so it is the same copy). `tier1_diagnostic` fails with it; both smoke tests pass; `[tier3][marathon]` and `[nursery]` match no test case, as before.
+
+**Open (Paul):**
+- About half of children still open a closed valve slightly (25 closed valves × 3% per copy). Whether that is the intended rate is for Paul: it is the rule as stated, and the sacs it feeds fill at about 0.3 B/tick against a build cost of 24.
+- Reflection removes the pile-up at a bound, but a drive at 0 that mutates can only go up: drives near 0 still drift up over generations until selection holds them (a bounded random walk spreads toward uniform). Mid-range drives do not drift.
+
+### 2026-11-27 (c) — A dead cell's light goes out (D66); the push agent's special cases stripped (D65); dock tip approved; free-stick rule marked provisional
+
+**Approved by Paul** (four small changes; review 2026-11-26 (j), "hand-authored special cases"). No constant value changed.
+
+**1. A dead cell's light goes out (D66).** `emitSignals` skips dead cells and nothing cleared `NeuralAxon::lastReceived`, so a dead cell's neighbours kept reading the last byte it sent alive, forever, including through the axons left dangling after it was deleted. Activations, register inputs and learning skip open axons, but the muscle bundle's inbound read (`NeuronMusculature.cpp`) does not check, and the inspector shows the stale byte. Now every outbound axon of a dying cell carries 0 from the moment it dies (`silenceAxonFromDeadCell`, called from `transitionAxonsOnNeuronDeath`, which both deaths use: `stem::killCells` and a graft donor's cell): `lastSentByte` = 0 and a valid delivered 0, written through `writeAxonConfidence`. That path does not distort a 0 (delivered = byte × efficacy), and it is written at the axon's last transmission tick, so the short-term state sees a 0 with no time elapsed: no depletion, no facilitation, no recovery credited (tested: resource and facilitation unchanged). Death comes after `emitSignals` in the tick, so it is in place before every later read on the death tick and the next tick's. Nothing writes a dangling axon again, so it reads 0 for good. The deletion pass also silences the outbound axons of a cell marked dead directly (a test path; idempotent otherwise).
+
+**2. The push agent's special cases are gone (D65).**
+- `stem::cellCanFruit` and its three calls (the push's sac flows, `budSiteEligible`, `settleBudSacs`). Placentas and cells of a bud in gestation may fruit; valves copy exactly (2026-11-27 (b)), so this is left to physics and selection. A sac is no longer decayed because its cell joined a bud.
+- The organism-wide site checks before a placenta is built: the four-type set outside the buds (`hasFourTypes(…, without)`) and no unpaid debt in the body (`hasUnpaidDebt`, removed). The site conditions left: a live cell, the socket available for growth (empty, with room), **in water** (the only site condition proper), and the cell ceiling (checked by the callers).
+- Kept: the four-type floor for newborn viability (D30, `releaseBud`): a child released without all four types is non-viable.
+
+**3. Dock tip approved.** `kAxonDockTipFraction` (1/3) moved from `OrganismHgt.hpp` to `CellConstants.hpp`, "Approved by Paul 2026-11-27: the outer third of a loose axon is its tip". Value unchanged.
+
+**4. Free sticks ignore their own body: unchanged, provisional.** Paul deferred the rule to the contraction and geometry work; `CollisionRules.hpp` says so at its definition.
+
+**Consequence (flag for Paul): every placenta fruits at once.** The placenta's gen-0 seed (`placentaCellGenesAtSeed`, the computer's hungry / full pair) drives **all 8 sockets** at 1.0 in its hungry template, the 7 empty ones included. `cellCanFruit` was what stopped that (2026-11-26 (i): "a colony placenta whose seed drives every socket was budding 300 times in 4,000 ticks"). With it gone, a placenta pushes its store into sacs on its empty sockets, those build placentas, which do the same. No placenta saves the 47 a first build step needs. Measured (probes, scratchpad):
+- Clean room, `growth 2`'s setup (hub drive forced on socket 2, exact copy): placenta at tick 2, sacs on 5 of its sockets at tick 3, 3 more placentas on it at tick 8, 16 buds in the body by tick 52. 1,310 placentas built, 1,308 released, 15 build steps, **0 births**; the parent's computer drains from 175,546 to 0 and the camper dies at tick 3,563. Default copy rates (`push 8`'s): 1,389 placentas, 0 steps, 0 births, the parent dies at 3,926. Ledger and audit drift 0.
+- World (seed 42, 6,000 ticks, probe of 2026-11-27 (b)): all from the grafted computer of org 10 (sac at 342, placenta at 411, as before), whose placenta then cascades; released pieces (orgs 62–85) fruit again. Before → after: sacs started 1 → 198, placentas built 1 → 39, buds started 1 → 39, build steps 2 → 9 (7 blocked), births 0 → 0, buds released 1 → 39, sacs decayed 0 → 60, largest sac 713 → 3,695. Worst world audit drift 0.
+Options are for Paul (none is taken here): a placenta seed with drive 0 on empty sockets (a seed change); leave it to selection (gen-0 cannot reproduce this way); something else.
+
+**Tests.** New `deletion 9` (`[dead-cell][deletion][signal]`): a gen-0 camper's P lights its three outbound axons (at least one above 0 on the death tick); after `killCell` on the death tick all three carry `lastSentByte` 0 and a valid 0, at the death tick, with the short-term state unchanged; 0 on the 3 ticks after while the dead cell is still in the body; deleted (`findNode(P)` null), the three dangling axons read 0 for 20 more ticks; a cell marked dead directly is silenced by the deletion pass. Changed (each encoded a removed rule):
+- `budding 4`, "through the pass": "no second bud while the computer's own is in progress" counted the organism's buds and starts (`camper->buds.size() > 1`, `report.budsStarted`), true only while the computer was the only cell that could fruit. It now counts the computer's own buds (hub = the computer, by placenta id): starts, releases, starts while one is in progress (0) and ticks with two (0) are unchanged assertions. Measured 27 starts, 26 releases, 0, 0 (was 605 / 604 / 0 / 0: the forced cycle is slower now that the placenta's buds draw on it).
+- `growth 2`: the loop dereferenced `room.camper()` unchecked and crashed (SIGSEGV, which stopped the suite) once the parent died; it now `REQUIRE`s the parent first. Not weaker: a missing parent was undefined behaviour, it is now a failure.
+- `push 9`: a comment only ("a stem cell is not a site that can build (no four-type set)" → only the push and sac rule run there).
+
+**Full suite:** 176 test cases, 453,360 assertions; 173 pass, **3 fail**, all from the cascade above (not changed to pass):
+- `push 8`: fails earlier than before: the parent dies before any birth (`REQUIRE(o != nullptr)`, was "no birth" from the unplaceable duplicated locus of 2026-11-27 (a)). The duplicated-locus cause is still there behind it.
+- `growth 2`: the parent dies (3,563) with no birth (was: birth at 446).
+- `budding 2` ("food cut after the bud's first cell"): the run ends at tick 52 when the first of the placenta's own buds is released, before the parent's bud builds a cell; `conservationTicksChecked > 1000` fails (0; was 2,070).
+`budding 1` passes with its existing warning (no birth; steps 20,004 and 20,008, was also 23,575 and 23,578). `budding 6` (fed colony) passes; its colony placenta now starts 72 buds in 4,000 ticks (was 0). `tier1_diagnostic` fails with these; both smoke tests pass; `[tier3][marathon]` and `[nursery]` match no test case, as before.
+
+**Headless seed 42, 6,000 ticks (`--headless --debug 1000`), pop / campers / degraded at 0.25…3.25 days:** before (2026-11-27 (b)) 59/58/1 ×5, 59/57/2 ×3, 50/47/3, 36/33/2, 36/34/1 ×3; after 59/58/1 ×8, 50/48/2, 36/35/1, 36/36/0 ×3. 48.5 s wall (was 48.4).
+
+**Open (Paul):** the placenta cascade above (blocks `push 8`, `growth 2`, `budding 2`); the per-socket one-bud rule now lets a placenta, and each of its placentas, hold up to 7 buds at once; `hasFourTypes`'s `without` argument is now unused (kept).
+
+### 2026-11-27 (d) — Handedness (D67); duplicated and inserted cells seated by geometry; the placenta's seed drives no socket (Question 12)
+
+**Approved by Paul** (D67, and Question 12 for the placenta seed). No constant was added or changed.
+
+**1. Handedness gene.** `Handedness { Right, Left }` in `OrganismGenes` and on `Organism` (`Genome.hpp`), extracted and applied with the other organism genes, so a child inherits it. Gen-0 seed: right (no spawn draw). It is not steering (`tumbleChiralityBias` is unchanged). Clockwise is as seen from above (+y up, the viewer's camera): a negative turn, a lower socket index. Right-handed turns clockwise, left-handed anticlockwise. Copy: a rare mutation event flips it, with one chance per copy at `GenomeCopyRates::structural` (`kMisalignmentRate` = `kEntropyRate`, 3%). It is a discrete gene, like the cord exit socket and the build-order transposition. The draw is made after every other draw of the copy, and none is made at rate 0.
+
+**2. A new locus is seated by geometry (`Genome.cpp`: `duplicateLocus`, `insertLocus`, `findNewLocusSeat`).**
+- **Attach cell.** A duplicate takes the source's neighbour whose edge is shortest (the mean rest length of the source's bones on that pair; ties go to the first in genome order). This is the cell a fruiting build step places the copy off. An insertion's attach cell is the locus it is drawn on.
+- **Search.** It starts from the source's socket on the attach cell. For an insertion it starts from the socket nearest its drawn bone, which is always socket 0 because the draw is within ±0.35 rad. It runs around the clock in the source genome's hand: right gives s-1, s-2, …, left gives s+1, s+2, …. It takes the first socket with room.
+- **Room** is judged on the child's planned layout (`plannedLayout`, `GrowthPlacement.*`, new). That is the body `buildBodyFromGenome` makes, laid out at rest along its kinematic tree (mean rest lengths and mean bind directions) in the genome's own frame (link frame 0, no turn). Only the attach cell's piece is kept, since a cell with no bone path to it is placed against the placenta. A socket has room when it passes three checks:
+  - it is empty in the layout (`socketEmpty`);
+  - a cell one attach-bone length out along it passes `growthSpotClear`: the new cell (radius 0.6) and its bone capsule (0.06) overlap no cell or tree-bone capsule of the layout deeper than `kContactTouchTolerance`;
+  - with the new cell and all its bones put into the layout (the tree re-derived, since its bones can change it), the new cell and its bones overlap nothing (`newCellClear`, the test a build step makes).
+- **Bones and sockets.** The attach-pair bones run along the socket, each keeping its own rest length. Every other bone of the new cell takes the straight rest geometry between its two cells in the layout, as the gen-0 long-range wires do, so whichever bone the tree takes puts the cell on the same spot. At the attach cell its ends sit in the seated socket. At each other neighbour they take the free socket nearest the bone, with ties by the hand. A duplicate's own ends keep the source's sockets, so its register still routes by them. An inserted cell's end faces back (seat + 4). `normaliseAxonSockets` then finds nothing to move.
+- **No room.** If no socket has room, the locus is not inserted and that copy error is lost. A duplicate of a locus with no neighbour is lost the same way; before, it was inserted with no bones. An insertion at the axon ceiling is also lost; before, it was inserted without its bone.
+- **Hand used.** The structural errors are seated in the source genome's hand. The flip is drawn last and applies to the child from then on.
+- **Exposed for tests:** `duplicateGenomeLocus` and `insertGenomeLocus`.
+
+**3. Socket ties follow the hand.** `nearestFreeSocket(direction, taken, hand)`: between two equally near sockets, right-handed takes the clockwise one (the old negative-turn rule), left-handed the anticlockwise one. It is used by `seatEnd` and `seatAxonSocketsFromAssembly` (the organism's hand) and by `normaliseAxonSockets` (the genome's hand). The right-handed gen-0 torpedo seats exactly as before (M: P 4, C 3, A 5; P: M 0, C 4, A 3; C: P 0, M 7, A 4; A: C 0, P 7, M 1). A left-handed one seats the mirror (M: C 5, A 3; P: A 5; C: M 1; A: P 1, M 7).
+
+**Draw order.**
+- **The flip** is +1 draw per copy, made last, so no other gene's draw moved when it was added.
+- **Seating** makes no draw. The duplicate's old ±0.35 turn is still drawn (unused). The insertion's type and angle draws are still made, and the angle now only names the first socket. In a copy whose duplications and insertions all seat, every draw is where it was. Later outcomes can differ, because the new cell's bones differ (e.g. a reversed-axon insertion copies the seated bone).
+- **A dropped duplication or insertion** makes its own draws, but the records it would have added are missing. Its axons' per-record structural chances (and their op draws, if fired) and its starting-store jitter in `copyFruitingGenes` are not drawn, so every later draw in that copy moves (cord exit socket, transposition, the flip). This changes the draw count only in copies with a dropped locus. No gen-0 locus was ever dropped in the seating probe below.
+
+**4. The placenta's gen-0 seed drives no socket (Paul, Question 12).** `placentaCellGenesAtSeed` keeps the computer's hungry / full pair (patterns and widths) with every drive at `kPushEmptySocketDriveSeed` (0). Before, hungry drove all 8 sockets at 1.0. This is the convention of every gen-0 cell: a socket with no outbound axon at seed time seeds 0. When it is built, a placenta's only axon is its cord, which runs into it, and a drive on the cord's socket moves nothing anyway. A second reading was tried and rejected: "wired" meaning the sockets the placenta's axons occupy once the gen-0 plan is built, read off a dry run of the factory at spawn (cord socket 6, feed sockets 1, 2, 3 and 4 at 1.0). The feed sockets are empty until their cells are built, so the placenta still fills sacs there. In `push 8` there were 7 buds by tick 23.
+
+**Measurements (probes in the scratchpad).**
+- **2,000 gen-0 bud copies** (the 2026-11-27 (a) static measurement: forced start, default rates, parent at rest, every step tried with the store given):
+  - plans with a step that can never be placed: **104 → 28**; complete plans 1,896 → 1,972;
+  - all 28 are a locus the copy added, seated on the first-built cell's socket 6, which is where the placenta sits during gestation;
+  - why socket 6: the gen-0 cord leaves hub socket 2, so the placenta sits one bone from the first cell in its socket-6 direction. A right-handed search from socket 0 goes 7 (no room), then 6. The placenta is not in the child's planned layout.
+- **Planned-layout guarantee** (`hand 5`): 112 loci added in 111 copies, **0** without room in the child's own layout. Separately, 2 of 2,000 copies have a tree bone across a cell in their own layout. These come from an axon deletion (both P–C bones lost, so the long P–A bone becomes a tree edge across C), not from seating, and neither blocks in gestation.
+- **Seating table** (1,000 jittered copies of the gen-0 genome per row, attach cell and socket):
+
+| Duplicate of | Right | Left |
+|---|---|---|
+| P | M 2 (332) or C 6 (668), by length jitter | M 6 or C 2 |
+| M | P 6 | P 2 |
+| C | P 2 (193) or A 6 (807) | P 6 or A 2 |
+| A | C 2 | C 6 |
+
+  Insertions off P, C and A: socket 6 (right) or 2 (left). Off M: socket 0 (empty). **No gen-0 duplication or insertion was ever dropped.**
+- **Hand flips:** 62 of 2,000 bud copies (3.1%); 324 of 10,000 (3.24%) in `hand 1`, both ways.
+- **World (seed 42, 6,000 ticks, the 2026-11-27 (b) fruiting probe), (c) → (d):** sacs started 198 → 1, placentas built 39 → 1, buds started 39 → 1, build steps 9 → 2, blocked 7 → 0, births 0 → 0, buds released 39 → 1, sacs decayed 60 → 0, largest sac 3,695 → 713. Population at 6,000 is 36 → 37, the same as (b). World audit drift 0. 49.3 s.
+
+**The three tests the placenta runaway broke:**
+- **`budding 2`: passes.** The bud is released at 2,083 with the parent alive and 2,070 conservation ticks checked. Before, it ended at tick 52 with 0 checked.
+- **`push 8`: fails** (`REQUIRE(born.has_value())`: no birth in 4,000 ticks, parent alive).
+  - Its duplicated-locus problem is gone: the bud's plan has a fifth locus (a second actuator), seated at the computer's socket 2, and the plan builds completely in a static check (5 steps, 0 blocked).
+  - The new cause, traced: the bud's first cells (P with 15 bytes, M with 30) are not fed, because the placenta's drives are 0. P also pushes its store into a sac on its socket toward the computer, which is not built yet (gen-0 P drives that socket at 1.0, and bud cells may fruit since D65).
+  - P and M starve and are deleted while the placenta saves for the computer's 20,000 (about 380 ticks). The bud is then released non-viable, and the cycle repeats.
+- **`growth 2`: fails** (`REQUIRE(bornAt.has_value())`: no birth, parent alive; was: parent dead at 3,563). Exact copy; same cause (P and M starve before C is built). It took 53 steps over repeated buds, with 29 blocked step ticks (not examined further).
+
+**Tests.** New `tests/unit/test_handedness.cpp` (`[handedness]`, 5 cases):
+- `hand 1`: gen-0 right; body → genome → body round trip; entropy off gives an exact copy (2 × 1,000); entropy on gives 0.0324 flipped from right and from left (bound 0.03 ± 0.006). The hand moves no draw: two genomes differing only in hand, copied with the same stream, flip together and leave the stream at the same place, and with no locus added (≥ 250 of 300) every other gene is equal.
+- `hand 2`: in the gen-0 layout, the first socket around the clock is empty but has no room (`growthSpotClear` false). The duplicate of M is seated at P 6 (right) or P 2 (left), and the duplicate of A at C 2 or C 6. For each:
+  - the source's wiring is copied, the attach pair sits at the seat with its bone along it, and the duplicate's own ends keep the source's sockets;
+  - no cell holds two neighbours in one socket, and `normaliseAxonSockets` moves nothing;
+  - the new cell is a diameter clear and `newCellClear`, and every bone agrees with the layout within 1e-3.
+  An insertion off P is seated at 6 or 2 with its end at 2 or 6.
+- `hand 3`: a four-armed star (arms on 0, 2, 4, 6; 1, 3, 5, 7 empty but with no room). Every duplication and the insertion are lost in both hands, with the genome unchanged. With three arms, the duplicate is seated at 6 in both hands.
+- `hand 4`: ties: π/8 gives 0 for right and 1 for left; 0 with socket 0 held gives 7 or 1; a non-tie is the same for both hands. The gen-0 table is checked for right (as spawned and re-seated) and left (mirror).
+- `hand 5`: the 2,000-copy measurement above. 0 added loci without room; every blocked plan is on an added locus whose spot lies on the placenta (28 of 28); fewer than 104.
+
+Changed assertions:
+- `budding 0`: the placenta seed was hungry `drive[0]` = 1.0 and full `drive[0]` = 0. It is now every drive of both templates = 0 (the approved seed; it checks all 8 sockets instead of one).
+- The organism-gene equality helper in `test_budding.cpp` also compares `handedness` (stronger).
+- `growth 2`: comment only.
+
+**Full suite:** 181 test cases, 460,270 assertions; 179 pass, **2 fail: `push 8`, `growth 2`** (above; not changed to pass). `tier1_diagnostic` fails with them. Both smoke tests pass. `budding 1` passes with its existing warning: steps 20,004, 20,008, 23,082, 23,083, no birth; was 20,004 and 20,008. `budding 6`'s colony placenta starts 0 buds in 4,000 ticks (was 72). `budding 4`: 27 starts, 26 releases, 0, 0 (unchanged).
+
+**Open (Paul):**
+- **The placenta feeds nothing** with the seed as read here. The placenta's feed sockets are empty until their cells are built, so a drive there either fills sacs (the runaway) or, at 0, leaves the first bud cells unfed. Neither reading of the seed gives both. This now blocks `push 8` and `growth 2`.
+- **A bud cell pushes into the empty socket of a neighbour not built yet** (gen-0 P drives its computer socket at 1.0; bud cells may fruit since D65), which spends its starting store into a sac.
+- **The placenta is not in the child's planned layout**, so a right-handed copy seats a duplicate where the placenta sits during gestation (28 of 2,000; it waits for good). One option is to judge room with the factory in the layout: the placenta one bone from the first-built cell, opposite the cord. That needs the cord's socket at copy time; both start paths know it, but the copy is made before the forced start picks its socket.
+- **Seating uses the source's hand.** A flipped child's genome was seated in its parent's hand.
+- A duplicate's bones other than the attach pair take the layout's straight geometry, losing their jittered lengths.
+- A duplicate with no neighbour, or an insertion at the axon ceiling, is now lost (before: inserted without bones).
+- An insertion's first socket is the one nearest its drawn bone, always 0.
+- An axon deletion can still leave a layout with a tree bone across a cell (2 of 2,000).
+
+### 2026-11-27 (e) — Heritable socket types (D71, D72): junction, vent, bud site, flagellum; a mutated junction re-seats or its bond fails; the placenta feeds through its plan's junctions; seating in the child's hand, with the placenta in the layout
+
+**Approved by Paul (D71, D72).** No protected constant was added or changed. One gen-0 seed constant was added, `kComputerBudSiteSocketSeed` = 2 (`StemPhysicsConstants.hpp`: the socket where the gen-0 cord already left under the growth-room rule).
+
+**1. The gene.** `SocketType { Junction, Vent, BudSite, Flagellum }` (`Genome.hpp`). Every cell carries 8 (`LocusGenes::socketTypes`, `SkeletonNode::socketTypes`; the placenta's in `PlacentaGenes::cell`). Extracted, built and moved with the cell like its other genes; a grafted cell keeps its own.
+- **Gen-0 seed** (`seedGen0CellGenes`, no draws): every socket holding a bond is a junction, the computer's socket 2 is its bud site (unless a bond holds it), every other socket is a vent. Torpedo: M `vvvJJJvv`, P `JvvJJvvv`, C `JvBvJvvJ`, A `JJvvvvvJ` (sockets 0–7).
+- **Build plans** (`normaliseSocketTypes`, at extraction and in the copy after the structural errors): every socket a planned bond occupies is a junction. A duplicated or inserted locus is still seated at any empty socket with room (D67), and that socket becomes a junction.
+- **Copy:** one draw per socket per cell (`copySocketType`): `u = unit()`; if `u < rate` (the structural rate, `kMisalignmentRate` = `kEntropyRate`) the type becomes one of the other three, picked by `floor(3u / rate)`. The draw count does not depend on the types or on which events fire. None at rate 0.
+
+**Draw order of a copy.** Organism, per-cell and per-axon jitter, bone jitter (unchanged); then **the handedness flip** (moved here from the last draw, so the structural errors are seated in the child's hand); the structural errors; the fruiting genes; then **the socket-type draws, appended last** (loci in genome order, then the placenta's cell). Impact: the jitter draws are where they were; every draw from the structural errors on is one draw later in the stream than before, so structural outcomes of a given stream differ (e.g. `budding 1`'s bud plan now has three loci). The hand still moves no draw (`hand 1`).
+
+**2. A mutated junction re-seats (D72; `reseatMutatedJunctions`, run in the copy after the type draws, no draws).** A planned bond between X and Y (all their axons, either way) whose socket at X is no longer a junction moves its X end to the nearest **junction** of X with room, searched around the clock from the old socket in the genome's hand (child's), on the planned layout without that bond (with the placenta when known):
+- the junction must be empty in that layout;
+- **a bridge** (Y's piece hangs off X by this bond alone): Y's piece moves, Y one bond length out along the new socket. The spot must pass `growthSpotClear` and, with the bond re-seated, every cell of Y's piece `newCellClear`. The bond's bones run along the socket;
+- **a loop bond** (Y is placed by other bones): no cell moves. The bond keeps its bones (straight between its cells) and only its X end changes socket;
+- with no such junction **the bond fails**: its axons are removed (`GenomeCopyReport::bondsFailed`, `axonsRemoved`). The child is built without them; a body left in pieces is split at birth by the existing rules. Y's end keeps its socket.
+
+**3. Push by type (`stem::push`).** An axon carries its socket's drive whatever the type (junctions with bonds as before; a bud site's cord as before). A drive on a socket with no outbound axon: **bud site** → the sac rule (unchanged, with the growth-room check; the only type a sac forms on; `budSiteEligible`, the forced start's scan and `settleBudSacs` check it too); **junction** → nothing, the energy stays with the sender; **vent** and **flagellum** → nothing for now, with a `HOOK` comment in the switch for the next agents.
+
+**4. The placenta (Question 12 revisited).** `plannedPlacentaSockets` reads the placenta's sockets off the child's planned layout with the placenta in it: its cord end (nearest the hub's direction) and, per locus in build order, the free socket nearest the direction to that cell. Gen-0 from the computer's socket 2: cord 6; P 2, M 1, C 3, A 4.
+- **Seed** (`seedGen0FruitingGenes`, no draws): those sockets are junctions, every other socket a vent (no bud site); the hungry template drives the four feed junctions at 1.0 (`kPushComputerHungryDriveSeed`), every other drive 0; the full template stays all 0, as the computer's.
+- **At build** (`placeBudAt`): the placenta takes its genome's types plus junctions on its plan's cord and feed sockets (`BudState::placentaSockets`). Each feed and return axon is seated at the plan's socket at the placenta. At the new cell it takes the free socket nearest the bone, where the sockets of the cell's own planned bonds count as taken (they are junctions reserved for neighbours not built yet; before, a feed could land on one, and the return axon sharing it would then carry the cell's drive toward that neighbour back into the placenta).
+
+**5. Seating fixes from (d).** (a) Seating uses the child's hand (the flip draw moved, above). (b) The child's planned layout includes the placenta when its position is known (`plannedLayout(..., PlacentaPlan)`): one nominal bone back along the cord from the first-built cell, with its feed axon seated at that cell. Natural births know it (the sac's bud site). The forced test start now picks its bud site before the copy, from the body's exit-socket gene and cord length (was: after the copy, the bud genome's), then checks the bud genome's cord length.
+
+**Measurements (tests and probes in the scratchpad).**
+- **Type copy** (`socket 2`): 5,624 of 186,048 sockets flipped (0.0302); each other type receives a third ± 0.06.
+- **Child's hand** (`socket 4`): 6 flipped copies with one duplicate, each seated as `duplicateGenomeLocus` seats it in the child's hand; in all 6 the parent's hand gives another socket.
+- **2,000 gen-0 bud copies** (`hand 5`, forced start, placenta known at socket 2): socket-type flips 2,477; bonds re-seated 78; **bonds failed 663, in 583 copies (29%)**. Plans with a step that can never be placed: **240** (was 28). On the placenta's spot: **0** (was 28 of 28). With a failed bond: 238. Of these, 135 are a step whose locus has no bone to a built cell (its bond to the earlier-built cell failed), so it hangs off the placenta on the first cell's spot; 104 have a long-range bone that became a tree edge across a middle cell (e.g. C–A failed, A is placed off P along the P–A wire through C), 1 other. Without a failed bond: 2 (axon deletions). Added loci: 108, 0 without room in copies where nothing was removed after the seating.
+- **Placenta** (`socket 6`, `growth 2`'s fixture): P built at tick 4, fed at 7; M built 8, fed 12; C built 442, fed 443; A built and born at 445. 0 sacs and 0 buds on any placenta; world audit drift 0.
+
+**`push 8` and `growth 2`.**
+- **`growth 2` passes:** birth at 445, 4 steps, 0 blocked (was: no birth). Its child checks are vacuous, though: the child's computer inherits the forced drive and its bud site and starts a bud of its own at 444, in gestation (D65 lets bud cells fruit). At the birth that bud is left on the parent, its placenta loses its cord and leaves as a one-cell organism, and the test takes that as "the child" (closest pair 1e30).
+- **`push 8` fails, for that reason:** the placenta now feeds P and M, and the bud builds three of its five loci (its copy duplicated C, and the second C needs 19,551). The bud's computer fruits in gestation, its own child is born at 895, and its orphaned placenta is the organism the test picks (`organismHasCampNeuronFloor` false, then no computer). The parent's own bud never completes: the nested buds drain the parent's hub (0 by tick 3,430).
+
+**Tests.** New `tests/unit/test_socket_types.cpp` (`[socket-types]`, 6 cases): gen-0 seeds and the placenta seed; exact copy with entropy off, flip rate and equal odds, the type draws last (vent/flagellum genomes copy identically otherwise) and none at rate 0; re-seat of a loop bond (right 6, left 1), of a bridge (right 6, left 2, the arm on the spot), a failed bond (removed, the body in two pieces; the torpedo stays one piece), every copied bond on a junction; seating in the child's hand; an empty junction, vent and flagellum move nothing (unit, and the clean room store for store against a control), an axon carries whatever the type, a sac only on a bud site; the placenta feeds each cell in gestation and never fruits. Changed assertions and fixtures:
+- `budding 0`: the structural-error count adds back the axons the copy's report says failed bonds removed (so it still counts structural errors only; plus `bondsFailed > 0`); the placenta seed is the new one (types and both templates' drives, all 8 sockets); the child-fruits section gives the mother a mutant second bud site at socket 6 (the forced start scans bud sites only, and the test is about the inherited exit-socket gene).
+- `budding 4`: a bud is identified by placenta id and start tick (a placenta released and restarted in one pass reuses its node id, so the id alone missed restarts: 608 starts and 607 releases measured, was 27 / 26 counted); the dual-computer fixtures get mutant bud sites on every socket with room.
+- `budding 6`: the parent's hub gets a mutant second bud site (its only one holds the colony's cord).
+- `growth 1`: the computer's socket 1 is made a bud site (mutant), so the test is still about a bud site without room.
+- `push 8`: `REQUIRE` the child's computer before dereferencing it (it crashed the suite; stronger, as `growth 2` in (c)).
+- `push 9`: the stem cell's socket 3 is a bud site (mutant).
+- `hand 5`: the forced start knows the placenta; `addedUnclear == 0` is counted over copies where nothing was removed after the seating (a failed bond or a later deletion can change the layout); `blockedOnPlacenta == 0` replaces "every blocked plan is on the placenta"; blocked plans without a failed bond `< 28` replaces `< 104`; `bondsFailed > 0`.
+
+**Full suite:** 195 test cases (including the concurrent ligation work's 8), 488,920 assertions; 194 pass, **1 fails: `push 8`** (above). `tier1_diagnostic` fails with it; both smoke tests pass; `[tier3][marathon]` and `[nursery]` match no test case, as before. `budding 1` passes with its existing warning (no birth; steps 20,004 and 23,249 on a three-locus plan). `budding 6`'s colony placenta starts 0 buds.
+
+**Headless seed 42, 6,000 ticks (`--headless --debug 1000`; this build includes the concurrent ligation change, D75, so it is not a clean before/after).** Pop / campers / degraded: 59/58/1 at every quarter day to 2.0, 50/49/1 at 2.25, 36/35/1 from 2.5 to 3.25. 48.7 s. Fruiting (the (b) probe on the same world): sacs 0, placentas 0, buds 0, build steps 0, births 0, buds released 0 (before, (d): 1 sac at tick 342 from the grafted computer of org 10, on its socket 7, then 1 placenta and 1 released bud; that socket is now a junction whose bond was lost, so its drive moves nothing). Population at 6,000: 37 (probe). World audit drift 0 every tick.
+
+**Open (Paul):**
+- **Most mutated junctions lose their bond.** Gen-0 has no spare junction, so a junction that mutates re-seats only if a vent became a junction in the same copy (78 of 741). 29% of gen-0 bud copies lose a bond, and 12% of plans then have a step the factory cannot place (a locus with no bone to an earlier-built cell hangs off the placenta on the first cell's spot; or a long wire becomes the tree edge through a middle cell). The bud then waits for good. Options: let the factory build such a locus later or off any built neighbour; let a bond re-seat onto a vent (making it a junction); accept it as the cost of the rule.
+- **A bud cell's own bud is orphaned at birth.** Since D65 a bud's cells may fruit; when the bud is born, a bud whose hub moves to the child stays on the parent and its placenta leaves as a one-cell organism. It decides `push 8` and makes `growth 2`'s child checks vacuous. Options: the nested bud moves with the child; it is released at the birth; bud cells may not fruit until born.
+- **Re-seat semantics chosen here:** a loop bond moves only its socket (no cell moves, so "room" is an empty junction); a bridge moves its neighbour's piece, checked cell by cell.
+- **Axons in non-junction sockets.** A graft or internal dock seats the recipient's end at the nearest free socket whatever its type, and that axon carries its socket's drive. A duplicate can still be seated on the computer's bud site (the duplicate of A, right-handed, at C 2), which then becomes a junction and the child loses its bud site.
+- **The placenta's types** are a heritable gene, but the plan's cord and feed sockets are always junctions; the full template's drives stay 0 (the computer's convention), and only the hungry template drives the feed sockets.
+- **Feed axons at the new cell** avoid the sockets its planned bonds will occupy (a reservation added here so a feed cannot sit on a junction kept for an unbuilt neighbour).
+- The build-order transposition is drawn after the seating, so the seating's placenta is placed off the first cell before any transposition.
+- Test morphologies whose computer's socket 2 holds a bond have no bud site (fixtures use mutant bud sites).
+
+### 2026-11-27 (f) — Free energon strings clump by contact: ligation (D75)
+
+**Approved by Paul (D75).** Passive physics (D12): joining costs nothing. No constant was added or changed.
+
+**The rule** (`EnergonField::ligateTouchingStrings`, called once per `EnergonField::tick` after decay and before sunfall):
+- **Contact:** the head (last byte) of one string and the tail (byte 0) of another lie within one byte pitch, `cellSize × kEnergonSegmentUnitFactor` (0.264 at the world cell size). This is the spacing of adjacent bytes inside one string, so touching ends are as close as neighbouring bytes.
+- **Which ends:** head to tail only. The joined string is the first string's bytes then the second's, with its tail at the first's tail and its head at the second's head. Head-to-head and tail-to-tail don't join, because joining them would mean reversing one string's byte order.
+- **Length:** no join if the two together would exceed `kEnergonMaxBytesPerBlob` (32). Sunfall lands at 32 B, so only strings shortened by bites, decay or release can join.
+- **Who takes part:** grounded wet strings. Mouth-anchored, falling, dry and cornucopia strings don't join. Strings of different origin don't join either, because origin sets TTL scale, decay rate and mouth stickiness, and a mixed string would need a new rule (open below).
+- **Order:** candidates are resolved in ascending id. Each takes its nearest compatible partner; ties go to the lower id. Each string joins at most once per tick. The survivor keeps the lower id. Results don't depend on the order of the blob vector (tested).
+- **TTL:** the joined string keeps the longer of the two TTLs. `initialBytes` becomes the joined length. The existing per-tick clamp (TTL ≤ information mass × wet TTL) still applies.
+- **Broad phase:** a sorted grid of string ends, with the contact distance as its cell, so a lookup scans 3 × 3 cells.
+  - The shared spatial index (`prepareSpatialQueries` / `forEachBlobNear`) was tried first. It registers each string over its bounding box padded by its span, and rebuilding it for this pass cost about 10 µs per string: field tick time rose from 0.20 to 5.6 ms, against 0.48 ms now.
+  - The shared index is left as it was.
+- **Telemetry:** `lastLigationCount()` and `cumulativeLigations()`. `EnergonStats` counts from the blob vector, so blob counts stay correct.
+
+**Also fixed:** `EnergonSpatialIndex::forEachNear` now skips indices past the end of the vector it is given. The index is rebuilt in the population tick, and the feedbag harness queries it after the field tick has removed strings. That was a latent out-of-range read. It existed before this change; this change did not cause it.
+
+**World (seed 42, 6,000 ticks, the `--headless --debug 1000` session, probe in scratch), before → after:**
+- 1,409 joins in 6,000 ticks.
+- Mean blob count 813.6 → 801.6; mean grounded wet 477.0 → 464.9; peak 1,743 → 1,737.
+- Most strings can't join: two strings of more than 16 B don't fit. At tick 1,000, 1,142 of 1,145 strings are under 32 B, averaging about 17 B.
+- Field tick 0.20 → 0.48 ms; population tick about 8 to 9 ms (noisy: another agent was building on the same 2 cores).
+- Population at 6,000 ticks: 36 → 37. World audit drift 0 at every tick, before and after.
+
+**Tests.** New `tests/unit/test_energon_ligation.cpp` (`[energon][ligation]`, 8 cases, 299 assertions, all pass):
+- `ligation 1`: byte order follows geometry in both directions (A then B, and B then A); the survivor keeps the lower id and the longer TTL.
+- `ligation 2`: no join across a gap of 1.5 pitches, head to head, tail to tail, or across origins.
+- `ligation 3`: 17 + 16 B doesn't join; 16 + 16 B does.
+- `ligation 4`: a mouth-anchored string doesn't join.
+- `ligation 5`: falling and cornucopia strings don't join.
+- `ligation 6`: 400 random strings over 8 ticks. Byte value and byte count are conserved exactly, blob count falls by one per join, and no string exceeds 32 B.
+- `ligation 7`: 300 random strings, forward and reversed vectors: identical joins and strings every tick.
+- `ligation 8`: 32 fragments of 4 B in a line become 16, 8, then 4 strings of 32 B in three ticks, with the line's byte order intact.
+
+**Full suite (build5):** 189 test cases, 451,124 assertions; 188 pass, **1 fails: `push 8`** (`child` lacks the CAMP floor; `findNode(C)` is null). It fails the same way with ligation compiled out, so the other agent's in-progress socket work is the cause. `growth 2` passes. Both smoke tests pass.
+
+**Open (Paul):**
+- Should strings of different origin join, and if so, what origin, TTL scale and decay does the joined string get?
+- Should head-to-head and tail-to-tail contacts join, with one string's bytes reversed?
+- Dry grounded strings don't join (they decay quickly).
+
+### 2026-11-27 (g) — A mutated junction migrates instead of losing its bond (refines D72)
+
+**Approved by Paul** (correction 1 of the (e) open list). Paul's rule: the bond "wiggles about and finds its way to the next junction". No constant was added or changed. Part 2 of the same request (a nested bud travels with the child at birth) was **dropped by Paul** before any code was written: he sees it as a build-plan question and will take it up with the build-plan design. Nothing about birth or about how `growth 2` and `push 8` pick the child changed.
+
+**The rule as built (`reseatMutatedJunctions`, `src/sim/Genome.cpp`; no draws).** A planned bond between X and Y whose socket s at X is no longer a junction moves its X end:
+- **to the nearest socket of X with room, of any type** (junction, vent, bud site or flagellum), searched around the clock from s in the child's hand (right: s − 1, s − 2, …; left: s + 1, …). The hand's flip is drawn before the structural errors, so this is the child's hand;
+- **room** is the (e) check, unchanged: the socket must be empty in the child's planned layout without the bond (with the placenta when known). A loop bond (Y placed by other bones) moves no cell and keeps its bones. A bridge (Y's piece hangs off X by this bond) moves Y's piece one bond length out along the new socket; the spot must pass `growthSpotClear` and every cell of the piece `newCellClear`;
+- **types:** the socket it takes becomes a junction, and s keeps its mutated type. Every other socket is unchanged. So a junction that mutated to a vent and moved onto a vent swaps the two types. A target of another type loses that type (see Open);
+- **bud site:** the cell's only bud site (no other socket of X is a bud site, s with its new type counted) is passed over if any later socket in the search has room. It is taken, and becomes a junction, only when nothing else has room. The search runs one way, so two sockets are never at an equal distance; "prefer non-bud-site sockets at equal distance" therefore reduces to this rule. Telemetry: `GenomeCopyReport::budSitesSpared` and `budSitesTaken`;
+- **the bond fails** (its axons removed, as before) only when no socket of X has room.
+
+**2,000 gen-0 bud copies (`hand 5`; forced start, placenta known at socket 2), before → after:**
+
+| | (e) | (g) |
+|---|---|---|
+| Socket-type flips | 2,477 | 2,477 |
+| Bonds re-seated / migrated | 78 | **747** |
+| Bonds failed | 663, in 583 copies (29%) | **0** |
+| Plans with a step that can never be placed | 240 | **2** |
+| … of which with a failed bond | 238 | 0 |
+| Only bud site passed over / taken | – | 4 / 0 |
+| Added loci without room in the layout | 0 | 0 |
+
+The 2 plans still blocked have no failed bond; they are the 2 "without a failed bond" of (e), which that entry put down to axon deletions. In one, the blocked step is an added locus; in the other, a locus with no bone to a built cell. 76 of the 2,000 children have no bud site at all, none of them because of a migration (`budSitesTaken` 0). The causes are the bud site's own type mutating, and a duplicate seated on it by D67 (see Open). Over 400 gen-0 copies at default rates (`socket 3`), 140 bonds migrated and 0 failed.
+
+**Tests** (`tests/unit/test_socket_types.cpp`, `socket 3` rewritten):
+- **loop bond:** for spare sockets of each type (J, V, F) and each mutated type (V, F, B), in both hands (right 6, left 1). The taken socket becomes J, the vacated socket keeps its mutated type, every other type of every cell is unchanged, no bone moves, and a second pass does nothing;
+- **gen-0 torpedo:** C's junction 0 mutated. Right 6, left 1, the bud site at 2 untouched, the body in one piece. This case failed under (e);
+- **bridge:** star({0, 4}) with no spare junction. Right 7, left 1, with the arm at the new spot and its bones along the socket (was 6 / 2 under (e), onto spare junctions);
+- **search reach:** star({0, 2, 5}). Only socket 7 has room: right finds it first, left last;
+- **no room anywhere:** star({0, 2, 4, 6}) with the free sockets J, V or F. The bond fails in both hands and no type changes;
+- **bud-site preference:**
+  - the only bud site on 6 is passed over and the bond takes 5;
+  - with a second bud site (2), or with s itself mutated to a bud site, 6 is taken;
+  - left-handed, the only bud site on 1 is passed over and the bond takes 2;
+  - star({0, 2, 5}) with the only bud site on 7 and no other room: taken (`budSitesTaken` 1).
+
+**Changed assertions** (each encoded the (e) rule; none weakened in what it measures):
+- `hand 5`: `bondsFailed > 0` is now `bondsReseated > 0`, `bondsFailed == 0`, `blockedWithFailedBond == 0` and `budSitesTaken == 0`. The printout carries the before numbers.
+- `socket 3` (copy section) and `budding 0`: `failed > 0` / `bondsFailed > 0` are now `> 0` migrated and `== 0` failed.
+- `socket 2` (flip rate and odds): a socket that holds a bond end in the copy and held none in the germ (a migration target) is not counted. The migration overwrites what the draw gave it, as an added locus's junctions already were not counted. The fraction is 0.0302 (5,570 of 184,434; 1,614 targets left out), exactly as in (e).
+- `socket 2` (draws last): the stream is still compared in all 300 copies. The vent and flagellum genomes now give different bonds when the bud-site preference arises, because a vent's and a flagellum's mutation draws give different types (a vent's alternatives are J, B, F; a flagellum's J, V, B). Those copies (2 of 300) are counted apart; `compared == 300` is now `compared + preference == 300` and `compared >= 290`.
+- `hand 1` (the hand moves no draw): a migrated bond is seated in each hand's own direction, as an added locus already was. Its sockets and bone direction are not compared, and every other gene is, its bone length included. 284 copies compared, 111 of them with a migrated bond; `compared > 250` is unchanged.
+
+**Full suite (build3):** 195 test cases, 496,314 assertions; 194 pass, **1 fails: `push 8`** (unchanged: `child` lacks the CAMP floor, `findNode(C)` is null). `push 8` still fails because the bud's computer starts its own bud in gestation, and at birth that nested bud is left behind while its orphaned placenta is the organism the test picks. That is deferred to the build-plan session. `growth 2` passes, but its child checks still measure the orphaned one-cell placenta (closest pair 1e30): same deferral. `tier1_diagnostic` fails with `push 8`. Both smoke tests pass. `[tier3][marathon]` and `[nursery]` match no test case, as before. `budding 1` passes with its existing warning (no birth; steps 20,004 and 23,249).
+
+**Headless seed 42, 6,000 ticks (`--headless --debug 1000`):**
+- Pop / campers / degraded:
+  - 60/60/0 at 0.25 days, 60/59/0 to 1.0, 60/58/0 at 1.25;
+  - 59/58/0 from 1.5 to 2.0, 50/48/1 at 2.25;
+  - 36/35/0 at 2.5 and 2.75, 37/35/0 at 3.0 and 3.25.
+- 52 s.
+- Fruiting (the (b) world probe): sacs 0, placentas 0, buds 0, build steps 0, births 0. This world makes no bud copy, so the change cannot touch it.
+- Population at 6,000: 37 (as in (f)). World audit drift 0 every tick.
+
+**Open (Paul):**
+- **A migration's target loses its own type.** Taking a vent when the junction mutated to a vent is a clean swap. Taking a vent when it mutated to a flagellum leaves the cell one vent fewer and one flagellum more; taking a flagellum loses that flagellum. Built literally ("the vacated socket keeps its mutated type"). The alternative is a true swap, where s takes the target's old type and the mutation is discarded.
+- **A duplicate (D67 seating) can still take the computer's only bud site.** The bud-site preference was applied to migrating bonds only, as asked. The duplicate case the review found is unchanged. The same preference could be added to `findNewLocusSeat` if wanted.
+- The bud-site preference counts bud sites by type only, not whether they are available (empty, with room).
+- `push 8` and `growth 2`'s child identification: deferred to the build-plan session (above).
+
+### 2026-11-27 (h) — A migrating junction swaps types; no bud-site preference (D83, corrects (g))
+
+**Paul's decision D83:** "A mutated junction migrates: its bond moves to the nearest socket with room of any type (handedness order), which becomes the junction, swapping types with the vacated socket; the bond fails only if no socket has room." This settles the first Open item of (g) (true swap). It also strips (g)'s bud-site preference, which Paul did not approve: it was a special case. No constant was added or changed.
+
+**The rule as built (`reseatMutatedJunctions`, `src/sim/Genome.cpp`; no draws).** A planned bond between X and Y whose socket s at X is no longer a junction moves its X end to the **first socket of X with room** in the search around the clock from s, in the child's hand. Any type qualifies, the bud site included. Room is the (e)/(g) check, unchanged. **Types swap:** the socket it takes becomes a junction, and s takes that socket's old type. The mutation drawn at s is discarded, and X's multiset of socket types is the one it had before the mutation. With no socket with room the bond fails and no type changes, as before. `GenomeCopyReport::budSitesSpared` and `budSitesTaken` are removed.
+
+**2,000 gen-0 bud copies (`hand 5`), (g) → (h):** socket-type flips 2,477 → 2,477; bonds migrated 747 → 747; bonds failed 0 → 0; plans with a step that can never be placed 2 → 2 (0 with a failed bond); added loci without room 0 → 0; **children with no bud site 76 → 84**. A seed-by-seed probe (outside the repo, both rules on the same 2,000 copies) explains the 8. Each of them has one migrated bond, and its own bud site mutated away. Under (g), the junction that mutated had mutated to a bud site, and the vacated socket kept that type, so the child still had a bud site. The swap discards that mutation. In 219 copies the child has one bud site fewer than under (g), for the same reason. No child loses a bud site to a migration: a migration that takes a bud site moves it to the vacated socket. (Under (g) the only bud site was passed over 4 times and taken 0 times, so no child differs on that count.) `socket 3` at default rates: 140 migrated, 0 failed, as in (g).
+
+**Tests:**
+- `socket 3`, loop, torpedo, bridge and search-reach sections: the types after the move are `swappedTypes(before, s, c)`: c is J, s has c's old type, and every other socket is unchanged. C's multiset equals the one before the mutation. The torpedo and bridge cases now mutate the junction to a flagellum, so the swap is visible (a vent comes back to s). Under (g) they asserted that s kept its mutated type.
+- `socket 3`, bud-site sections: these replace the two preference sections. Torpedo cases: the only bud site on 6 (right) or 1 (left), a second bud site on 2, and s itself mutated to a bud site. Each time the first socket with room is taken, whatever its type. The bud site moves to s, and the cell's bud-site count is what it was before the mutation. star({0, 2, 5}) with the only bud site on 7: the bud site is taken and 0 becomes the bud site.
+- `socket 3`, copy section: new check. In copies where every type flip moved a bond (one flip per migration, no locus or axon gained or lost; 35 of 400), every cell has the germ's multiset of types.
+
+**Changed assertions:**
+- `socket 2` (flip rate and odds): no socket that holds a bond end in the germ or the copy is counted (57,246 left out), moved or not. Under (g) only migration targets were left out. Since the swap, the vacated socket shows the taken socket's old type, not its draw (usually a vent: "from J" shares failed at 0.06 off 1/3). Leaving out every bond socket keeps the count unconditioned on the draw. The junctions counted are now the placenta's five, which hold no planned bond. Fraction 0.0302 (3,886 of 128,802); the bounds and the per-type share checks are unchanged.
+- `socket 2` (draws last): the bud-site carve-out is gone, so `compared + preference == 300, compared >= 290` is back to `compared == 300`. The migration reads no type of its target. Added checks: equal `bondsReseated` and `bondsFailed` in both genomes. 300 of 300 compared.
+- `hand 5`: the `budSitesTaken == 0` check is removed with the counter. The printout carries (g)'s 76.
+
+**Full suite (build3):** 195 test cases, 496,992 assertions; 194 pass, **1 fails: `push 8`** (known, Q20; unchanged). `hand 1`: 284 compared, 111 with a migrated bond (as in (g)). The headless smoke passes (seed 42, 120 frames, checksum 107814).
+
+**Open (Paul):**
+- A duplicate (D67 seating) can still take the computer's only bud site (unchanged from (g)). With the preference stripped there is no special case anywhere. Whether D67 seating should also swap types is not decided.
+- When a migration's target socket also mutated in the same copy, the swap moves that drawn type to s. The swap uses the types after the draws, which is the only state the rule sees.
+
+### 2026-11-27 (i) — Gen-0 is the kite (D79, D80, D81, D85); every bone held; built from its genome (D59, factory path)
+
+**Paul's decisions D79, D80, D81, D85.** No protected constant was added or changed, and no new tunable constant, threshold or special case. The diagonal length is derived geometry (side × √2).
+
+**1. The kite (`gen0KiteGenome`, `src/sim/StemBinding.*`).** Gen-0 is authored as a Genome:
+- **Cells** (locus id = node id, in build order): M 1, A 2, P 3, C 4. The body frame's forward is the mouth: M north, P west, C east, A south. Id 0 means "no cell" throughout the body code (free tips, no computer, no impulse), so the locus ids start at 1: the build order [1, 2, 3, 4] is the loci 0..3 of D85 in order. The torpedo's ids were P 1, M 2, C 3, A 4.
+- **Wiring (D81):** one axon each way per pair, so 12 axons, each a bone along its source socket's direction (`hubSocketAngleRad`).
+  - Four sides at `nominalBoneLength(kWorldCellSize)` = 1.26.
+  - Two diagonals, M–A and P–C, at side × √2 = 1.78.
+  - The sides are muscles (as the torpedo's chain bones were); the diagonals are passive.
+- **Sockets and types:**
+
+  | Cell | Types (0–7) | Neighbours |
+  |---|---|---|
+  | M | V V V J J J V V | C 3, A 4, P 5 |
+  | A | J J V V F V V J | M 0, C 1, flagellum 4, P 7 |
+  | P | V J J J V V V V | M 1, C 2, A 3 |
+  | C | V V B V V J J J | bud site 2 (`kComputerBudSiteSocketSeed`), A 5, P 6, M 7 |
+
+- **Build order (D85):** M, A, P, C.
+
+**2. The factory (`assembleOrganismFromGenome`; `makeCamperOrganism` calls it).** One cell per locus, carrying its genes and socket types (`buildCell`), and one axon per axon gene (`buildAxon`: its genes, bone and sockets). It also takes the build order and the factory genes.
+- **The build plan's records** (`assemblyPlanFromGenome`) come from the build step's own attach rule (`planBuildAttach`), which is now shared with `planNextStep` (same arithmetic; `planNextStep` calls it):
+  - M is the root;
+  - A hangs off M by the diagonal, its only built neighbour;
+  - P hangs off M at M 5, and C off M at M 3 (ties between equal sides go to the first in genome order);
+  - the other three bonds close as loops.
+- **Spawn:** the existing gen-0 spawn jitters those three records: 3 records × 3 draws, the same draw count as the torpedo's three chain records. Every other bone is the straight line between its cells (`seatAxonBonesFromAssembly`; a derived bone now keeps its own muscle flag, which is false for a fresh axon as before). The sockets are seated by the gen-0 batch rule, which reproduces the genome's map (tested).
+- **Seeds**, as today: the register seeds use the typed routing (the mouth now reaches C, P and A directly; P and A push to C; the computer's hungry/full pair). `seedGen0CellGenes` now starts from the socket types the cell was built with: the kite's genome, or all vents for a body made without a genome. A bonded socket is a junction and the computer's socket 2 is its bud site, as before, so the actuator keeps its flagellum. The flagellum's drive is 0. Handedness right, taste seed, starting stores and placenta/cord seeds as before.
+
+**3. Every bone held (D79): engine `LoopBone`.**
+- **Bone solve:** the bones that close a loop over the kinematic tree are held at their rest length. They are a second set of distance constraints (`BoneDistanceConstraintParams::loops`), swept after the tree's edges in the same sweep, and each is a capsule like a tree edge (`BodyCollisionParams::loopBones`, `ArticulatedStepParams::loopBones`). The sim passes every non-tree pair edge (`heldLoopBones`, `OrganismKinematics.cpp`) to the body step, the stroke's re-solve and static FK.
+- **Colliders:** the cross-body pass, growth placement and the viewer take bone capsules from every pair edge (`bonePairs`, `collectBoneSegments`), not only the tree's. An open end at a dead cell is the bone itself (`openBoneEndSegment`).
+- **Unchanged:** a body with no loop is solved as before, since the tree sweep's arithmetic is unchanged.
+
+**4. Bones pass over each other (D80, `CollisionRules.hpp`).** Within one organism two bones never respond; they still respond to every cell but their own two ends and to everything of other bodies. The kite's diagonals cross at its centre.
+
+**5. The stroke's turn.** The yaw kick of a stroke is now the torque of the impulse about the root (lever × impulse). Before, only the impulse's part lateral to the effector's tree edge counted. On the torpedo that edge lay along the lever, so the two were equal. On the kite the actuator's tree edge is a side, 45° off the mouth–actuator line the stroke is aimed along, so every straight stroke would have turned the body. The stroke itself (impulse, aim, carve) is unchanged.
+
+**Measurements (build3; probes in the scratchpad).**
+- **Shape:** in the clean room (fed, still water, 3,000 ticks) every pair is at its rest length within 1.4e-6, sampled every 100 ticks (`kite 2`). The exact kite: side 1.26, diagonal 1.78, corners at (±0.891, −0.891) and (0, −1.782) from M.
+- **Bud copies:** 2,000 gen-0 bud copies (`hand 5`, forced start, placenta known at socket 2):
+
+  | | torpedo, (h) | kite |
+  |---|---|---|
+  | Socket-type flips | 2,477 | 2,440 |
+  | Bonds re-seated | 747 | 709 |
+  | Bonds failed (copies) | 0 | 2 (2) |
+  | Plans with a step that can never be placed | 2 | **2,000** |
+  | … of which on the placenta's spot | 0 | 1,951 |
+  | Loci added (copies) | 108 | **37** (all insertions) |
+  | Children with no bud site | 84 | 70 |
+  | Hand flips | 54 | 54 |
+
+- **Headless seed 42, 6,000 ticks (`--headless --debug 1000`).** Pop / campers / degraded:
+  - 60/60/0 at 0.25 days; 60/59/0 at 0.5 to 1.0; 60/58/0 at 1.25 to 2.0;
+  - 51/48/2 at 2.25; 37/35/0 at 2.5 to 3.0; 37/34/0 at 3.25.
+  - Births 0, buds started 0, build steps 0, sacs 0, grafts 1, internal docks 0.
+  - World audit drift 0 every tick; reproduction pass drift 0.
+  - 61.4 s wall, **10.2 ms per tick** (world probe: 9.8). The (g) and (h) runs took about 52 s; those were other runs, not a controlled before/after.
+
+**Why no kite child is born (found here; for Paul).**
+- **The placenta sits on the child's P.** The cord leaves C's socket 2, and the first-built cell (M) hangs off the placenta one bone further along the cord. The child is planned in the parent's frame, so its P (at M 5) lands **0.96 from the placenta**, under a diameter (1.2). The P step waits for good: in `kite 4`, M and A are built, then P is blocked. This is a cell-on-cell overlap, so it would happen whether or not loop bones are held.
+- **Other bud sites fail too** (probe: the kite's computer given a mutant bud site, exact copy):
+  - sockets 0 and 4 have no room for a placenta;
+  - socket 1 puts the placenta on P's spot, and socket 2 puts it 0.96 from P: P is blocked either way;
+  - socket 3 blocks A: the placenta's straight, now held, feed bone to A passes 0.56 from the child's M.
+- **Held bones cross cells.** Every bone is held and solid against cells, so the placenta's feed bones (straight from the placenta to every cell it builds) and a duplicate's straight bones run across cells. **Every duplication of a kite cell is lost** (`hand 2`): wherever it is seated, one of its three held bones crosses a cell of the diamond. Only insertions add loci (37 of 2,000 copies; was 108).
+- **D85 / Q20 cannot be checked yet.** `push 8` fails at "no birth": the sac is at tick 1, the placenta at 2, and the bud waits at P. Whether building the computer last stops the nested bud cannot be verified until a bud completes.
+
+**What D59 still needs** (gen-0 is built by the factory from its genome, not by the birth path):
+- **Placement core:** a build step without a placenta. Split `tryBuildStep` / `planNextStep` into:
+  - the placement core: the attach rule (now shared: `planBuildAttach`), the room check (`newCellClear`) and the plan axons between built cells;
+  - the placenta's own parts: feed and return axons, plan sockets, step cost and starting store from the placenta, bud bookkeeping.
+  Gen-0 would run the core from a root cell at the spawn point, with the world paying (as the D55 endowment does now).
+- **Room (D63):** the factory lays the body out along its tree at rest and checks nothing. For the kite no check would fail at rest.
+- **Seating (D67):** gen-0 sockets come from the batch rule (`seatAxonSocketsFromAssembly`), which gives the genome's map. They do not come from the genome's own sockets via the copy's seating.
+- **Jitter:** gen-0 jitter is the spawn jitter of the three build-plan bones, with the other bones re-derived as straight lines. It is not the genome copy's per-axon jitter. A per-axon jitter would make the held diamond inconsistent (six held lengths for four cells).
+- **Seeds:** the per-cell gene seeds (registers, taste, fuel weight) are still applied to the built body (`seedGen0CellGenes`), not authored in the genome.
+
+**Tests.**
+
+New `tests/unit/test_gen0_kite.cpp` (`[kite]`, 4 cases, all pass):
+- `kite 1`: the genome's and the spawned body's loci, ids, 12 axons (one per direction), socket map, socket types (flagellum, bud site), bones and muscles; build order; the flagellum's and bud site's drives 0.
+- `kite 2`: the exact diamond. Spawned and fed for 3,000 ticks: every pair at its rest length within `kContactTouchTolerance`, the rest lengths within one jitter of 1.26 / 1.78, and the body moves.
+- `kite 3`: the body's prepared colliders.
+  - 0 bone–bone pairs, 12 bone–cell pairs (each bone against the two cells it does not end on), 6 cell–cell pairs.
+  - The two diagonals do overlap geometrically (1 crossing pair).
+  - Nothing to correct at rest.
+  - Every bone responds to another body's cell.
+- `kite 4`: build order M, A, P, C, the computer last; the three plan records (M→A at M 4, 1.78; M→P at M 5; M→C at M 3). In gestation M is built first, then A. It prints where the factory stops: 2 of 4 built, blocked, planned P 0.964 from the placenta.
+
+**Changed assertions and fixtures** (each encoded the torpedo, its ids or its loop-free bones):
+- **Socket maps and types:**
+  - `push 11`: the kite's socket table; the P→C and A→C drives on P 2 and A 1; the hub's hungry template on 5, 6, 7.
+  - `push 11` (new end): the "nearest free" case uses a bone along C 7, so it takes 0. The kite's C 0 is free, so the old bone along 0 tested nothing.
+  - `hand 4`: the kite's table; the left hand seats the same table, since every kite neighbour lies on its own socket and no tie arises (the tie rule is still tested above it).
+  - `socket 1`: the kite's types (flagellum included) and the placenta's feed sockets 2, 3, 4, 1 (loci M, A, P, C). `socket 6`: the same feed sockets.
+  - `socket 3`: the migration cases use C's junction to P (6). Right takes 4, left 0; the bud-site cases are re-cast on 6.
+- **Shape:**
+  - `spawn pose` (both cases): the kite check `requireKite` replaces `requireStraightTorpedo`. Every pair is held at its rest length; the sides and diagonals are within jitter of nominal; the diamond holds in the body frame; the three plan records point along M 4, 5, 3 at every heading (the torpedo's records pointed forward, 0).
+  - `camp birth layout` (`test_kinematics`): spread = √2 × bone with the actuator straight behind the mouth (was > 2.5).
+  - `axon bones 1`: the tree is 3 of the 4 sides and the diagonals are never in it. The muscle flags are checked by side and diagonal (was "tree pairs = muscle pairs"). Every bone end sits in its nearest socket. A derived pair's two axons agree within 1e-5, since they are composed separately; the recorded pairs are exact as before. The bit-identical trace was re-recorded, and the test now prints it in hex.
+  - `axon bones 3`: the twins' lengths average to the pair's (L0 ± 0.3; were 1.6 and 1.0). The held diamond cannot reach a P–M mean that disagrees with the other five bones. The mean formula is checked as before.
+  - `axon bones 4`: the stick's expected direction uses the M→P bone's own turn (was π); the tree size is 3.
+  - `budding 0`: 8 muscle axons (four sides, both ways; was the chain's 6).
+- **Node order** (the first live cell is now A, not P):
+  - `continuity 4` (root re-chosen by the rule) and `deletion 4`: the new root is A, the first live node of M, A, P, C.
+  - `continuity 5`: counts that every live muscle joint of the tree gets a command, instead of naming the torpedo's C–A bone. Which sides form the tree depends on jittered lengths.
+  - `I5`: takes the perceptor explicitly. It took the first cell, which was the torpedo's P; the kite's first is M, whose upkeep includes its stochastic register and taste costs.
+  - `plumbing` (food every tick, pulsed): the cell filter assumed ids ordered P ≤ M ≤ C ≤ A. It now matches the four ids.
+- **Loop bones now held:**
+  - `HGT graft` (dock rate): `stubs == 6` (was 4). Every bone is held, so the ghost's long-range stubs run straight to the toucher.
+  - `HGT graft` (cord stub re-dock): the push helper now drives the axon of the given direction first. The kite's first joining axon in either direction is the mouth's, whose store is nearly empty.
+  - `deletion 5` and `deletion 6`: the foreign cell sits on the outer side of the M→P stick. The kite's other sticks to P lie inside the diamond.
+  - `budding 4` (two computers): the dual-computer fixture keeps its arms only. Its long-range wires are now held straight across its hub, so neither computer had room for a placenta.
+- **Other:**
+  - `HGT graft` (still reproduces): `campSpawnMorphologyValid`, the legacy torpedo/hub-arm shape check, which has not been on the birth path since budding v1, is replaced by a forced bud start on the grafted body.
+  - `steric 9`: two bones of one body sharing no cell no longer respond (D80); the kite's diagonals are added as a case.
+  - Renamed (no assertion changed): `deletion 3`, `steric 4`, `muscle bundle 2`.
+
+**Full suite (build3):** 199 test cases, 523,817 assertions; 184 pass, 15 fail. None was changed to pass.
+- **14 fail because no kite bud completes** (above): `budding 0`, `budding 3`, `budding 4`, `budding 5`, `budding 6`, `spawn pose` (budded child), `steric 6`, `continuity 1`, `continuity 2`, `push 8`, `push 10`, `growth 2`, `growth 4` (build-step section), `socket 6`. Each stops at `tryBuildStep` returning false or at "no birth".
+- **`hand 5`** fails on the numbers in the table: added loci 37 < 50; 1,951 blocked plans on the placenta's spot; 1,998 blocked plans without a failed bond; 2 failed bonds.
+
+Both smoke tests pass (checksum 107814).
+
+**Open (Paul):**
+- **Where the child's first cell faces.** No gen-0 bud socket lets a kite child be built (above). Options include: a different bud site or cord seed; the child built in a frame turned so the placenta sits at its first cell's front socket (but see the next item); a different build order; a cord-length seed.
+- **Which bones are solid against cells.** With every bone held and solid against cells (D79, D80), the placenta's straight feed bones and a duplicate's long bones cross cells. All kite duplications are lost, and a turned child would still have its feed bone to A cross M. Should feed axons be bones? Should a loop bone be solid against cells of its own body?
+- **The stroke's torque** (item 5): a physics change, made so a straight stroke does not spin the kite.
+- **Muscles:** the sides are muscles and the diagonals passive. The rigid diamond leaves the muscles nothing to bend, so contraction is the later work.
+- **Locus ids** are 1–4 rather than 0–3 (id 0 is "no cell").
+- **Viewer:** the kite is drawn as cells and bones; the torpedo/hub-arm muscle overlay (`organismUsesCampSkeletonVisual`) does not apply to it.
+
+### 2026-11-27 (j) — The child grows back from its mouth (D88); the placenta feeds only its mouth (D89)
+
+**Paul's decisions D88 and D89.** No protected constant was added or changed, and no new tunable constant, threshold or special case. Nothing branches on a cell type.
+
+**1. The child's frame (D88, `childFrameTurn`, `src/sim/OrganismParthenogenesis.cpp`).**
+- The rule: the child's frame is the parent's link frame turned by the cord's bone direction + π. The first cell of the build order hangs off the placenta along the cord, so the child's north (turn 0, its first cell's socket 0: the mouth on the kite) points from that cell back to the placenta, and the body grows away from the placenta and the parent. One geometric rule from the cord, no gene.
+- **Build steps** (`planNextStep`, `tryBuildStep`): a cell placed off a built cell goes along the genome's turn plus the child's frame. Every plan axon's bone in the parent's body is the genome's turn plus the child's frame, so the parent's articulated solver and loop bones hold the child as the genome wrote it.
+- **The first cell's socket facing the placenta.** The feed axon's end at the first cell is seated in the free socket nearest the bone *in the child's frame*: socket 0 on the kite's M (a vent; an axon carries flow whatever the socket's type, D71, so M's socket types are unchanged).
+- **A cell's socket frame** (`SkeletonNode::socketFrameTurn`, new field, not a gene). A child's cell in the parent's body (gestation, or a colony after a failed cut) carries the child's frame turn, so its socket k points at k × 45° plus that turn. It is used wherever a socket is turned into a direction:
+  - the growth spot of a socket (`socketGrowthSpot`: sacs, a placenta's room, `push` into a bud site);
+  - the cord's bone (`placeBudAt`), and the placenta, which takes its hub's socket frame;
+  - the seating of a new axon end (`seatEnd`, `AxonBones.cpp`).
+
+  It is 0 for every other cell, so gen-0 bodies are unchanged. Without it a colony child's computer judged its bud site in the parent's frame and had no room (`budding 6`).
+- **Birth** (`makeChild`): the child's link frame is the parent's (jittered heading, as before) turned by the child's frame. Its axons' bones go back to the genome's own turns (the nearest gene on the same ends within `kBoneAngleSnapRad`, the existing float round-trip tolerance, so no drift). Its cells' socket frames are 0. The newborn faces where the placenta was.
+- **The planned layout** (`plannedLayout` with the placenta known): the placenta is one nominal bone due north of the first-built cell in the genome's frame, whatever the hub socket. It was one bone back along the cord in the parent's frame.
+
+**2. The placenta feeds only the child's first cell (D89).**
+- **One feed axon:** placenta → the first cell of the build order (the cell it attaches to), whatever its type, carrying the placenta's feed-axon genes. It is that cell's bone to the bud. There is no return axon, and no feed or return axon to any other cell. The +16 per build step for those axons is gone: a step costs one step cost per thing placed (the cell, its bone, each axon), as before. For the kite: M 24, A 32, P 48, C 64 (they were 32, 48, 64, 80).
+- **Planned sockets** (`PlacentaSockets`, `plannedPlacentaSockets`): the cord's end and one feed socket. They are read in the placenta's frame, along the cord, and the layout is no longer needed. `BudState::placentaFeedSocket` replaces the per-locus `placentaSockets`.
+- **Gen-0 seed** (`seedGen0FruitingGenes`): junctions on the cord (6) and the feed (2), and the computer's hungry drive (1.0) on the feed only. Every other socket is a vent; nothing else is driven.
+
+**Measurements (build3; probes in the scratchpad).**
+
+**2,000 gen-0 bud copies (`hand 5`; forced start, placenta known at socket 2, static gestation with every step's store):**
+
+| | (i) | (j) |
+|---|---|---|
+| Plans completed | 0 | **1,919** |
+| Plans with a step that can never be placed | 2,000 | **81** |
+| … first cell A (build order transposed M↔A) | – | 57 of 57: north of A is inside the kite, the placenta lands 0.52 from M |
+| … M first, order unchanged | – | 23: a jittered loop puts a cell under a diameter from another (e.g. C placed off A by the A–C bone lands 1.198 from M) |
+| … other | – | 1 |
+| Bonds re-seated / failed | 709 / 2 | 709 / 0 |
+| Socket-type flips | 2,440 | 2,441 |
+| Loci added | 37, all insertions | **30**: 29 insertions, 1 with two or more axons, which is a duplication or an insertion that later gained an axon |
+| Duplications seated, direct (each locus × 200 seeds, placenta in the layout) | – | **0 of 800** (insertions 600 of 800) |
+| Children with no bud site | 70 | 70 |
+
+Of the 1,919 completed plans, 1,831 are born (first clean cut), 88 are not viable, and 1,268 have 4 cells and 12 axons.
+- **The born diamond is not exact.** The copy jitters every axon's bone on its own, so the six held bones of four cells disagree.
+  - At birth from the static build, the worst bone error has a mean of 0.042 and a worst of 0.12.
+  - After 400 ticks of the child's own body step (300 children), the mean is 0.014 and the worst 0.058; 168 of 300 are over 0.01. The closest cell pair is 1.200.
+
+**Duplicated cells are still lost.** The loss happens in the genome copy's seating, not in gestation: a duplicate's own held straight bones to its source's other neighbours cross a cell of the diamond wherever it is seated. The feed bones were never in the copy's layout (only the first cell's feed was). D89 removes the feed bones that crossed child cells in gestation, but no duplicate reaches gestation.
+
+**D85, the nested bud (probe `push8probe`, push 8's clean room).** `push 8` still fails at "no birth", for a new reason:
+- **Fixture as in the test** (the bud computer's starting store gene 20,000, entropy on): M, A and P are built within about 10 ticks. The placenta then saves 20,064 for the C step, about 400 ticks. Meanwhile A and P, fed only by M, starve and are deleted: M's gen-0 routing sends them about 2 bytes a tick each (drive 0.17), under their upkeep. There were 10 buds, 18 bud-cell losses and 0 births in 6,000 ticks.
+- **Same room, exact copy, starting store gene 2,000 or 200** (mutant values, probe only):
+  - births at tick 63 and tick 20;
+  - C is built last and the child released in the same pass;
+  - no sac or bud ever on a bud cell or placenta (0 nested ticks);
+  - drift 0.
+
+  So D85 holds: building the computer last stops the nested bud.
+
+**Headless seed 42, 6,000 ticks (`--headless --debug 1000`; world probe with the pass reports summed).** Pop / campers / degraded:
+- 60/60/0 at 0.25 days; 60/59/0 at 0.5 to 2.0;
+- 51/50/0 at 2.25; 37/36/0 at 2.5 to 3.25.
+- Births 0, buds 0, sacs 0, build steps 0 (0 blocked), grafts 0, internal docks 0. Gen-0 does not drive its bud site, so nothing in this change runs here.
+- World audit drift 0 every tick; reproduction-pass and disposal drift 0.
+- 57.2 s wall, **9.5 ms per tick** (app: 61.8 s).
+- (i) reported 58 campers from 1.25 days, 2 degraded at 2.25, and 1 graft. With the two bud-free paths this change touches reverted (`seatEnd`, `socketGrowthSpot`), the run is identical to the one above, so the difference does not come from them. Its cause was not identified.
+
+**Tests.** Full suite (build3): 204 test cases, 520,242 assertions; 198 pass, 6 fail. (i) reported 199 cases, 184 passing and 15 failing; the new case is `kite 5`. Smoke passes (checksum 107814).
+- **Resolved (9 of the 14 kite gestation failures):** `budding 0`, `budding 3`, `budding 4`, `budding 5`, `budding 6`, `steric 6`, `continuity 2`, `push 10`, `growth 4`.
+- **Still failing, each on the next real blocker:**
+  - `push 8`, `growth 2`, `socket 6`: no birth. A and P starve in gestation while the placenta saves for C's 20,000 starting store (above).
+  - `spawn pose` (budded child): the newborn is not an exact diamond. The copy's per-axon jitter over-constrains six held bones of four cells, e.g. M–A at 1.758 for a rest of 1.813.
+  - `continuity 1`: the same, worst bone error 0.020 to 0.022 after 400 ticks (asserted < 0.01).
+  - `hand 5`: loci added 30 (asserted > 50), 57 plans on the placenta (asserted 0: the A-first orders), 81 blocked plans without a failed bond (asserted < 28).
+
+New `kite 5` (`[kite][budding][fruiting][growth]`, passes): an exact copy, forced start, every step's store.
+- **M:** one nominal bone from the placenta. Its feed axon sits in placenta 2 and M 0, and M's socket 0 points at the placenta. No return axon.
+- **The child in its frame:** north from M to the placenta. A is at (0, −1.764), P at (−0.897, −0.897) and C at (0.904, −0.904), each within one jitter of the kite. Every cell is farther from the placenta and from the parent's computer than M is. The child's north is the cord's direction + π.
+- **The placenta:** exactly one feed axon (into the first-built cell), no return, two axons in all (cord, feed). Its seed types are V V J V V V J V, with the hungry drive on 2 only.
+- **Born:** 4 cells and 12 axons. The socket map and types are the kite's, and every socket frame is 0. Every axon's bone equals a gene of the genome exactly. The diamond is held within the touch tolerance (worst 4.8e-7). The forward points from the child's centre through its mouth, and back along the cord.
+
+**Changed assertions and fixtures** (none was changed to pass; each one encoded the per-cell feed, the parent's frame, or a fixture the kite cannot hold):
+- **Placenta seed and sockets:**
+  - `socket 1`: the plan's feed is one socket (2), and the seed types are V V J V V V J V with the hungry drive on 2 only. It was feed sockets {2, 3, 4, 1} for M, A, P, C, types V J J J J V J V, and drives on 1 to 4.
+  - `budding 0` (gen-0 factory seeds): the same types and drives.
+  - `socket 6`: renamed.
+    - Only the first cell has a feed axon, at the plan's socket, with no return axon; there is no placenta axon to any later cell.
+    - "Fed" now means any axon into the cell carried bytes. It was the placenta's feed axon to each cell.
+    - The empty-junction check applies before the first cell is built (`nextStep == 0`). A first cell that was built and died leaves its feed as a stick until pruned.
+- **The child's frame:**
+  - `hand 5`: where a blocked step would go is computed in the child's frame (the cord + π). It was the parent's frame, so `blockedOnPlacenta` counted the wrong spot.
+- **Fixtures the kite cannot hold:**
+  - `budding 0`, three mutant build orders now keep M first:
+    - "entropy off": M, C, P, A (was the reverse, C, P, A, M);
+    - "hand-mutated": M, C, A, P (was C, A, P, M);
+    - "a child's own bud": M, P, C, A (was A, P, C, M).
+
+    Under D88 a first cell that is not at the kite's north puts the placenta inside the child (see the open question below).
+  - `budding 0` ("a child's own bud"): the mutant second bud site and exit-socket gene are on C 3 (was 6). The kite's C 6 holds the bond to P, so it is never empty, and the test asserts the child's cord at 3.
+  - `budding 6` (a colony's parent computer fruits again): the fixture also sets the body's cord gene to 2 × nominal. With the first placenta on C 2, every other socket of the kite's C is 0.96 from M, A or that placenta at the nominal cord.
+  - `spawn pose`: `requireKite` takes the number of non-kite pairs. The parent carrying a complete bud has 8 (cord, feed, the child's 6); this line was never reached before.
+- **Strengthened:** `kite 4` asserts that all four cells are built and nothing is blocked (it printed where the factory stopped).
+
+**Open (Paul):**
+- **A first cell that is not the mouth.** North-to-placenta works for the kite with M first. For any other first cell (57 of 2,000 copies transpose M and A), the placenta lands inside the child. One geometric generalisation would turn the frame so that the direction from the planned body's centre to the first cell points at the placenta. For the kite with M first that is exactly D88.
+- **Starvation in gestation (D89).** With gen-0 routing seeds, M passes about 1/6 of its drive to each of A and P, under their upkeep, so they live only until C is built. The C step's need is its starting-store gene: the gen-0 seed is 172,737, and the fixtures use 20,000. Is that for evolution to fix (M's routing, C's store gene), or should the fixtures use a smaller C store?
+- **Copy jitter on a held loop.** The copy jitters each axon's bone independently, so a born kite cannot hold all six bones (mean error 0.014 after relaxation). This is what fails `spawn pose` and `continuity 1`. Options include jittering the plan's tree bones and deriving the loop bones (as the gen-0 spawn does), or accepting the compromise and changing the tolerances.
+- **Jittered loops block placement.** 23 M-first plans with an unchanged order are blocked: a cell placed off its shortest edge lands under a diameter from another.
+- **A colony's genome mixes two frames.** A colony's child half keeps its turned bones and child-frame sockets, so a genome read off the whole colony (`extractGenome`) has the child's bones in the parent's frame with sockets in the child's.
+
+
+### 2026-11-27 (k) — Ligation is head-to-tail and origin-blind; the joined string inherits from its larger part (D75a)
+
+*Built in a separate copy of the tree by a parallel agent and merged by the integrator.*
+**Rule as built.** Ligation is head to tail only, and origin does not matter (energon is energon):
+free strings of any two origins join. The joined string takes its origin from the part with more
+bytes, and with it that part's decay rate (`energonWetTtlScaleForBlob`, sunfall entropy gating)
+and mouth stickiness (`isMouthStickyFoodBlob`), since all three are functions of origin only. On
+a tie in byte count the lower id's origin wins (the lower id is also the survivor's id, so the
+tie rule is order independent). TTL is the longer of the two. No new constants.
+
+**What changed in the code** (`src/sim/Energon.{hpp,cpp}`, `ligateTouchingStrings`):
+- Removed the same-origin requirement on a ligation partner.
+- After a join, `joined.origin` is set from the larger part (tie: lower id).
+- Head to tail only was already the D75 behaviour (a head is only matched against tails, and a
+  tail against heads); unchanged, now pinned by a stronger test.
+- Header comment updated.
+
+**Numbers** (probe replicating the seed-42 headless session, 6,000 ticks, built against this
+copy's libs; probe source in the scratchpad, not in the repo):
+- Cumulative joins: 1,419 before (D75), 1,491 after (D75a), +72 (+5.1%).
+- Energy audit drift: 0 at every 1,000-tick checkpoint, worst |drift| 0, both runs.
+- Live origins in this world are only Sunfall and Fragment (Fragment from bite snips and death
+  release); at tick 6000 the field holds 1,508 Sunfall and 11 Fragment strings (before: 1,510
+  and 5). Signal, Waste and Cloaca have no producer in live code.
+
+**Tests** (`tests/unit/test_energon_ligation.cpp`):
+- Changed assertion: "ligation 2" section "strings of different origin do not join" (expected 0
+  joins) is removed; D75a reverses that rule. Replaced by "ligation 10".
+- Helpers: `randomScatter` now also draws origins (from a separate RNG stream, so geometry is the
+  same as before); `snapshot` now includes origin. Tests 6 (ledger) and 7 (reverse order) thereby
+  run over mixed origins; their assertions are unchanged.
+- New: 9 head to tail only, even when a head-head (0.1 pitch) or tail-tail (0.1 pitch) contact is
+  closer than the head-tail one (0.5 pitch); 10 all 25 origin pairs join; 11 origin and decay
+  scale from the larger part in all four (larger first/second x lower/higher id) layouts, TTL the
+  longer even when it is the smaller part's, the tie takes the lower id's origin in both
+  geometries, and a larger sticky Sunfall part makes a Waste+Sunfall string Sunfall; 12 four
+  random shuffles of a 300-string mixed scatter give the same joins and strings (origins
+  included) over six ticks, and at least one survivor changed origin.
+- `[ligation]`: 12 test cases, 474 assertions, all pass. Against the D75 library, tests 10, 11
+  and 12 fail (they tell the two rules apart); 9 passes, since D75 was already head to tail.
+- Full suite: 203 cases, 188 passed, 15 failed (22 assertions). The same test binary linked
+  against the D75 sim library fails the same 15 non-ligation cases with the same assertion
+  counts (budding 0/3/4/5/6, continuity 1/2, growth 2/4, socket 6, spawn pose, steric 6,
+  push 10, plus the known hand 5 and push 8). No new failures.
+
+**For Paul.** One unreachable edge: a Cloaca string's decay band is read from its byte 0. If a
+larger Cloaca part were the head part, the joined string would read its band from the other
+part's byte 0. No live code produces Cloaca strings today, so this cannot happen now; if Cloaca
+comes back, decide whether the band should travel with the part.
+
+
+### 2026-11-27 (l) — Loose axons re-dock rarely, only into a free junction with room; autapses (D76)
+
+*Built in a separate copy of the tree by a parallel agent and merged by the integrator.*
+**Settled by Paul (D76).** No constant was added or changed.
+
+**What was there.** The dock pass (`tickHgtDockPass`, `OrganismHgt.cpp`) already had an internal dock: an open end whose tip touched another live cell of its own body docked at `kAxonDockRate` (= `kMisalignmentRate` = `kEntropyRate`, 0.03), into any socket (`reseatAxonEndSocket`: the neighbour's socket for a twin, else the nearest free one whatever its type), with no room check. It paid `kHgtInsertionCostBytes` from the touched cell and kept the free stick's bone genes (rest length and direction), so the new edge was not where the cells were. D76 replaces that path. Grafts are unchanged.
+
+**The rule as built** (`OrganismHgt.cpp`, comment in `OrganismHgt.hpp`):
+- Candidate as before: the touching live cell nearest the open end's tip (tip region = last `kAxonDockTipFraction` of the open segment); never the axon's own live cell.
+- Own-body candidate: one draw per open end per tick on the existing keyed stream (`kChaosSaltHgtDock`, keyed by organism and axon id) at `kEntropyRate` (was `kAxonDockRate`, same value, so the first draw is unchanged). When it fires, a second draw on the same stream at `kEntropyRate`: if it fires the target is the axon's own live cell (an autapse), else the touched cell. The second draw is made only when the first fires, so no other draw in the world moves.
+- Socket: the free junction of the target nearest the direction from the target to the tip (in the target's link frame), ties by the organism's hand (`nearestFreeSocket`, D67). Free = type `Junction` and `socketEmpty` (no axon end of the body in it). Vents, bud sites and flagella never take a bond.
+- Room (non-autapse): the new bone's capsule (live cell to target, `kBoneColliderRadius`) may overlap, deeper than `kContactTouchTolerance`, no collider of the body the response rules make solid against it: every other cell of the body, dead ones still in it included (bones of one body never respond to each other, D80; free sticks touch nothing of their own body, D55). This is the bone half of the D63 growth-room rule (`growthSpotClear`); no cell is placed, so the cell half does not apply. Cells on one spot (no direction) are no room. An autapse adds no bone in space, so its room is the free junction alone.
+- No socket or no room: nothing happens, nothing is paid (`redockNoRoom`).
+- Cost: as the existing dock path, the target pays `kHgtInsertionCostBytes` (D55), held by the axon as structural mass. An autapse is paid by the live cell itself. Unpaid: nothing happens.
+- Bone: the new bond's bone is seated where its cells are now (`seatAxonBone` on the docked copy: rest length = the cells' current distance, direction measured, passive; for a twin the pair's mean bone, which the bone solve already holds the cells at). Chosen because a graft seats its bone from where the cells actually are (D63, 2026-11-27: its direction measured, its cell placed at the rest length), and a re-dock moves no cell, so the only bone that agrees with the positions is the measured one; the old path kept the stick's gene and would have pulled the cells to it.
+- Autapse: src = dst = the live cell; the live end keeps its socket, the docked end takes the cell's free junction nearest the tip. The bone graph already skips self-loops, so it adds no edge and keeps its bone genes (inert). It is an ordinary wire: a drive on its socket pushes the cell's store round the loop, paying the hop's heat (ledger balances; tested).
+
+**Telemetry.** `HgtDockPassReport` gains `autapses`, `redockEvents`, `redockNoRoom`, `internalCandidates` (`internalDocks` now counts re-docks, autapses included). `HgtDockPassOptions` gains `autapseRateOverride` (tests); `dockRateOverride` now overrides the re-dock rate too.
+
+**World (seed 42, 6,000 ticks, the headless debug session's loop in a probe, scratchpad `redock/probe.cpp`):** pop / campers / degraded 60/59/0 at 1,500, 60/58/0 at 3,000, 37/35/0 at 4,500, 37/34/0 at 6,000. Dock candidates 2, grafts 1, **own-body contacts 0, re-dock events 0, re-docks 0, autapses 0**; 26,353 open-end-ticks (open ends with a live end, summed over ticks); worst world audit drift 0 (checked every tick). The baseline (the snapshot's dock pass in the same probe) gives the identical run (same counts, 0 internal docks). Seed 7: 22 candidates, 0 grafts, 0 own-body contacts, 0 re-docks, drift 0. A free stick points where its dead cell was, and the kite's cells sit a bone apart, so no stick's tip reaches another cell of its own body in these runs.
+
+**Tests.** New `tests/unit/test_redock.cpp` (`[redock]`, 9 cases, 2,625 assertions, about 2 s): fixture = gen-0 kite at rest, P killed and deleted, M's stick M -> (P) turned along the M - A diagonal so its tip touches A (the only candidate). 1 fixture (one own-body contact; free junctions only with the M - A diagonal lost); 2 re-dock into A's free junction nearest the tip, insertion paid by A, bone = current distance and measured direction, passive, pair restored, energy and ledgers exact; 3 the full kite (no free junction) and A's free socket made a vent, bud site or flagellum: no re-dock, nothing paid; 4 a cell of the body across the new bone: no re-dock, nothing paid; moved clear: re-dock; 5 nearest free junction, tie by hand (right: clockwise, left: anticlockwise; different sockets); 6 autapse onto M's free junction, no new bone pair, bone genes kept, paid by M, pushes energy round the loop with ledgers exact; no free junction on M: no autapse; 7 rate: 188 re-docks in 6,000 contact ticks (expected 180, 4 sd bound); 8 autapse share: 616 of 20,000 re-docks (expected 600), and 76 autapses in 100,000 contact ticks at world rates (expected 90, sd 9.5); 9 same seed, same result over 400 ticks (first dock tick 12, once), energy, ledger and drift 0 every tick.
+
+**Changed assertions** (`tests/unit/test_hgt_graft.cpp`, both encoded the old internal-dock rule):
+- `HGT graft: a grafted or re-docked cord stub is an ordinary energy axon`, section `internal re-dock of a cord stub`: fixture only. The cells sat co-located (P and C at (50, 50), the dead actuator on the mouth), so the new C - M bone has no room under D76. Now C at (50, 50), P at (-50, 50), M at the origin, the dead actuator at (-1, -1) (on the line from C, beyond M). The mouth's free junction (its C socket; the C <-> M axons are removed by the test) takes C's first stub (A -> C, giving M -> C), so the mouth gets one mutant junction (its first empty vent) for C -> M. `autapseRateOverride = 0`. Assertions unchanged.
+- `HGT graft: an internal re-dock can create a twin, which carries energy on its own`: fixture as above (P at (50, 50), C at (-50, 50), dead actuator at (-1, -1)); every mouth junction holds a bond, so the mouth gets two mutant junctions. `autapseRateOverride = 0`. Changed assertion: the two P -> M twins' sockets at M were `==` (a twin shared its neighbour's socket); now `!=`, and each is a junction (D76: a re-dock goes only into a free junction).
+- No other assertion changed. `#include "sim/AxonBones.hpp"` added to that file (`socketEmpty`).
+
+**Full suite:** 208 test cases (199 + the 9 new), 526,444 assertions; 193 pass, 15 fail. The snapshot (`wt/base`, built out of tree) fails the same 15 by name: budding 0, 3, 4, 5, 6; continuity 1, 2; growth 2, 4; hand 5; push 8, 10; socket 6; spawn pose (budded child); steric 6. No new failure, none fixed. `[hgt]` 26 cases pass.
+
+**Open (Paul):**
+- **Free means empty.** A junction whose bond's neighbour died still holds the live cell's own free sticks, so it is not free. In the gen-0 kite every junction holds a bond, so a gen-0 body has no free junction until a cell's type mutates (or bonds are lost otherwise): re-docks in gen-0 bodies cannot happen. Alternative: count a socket held only by the live cell's own open (dangling) axon ends as free. For Paul to decide.
+- **Twins no longer share a socket when made by a re-dock** (they sit in separate free junctions). The push v2 sharing rule (`seatEnd`) still applies everywhere else.
+- **Room for a bond between placed cells** is read as the bone half of the growth-room rule (above). The D72 loop-bond re-seat read it as "an empty junction" only. Both are interpretations.
+- **Autapses** are now possible in the genome path (extraction copies them as self-loop axon genes; the builders already skip self-loops when seating bones). Not exercised in the world runs (0 autapses).
+- **Old-rule cost.** The re-dock still pays `kHgtInsertionCostBytes` (the existing dock path booked it). The brief said "free unless the existing path books a cost"; it does.
+
+
+### 2026-11-27 (m) — The perceptor's sense cone: a reshaped taste with heritable direction, width and range, paid per area (D94)
+
+*Built in a separate copy of the tree by a parallel agent and merged by the integrator.*
+**Built.** The perceptor is a reshaped taste sense. Each tick, at its own position, it reads the
+energon within its cone's range and within the half-angle of the cone's direction. The reading
+is `energonReceptorIntensity(range, bodyYaw + direction, halfAngle)`: weaker with distance,
+saturating at one chomp, and no gradient or bearing beyond what the cone sampling gives.
+
+- **The cone is fixed to the cell.** Its direction is a turn from the body's forward axis
+  (`campLocomotionBodyYaw`; the cell has no rotation of its own), so a moving body sweeps it.
+- **Kept from the D82 build:**
+  - no gaze field and no "look where you feed" (the old cone was locked to the body axis; that
+    is gone);
+  - no activation gate (it senses every tick, with any store);
+  - the type-blind upkeep call;
+  - `perceptorLightWeight`;
+  - night shortening of the range (`kPerceptDiurnalRadiusFloor`);
+  - dry-land energon is sensed (taste reads dissolved energon only).
+
+**Genes.** Three per-cell genes, in `LocusGenes` and `SkeletonNode`. Every cell carries them and
+only the perceptor's capacity reads them.
+
+| Gene | Meaning | Copy jitter | Guard |
+|---|---|---|---|
+| `senseConeDirection` | radians, signed turn from body forward | additive, like `boneAngle` | none; exact at rate 0 |
+| `senseConeHalfAngle` | radians | multiplicative | clamped to [0, pi] |
+| `senseConeRangeFactor` | cell sizes, like `tasteRadiusFactor` | multiplicative | >= 0 |
+
+They are copied, extracted, built and seeded like the other per-cell genes (Genome.cpp:
+`jitterLocusGenes`, `extractGenome`, `buildCell`, `seedGen0CellGenes`). The placenta's cell
+carries them too (OrganismParthenogenesis.cpp, 3 lines).
+
+The organism-level `senseRadiusFactor` is **removed**. Nothing else read it. It was deleted from:
+
+- `OrganismGenes` and its extract/copy/apply in Genome.cpp;
+- `Organism` and its `finalizeSpawn` jitter draw (Organism.cpp);
+- the `StemBinding.cpp` and `OrganismFactories.cpp` assignments;
+- the viewer and the tests.
+
+**Cost.** `capacity::senseAreaCostPerTick(r, h) = kTasteBaseCostPerTick x (h / pi) x (r / r_taste_seed)^kTasteCostRadiusExponent`.
+This is base x area / the taste seed disc's area. It is written in cell sizes; at
+`cellSize = kWorldCellSize` it is the world-unit formula.
+
+- `tasteCostPerTick(r)` is now `senseAreaCostPerTick(r, pi)`. Taste is unchanged.
+- `senseCostPerTick(node)` returns the taste disc for M, C and stem cells, the cone for P, and
+  0 for A. `stem::payUpkeep` calls it without looking at cell type.
+- My D82 overload `tasteCostPerTick(r, seed)` and `perceptorSenseRadius` are gone.
+  `senseConeRange(node, cellSize)` replaces the latter.
+
+**Gen-0 seeds** (derived, no new constants):
+
+- **Half-angle:** `kPerceptorFocusHalfAngle` (pi/4).
+- **Range:** `senseConeRangeSeedFactor(h) = kStemTasteRadiusSeedFactor x sqrt(pi / h)`. That is
+  2 x 0.84 = 1.68 world units, and the seed cone costs 1 (to float precision).
+- **Direction:** `gen0SenseConeDirection(organism, cell)` (Genome.cpp). It is computed from the
+  body's own bone geometry, not the gestation layout code:
+  - the placenta is one bond (a nominal bone, the length gestation uses for the first cell)
+    along the mouth's forward socket (socket 0);
+  - the cell sits at the end of its bone from the mouth;
+  - the seed is the direction from the cell to the placenta.
+  - For the kite's perceptor this is pi/8 (the test derives it from `gen0KiteGenome`). The mouth
+    and A get 0 and C gets -pi/8; only P reads the gene.
+  - Gen-0 jitter: additive ±kSignedGeneJitter on the direction, `chaosJitterFloat` on the other
+    two. That is three more draws per cell.
+
+**Files.**
+- src/sim/Capacities.{hpp,cpp}
+- src/sim/StemPhysics.cpp: one call in payUpkeep
+- src/sim/Genome.{hpp,cpp}: genes, seed helpers, copy/extract/build/seed;
+  `OrganismGenes::senseRadiusFactor` removed
+- src/sim/Organism.{hpp,cpp}
+- src/sim/StemBinding.cpp, src/sim/OrganismFactories.cpp: one line removed in each place
+- src/sim/OrganismParthenogenesis.cpp: placenta carries the cone genes, 3 lines
+- src/game/OrganismDrawer.cpp: the arc is drawn from the cell's genes
+- src/app/VisualApp.cpp: help string
+- tests/CMakeLists.txt; tests/unit/test_perceptor_cone.cpp, which replaces my D82
+  test_perceptor_omni.cpp
+
+**Tests.** `[perceptor]` 1-4 are new.
+
+1. Inside the cone is sensed. Outside the half-angle (±1.2h), behind, or beyond the range (1.1r)
+   is not. Readings are equal at equal distance anywhere inside the cone and match a plain cone
+   sample. Turning the body sweeps the cone. Night shortens the reach. Activation and store do
+   not gate sensing. The reading reaches the state byte.
+2. The gen-0 seeds:
+   - half-angle pi/4, range 1.68;
+   - the direction derived from the kite genome is pi/8, and the seeded gene is within jitter
+     of it;
+   - in the world, the cone's axis points from P to where the placenta is built (< 0.1 rad).
+3. The price:
+   - seed cone ≈ 1; a disc at the taste radius = 1 exactly (= taste);
+   - half the half-angle = 0.5; double the range = 4;
+   - narrower and further costs the same;
+   - over 2000 ticks of upkeep: exactly 2000 (disc), 8000 (double disc), 2000 ± 2 (seed cone);
+   - ledger balanced, heat = spend, an unpaid bill becomes debt;
+   - a 300-tick live run keeps `organismLedgerDrift` at 0 every tick.
+4. The three genes round-trip through extract, copy and build, exactly at rate 0. With jitter:
+   the direction moves additively within ±r; the half-angle multiplicatively, held at pi by the
+   guard; the range multiplicatively. A child's cost follows its own genes.
+
+Changed elsewhere:
+
+- **taste 2:** "the perceptor senses by its own cone, not by passive taste". Food ahead in the
+  cone is sensed. Food beside the cone, in taste range where the mouth tastes it, is not. Food
+  beyond any taste radius but inside the range is sensed.
+- **taste 4:** the receptor pass spends nothing from any cell (unchanged from the D82 rework).
+- **taste 7:** P is set to a full disc at the taste radius and pays exactly 1 per tick. Its inert
+  taste gene still costs nothing.
+- **I5:** the basal-only setup is now `cell->senseConeRangeFactor = 0`. The assertion is
+  unchanged.
+- **budding round-trip/copy tests** (test_budding.cpp):
+  - `senseRadiusFactor` removed from the organism-gene checks;
+  - the three cone genes added to `locusGenesEqual`, `requireGenomesEqual` and the entropy-on
+    jitter bounds.
+- **axon bones 1:** the golden trace is re-recorded. The values are deterministic over two runs.
+  - yaw: -0x1.5f0f42p+1
+  - stores: 11/2/0/185343 (D82 build: 27/26/26/185604; snapshot: 23/27/27/185041)
+  - Re-record again after the merge.
+
+**Full suite** (final): 203 cases, 15 failed, all known baseline gestation cases plus `hand 5`
+and `push 8`. They fail at the same assertions as in the snapshot; line numbers in test_budding
+moved with my edits. No new failures. `budding 1`, which failed in my D82 run, now passes: the
+RNG stream changed. I did not build the app target, so there is no headless smoke run.
+
+**For Paul.**
+- **Dead constants** in protected CellConstants.hpp; I left them in place:
+  - `kPerceptorSenseRadiusFactor` (4): no longer a seed and unused;
+  - `kPerceptorScanCostPerTick` and `kPerceptorTransductionCostPerTick`: no longer charged. They
+    are still used in `kCamperRainCycleBurnPerTick` (EnergonRain.hpp, the sunfall budget). Not
+    touched.
+  - `kPerceptorFocusHalfAngle` is in use again, as the half-angle seed.
+- **Weak peripheral stores in the golden trace.** In the 1000-tick fed trace, A's and P's stores
+  end at 2 and 0 bytes (they were about 26 before). The cone changes P's sense, hence its state
+  byte and its push. Nothing is retuned. Worth a look in a longer run.
+- **Cone direction uses the root yaw.** The world direction is the body's root yaw plus the gene
+  (the cell has no rotation of its own). If the body bends at its joints, the perceptor's cone
+  does not follow the local joint angle.
+
+
+### 2026-11-27 (n) — What a body pays for its wiring and membrane: length-priced bones, rent and hop loss; socket rent as basal; heritable grace (D84, D86, D93, D95, D96)
+
+*Built in a separate copy of the tree by a parallel agent and merged by the integrator.*
+Built in `src/sim/StemPhysics.{hpp,cpp}` and `src/sim/OrganismParthenogenesis.{hpp,cpp}`. No new
+constants: every price is an existing constant times `length / nominalBoneLength(kWorldCellSize)`
+(1.26). Helpers (StemPhysics.hpp): `axonBoneLength`, `boneLengthRatio`, `lengthBuildCost`,
+`axonRentPerTick`, `hopLossRate`, `socketRentPerTick`; after Paul's follow-ups (D95, D96, HGT,
+viewer) also `lengthPricedCost`, `axonGraceBytes`, `cellBasalPerTick`, `meanUpkeepPerTick`.
+
+Fractions: the code's existing mechanism is **stochastic rounding on a keyed stream**
+(`Rng::roundStochastic`: floor + Bernoulli(fraction)), as `kRegisterSlotUpkeepPerTick` (0.03) is
+paid. Reused everywhere: mean exact, whole bytes, ledger drift 0.
+
+- **D84 build cost.** A build step pays the flat 8 for its cell, and `8 x L / 1.26` for each axon
+  (L = its seated rest length) plus the step's bone (the plan's rest length) on the first axon on
+  the edge the cell is placed off. Each axon's mass is drawn in whole bytes (stream forked from the
+  bud-tick stream by the new cell's id, so no other draw of the pass moves) and held as that
+  axon's structural mass; the cell holds 8. Lengths come from the room trial (which already seats
+  every bone), so a feed axon off a built cell is priced at the placenta-to-cell distance. A step
+  is built only when the *ceiling* (each fraction rounded up) plus the share is in store, so
+  whether it is built never depends on the draw. Placenta: cell 8, cord axon and bone
+  `2 x 8 x Lcord / 1.26` (24 at the nominal cord; same ceiling rule; fork keyed by site).
+- **D86 (a) axon rent.** `roundStochastic(kAxonTransitBasalCostPerTick x L / 1.26)` per axon per
+  tick on the organism's tick stream, paid by the receiver (or live end), unpaid -> the axon's
+  debt as before. The push's one-tick reserve and the learning modulator's scale
+  (`fixedUpkeepPerTick`) use the same mean.
+- **D86 (b) hop loss.** `eta = 1 - kConversionLossRate x L / 1.26` (at most a loss of 1) on every
+  push hop (axon length; a sac hop uses the cord length the sac becomes), death recycling (axon
+  length) and the birth transfer (the feed axon's length). Byte cooling uses the same eta.
+- **D93 socket rent.** `kEntropyRate x node.socketTypes.size()` per live cell per tick (8 sockets:
+  0.24), wired or sealed.
+- **D96 socket rent is basal** (follow-up). `cellBasalPerTick(node)` = `kStemCellBasalCostPerTick`
+  + socket rent; the cell's basal due is `roundStochastic(cellBasalPerTick)` (one draw, the same
+  draw count as before); the death threshold is `kNeuronBasalGraceTicks x cellBasalPerTick`
+  (8 x 1.24 = 9.92, was 8); `fixedUpkeepPerTick` (the push's one-tick reserve, the learning scale)
+  starts from `cellBasalPerTick`. Register upkeep is not folded in.
+- **D95 axon grace** (follow-up). Prune when debt > `axonGraceBytes` = `kNeuronBasalGraceTicks x
+  kAxonTransitBasalCostPerTick x L / 1.26 x upkeepGraceGene` (8 nominal, 11.3 diagonal, 16 with a
+  gene of 2). New per-axon gene `upkeepGraceGene` (AxonGenes and NeuralAxon, seed 1): built
+  (`buildAxon`), extracted (`extractGenome`), seed in `axonGenesAtSeed`; copy jitter
+  multiplicative (`jitterScale`, >= 0), one draw per plan axon then the cord's and the placenta's
+  feed axon, appended after every other draw of `copyGenomeWithEntropy` (no other draw moved).
+  Gen-0: jittered in `finalizeSpawn` on a stream forked from the spawn stream by the axon id (no
+  other gen-0 draw moved). HGT clones carry it (whole-axon copy).
+- **HGT insertion by length** (follow-up). Internal dock and graft: the toucher pays
+  `kHgtInsertionCostBytes x L / 1.26` (L = the docking axon's / the stub's rest length), whole
+  bytes by stochastic rounding on a fork (keyed by axon id) of the dock / graft stream (the graft
+  stream is now created before the payment; its own draws are unchanged), ceiling must be in
+  store; booked as the axon's structural mass. 4 at 1.26.
+- **Viewer** (follow-up). `src/game/OrganismInspector.cpp` "days of energon" divides by
+  `stem::meanUpkeepPerTick(organism)`: every live cell's basal with socket rent, register and
+  taste (the sense upkeep), plus every axon's length-scaled rent that a live cell pays (the same
+  payer rule as `payUpkeep`, shared helper). Activity costs (perceptor scan, stroke, plasticity)
+  are not upkeep and are left out. The label prints it with two decimals.
+
+#### Numbers
+
+Kite rent per tick (gen-0, seed 42 clean room; register and taste as seeded; capacity costs such
+as scan and stroke not included):
+
+| cell | basal | register | taste | axons before -> after | sockets | total before -> after |
+|---|---|---|---|---|---|---|
+| M | 1 | 0.09 | 0.95 | 3 -> 3.42 | 0.24 | 5.04 -> 5.70 |
+| A | 1 | 0.09 | 0 | 3 -> 3.38 | 0.24 | 4.09 -> 4.71 |
+| P | 1 | 0.09 | 0 | 3 -> 3.43 | 0.24 | 4.09 -> 4.76 |
+| C | 1 | 0.18 | 0.95 | 3 -> 3.44 | 0.24 | 5.13 -> 5.81 |
+| body | | | | 12 -> 13.67 | 0.96 | 18.35 -> 20.97 (+14%) |
+
+Each cell receives two sides and one diagonal: 2 + sqrt 2 = 3.41 (gen-0 jitter).
+
+Build: kite bud step 1 (M off the placenta, all 1.26): 32, as before. Step 2 (A off M by the
+1.76-1.78 diagonal, feed axon placenta->A seated at 2.17): mean 69.1 (flat rule: 48).
+Hop loss measured: 1.26 -> 0.0300, 1.78 -> 0.0426 (exact 0.0424). Axon rent measured on the
+diagonal: 1.4156 (exact 1.4142). Socket rent: 0.237 (0.24).
+
+Headless seed 42, 6,000 ticks (60 kites, one fed; as `runHeadlessDebugSession`, probe in the
+scratchpad; "before" built from /home/claude/wt/base out of tree):
+
+| tick | organisms before | after | stores before | after |
+|---|---|---|---|---|
+| 500 | 60 | 60 | 8.99M | 8.90M |
+| 1000 | 60 | 60 | 8.37M | 8.20M |
+| 2000 | 60 | 60 | 7.08M | 6.75M |
+| 3000 | 60 | 60 | 5.82M | 5.32M |
+| 3500 | 60 | 60 | 5.19M | 4.59M |
+| 4000 | 58 | 37 | 4.55M | 4.10M |
+| 4500 | 37 | 37 | 4.15M | 3.67M |
+| 6000 | 37 | 37 | 3.01M | 2.35M |
+
+Births 0 in both. World audit drift 0 on every tick and no ledger-imbalanced node, before and
+after. The same die-off (23 kites) comes between ticks 3500 and 4000 instead of 4000 and 4500;
+stores drain about 22% faster by tick 6000.
+
+With the follow-ups (D95, D96, HGT): 60 organisms to tick 3500 (two kites have lost a cell by
+tick 500: camp 58, axons 711), 39 at 4000, 38 at 5000-6000 (camp 36), stores 2.34M at 6000.
+Drift 0 every tick, no ledger-imbalanced node.
+
+#### Tests
+
+New: `tests/unit/test_wiring_rent.cpp` (`[rent]`, 6 cases): rent 1 prices; rent 2 kite bud build
+cost 1.26 vs 1.78, mean of 4,000 draws, structural-mass round trip at death (booked 109, released
+109); rent 3 axon rent mean (1.0 nominal, 1.41 diagonal) with ledger balanced, debt; rent 4 hop
+loss 3% / 4.24% mean, heat = loss; rent 5 socket rent 0.24; rent 6 kite rent by cell and world
+audit drift 0 for 600 fed ticks.
+
+Changed assertions (all for the length rule):
+- push 6: per-hop delivered bound uses the axon's own eta; mean loss expected
+  `0.03 x 1.05/1.26` (cells 1.05 apart), margin 4 sigma of the hops' rounding computed in the
+  test (was a fixed 2e-4, about 2 sigma at the old 0.08 fraction). Title updated.
+- push 7: expected ratio `eta(1.05)^2` instead of `kAxonHopEta^2`.
+- push 8: `cord->structuralMass == 16` -> within floor/ceil of `2 x lengthBuildCost(cord length)`;
+  `sac < 24` -> `< 8 + ceil(2 x lengthBuildCost(placentaBoneLength))`. (push 8 still fails at
+  `born` as in the baseline.)
+- push 9 clean room: `held < 24` -> the same placenta ceiling.
+- taste 7: exact `spent == ticks x (basal + inbound x 1) + register + taste` -> per-cell bounds
+  `ticks x (basal + floors) <= rest <= ticks x (basal + ceilings)` of socket + length-scaled axon
+  rent, and the mean within 0.06 of `basal + sum axonRent + socketRent` (no telemetry exists for
+  socket or axon rent paid, so the exact form cannot hold).
+- axon bones 1: golden trace re-recorded (intended change; P and A now end 1000 fed ticks at
+  store 0, were 27 and 27).
+- single camper plumbing (log arithmetic only): receipts use each wire's own eta.
+
+Checked and left: deletion 1/4/8, recycle b (gen-0 cells still 8; deletion 4's 2 x 8 is a hand-set
+fixture), hgt graft (kHgtInsertionCostBytes, not in scope), budding 0 `birthIn >= 0.9 x share`
+(still holds; budding 0 is a baseline failure).
+
+Follow-up tests (`[rent]`): rent 6 also checks `meanUpkeepPerTick(kite)` equals the table;
+rent 7 grace: 8 nominal (debt 8 kept, 9 pruned), diagonal x 1.41 (10-11 kept, which the old rule
+pruned; 12+ pruned), gene 2 -> 16; rent 8 the gene is seeded with jitter at gen-0, extracted,
+built, copied exactly at rate 0 and within +-3% (mean 2.000) at the world rate, cord and feed
+genes included; rent 9 D96: death at 9.92 (debt 7 + 1..2 survives, 9 + 1..2 dies), push reserve
+mean 8.752 of 10 (exact 8.76).
+
+Follow-up changed assertions:
+- push 3 (spendable): expected mean `10 - cellBasalPerTick` (8.76) instead of 9, same margin.
+- HGT graft: insertion mass `== 4` (two checks) -> within floor/ceil of `4 x joining length /
+  1.26`, and the structure delta equals that mass (the fixture's stub is shorter than 1.26: 3).
+- deletion 5: joining axon mass `== 4` -> within floor/ceil of the same length price.
+- axon bones 1: golden re-recorded again (D96 changes the reserve and death threshold): M 21, A 1,
+  P 0, C 183179.
+
+Full suite: 208 cases, 15 failed, the same 15 as the baseline snapshot (kite gestation family,
+push 8, push 10, hand 5 ...); no new failures.
+
+#### Files changed
+
+- src/sim/StemPhysics.hpp: the six price helpers (declarations, doc); push/payUpkeep docs.
+- src/sim/StemPhysics.cpp: helpers; `fixedUpkeepPerTick` (float, length-scaled axon rent);
+  death-recycling hop, push hop (axon and sac) by length; `payUpkeep` socket rent and
+  length-scaled axon rent.
+- src/sim/OrganismParthenogenesis.cpp: `kPlacentaBuildCost` replaced by `cordBuildCost` /
+  `placentaBuildCeiling` / `drawCordMass`; `birthTransfer` takes the wire length; `StepPlan`
+  carries planned lengths and the bone carrier; `stepAxonCosts` / `stepCostCeiling`;
+  `tryBuildStep` prices the trial-seated lengths; `placeBudAt` takes the cord mass;
+  `initiateBud` and `tryBuildPlacentaFromSac` price the cord.
+- src/sim/OrganismParthenogenesis.hpp: doc comments only.
+- Follow-ups: src/sim/StemPhysics.{hpp,cpp} (`lengthPricedCost`, `axonGraceBytes`,
+  `cellBasalPerTick`, `meanUpkeepPerTick`, payer helper, payUpkeep); src/sim/Genome.hpp
+  (`AxonGenes::upkeepGraceGene`); src/sim/Genome.cpp (extract, build, seed, copy jitter);
+  src/sim/NeuralAxon.hpp (`upkeepGraceGene`); src/sim/Organism.cpp (gen-0 grace jitter in
+  `finalizeSpawn`); src/sim/OrganismHgt.cpp (length-priced insertion); src/game/OrganismInspector.cpp
+  (viewer upkeep); tests test_hgt_graft.cpp, test_dead_cell_deletion.cpp, test_push_rule.cpp
+  (push 3), test_axon_bones.cpp, test_wiring_rent.cpp (rent 7-9).
+- tests/CMakeLists.txt: adds unit/test_wiring_rent.cpp.
+- tests/unit/test_wiring_rent.cpp (new); test_push_rule.cpp (push 6/7/8/9, include
+  GrowthPlacement.hpp); test_stem_taste.cpp (taste 7); test_axon_bones.cpp (axon bones 1 golden);
+  test_single_camper_plumbing.cpp (log arithmetic).
+
+#### For Paul
+
+Ruled 2026-11-27 (D95, D96, HGT by length, viewer) and built above. Still open:
+1. The placenta's feed and return axons are priced like any wire: off a built cell they are long
+   (placenta to A in the kite: 2.17 -> 13.8 bytes each, and the birth transfer loses 5.2%).
+2. A build step (and a placenta, an HGT insertion) waits until every fraction rounded up is in
+   store (so the draw never decides whether it is built); the mean paid is exact.
+3. The viewer's upkeep leaves out activity costs (perceptor scan, stroke, plasticity).
+4. `EnergonRain.hpp`'s rain calibration (`kStemCellBasalCostPerTick x 4 + scan`) still counts the
+   old basal (no socket rent, no axon rent); not touched (world calibration, not asked).
+
+
+### 2026-11-27 (o) — Integration, clean-up and the adversarial QA review
+
+*By the integrator, after the four parallel agents (k)–(n) were merged.*
+
+- **Merge.** The rent work (n) conflicted with gestation (j), the perceptor (m) and re-dock (l) in 14 hunks across 6 files; each was resolved by keeping both intents (for example, the placenta's single feed axon is priced by length; re-dock and graft insertions are priced by length; `payUpkeep` charges basal with socket rent, the perceptor's cone cost and length-scaled axon rent). The `axon bones 1` golden trace was re-recorded from the merged build. `budding 4` now uses exact copies: it tests the one-sac rule, and with entropy on, its fixture depended on a seed landing on a placeable copy.
+- **D90 built.** All six kite bones are muscles (`gen0KiteGenome`); four assertions that encoded "diagonals passive" now expect every bone to be a muscle.
+- **Constants clean-up (approved by Paul).** Removed the dead `kPerceptorSenseRadiusFactor`, `kAxonDockRadiusFactor` and `kPumpWorkPerByte` from `CellConstants.hpp`, and the test that only pinned the first one's value. The perceptor scan and transduction costs stay: the sunfall calibration still reads them (deferred, X9). CLAUDE.md now protects `StemPhysicsConstants.hpp` instead of the nonexistent `CampNeuronGating.hpp`.
+- **Adversarial QA review** (against commit 4b4efa3): 1 blocker, 7 major, 12 minor, 8 nits. The ledger (drift 0 every tick), determinism (identical worlds hash the same every tick), random test order, the type-blind core and the gene plumbing all held; ASan/UBSan clean apart from M7. Fixed tonight:
+  - **M7:** `kite 5` read the cord through a pointer kept across build steps that grow the axon vector (use-after-free, on the line that checks D88). It now looks the cord up again.
+  - **M4:** `I5` asserted the old flat basal of 1 and passed by seed luck; basal is now 1.24 with socket rent, drawn by stochastic rounding. It now asserts the due is the floor or ceiling of `cellBasalPerTick`, and that the repaid store leaves only the rounding difference.
+- **Deferred by Paul to tomorrow:** B1 (gen-0 never completes a birth on its own; X8); M1 (the placenta's feed drive is a gene pinned to socket 2, so when the bud site moves the placenta feeds an empty socket and the child gets 0 bytes); M2 (D67 says a failed duplication kills the bud, the code drops the copy error); M3 (held-diamond jitter, X8); M5 and M6 (golden trace, empty gates: tomorrow's test realignment); the minors (stale D90 comments, `continuity 3`'s unasserted jump metric, the spatial-index guard, colony genome frames, pricing on absent bones, about 10% slower per organism-tick).
+- **Suite:** 225 cases, 216 pass, 9 fail: `push 8`, `growth 2`, `socket 6`, `hand 5`, `spawn pose`, `continuity 1` (deferred, (j)), and three from the merge: the HGT re-dock fixture (a 70-unit bone priced by length), `push 12` (seed shift; over 200 seeds the mean is 1.001× expected) and `continuity 3` (the merged kite travels 1.99 against 2.4). Smoke passes. World seed 42, 6,000 ticks: 60 campers to tick 3,000, 43 from 4,000; 0 births; drift 0.

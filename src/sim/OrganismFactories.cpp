@@ -68,8 +68,9 @@ Organism makeActuatorOrganism(std::uint32_t id, float wx, float wz, float wy,
 Organism makeCamperOrganism(std::uint32_t id, float wx, float wz, float wy,
                              std::size_t storageBytes, std::uint64_t createdAtTick,
                              float boneLength, float spawnWorldYaw) {
-  return assembleOrganismFromStemPlan(id, wx, wz, wy, storageBytes, createdAtTick, boneLength,
-                                      defaultCampStemAssemblyPlan(), spawnWorldYaw);
+  // Gen-0 is the kite, built from its genome (D59, D79; StemBinding.hpp).
+  return assembleOrganismFromGenome(gen0KiteGenome(boneLength), id, wx, wz, wy, storageBytes,
+                                    createdAtTick, spawnWorldYaw);
 }
 
 Organism makeDualComputerCampOrganism(std::uint32_t id, float wx, float wz, float wy,
@@ -136,7 +137,11 @@ Organism makeDualComputerCampOrganism(std::uint32_t id, float wx, float wz, floa
 
   addArm(3, 1, kCampPerceptorBindAngle);
   addArm(3, 2, kCampMouthBindAngle);
-  addArm(3, 4, 0.0f);
+  // The second computer on the third arm, its actuator beyond it on the same line. Until
+  // 2026-11-27 it sat on the arm at 0, which since the torpedo seeds (perceptor bind 0) is the
+  // perceptor's: the two cells were 0.03 apart, one inside the other. A placenta is placed only
+  // where the body has room (GrowthPlacement.hpp), so the stacked computer could never fruit.
+  addArm(3, 4, kCampActuatorBindAngle);
   addArm(4, 5, kCampActuatorBindAngle);
 
   static constexpr std::pair<std::uint32_t, std::uint32_t> kDualComputerAxons[] = {
@@ -148,7 +153,6 @@ Organism makeDualComputerCampOrganism(std::uint32_t id, float wx, float wz, floa
   }
   seatAxonBonesFromAssembly(organism);
 
-  organism.senseRadiusFactor = kPerceptorSenseRadiusFactor;
   endowCampNodes(organism, storageBytes);
   return organism;
 }
@@ -208,7 +212,6 @@ Organism makeRandomCampMutant(std::uint32_t id, float wx, float wz, float wy,
     }
   }
 
-  organism.senseRadiusFactor = kPerceptorSenseRadiusFactor;
   return organism;
 }
 

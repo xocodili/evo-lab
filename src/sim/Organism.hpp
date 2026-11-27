@@ -59,17 +59,17 @@ struct SkeletonNode {
   bool ateThisTick = false;
 
 
-  // Passive stem taste (every live cell except the perceptor and the actuator, whose cone and
-  // resistance receptors supersede it): omnidirectional dissolved-energon intensity around this
+  // Passive stem taste (every live cell except the perceptor and the actuator, whose own sense
+  // and resistance receptors supersede it): omnidirectional dissolved-energon intensity around this
   // cell's own position (0-1). No peak, no bearing; change over time is carried by the outbound
   // axons. Paid with upkeep (capacity::tasteCostPerTick of tasteRadiusFactor).
   float tasteSalience = 0.0f;
 
   std::uint8_t lastEmittedByte = 0;
 
-  // Perceptor (P) receptor: one shaded cone along the gaze. Valid when neuron == Perceptor.
-  float gazeHeading = 0.0f;
-  // Energon intensity inside the cone (0-1). No target, bearing, range or lock.
+  // Perceptor (P) receptor (D94): energon intensity in its sense cone (0-1): within the cone's
+  // range and half-angle of its direction, fixed in the body frame. Valid when neuron ==
+  // Perceptor. No target, bearing, range or lock.
   float perceptIntensity = 0.0f;
   // Last emitted stem-state byte (telemetry / musculature).
   std::uint8_t perceptConfidence = 0;
@@ -94,6 +94,21 @@ struct SkeletonNode {
   // Heritable: passive taste radius in cell sizes (D42, 2026-11-25). Read and paid for only by
   // a cell that stem-tastes (capacity::stemTastes); inert on the perceptor and the actuator.
   float tasteRadiusFactor = kStemTasteRadiusSeedFactor;
+  // Heritable: the sense cone (D94, Genome.hpp: LocusGenes). Read and paid for only by the
+  // perceptor; inert on every other cell.
+  float senseConeDirection = 0.0f;
+  float senseConeHalfAngle = kPerceptorFocusHalfAngle;
+  float senseConeRangeFactor = senseConeRangeSeedFactor(kPerceptorFocusHalfAngle);
+  // Heritable: the type of each of the cell's sockets (D71, Genome.hpp: SocketType). It decides
+  // what a drive on an empty socket does (stem::push). A cell nothing seeded has vents only.
+  SocketTypes socketTypes = kAllVents;
+  // The turn from the body's link frame to the frame this cell's sockets are written in (D88,
+  // 2026-11-27): 0 for a cell built in its own body's frame; a child's cell built in the parent's
+  // body grows in the child's frame (OrganismParthenogenesis.cpp: childFrameTurn) and carries
+  // that turn while it is in the parent's body (gestation, and a colony after a failed cut), so
+  // its socket k points at the link frame's k x 45 degrees plus this turn. 0 again at birth (the
+  // child's frame is then its own link frame). Not a gene: geometry of where the cell was built.
+  float socketFrameTurn = 0.0f;
   // Heritable (D33 fruiting factory): the store the placenta gives this cell when it builds it
   // (LocusGenes::startingStore; negative = not seeded yet).
   float startingStoreGene = -1.0f;
@@ -107,7 +122,8 @@ struct SkeletonNode {
   // its match.
   int lastTemplate = -1;
   float lastMatch = 0.0f;
-  // Telemetry: cumulative storage units this cell paid as taste upkeep (inside ledgerSpent).
+  // Telemetry: cumulative storage units this cell paid as sensing upkeep (inside ledgerSpent):
+  // taste for a tasting cell, the perceptor's cone for the perceptor (D94, same price per area).
   std::uint64_t tasteUpkeepPaidTotal = 0;
   // Runtime: this tick's activation (0-1); drives the cell's capacity (scan, bite, stroke).
   float activation = 0.0f;
@@ -201,9 +217,15 @@ struct BudState {
   std::vector<std::uint32_t> builtNodeIds;
   // Index of the next step in the build order (== its size when the plan is complete).
   std::size_t nextStep = 0;
+  // The placenta's planned feed socket (build plans, D71; GrowthPlacement.hpp:
+  // plannedPlacentaSockets): the socket of the placenta its one feed axon, into the child's first
+  // cell (D89, 2026-11-27), occupies, a junction from the moment the placenta is built (kNoSocket:
+  // not planned, seated where the axon lands).
+  std::uint8_t placentaFeedSocket = kNoSocket;
 };
 
-// A bud sac (push v2, D57, 2026-11-26): what a cell has pushed into one of its empty sockets.
+// A bud sac (push v2, D57, 2026-11-26): what a cell has pushed into one of its empty bud sites
+// (socket types, D71, 2026-11-27: the only socket type a sac forms on).
 // It is a store of energy (bytes as delivered, after the hop loss), not a cell: it pays nothing
 // and does nothing. When it holds the placenta's build cost the placenta, its cord axon and the
 // cord bone are built at that socket from it, and the rest becomes the placenta's store. A sac
@@ -257,13 +279,16 @@ public:
 
   float heading = 0.0f;
 
-  // Heritable sensory phenotype (jittered once at spawn).
-  float senseRadiusFactor = kPerceptorSenseRadiusFactor;
+  // (The organism-level perceptor range senseRadiusFactor was retired 2026-11-27, D94: the range
+  // is the per-cell sense-cone gene SkeletonNode::senseConeRangeFactor.)
   // Heritable run-and-tumble phenotype (Berg analogue; jittered at spawn / reproduction).
   float tumbleRateFactor = kDefaultTumbleRateFactor;
   float tumbleTurnFactor = kDefaultTumbleTurnFactor;
   // Signed bias: -1 prefers left tumbles, +1 prefers right (0 = fair coin).
   float tumbleChiralityBias = kDefaultTumbleChiralityBias;
+  // Heritable handedness of the body's geometry (D67; Genome.hpp): socket ties and the socket
+  // search of a new locus. Gen-0 seed right; not steering (that is tumbleChiralityBias).
+  Handedness handedness = Handedness::Right;
   // Heritable mitochondrial wallet nominal caps (± jitter at spawn / reproduction).
   float peripheralStoreCapFactor = kDefaultPeripheralStoreCapFactor;
   float hubStoreCapFactor = kDefaultHubStoreCapFactor;
@@ -309,6 +334,8 @@ public:
   std::uint8_t lastPerceptDiurnalConfidence = 0;
   float lastPerceptSunIntensity = 0.0f;
   float lastPerceptIntensity = 0.0f;
+  // Since D94 the perceptor senses every tick and pays by upkeep (tasteUpkeepPaidTotal):
+  // lastPerceptScanPaid is true when a live perceptor sensed, lastPerceptBytesPaid stays 0.
   bool lastPerceptScanPaid = false;
   std::uint32_t lastPerceptBytesPaid = 0;
 
@@ -357,6 +384,13 @@ public:
   // The skeleton lost nodes since the joint state was written (dead-cell deletion): the next body
   // step measures the joint state from where the cells are (as on a root change), not by index.
   bool kinematicStateStale_ = false;
+  // Fingerprint of the skeleton the joint state was last written against (its node set, tree
+  // edges and edge rest lengths: kinematicSkeletonGraphKey). When it changes (a graft, a build
+  // step, an internal dock, a prune, a deletion or a split changed the bone graph), the next body
+  // step re-measures the joint state from the pose, as on a root change (2026-11-27). Before, the
+  // state was zeroed only when the joint count changed, and kept by index otherwise.
+  std::uint64_t kinematicStateGraphKey_ = 0;
+  bool kinematicStateGraphKeyValid_ = false;
   // Cache of the derived bone graph (skeletonLinks / bonePairs), keyed by a fingerprint of the
   // axons, the node ids and the link frame.
   mutable std::uint64_t boneGraphKey_ = 0;

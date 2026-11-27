@@ -8,6 +8,7 @@
 #include "sim/Chaos.hpp"
 #include "sim/NeuralAxon.hpp"
 #include "sim/NeuronStem.hpp"
+#include "sim/StemPhysicsConstants.hpp"
 #include "sim/WorldConstants.hpp"
 
 #include "engine/core/kinematics/Math.hpp"
@@ -46,23 +47,170 @@ bool torpedoLinkJointMatchesHeading(float heading, float jointAngle, float headi
 
 }  // namespace
 
-StemAssemblyPlan defaultCampStemAssemblyPlan() {
-  StemAssemblyPlan plan;
-  plan.loci = {
-      {kCampPerceptorId, NeuronType::Perceptor},
-      {kCampMouthId, NeuronType::Mouth},
-      {kCampComputerId, NeuronType::Computer},
-      {kCampActuatorId, NeuronType::Actuator},
+Genome gen0KiteGenome(float sideLength) {
+  constexpr SocketType J = SocketType::Junction;
+  constexpr SocketType V = SocketType::Vent;
+  constexpr SocketType B = SocketType::BudSite;
+  constexpr SocketType F = SocketType::Flagellum;
+  const float diagonalLength = sideLength * std::sqrt(2.0f);
+
+  Genome genome;
+  const std::uint32_t m = kCampMouthId;
+  const std::uint32_t a = kCampActuatorId;
+  const std::uint32_t p = kCampPerceptorId;
+  const std::uint32_t c = kCampComputerId;
+  genome.morphology.loci = {
+      {m, NeuronType::Mouth},
+      {a, NeuronType::Actuator},
+      {p, NeuronType::Perceptor},
+      {c, NeuronType::Computer},
   };
-  for (const auto& edge : kCampTorpedoChainLinks) {
-    StemChainRecord chain;
-    chain.parentNodeId = edge.first;
-    chain.childNodeId = edge.second;
-    chain.segmentAngleOffset = kCampTorpedoForwardSegmentOffset;
-    chain.muscleBundle = true;
-    plan.chains.push_back(chain);
+  SocketTypes computerTypes = {V, V, V, V, V, J, J, J};
+  computerTypes[kComputerBudSiteSocketSeed] = B;
+  const SocketTypes types[] = {
+      {V, V, V, J, J, J, V, V},  // M: C 3, A 4, P 5
+      {J, J, V, V, F, V, V, J},  // A: M 0, C 1, flagellum 4, P 7
+      {V, J, J, J, V, V, V, V},  // P: M 1, C 2, A 3
+      computerTypes,             // C: bud site 2, A 5, P 6, M 7
+  };
+  for (std::size_t i = 0; i < genome.morphology.loci.size(); ++i) {
+    LocusGenes genes;
+    genes.locusId = genome.morphology.loci[i].nodeId;
+    genes.socketTypes = types[i];
+    genome.loci.push_back(genes);
+  }
+
+  // One bond per pair: the socket at each end, and whether it is a diagonal.
+  struct Bond {
+    std::uint32_t x = 0;
+    std::uint8_t xSocket = 0;
+    std::uint32_t y = 0;
+    std::uint8_t ySocket = 0;
+    bool diagonal = false;
+  };
+  const Bond bonds[] = {
+      {m, 4, a, 0, true},   // M-A, diagonal
+      {m, 5, p, 1, false},  // M-P
+      {m, 3, c, 7, false},  // M-C
+      {a, 7, p, 3, false},  // A-P
+      {a, 1, c, 5, false},  // A-C
+      {p, 2, c, 6, true},   // P-C, diagonal
+  };
+  const auto bondOf = [&](std::uint32_t src, std::uint32_t dst, std::uint8_t& srcSocket,
+                          std::uint8_t& dstSocket, bool& diagonal) {
+    for (const Bond& bond : bonds) {
+      if (bond.x == src && bond.y == dst) {
+        srcSocket = bond.xSocket;
+        dstSocket = bond.ySocket;
+      } else if (bond.y == src && bond.x == dst) {
+        srcSocket = bond.ySocket;
+        dstSocket = bond.xSocket;
+      } else {
+        continue;
+      }
+      diagonal = bond.diagonal;
+      return true;
+    }
+    return false;
+  };
+  // One axon each way per pair (D81), source-major in locus order.
+  for (const StemLocusSpec& src : genome.morphology.loci) {
+    for (const StemLocusSpec& dst : genome.morphology.loci) {
+      std::uint8_t srcSocket = kNoSocket;
+      std::uint8_t dstSocket = kNoSocket;
+      bool diagonal = false;
+      if (src.nodeId == dst.nodeId || !bondOf(src.nodeId, dst.nodeId, srcSocket, dstSocket,
+                                               diagonal)) {
+        continue;
+      }
+      AxonGenes genes = axonGenesAtSeed();
+      genes.srcLocusId = src.nodeId;
+      genes.dstLocusId = dst.nodeId;
+      genes.srcSocket = srcSocket;
+      genes.dstSocket = dstSocket;
+      // The bone runs along its source socket's direction.
+      genes.boneAngle = normalizeAngle(hubSocketAngleRad(0.0f, srcSocket));
+      genes.boneRestLength = diagonal ? diagonalLength : sideLength;
+      genes.boneMuscle = true;  // every bone a muscle, diagonals included (D90, Paul 2026-11-27)
+      genome.axons.push_back(genes);
+    }
+  }
+  genome.organism.handedness = Handedness::Right;
+  genome.fruiting.buildOrder = {m, a, p, c};
+  return genome;
+}
+
+StemAssemblyPlan assemblyPlanFromGenome(const Genome& genome) {
+  StemAssemblyPlan plan;
+  plan.loci = genome.morphology.loci;
+  std::vector<std::uint32_t> built;
+  for (std::uint32_t id : genome.fruiting.buildOrder) {
+    if (genomeLocus(genome, id) == nullptr) {
+      continue;
+    }
+    if (!built.empty()) {
+      const BuildAttach attach =
+          planBuildAttach(genome, id, [&](std::uint32_t locusId) -> std::uint32_t {
+            return std::find(built.begin(), built.end(), locusId) != built.end() ? locusId : 0u;
+          });
+      if (attach.found) {
+        StemChainRecord record;
+        record.parentNodeId = attach.attachNodeId;
+        record.childNodeId = id;
+        record.segmentAngleOffset = attach.turn;
+        record.restLength = attach.restLength;
+        record.muscleBundle = false;
+        for (const AxonGenes& genes : genome.axons) {
+          const bool onPair = (genes.srcLocusId == id && genes.dstLocusId == record.parentNodeId) ||
+                              (genes.dstLocusId == id && genes.srcLocusId == record.parentNodeId);
+          record.muscleBundle = record.muscleBundle || (onPair && genes.boneMuscle);
+        }
+        plan.chains.push_back(record);
+      }
+    }
+    built.push_back(id);
   }
   return plan;
+}
+
+StemAssemblyPlan defaultCampStemAssemblyPlan() {
+  return assemblyPlanFromGenome(gen0KiteGenome());
+}
+
+Organism assembleOrganismFromGenome(const Genome& genome, std::uint32_t id, float wx, float wz,
+                                    float wy, std::size_t storageBytes,
+                                    std::uint64_t createdAtTick, float heading) {
+  Organism organism;
+  organism.id = id;
+  organism.createdAtTick = createdAtTick;
+  seedCampLocomotionBodyYaw(organism, heading);
+  organism.linkFrameYaw = normalizeAngle(heading);
+  organism.handedness = genome.organism.handedness;
+  organism.fruiting = genome.fruiting;
+  for (const StemLocusSpec& locus : genome.morphology.loci) {
+    SkeletonNode node = buildCell(genome, locus, locus.nodeId);
+    node.worldX = wx;
+    node.worldZ = wz;
+    node.worldY = wy;
+    organism.nodes.push_back(std::move(node));
+    if (locus.type == NeuronType::Computer && organism.computerNodeId == 0) {
+      organism.computerNodeId = locus.nodeId;
+    }
+  }
+  for (const AxonGenes& genes : genome.axons) {
+    organism.addNeuralAxon(buildAxon(genes, genes.srcLocusId, genes.dstLocusId));
+  }
+  organism.stemAssembly = assemblyPlanFromGenome(genome);
+  organism.rootNodeId = organism.computerNodeId;
+  if (const SkeletonNode* mouth = findPrimaryMouthNode(organism)) {
+    organism.rootNodeId = mouth->id;
+  }
+  endowCampNodes(organism, storageBytes);
+  // Bones from the build plan's records: the records' bones on their pairs, every other bone the
+  // straight rest geometry between its cells (for the kite that is the genome's own bone), sockets
+  // by the gen-0 batch rule (for the kite, the genome's sockets; tested).
+  seatAxonBonesFromAssembly(organism);
+  return organism;
 }
 
 StemAssemblyPlan extractStemAssemblyPlan(const Organism& organism) {
@@ -188,7 +336,6 @@ Organism assembleOrganismFromStemPlan(std::uint32_t id, float wx, float wz, floa
 
   closeStemNeuralGraphAmongLoci(organism);
   endowCampNodes(organism, storageBytes);
-  organism.senseRadiusFactor = kPerceptorSenseRadiusFactor;
   organism.stemAssembly = extractStemAssemblyPlan(organism);
   // Bones live on the axons: every axon takes its bone from the records (AxonBones.hpp).
   seatAxonBonesFromAssembly(organism);

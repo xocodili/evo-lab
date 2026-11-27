@@ -219,7 +219,6 @@ bool Organism::hasNeuralAxons() const {
 
 void Organism::finalizeSpawn(Rng& rng) {
   heading = chaosJitterHeading(heading, rng);
-  senseRadiusFactor = chaosJitterFloat(kPerceptorSenseRadiusFactor, rng);
   tumbleRateFactor = chaosJitterFloat(kDefaultTumbleRateFactor, rng);
   tumbleTurnFactor = chaosJitterFloat(kDefaultTumbleTurnFactor, rng);
   // Signed gene with seed 0: additive jitter (multiplicative jitter cannot move a zero seed).
@@ -262,6 +261,13 @@ void Organism::finalizeSpawn(Rng& rng) {
   }
   // Gen-0 seed of the fruiting factory genes (D33; no draws): build order and starting stores.
   seedGen0FruitingGenes(*this);
+  // Gen-0 seed of the axons' grace gene (D95, 2026-11-27): seed 1, jittered like the other
+  // positive axon genes, each on a stream forked from the spawn stream by the axon's id (fork
+  // does not advance it), so no other draw of the spawn moved.
+  for (NeuralAxon& axon : neuralAxons) {
+    Rng graceRng = rng.fork(axon.id);
+    axon.upkeepGraceGene = chaosJitterFloat(axon.upkeepGraceGene, graceRng);
+  }
   // Gen-0 endowment (D55, 2026-11-26). A gen-0 body is not built, so nothing paid for its cells:
   // each live cell is given the structural mass a built cell holds (the step cost of placing
   // one cell, kParthenogenesisStepBasalCost), on top of the store its factory placed (booked as

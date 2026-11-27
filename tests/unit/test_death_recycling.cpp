@@ -16,6 +16,7 @@
 #include "sim/NeuronStem.hpp"
 #include "sim/Organism.hpp"
 #include "sim/OrganismHgt.hpp"
+#include "sim/OrganismKinematicBirth.hpp"
 #include "sim/OrganismParthenogenesis.hpp"
 #include "sim/SimConfig.hpp"
 #include "sim/StemPhysics.hpp"
@@ -48,8 +49,8 @@ evolab::TideConfig stillWater() {
 }
 
 // A gen-0 camper (all twelve developmental axons, seeded genes) at the origin.
-evolab::Organism makeCamper(std::uint32_t id, std::uint64_t seed) {
-  evolab::Organism organism = evolab::makeCamperOrganism(id, 0.0f, 0.0f, 1.0f, 0, 0, 1.0f);
+evolab::Organism makeCamper(std::uint32_t id, std::uint64_t seed, float boneLength = 1.0f) {
+  evolab::Organism organism = evolab::makeCamperOrganism(id, 0.0f, 0.0f, 1.0f, 0, 0, boneLength);
   evolab::Rng rng(seed);
   organism.finalizeSpawn(rng);
   organism.alive = true;
@@ -320,7 +321,13 @@ TEST_CASE("recycle c: a bud aborting while attached recycles into the parent, no
   evolab::SimConfig config;
   evolab::BarrenWorld world(config.seed, config.resolution, evolab::Tide(stillWater()));
   evolab::EnergonField field(42, noSunfall());
-  evolab::Organism parent = makeCamper(3, 9);
+  // Laid out at rest, on bones of the world's nominal length: since 2026-11-27 a new cell is
+  // placed only where the body has room (GrowthPlacement.hpp). The factory leaves every cell on
+  // one point, and a 1.0 bone (under the 1.2 cell diameter) gives a plan whose cells overlap, so
+  // no step could ever be built.
+  evolab::Organism parent =
+      makeCamper(3, 9, evolab::nominalBoneLength(evolab::kWorldCellSize));
+  evolab::layoutNodesFromSkeletonLinks(parent);
   // The hub has room to take some back; the rest of the body is half full.
   for (evolab::SkeletonNode& node : parent.nodes) {
     setStore(node, evolab::capacity::storeCapacity(parent, node) / 2);

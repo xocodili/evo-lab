@@ -51,12 +51,28 @@ void axonUncappedWorldPos(const Organism& organism, const NeuralAxon& axon, floa
   wz = axon.uncappedWorldZ;
 }
 
+void silenceAxonFromDeadCell(NeuralAxon& axon) {
+  // Through the ordinary write path, so the short-term state sees a 0 sent: a 0 is delivered as
+  // exactly 0 whatever the efficacy, and with no activity it neither depletes nor facilitates.
+  // It is written at the tick of the axon's last transmission (the death tick for a connected
+  // axon, which emitSignals wrote this tick), so no recovery time is credited either.
+  writeAxonConfidence(axon, 0, axon.stpPrimed ? axon.stpLastTick : axon.lastReceived.tick);
+}
+
 void transitionAxonsOnNeuronDeath(Organism& organism, const SkeletonNode& deadNode) {
   // Every axon is also a bone (2026-11-26, AxonBones.hpp), and a dying cell keeps its bones
   // until it is deleted at the end of its tick (D55, stem::disposeDeadCells, which then frees
   // its axons or deletes them): no axon on the cell is removed here. A capped axon opens
   // at the dead cell (as before); one already open (its other end died first) stays, a bone of
   // dead tissue with no live end, which carries nothing and costs nothing (stem::payUpkeep).
+  // A dead cell's light goes out (D66, 2026-11-27): every outbound axon of it carries 0 from
+  // this moment, open or not, so no receiver reads the last byte it sent alive, now or after
+  // the cell is deleted (nothing writes a dangling axon again).
+  for (NeuralAxon& axon : organism.neuralAxons) {
+    if (axon.srcNodeId == deadNode.id) {
+      silenceAxonFromDeadCell(axon);
+    }
+  }
   for (NeuralAxon& axon : organism.neuralAxons) {
     if ((axon.srcNodeId != deadNode.id && axon.dstNodeId != deadNode.id) ||
         axon.uncappedNodeId != 0) {

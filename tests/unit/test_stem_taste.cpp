@@ -3,17 +3,18 @@
 // Every live cell without a specialised receptor (mouth, computer, undifferentiated stem cell)
 // tastes the dissolved energon around its own position: omnidirectional, attenuated with
 // distance, saturating at one chomp. That reading is the cell's sense in its state byte
-// (mixed with fill by stemStateFuelWeight). The perceptor's cone and the actuator's resistance
-// supersede it. Tasting never ingests: only the mouth bites, by contact.
+// (mixed with fill by stemStateFuelWeight). The perceptor's own sense (D94: a cone, by its own
+// cone genes) and the actuator's resistance supersede it. Tasting never ingests: only the mouth
+// bites, by contact.
 // The radius is a heritable per-cell gene (seed: 2/3 of a nominal bone) and sensing is paid as
 // upkeep: kTasteBaseCostPerTick at the seed radius, scaled by (r / r_seed)^2.
 //
 // [taste]: (1) a cell near food tastes it, cells far from it do not; (2) the perceptor senses by
-// its cone, not by taste; (3) the mouth still tastes and biting does not depend on taste;
+// its own cone, not by taste; (3) the mouth still tastes and biting does not depend on taste;
 // (4) a non-mouth cell touching food never ingests; (5) the seed radius and the per-cell radius;
 // (6) the radius gene is inherited (exact with entropy off, jittered with it on); (7) the taste
-// cost: 1 unit per tick at the seed, x4 at double the radius, none for P or A, booked in the
-// ledger.
+// cost: 1 unit per tick at the seed, x4 at double the radius, none for A, P paying by its own
+// cone genes instead of its inert taste gene (D94), booked in the ledger.
 
 #include "harness/FeedbagHarness.hpp"
 #include "sim/BarrenWorld.hpp"
@@ -228,31 +229,33 @@ TEST_CASE("taste 1: a cell near food tastes it; cells far from it do not", "[tas
   }
 }
 
-TEST_CASE("taste 2: the perceptor senses by its cone, not by passive taste", "[taste]") {
+TEST_CASE("taste 2: the perceptor senses by its own cone, not by passive taste", "[taste]") {
   using namespace evolab;
+  // Since D94 the perceptor is a reshaped taste: a cone fixed to the cell (its direction a turn
+  // from the body's forward axis), by its own cone genes. It does not taste: its tasteSalience
+  // stays 0; food in its cone beyond any taste radius is sensed, food beside the cone (in taste
+  // range, where a tasting cell reads it) is not.
   Room room;
   Organism& o = room.camper();
   SkeletonNode& p = room.cell(kCampPerceptorId);
-  REQUIRE(p.store.size() >= kPerceptorScanCostPerTick + kPerceptorTransductionCostPerTick);
-  const float yaw = campLocomotionBodyYaw(o);
+  const float axis = campLocomotionBodyYaw(o) + p.senseConeDirection;
+  const float pRange = capacity::senseConeRange(p, kCell);
+  REQUIRE(pRange > 1.5f * kTasteRadiusMax);
+  REQUIRE(p.senseConeHalfAngle < 1.5707963f);
   const float d = 0.5f * kTasteRadius;  // inside both the cone's reach and the taste radius
-  const float aheadX = p.worldX + std::sin(yaw) * d;
-  const float aheadZ = p.worldZ + std::cos(yaw) * d;
-  const float besideX = p.worldX + std::sin(yaw + 1.5707963f) * d;
-  const float besideZ = p.worldZ + std::cos(yaw + 1.5707963f) * d;
+  const float aheadX = p.worldX + std::sin(axis) * d;
+  const float aheadZ = p.worldZ + std::cos(axis) * d;
+  const float besideX = p.worldX + std::sin(axis + 1.5707963f) * d;
+  const float besideZ = p.worldZ + std::cos(axis + 1.5707963f) * d;
 
-  auto scanWith = [&](const EnergonField& field) {
-    for (SkeletonNode& node : o.nodes) {
-      node.activation = 0.0f;
-    }
-    p.activation = 1.0f;  // always scans
+  auto senseWith = [&](const EnergonField& field) {
     Rng rng(3);
     capacity::runReceptors(o, field, kCell, 1.0f, rng);
     return capacity::senseDrive(o, p);
   };
 
   auto empty = fieldWith(room.world, {});
-  const float s0 = scanWith(*empty);
+  const float s0 = senseWith(*empty);
   CHECK(p.perceptIntensity == 0.0f);
   CHECK(p.tasteSalience == 0.0f);
 
@@ -264,19 +267,27 @@ TEST_CASE("taste 2: the perceptor senses by its cone, not by passive taste", "[t
   SkeletonNode& m = room.cell(kCampMouthId);
   m.worldX = p.worldX;
   m.worldZ = p.worldZ;
-  const float sBeside = scanWith(*beside);
+  const float sBeside = senseWith(*beside);
   CHECK(p.perceptIntensity == 0.0f);
   CHECK(p.tasteSalience == 0.0f);
   CHECK(sBeside == s0);
   CHECK(m.tasteSalience > 0.0f);  // the mouth, a tasting cell, reads it
 
   auto ahead = fieldWith(room.world, {{aheadX, aheadZ}});
-  const float sAhead = scanWith(*ahead);
+  const float sAhead = senseWith(*ahead);
   CHECK(p.perceptIntensity > 0.0f);
   CHECK(p.tasteSalience == 0.0f);
   if (o.perceptorLightWeight < 1.0f) {
     CHECK(sAhead > s0);
   }
+
+  // Beyond any taste radius, inside the cone's range: sensed, by its own gene.
+  const float far = 0.5f * (kTasteRadiusMax + pRange);
+  auto beyondTaste =
+      fieldWith(room.world, {{p.worldX + std::sin(axis) * far, p.worldZ + std::cos(axis) * far}});
+  senseWith(*beyondTaste);
+  CHECK(p.perceptIntensity > 0.0f);
+  CHECK(p.tasteSalience == 0.0f);
 }
 
 TEST_CASE("taste 3: the mouth still tastes, and biting does not depend on taste", "[taste]") {
@@ -373,9 +384,7 @@ TEST_CASE("taste 4: a non-mouth cell touching food never ingests", "[taste]") {
       const SkeletonNode& n = room.cell(id);
       CHECK(n.ledgerIngested == 0);
       CHECK_FALSE(n.ateThisTick);
-      if (id != kCampPerceptorId) {
-        CHECK(n.store.size() == storeBefore[id]);  // the perceptor paid for its scan
-      }
+      CHECK(n.store.size() == storeBefore[id]);  // no receptor spends (sensing is upkeep)
       CHECK(remainingOf(*field, blobId) == kChompFieldBytes);
     }
     CHECK(m.ledgerIngested == 0);
@@ -527,9 +536,13 @@ TEST_CASE("taste 7: sensing is paid as upkeep, by tasting cells only, booked in 
   Organism o = room.camper();
   o.findNode(kCampMouthId)->tasteRadiusFactor = 2.0f * kStemTasteRadiusSeedFactor;
   o.findNode(kCampComputerId)->tasteRadiusFactor = kStemTasteRadiusSeedFactor;
-  // Large radius genes on P and A: inert, they do not taste and must not pay.
+  // Large taste genes on P and A: inert, they do not taste and must not pay by them. P pays for
+  // its own cone by its cone genes (D94), set here to a full disc at the taste seed radius: the
+  // same area as taste's seed disc, so exactly 1 unit per tick.
   o.findNode(kCampPerceptorId)->tasteRadiusFactor = 3.0f * kStemTasteRadiusSeedFactor;
   o.findNode(kCampActuatorId)->tasteRadiusFactor = 3.0f * kStemTasteRadiusSeedFactor;
+  o.findNode(kCampPerceptorId)->senseConeHalfAngle = 3.14159265f;
+  o.findNode(kCampPerceptorId)->senseConeRangeFactor = kStemTasteRadiusSeedFactor;
   CHECK(capacity::stemTastes(*o.findNode(kCampMouthId)));
   CHECK(capacity::stemTastes(*o.findNode(kCampComputerId)));
   CHECK_FALSE(capacity::stemTastes(*o.findNode(kCampPerceptorId)));
@@ -562,23 +575,39 @@ TEST_CASE("taste 7: sensing is paid as upkeep, by tasting cells only, booked in 
   };
   CHECK(tastePaid(kCampComputerId) == static_cast<std::uint64_t>(kTicks));       // 1 per tick
   CHECK(tastePaid(kCampMouthId) == static_cast<std::uint64_t>(kTicks) * 4u);     // x4 at 2r
-  CHECK(tastePaid(kCampPerceptorId) == 0);
+  CHECK(tastePaid(kCampPerceptorId) == static_cast<std::uint64_t>(kTicks));     // its sense, 1/tick
   CHECK(tastePaid(kCampActuatorId) == 0);
 
   std::uint64_t spentTotal = 0;
   for (const SkeletonNode& n : o.nodes) {
     REQUIRE(n.alive);
     CHECK(n.debtBytes == 0);
-    std::size_t inbound = 0;
+    // Inbound axon rent scales with length (D86) and every socket pays rent (D93), both
+    // fractions paid by stochastic rounding: per tick at least their floors, at most their
+    // ceilings, and in the mean exactly their sum.
+    double axonRent = 0.0;
+    std::uint64_t rentFloor = 0;
+    std::uint64_t rentCeil = 0;
     for (const NeuralAxon& a : o.neuralAxons) {
-      inbound += a.dstNodeId == n.id && a.uncappedNodeId == 0 ? 1 : 0;
+      if (a.dstNodeId == n.id && a.uncappedNodeId == 0) {
+        const float r = stem::axonRentPerTick(a);
+        axonRent += r;
+        rentFloor += static_cast<std::uint64_t>(std::floor(r));
+        rentCeil += static_cast<std::uint64_t>(std::ceil(r));
+      }
     }
+    const float socketRent = stem::socketRentPerTick(n);
+    rentFloor += static_cast<std::uint64_t>(std::floor(socketRent));
+    rentCeil += static_cast<std::uint64_t>(std::ceil(socketRent));
     const std::uint64_t spent = n.ledgerSpent - spentBefore[n.id];
     spentTotal += spent;
-    // Booked as spend: basal + inbound axon upkeep + register + taste, nothing else.
-    CHECK(spent == static_cast<std::uint64_t>(kTicks) *
-                           (kStemCellBasalCostPerTick + inbound * kAxonTransitBasalCostPerTick) +
-                       (n.registerUpkeepPaidTotal - regBefore[n.id]) + tastePaid(n.id));
+    // Booked as spend: basal + socket rent + inbound axon rent + register + sensing (taste or the
+    // perceptor's cone, checked exactly above), nothing else.
+    const std::uint64_t rest = spent - (n.registerUpkeepPaidTotal - regBefore[n.id]) - tastePaid(n.id);
+    CHECK(rest >= static_cast<std::uint64_t>(kTicks) * (kStemCellBasalCostPerTick + rentFloor));
+    CHECK(rest <= static_cast<std::uint64_t>(kTicks) * (kStemCellBasalCostPerTick + rentCeil));
+    CHECK(static_cast<double>(rest) / kTicks ==
+          Catch::Approx(kStemCellBasalCostPerTick + axonRent + socketRent).margin(0.06));
   }
   CHECK(o.ledgerHeat - heatBefore == spentTotal);
 

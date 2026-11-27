@@ -63,7 +63,9 @@ void solveChainFk(const KinematicSkeleton& skeleton, std::span<KinematicNodePose
 
 }  // namespace
 
-TEST_CASE("camp birth layout expands torpedo chain from mouth anchor", "[engine][kinematics][birth]") {
+// Gen-0 is the kite since 2026-11-27 (D79): with bone length 1 its diagonal M-A is sqrt 2,
+// straight behind the mouth. Under the torpedo the actuator sat three bones behind (spread > 2.5).
+TEST_CASE("camp birth layout expands the gen-0 kite from mouth anchor", "[engine][kinematics][birth]") {
   evolab::BarrenWorld world(42, 128, evolab::makeTideFromConfig(evolab::SimConfig{}));
   evolab::Organism organism =
       evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 100, 0, 1.0f, 0.25f);
@@ -79,7 +81,10 @@ TEST_CASE("camp birth layout expands torpedo chain from mouth anchor", "[engine]
   REQUIRE(organism.heading == Catch::Approx(0.25f).margin(1e-4f));
 
   const float spread = std::hypot(actuator->worldX - mouth->worldX, actuator->worldZ - mouth->worldZ);
-  REQUIRE(spread > 2.5f);
+  REQUIRE(spread == Catch::Approx(std::sqrt(2.0f)).margin(1e-4f));
+  // The actuator lies straight behind the mouth (the body frame's forward is the mouth).
+  REQUIRE(std::atan2(mouth->worldX - actuator->worldX, mouth->worldZ - actuator->worldZ) ==
+          Catch::Approx(0.25f).margin(1e-4f));
   REQUIRE(organism.bodyDynamics.rootVelX == Catch::Approx(0.0f));
   for (float delta : organism.bodyDynamics.jointYawDelta) {
     REQUIRE(delta == Catch::Approx(0.0f));

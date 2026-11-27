@@ -10,6 +10,16 @@
 
 namespace engine::core::kinematics {
 
+// A bone between two nodes that closes a loop over the skeleton tree. The tree holds one path
+// between any two nodes; a second path is no joint, so FK cannot hold it. Each loop bone is held
+// at its rest length by the same projection as a tree edge, in the same sweep (after the tree's
+// edges), and with bone colliders on it is a capsule like a tree edge (BodyCollision.hpp).
+struct LoopBone {
+  std::uint32_t nodeA = 0;
+  std::uint32_t nodeB = 0;
+  float restLength = 0.0f;
+};
+
 struct BoneDistanceConstraintParams {
   int iterationCount = 12;
   // 1 = hard rest-length correction each iteration; lower values soften the chain.
@@ -17,6 +27,9 @@ struct BoneDistanceConstraintParams {
   // When set, this node stays fixed while child links relax toward rest length.
   std::uint32_t pinnedNodeId = 0;
   bool hasPinnedNode = false;
+  // Bones closing loops over the tree, held in every sweep after the tree's edges. Empty = a
+  // tree only (as before loop bones were held).
+  std::span<const LoopBone> loops;
 };
 
 namespace bone_distance_detail {
@@ -32,7 +45,41 @@ inline float nodeWeight(std::uint32_t nodeId, const BoneDistanceConstraintParams
 
 namespace bone_distance_detail {
 
-// One Gauss-Seidel sweep over every tree edge. False if a joint's node is missing from the span.
+// Hold one bone between two nodes at its rest length (the shared projection).
+template <typename NodeLike>
+void projectBonePair(NodeLike& parentNode, NodeLike& childNode, std::uint32_t parentId,
+                     std::uint32_t childId, float restLength, float stiffness,
+                     const BoneDistanceConstraintParams& params) {
+  const float dx = childNode.worldX - parentNode.worldX;
+  const float dz = childNode.worldZ - parentNode.worldZ;
+  const float dist = std::hypot(dx, dz);
+  if (dist <= 1.0e-6f || restLength <= 0.0f) {
+    return;
+  }
+
+  const float error = dist - restLength;
+  const float correction = error * stiffness;
+  const float nx = dx / dist;
+  const float nz = dz / dist;
+
+  const float parentWeight = nodeWeight(parentId, params);
+  const float childWeight = nodeWeight(childId, params);
+  const float weightSum = parentWeight + childWeight;
+  if (weightSum <= 1.0e-6f) {
+    return;
+  }
+
+  const float parentScale = parentWeight / weightSum;
+  const float childScale = childWeight / weightSum;
+
+  parentNode.worldX += nx * correction * parentScale;
+  parentNode.worldZ += nz * correction * parentScale;
+  childNode.worldX -= nx * correction * childScale;
+  childNode.worldZ -= nz * correction * childScale;
+}
+
+// One Gauss-Seidel sweep over every tree edge, then every loop bone. False if a joint's node is
+// missing from the span (a loop bone with a missing node is skipped).
 template <typename NodeLike, std::size_t Extent>
 bool projectBoneDistanceSweep(const KinematicSkeleton& skeleton, std::span<NodeLike, Extent> nodes,
                               const NodeSpanIndex<NodeLike>& nodeIndex,
@@ -51,36 +98,17 @@ bool projectBoneDistanceSweep(const KinematicSkeleton& skeleton, std::span<NodeL
     if (parentNodeIndex == kInvalidNodeSpanIndex || childNodeIndex == kInvalidNodeSpanIndex) {
       return false;
     }
-
-    NodeLike& parentNode = nodes[parentNodeIndex];
-    NodeLike& childNode = nodes[childNodeIndex];
-
-    const float dx = childNode.worldX - parentNode.worldX;
-    const float dz = childNode.worldZ - parentNode.worldZ;
-    const float dist = std::hypot(dx, dz);
-    if (dist <= 1.0e-6f || joint.restLength <= 0.0f) {
+    projectBonePair(nodes[parentNodeIndex], nodes[childNodeIndex], parentJoint.nodeId,
+                    joint.nodeId, joint.restLength, stiffness, params);
+  }
+  for (const LoopBone& loop : params.loops) {
+    const std::size_t a = nodeIndex.indexOf(loop.nodeA);
+    const std::size_t b = nodeIndex.indexOf(loop.nodeB);
+    if (a == kInvalidNodeSpanIndex || b == kInvalidNodeSpanIndex || a == b) {
       continue;
     }
-
-    const float error = dist - joint.restLength;
-    const float correction = error * stiffness;
-    const float nx = dx / dist;
-    const float nz = dz / dist;
-
-    const float parentWeight = nodeWeight(parentJoint.nodeId, params);
-    const float childWeight = nodeWeight(joint.nodeId, params);
-    const float weightSum = parentWeight + childWeight;
-    if (weightSum <= 1.0e-6f) {
-      continue;
-    }
-
-    const float parentScale = parentWeight / weightSum;
-    const float childScale = childWeight / weightSum;
-
-    parentNode.worldX += nx * correction * parentScale;
-    parentNode.worldZ += nz * correction * parentScale;
-    childNode.worldX -= nx * correction * childScale;
-    childNode.worldZ -= nz * correction * childScale;
+    projectBonePair(nodes[a], nodes[b], loop.nodeA, loop.nodeB, loop.restLength, stiffness,
+                    params);
   }
   return true;
 }

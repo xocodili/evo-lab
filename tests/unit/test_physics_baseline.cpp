@@ -11,6 +11,7 @@
 #include "sim/StemPhysics.hpp"
 #include "sim/WorldConstants.hpp"
 
+#include <cmath>
 #include <catch2/catch_test_macros.hpp>
 
 #include <cstdlib>
@@ -151,23 +152,40 @@ TEST_CASE("I5: unpaid upkeep becomes debt, is repaid first, and kills past the g
     node.store.clear();
     node.ledgerBirthIn = 0;
   }
+  // The perceptor (the first cell of the torpedo, which this test took before the gen-0 kite of
+  // 2026-11-27 put the mouth first): its upkeep this tick is its basal alone. The mouth's also
+  // carries its register's and its taste's stochastic upkeep.
   evolab::SkeletonNode* cell = nullptr;
   for (evolab::SkeletonNode& node : camper.nodes) {
-    if (node.alive && node.neuron != evolab::NeuronType::None) {
+    if (node.alive && node.neuron == evolab::NeuronType::Perceptor) {
       cell = &node;
       break;
     }
   }
   REQUIRE(cell != nullptr);
+  // Since D82a/D94 (2026-11-27) the perceptor also pays for its sense cone as upkeep, by its cone
+  // genes: a zero range senses nothing and costs nothing, so its upkeep is again its basal alone.
+  cell->senseConeRangeFactor = 0.0f;
+  // Since D93/D96 (2026-11-27) basal includes socket rent (1 + 0.03 per socket = 1.24 for 8),
+  // paid by stochastic rounding: a tick's due is the floor or the ceiling of the mean (QA M4: the
+  // old exact-1 checks passed for only some seeds).
+  const float basal = evolab::stem::cellBasalPerTick(*cell);
+  const auto basalFloor = static_cast<std::uint32_t>(std::floor(basal));
+  const auto basalCeil = static_cast<std::uint32_t>(std::ceil(basal));
+  REQUIRE(basalFloor >= evolab::kStemCellBasalCostPerTick);
   evolab::Rng rng(13);
   evolab::stem::payUpkeep(camper, tank.energon, rng);
-  REQUIRE(cell->debtBytes == evolab::kStemCellBasalCostPerTick);
-  // Income arrives: the debt is paid before this tick's basal (nothing forgiven).
-  cell->store.assign(2, 0);
-  cell->ledgerBirthIn = 2;
+  const std::uint32_t debt = cell->debtBytes;
+  REQUIRE(debt >= basalFloor);
+  REQUIRE(debt <= basalCeil);
+  // Income arrives: the debt is paid before this tick's basal (nothing forgiven). The store covers
+  // the debt and the largest possible due, so what is left is the rounding difference.
+  const std::uint32_t income = debt + basalCeil;
+  cell->store.assign(income, 0);
+  cell->ledgerBirthIn = income;
   evolab::stem::payUpkeep(camper, tank.energon, rng);
   REQUIRE(cell->debtBytes == 0);
-  REQUIRE(cell->store.empty());
+  REQUIRE(cell->store.size() <= basalCeil - basalFloor);
   for (int i = 0; i < 20 && cell->alive; ++i) {
     evolab::stem::payUpkeep(camper, tank.energon, rng);
   }

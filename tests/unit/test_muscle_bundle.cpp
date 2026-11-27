@@ -130,7 +130,7 @@ TEST_CASE("muscle bundle 1: twin axons are fibres of one bundle, each counted",
   }
 }
 
-TEST_CASE("muscle bundle 2: every muscle bone of the gen-0 torpedo is driven",
+TEST_CASE("muscle bundle 2: every muscle bone of the gen-0 body is driven",
           "[kinematics][muscle-bundle]") {
   evolab::SimConfig config;
   evolab::BarrenWorld world(config.seed, config.resolution);
@@ -148,8 +148,10 @@ TEST_CASE("muscle bundle 2: every muscle bone of the gen-0 torpedo is driven",
   for (const kin::MuscleCommand& command : commands) {
     driven.insert(skeleton.joint(command.jointIndex).nodeId);
   }
-  // The FK tree runs M -> P -> C -> A against the authored A -> C -> P -> M links: each joint's
-  // bone is found whichever way it was written, so all three bones (A's included) are muscles.
+  // The FK tree is rooted at the mouth, whichever way each link was written: each joint's bone is
+  // found either way. The gen-0 kite's tree is three of its four sides, all muscles (D79,
+  // 2026-11-27; the torpedo's was its chain M -> P -> C -> A): every non-root cell's joint is
+  // driven.
   CHECK(driven == std::set<std::uint32_t>{evolab::kCampPerceptorId, evolab::kCampComputerId,
                                           evolab::kCampActuatorId});
 }

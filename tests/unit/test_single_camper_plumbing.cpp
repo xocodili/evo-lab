@@ -102,8 +102,11 @@ const char* cellName(std::uint32_t id) {
   }
 }
 
+// The four gen-0 loci (ids 1..4 in any order: the kite's build order is M, A, P, C since
+// 2026-11-27; the torpedo's ids ran P, M, C, A).
 bool isCampCell(const evolab::SkeletonNode& node) {
-  return node.id >= evolab::kCampPerceptorId && node.id <= evolab::kCampActuatorId;
+  return node.id == evolab::kCampPerceptorId || node.id == evolab::kCampMouthId ||
+         node.id == evolab::kCampComputerId || node.id == evolab::kCampActuatorId;
 }
 
 struct RunResult {
@@ -497,7 +500,8 @@ void runValveVariant(ValveVariant variant, int maxTicks) {
       double out = 0.0, in = 0.0, mToC = 0.0, cToM = 0.0;
       for (const NeuralAxon& a : camper->neuralAxons) {
         if (a.srcNodeId == kCampMouthId) out += a.lastCarriedBytes;
-        if (a.dstNodeId == kCampMouthId) in += a.lastCarriedBytes * kAxonHopEta;
+        if (a.dstNodeId == kCampMouthId)  // each wire's own hop efficiency (D86)
+          in += a.lastCarriedBytes * (1.0 - stem::hopLossRate(stem::axonBoneLength(a)));
         if (a.srcNodeId == kCampMouthId && a.dstNodeId == kCampComputerId) mToC = a.lastCarriedBytes;
         if (a.srcNodeId == kCampComputerId && a.dstNodeId == kCampMouthId) cToM = a.lastCarriedBytes;
       }

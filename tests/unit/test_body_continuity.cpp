@@ -467,9 +467,9 @@ DeadCellRun runWithDeadCell(std::uint32_t deadId, int ticks, std::uint32_t& root
 TEST_CASE("continuity 3: a camper whose perceptor dies loses the cell and keeps its shape",
           "[kinematics][steric][dead-cell]") {
   // Changed with D55 (2026-11-26): the dead perceptor used to stay, held at its bones; now it is
-  // deleted the tick it dies. The gen-0 torpedo is wired every cell to every other, so M is still
-  // joined to C and A by its long-range axons (the M-C edge becomes a tree edge): one body of
-  // three cells, not a split. The six axons on P (M<->P, P<->C, P<->A) dangle as free sticks.
+  // deleted the tick it dies. The gen-0 body (the kite since 2026-11-27; the torpedo before) is
+  // wired every cell to every other, so M is still joined to C and A: one body of three cells, not
+  // a split. The six axons on P (M<->P, P<->C, P<->A) dangle as free sticks.
   std::uint32_t root = 0;
   const DeadCellRun run = runWithDeadCell(evolab::kCampPerceptorId, 4000, root, true);
   std::cout << "[continuity 3] ticks=" << run.ticks << " travelled=" << run.travelled
@@ -491,14 +491,15 @@ TEST_CASE("continuity 4: when the root cell dies the body is re-rooted by the ru
           "[kinematics][steric][dead-cell]") {
   // The mouth is the root. Dead, the root goes to the first live node in body order
   // (ensureKinematicRootNodeId: live mouth, else the current root if alive, else the first live
-  // node): the perceptor.
+  // node): the actuator, second in the gen-0 kite's node order M, A, P, C (D85, 2026-11-27; the
+  // torpedo's order was P, M, C, A, so it was the perceptor).
   std::uint32_t root = 0;
   const DeadCellRun run = runWithDeadCell(evolab::kCampMouthId, 3000, root);
   std::cout << "[continuity 4] ticks=" << run.ticks << " travelled=" << run.travelled
             << " worstBone=" << run.worstBone << " worstPair=" << run.worstPair
             << " worstTick=" << run.worstTick << " root=" << root << '\n';
   CHECK(run.ticks >= 1000);
-  CHECK(root == evolab::kCampPerceptorId);
+  CHECK(root == evolab::kCampActuatorId);
   CHECK(run.skeletonChecks > 500);
   CHECK(run.missingJoints == 0);
   CHECK(run.worstBone < 0.01f);
@@ -521,14 +522,14 @@ TEST_CASE("continuity 4: when the root cell dies the body is re-rooted by the ru
   // For comparison: the same death with the old joint state kept (as if the state had been
   // written against the new root already), which is what the body did before.
   evolab::Organism stale = dead;
-  stale.kinematicStateRootId_ = evolab::kCampPerceptorId;
+  stale.kinematicStateRootId_ = evolab::kCampActuatorId;
   const PoseMap before = poseOf(alive);
   alive.updateKinematics(tank.world, kCell, kHeight);
   dead.updateKinematics(tank.world, kCell, kHeight);
   stale.updateKinematics(tank.world, kCell, kHeight);
   const float moveStale = worstMove(before, stale);
   CHECK(alive.rootNodeId == evolab::kCampMouthId);
-  CHECK(dead.rootNodeId == evolab::kCampPerceptorId);
+  CHECK(dead.rootNodeId == evolab::kCampActuatorId);
   const float moveAlive = worstMove(before, alive);
   const float moveDead = worstMove(before, dead);
   std::cout << "[continuity 4] re-root step: moveAlive=" << moveAlive << " moveDead=" << moveDead
@@ -549,7 +550,7 @@ TEST_CASE("continuity 4: when the root cell dies the body is re-rooted by the ru
   evolab::ensureKinematicRootNodeId(deleted);
   REQUIRE(disposed.cellsRemoved == 1);
   REQUIRE(deleted.findNode(evolab::kCampMouthId) == nullptr);
-  CHECK(deleted.rootNodeId == evolab::kCampPerceptorId);
+  CHECK(deleted.rootNodeId == evolab::kCampActuatorId);
   deleted.updateKinematics(tank.world, kCell, kHeight);
   const float moveDeleted = worstMove(before, deleted);
   std::cout << "[continuity 4] deleted root: move=" << moveDeleted
@@ -575,14 +576,34 @@ TEST_CASE("continuity 5: a dead cell's bones carry no muscle command",
     CHECK(skeleton.hasJoint(cell));
   }
   const std::vector<kin::MuscleCommand> commands = evolab::buildMuscleCommands(camper, skeleton);
-  bool actuatorBone = false;
   for (const kin::MuscleCommand& command : commands) {
     const kin::KinematicSkeleton::Joint& joint = skeleton.joint(command.jointIndex);
     const std::uint32_t parentId =
         skeleton.joint(static_cast<std::size_t>(joint.parentIndex)).nodeId;
     CHECK(joint.nodeId != evolab::kCampPerceptorId);
     CHECK(parentId != evolab::kCampPerceptorId);
-    actuatorBone = actuatorBone || joint.nodeId == evolab::kCampActuatorId;
   }
-  CHECK(actuatorBone);  // the live C-A bone keeps its muscle
+  // Every live muscle bone of the tree keeps its command. Until 2026-11-27 this checked the
+  // torpedo's C-A bone by name; which of the kite's sides are the tree's depends on the bones'
+  // jittered lengths (minimum spanning tree), so the live muscle joints are counted instead.
+  int liveMuscleJoints = 0;
+  for (std::size_t j = 0; j < skeleton.jointCount(); ++j) {
+    const kin::KinematicSkeleton::Joint& joint = skeleton.joint(j);
+    if (joint.parentIndex < 0) {
+      continue;
+    }
+    const std::uint32_t parentId = skeleton.joint(static_cast<std::size_t>(joint.parentIndex)).nodeId;
+    const evolab::SkeletonNode* a = camper.findNode(parentId);
+    const evolab::SkeletonNode* b = camper.findNode(joint.nodeId);
+    bool muscle = false;
+    for (const evolab::SkeletonLink& link : camper.skeletonLinks()) {
+      if ((link.parentNodeId == parentId && link.childNodeId == joint.nodeId) ||
+          (link.parentNodeId == joint.nodeId && link.childNodeId == parentId)) {
+        muscle = link.muscleBundle;
+      }
+    }
+    liveMuscleJoints += muscle && a != nullptr && b != nullptr && a->alive && b->alive ? 1 : 0;
+  }
+  CHECK(liveMuscleJoints > 0);
+  CHECK(static_cast<int>(commands.size()) == liveMuscleJoints);
 }

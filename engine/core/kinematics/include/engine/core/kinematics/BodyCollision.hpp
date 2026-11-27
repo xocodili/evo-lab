@@ -12,8 +12,9 @@
 //      across another within the step is put back on the side it met from;
 //   2. point exclusion over every responding pair (no two nodes closer than the sum of radii),
 //      which also catches contacts the bone sweep itself makes.
-// Bones (optional, boneRadius > 0): every tree edge is also a capsule of radius boneRadius
-// between its two nodes, and each caller stick (a capsule fixed rigidly at one node, e.g. a bone
+// Bones (optional, boneRadius > 0): every tree edge and every loop bone (LoopBone,
+// BoneDistanceConstraint.hpp) is also a capsule of radius boneRadius between its two nodes, and
+// each caller stick (a capsule fixed rigidly at one node, e.g. a bone
 // whose far end is no node) is one too. A pair with a capsule is solved the same two ways, on
 // the shapes' material points (a capsule's correction shared by its ends by contact position;
 // a stick's carried whole by its node). Pairs of circles are solved exactly as before.
@@ -30,6 +31,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <vector>
 
 namespace engine::core::kinematics {
 
@@ -53,10 +55,11 @@ struct BodyCollisionParams {
   // Caller data written onto the colliders (for the filter).
   std::uint32_t body = 0;
   std::uint8_t layer = 0;
-  // Bones: tree-edge capsules of this radius (keys = parent and child node ids) and the sticks,
-  // with this layer. 0 = no bone colliders.
+  // Bones: tree-edge capsules of this radius (keys = parent and child node ids), the loop bones'
+  // capsules (keys = their two node ids) and the sticks, with this layer. 0 = no bone colliders.
   float boneRadius = 0.0f;
   std::uint8_t boneLayer = 1;
+  std::span<const LoopBone> loopBones;
   std::span<const BodyStick> sticks;
 };
 
@@ -192,6 +195,28 @@ std::size_t prepareBodyCollision(const KinematicSkeleton& skeleton,
       scratch.colliderWeight.push_back(scratch.colliderWeight[cp]);
       scratch.colliderNode2.push_back(ic);
       scratch.colliderWeight2.push_back(scratch.colliderWeight[cc]);
+      scratch.colliderOffset.push_back({});
+    }
+    for (const LoopBone& loop : params.loopBones) {
+      const std::size_t ia = nodeIndex.indexOf(loop.nodeA);
+      const std::size_t ib = nodeIndex.indexOf(loop.nodeB);
+      if (ia == kInvalidNodeSpanIndex || ib == kInvalidNodeSpanIndex || ia == ib) {
+        continue;
+      }
+      const std::size_t ca = findCircle(ia);
+      const std::size_t cb = findCircle(ib);
+      if (ca >= scratch.circleCount || cb >= scratch.circleCount) {
+        continue;
+      }
+      const col::Collider& a = scratch.colliders[ca];
+      const col::Collider& b = scratch.colliders[cb];
+      scratch.colliders.push_back(col::Collider::capsule(a.start0, b.start0, a.p0, b.p0,
+                                                         params.boneRadius, params.body,
+                                                         loop.nodeA, loop.nodeB, params.boneLayer));
+      scratch.colliderNode.push_back(ia);
+      scratch.colliderWeight.push_back(scratch.colliderWeight[ca]);
+      scratch.colliderNode2.push_back(ib);
+      scratch.colliderWeight2.push_back(scratch.colliderWeight[cb]);
       scratch.colliderOffset.push_back({});
     }
     for (const BodyStick& stick : params.sticks) {
@@ -333,10 +358,72 @@ int projectPreparedBodyCollision(std::span<NodeLike, Extent> nodes,
   return corrected;
 }
 
+// Put every tree edge back at its rest length along the direction it points now, from the root
+// outward (joints are in tree order: a parent comes before its children). The root stays; each
+// child is set one rest length from its parent's new position along the parent -> child
+// direction measured before the pass, so every bone's direction is kept and every subtree moves
+// with its edge. This is the pose the next FK builds from the joint state the body step measures
+// (the same directions at rest length), so a body whose pose ends here does not snap next tick.
+template <typename NodeLike, std::size_t Extent>
+void restoreRestLengthsAlongTree(const KinematicSkeleton& skeleton,
+                                 std::span<NodeLike, Extent> nodes,
+                                 const NodeSpanIndex<NodeLike>& nodeIndex) {
+  const std::size_t count = skeleton.jointCount();
+  std::vector<float> dirX(count, 0.0f);
+  std::vector<float> dirZ(count, 0.0f);
+  std::vector<std::size_t> span(count, kInvalidNodeSpanIndex);
+  for (std::size_t j = 0; j < count; ++j) {
+    span[j] = nodeIndex.indexOf(skeleton.joint(j).nodeId);
+  }
+  for (std::size_t j = 0; j < count; ++j) {
+    const KinematicSkeleton::Joint& joint = skeleton.joint(j);
+    if (joint.parentIndex < 0) {
+      continue;
+    }
+    const std::size_t ip = span[static_cast<std::size_t>(joint.parentIndex)];
+    const std::size_t ic = span[j];
+    if (ip == kInvalidNodeSpanIndex || ic == kInvalidNodeSpanIndex) {
+      continue;
+    }
+    const float dx = nodes[ic].worldX - nodes[ip].worldX;
+    const float dz = nodes[ic].worldZ - nodes[ip].worldZ;
+    const float length = std::hypot(dx, dz);
+    if (length > 1.0e-6f) {
+      dirX[j] = dx / length;
+      dirZ[j] = dz / length;
+    }
+  }
+  for (std::size_t j = 0; j < count; ++j) {
+    const KinematicSkeleton::Joint& joint = skeleton.joint(j);
+    if (joint.parentIndex < 0 || joint.restLength <= 0.0f) {
+      continue;
+    }
+    const std::size_t ip = span[static_cast<std::size_t>(joint.parentIndex)];
+    const std::size_t ic = span[j];
+    if (ip == kInvalidNodeSpanIndex || ic == kInvalidNodeSpanIndex ||
+        (dirX[j] == 0.0f && dirZ[j] == 0.0f)) {
+      continue;
+    }
+    nodes[ic].worldX = nodes[ip].worldX + dirX[j] * joint.restLength;
+    nodes[ic].worldZ = nodes[ip].worldZ + dirZ[j] * joint.restLength;
+  }
+}
+
 // Rest lengths and excluded volume as one position-level solve over prepared colliders: each
-// iteration sweeps the bones, then the contacts and pairs, so neither undoes the other and the
-// exclusion has the last word. boneParams supplies the iteration count (and the pin, which the
-// collision params should share).
+// iteration sweeps the bones, then the contacts and pairs, so neither undoes the other.
+// boneParams supplies the iteration count (and the pin, which the collision params should share).
+//
+// A jammed body (several cells bound to one spot) can leave the joint solve at a compromise that
+// violates both. Until 2026-11-27 it then ran exclusion-only sweeps, so a bone could end the step
+// stretched by any amount (the review measured 5.28 against a rest length of 1.27); the next FK
+// put it back at rest length and the body snapped (3.9). Now the solve stays joint: when the last
+// iteration's exclusion still moved something, it runs up to the same number of further
+// bone + exclusion iterations (until the exclusion rests), and then every bone is put back at
+// rest length along its direction (restoreRestLengthsAlongTree; one bone sweep after an exclusion
+// move is not exact). So the bones end every step at rest length, and whatever overlap a jam
+// cannot resolve stays visible as overlap (the next step's point exclusion and continuous test
+// start from it) instead of hiding in a stretched bone. A body whose exclusion never has the last
+// word (e.g. a free gen-0 torpedo, whose exclusion never fires) is solved exactly as before.
 template <typename NodeLike, std::size_t Extent>
 bool solveBonesWithPreparedCollision(const KinematicSkeleton& skeleton,
                                      std::span<NodeLike, Extent> nodes,
@@ -348,25 +435,27 @@ bool solveBonesWithPreparedCollision(const KinematicSkeleton& skeleton,
   }
   const bool solveCollision = !scratch.pairs.empty() || !scratch.contacts.empty();
   const int iterations = std::max(1, boneParams.iterationCount);
+  int corrected = 0;
   for (int iteration = 0; iteration < iterations; ++iteration) {
     if (solveBones &&
         !bone_distance_detail::projectBoneDistanceSweep(skeleton, nodes, nodeIndex, boneParams)) {
       return false;
     }
-    const int corrected = solveCollision ? projectPreparedBodyCollision(nodes, scratch) : 0;
+    corrected = solveCollision ? projectPreparedBodyCollision(nodes, scratch) : 0;
     if (!solveBones && corrected == 0) {
       break;
     }
   }
-  // A jammed body (several cells bound to one spot) can leave the joint solve at a compromise
-  // that violates both: the exclusion is hard, so finish with exclusion-only sweeps (a bone may
-  // then end the step stretched; the next FK restores its length).
-  if (solveCollision && solveBones) {
-    for (int iteration = 0; iteration < iterations; ++iteration) {
-      if (projectPreparedBodyCollision(nodes, scratch) == 0) {
-        break;
+  if (solveCollision && solveBones && corrected > 0) {
+    for (int iteration = 0; iteration < iterations && corrected > 0; ++iteration) {
+      if (!bone_distance_detail::projectBoneDistanceSweep(skeleton, nodes, nodeIndex, boneParams)) {
+        return false;
       }
+      corrected = projectPreparedBodyCollision(nodes, scratch);
     }
+    // One Gauss-Seidel bone sweep after an exclusion move leaves some error even when the
+    // exclusion then rests: the bones get the exact last word either way.
+    restoreRestLengthsAlongTree(skeleton, nodes, nodeIndex);
   }
   return true;
 }

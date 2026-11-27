@@ -274,7 +274,8 @@ TEST_CASE("deletion 2: structural mass goes to the water at its cost less the en
   CHECK(body.ledgerHeat + body.ledgerReleasedToField == kUnits);
 }
 
-TEST_CASE("deletion 3: a torpedo whose perceptor dies splits into M and C-A, where they were",
+TEST_CASE("deletion 3: a chain-wired camper whose perceptor dies splits into M and C-A, where they "
+          "were",
           "[dead-cell][deletion][split][kinematics]") {
   evolab::BarrenWorld world(42, 128, evolab::makeTideFromConfig(evolab::SimConfig{}));
   evolab::EnergonField field(42, noSunfall());
@@ -391,7 +392,9 @@ TEST_CASE("deletion 4: an axon with no live end left is deleted, with its struct
     CHECK(report.axonsFreed == 4);  // M<->C, M<->A
     CHECK(after.findNeuralAxonById(stickId) == nullptr);
     CHECK(after.nodes.size() == 2);
-    CHECK(after.rootNodeId == C);  // the root died: re-chosen by the existing rule
+    // The root died: re-chosen by the existing rule (the first live node in node order: the
+    // actuator, in the gen-0 kite's order M, A, P, C since 2026-11-27; the torpedo's was C).
+    CHECK(after.rootNodeId == A);
     CHECK(evolab::stem::ledgerImbalancedNodes(after) == 0);
   }
 }
@@ -428,8 +431,23 @@ struct CorpseStick {
     const float side = evolab::cellColliderRadius(kCell) + evolab::kBoneColliderRadius - 0.04f;
     evolab::Organism foreign = evolab::makeActuatorOrganism(2, 0.0f, 0.0f, 1.0f, 50000, 0);
     foreign.alive = true;
-    foreign.nodes.front().worldX = mouth.worldX + dx / len * along - dz / len * side;
-    foreign.nodes.front().worldZ = mouth.worldZ + dz / len * along + dx / len * side;
+    // On the stick's outer side, away from the rest of the donor: the gen-0 kite's other sticks
+    // to where P was (C's diagonal, A's side) lie inside the diamond (since 2026-11-27; the
+    // torpedo's all lay along its chain, so either side would do).
+    float sign = 1.0f;
+    {
+      float cx = 0.0f;
+      float cz = 0.0f;
+      for (const evolab::SkeletonNode& node : donor.nodes) {
+        cx += node.worldX / static_cast<float>(donor.nodes.size());
+        cz += node.worldZ / static_cast<float>(donor.nodes.size());
+      }
+      const float px = -dz / len;
+      const float pz = dx / len;
+      sign = (px * (mouth.worldX - cx) + pz * (mouth.worldZ - cz)) >= 0.0f ? 1.0f : -1.0f;
+    }
+    foreign.nodes.front().worldX = mouth.worldX + dx / len * along - sign * dz / len * side;
+    foreign.nodes.front().worldZ = mouth.worldZ + dz / len * along + sign * dx / len * side;
     population.push_back(foreign);
     evolab::PopulationStericScratch scratch;
     evolab::capturePopulationStartPose(population, scratch);
@@ -497,7 +515,12 @@ TEST_CASE("deletion 5: a corpse's open stick can be grafted again",
   CHECK(recipient.nodes.back().structuralMass == kCellMass);
   bool joined = false;
   for (const evolab::NeuralAxon& axon : recipient.neuralAxons) {
-    joined = joined || axon.structuralMass == evolab::kHgtInsertionCostBytes;
+    // Priced by the joining bone's length (2026-11-27; was a flat kHgtInsertionCostBytes).
+    const float cost = evolab::stem::lengthPricedCost(
+        static_cast<float>(evolab::kHgtInsertionCostBytes), evolab::stem::axonBoneLength(axon));
+    joined = joined || (axon.structuralMass > 0u &&
+                        static_cast<float>(axon.structuralMass) >= std::floor(cost) &&
+                        static_cast<float>(axon.structuralMass) <= std::ceil(cost));
   }
   CHECK(joined);
   CHECK(population[0].alive);  // C and A still live on the donor
@@ -643,4 +666,105 @@ TEST_CASE("deletion 8: gen-0 structure is endowment, and the world ledger holds 
   CHECK(worstDrift == 0);
   CHECK(passDrift == 0);
   CHECK(cellsRemoved > 0);
+}
+
+TEST_CASE("deletion 9: a dead cell's light goes out (D66): its outbound axons carry 0 from the "
+          "death tick, and after it is deleted",
+          "[dead-cell][deletion][signal]") {
+  evolab::BarrenWorld world(42, 128, evolab::makeTideFromConfig(evolab::SimConfig{}));
+  evolab::EnergonField field(42, noSunfall());
+  // Gen-0 all-to-all wiring: after P is deleted M stays joined to C and A, and P's outbound
+  // axons P->M, P->C, P->A are left dangling as free sticks on their live receivers.
+  std::vector<evolab::Organism> population{restCamper(1, 0.0f, 0.0f, world)};
+  const auto outboundOfP = [&](const evolab::Organism& organism) {
+    std::vector<const evolab::NeuralAxon*> axons;
+    for (const evolab::NeuralAxon& axon : organism.neuralAxons) {
+      if (axon.srcNodeId == P) {
+        axons.push_back(&axon);
+      }
+    }
+    return axons;
+  };
+  // The living P lights its axons: at least one receiver reads a byte above 0.
+  std::uint64_t tick = 1;
+  for (; tick <= 5; ++tick) {
+    evolab::stem::emitSignals(population.front(), tick);
+  }
+  const std::size_t outbound = outboundOfP(population.front()).size();
+  REQUIRE(outbound == 3);
+  // The death tick: P emits as usual, then dies (the upkeep phase comes after emitSignals).
+  evolab::stem::emitSignals(population.front(), tick);
+  int lit = 0;
+  std::vector<std::pair<float, float>> stpBefore;
+  for (const evolab::NeuralAxon* axon : outboundOfP(population.front())) {
+    REQUIRE(axon->lastReceived.valid);
+    CHECK(axon->lastReceived.tick == tick);
+    lit += axon->lastReceived.byte > 0 ? 1 : 0;
+    stpBefore.emplace_back(axon->stpResource, axon->stpFacilitation);
+  }
+  REQUIRE(lit > 0);
+  evolab::Rng rng(3);
+  evolab::stem::killCell(population.front(), *population.front().findNode(P), field, rng);
+  const auto readsZero = [&](const evolab::Organism& organism, const char* when) {
+    int checked = 0;
+    for (const evolab::NeuralAxon* axon : outboundOfP(organism)) {
+      INFO(when << ": axon " << axon->id << " P->" << axon->dstNodeId);
+      CHECK(axon->lastSentByte == 0);
+      CHECK(axon->lastReceived.valid);
+      CHECK(axon->lastReceived.byte == 0);
+      ++checked;
+    }
+    return checked;
+  };
+  // On the death tick, before any receiver reads (the next phases and the next tick's).
+  CHECK(readsZero(population.front(), "death tick") == 3);
+  {
+    // Written through the ordinary path at the axon's last transmission tick: a 0 sent with no
+    // time elapsed neither depletes nor facilitates, so the short-term state is unchanged.
+    const auto axons = outboundOfP(population.front());
+    for (std::size_t i = 0; i < axons.size(); ++i) {
+      CHECK(axons[i]->lastReceived.tick == tick);
+      CHECK(axons[i]->stpResource == stpBefore[i].first);
+      CHECK(axons[i]->stpFacilitation == stpBefore[i].second);
+    }
+  }
+  // Ticks after, while the dead cell is still a placeholder in the body.
+  for (int k = 0; k < 3; ++k) {
+    evolab::stem::emitSignals(population.front(), ++tick);
+    CHECK(readsZero(population.front(), "dead, not yet deleted") == 3);
+  }
+  // Deleted: the axons dangle with no source cell, and keep reading 0 every tick after.
+  std::uint32_t nextId = 100;
+  const evolab::TissueDisposalPassReport report = runDisposal(population, field, world, nextId);
+  CHECK(report.cellsRemoved == 1);
+  int dangling = 0;
+  for (const evolab::Organism& organism : population) {
+    CHECK(organism.findNode(P) == nullptr);
+    dangling += readsZero(organism, "deleted");
+  }
+  CHECK(dangling == 3);
+  for (int k = 0; k < 20; ++k) {
+    ++tick;
+    for (evolab::Organism& organism : population) {
+      evolab::stem::emitSignals(organism, tick);
+    }
+    for (const evolab::Organism& organism : population) {
+      readsZero(organism, "after deletion");
+    }
+  }
+
+  SECTION("a cell marked dead directly (no killCells) is silenced by the deletion pass") {
+    std::vector<evolab::Organism> marked{restCamper(2, 20.0f, 0.0f, world)};
+    for (std::uint64_t t = 1; t <= 5; ++t) {
+      evolab::stem::emitSignals(marked.front(), t);
+    }
+    marked.front().findNode(P)->alive = false;
+    std::uint32_t id = 200;
+    runDisposal(marked, field, world, id);
+    int checked = 0;
+    for (const evolab::Organism& organism : marked) {
+      checked += readsZero(organism, "marked dead, deleted");
+    }
+    CHECK(checked == 3);
+  }
 }

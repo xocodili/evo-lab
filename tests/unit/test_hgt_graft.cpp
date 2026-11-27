@@ -7,6 +7,7 @@
 // carry two computers. Gates are physics: the graft happens at the dock rate, energy is
 // conserved up to booked heat, and every cell's ledger balances.
 
+#include "sim/AxonBones.hpp"
 #include "sim/CampTopology.hpp"
 #include "sim/CellConstants.hpp"
 #include "sim/Chaos.hpp"
@@ -20,6 +21,7 @@
 #include "sim/WorldBinding.hpp"
 #include "sim/BarrenWorld.hpp"
 #include "sim/OrganismParthenogenesis.hpp"
+#include "sim/OrganismKinematicBirth.hpp"
 #include "sim/SimConfig.hpp"
 #include "sim/WorldConstants.hpp"
 
@@ -46,6 +48,21 @@ evolab::Organism makeCamperAtOrigin(std::uint32_t id, std::size_t endowment) {
     node.worldX = 0.0f;
     node.worldZ = 0.0f;
   }
+  return organism;
+}
+
+// A toucher laid out at rest (bones at rest length, cells a diameter or more apart) with its
+// mouth at the origin, the rest of its chain running away from the mouth along `spawnYaw` + pi
+// (pi: toward +Z, away from a ghost's hub at -Z). Since 2026-11-27 a grafted cell is seated only
+// where the recipient's own body has room (GrowthPlacement.hpp): a recipient whose cells all sit
+// on one point (makeCamperAtOrigin) has room nowhere.
+evolab::Organism makeToucherAtOrigin(std::uint32_t id, std::size_t endowment,
+                                     float spawnYaw = 3.14159265f) {
+  evolab::Organism organism = evolab::makeCamperOrganism(
+      id, 0.0f, 0.0f, 1.0f, 0, 0, evolab::nominalBoneLength(evolab::kWorldCellSize), spawnYaw);
+  organism.alive = true;
+  evolab::endowCampNodes(organism, endowment);
+  evolab::layoutNodesFromSkeletonLinks(organism);
   return organism;
 }
 
@@ -178,7 +195,12 @@ std::uint32_t pushOnce(evolab::Organism& organism, const evolab::NeuralAxon& axo
                        std::uint64_t seed) {
   const std::uint32_t src = axon.srcNodeId;
   const std::uint32_t dst = axon.dstNodeId;
-  const evolab::NeuralAxon* live = joiningAxon(organism, src, dst);
+  // The axon of that direction (its reverse, the first found either way before 2026-11-27, is
+  // another sender's: in the kite the mouth's reverse stub comes first in the body's order).
+  const evolab::NeuralAxon* live = organism.findNeuralAxon(src, dst);
+  if (live == nullptr) {
+    live = joiningAxon(organism, src, dst);
+  }
   REQUIRE(live != nullptr);
   REQUIRE(seatedInSocket(*live));
   for (evolab::RegisterTemplate& t : organism.findNode(src)->energyRegister.templates) {
@@ -191,7 +213,10 @@ std::uint32_t pushOnce(evolab::Organism& organism, const evolab::NeuralAxon& axo
   REQUIRE(organism.findNode(src)->store.size() > 0);
   evolab::Rng rng(seed);
   evolab::stem::push(organism, 1, rng);
-  const evolab::NeuralAxon* after = joiningAxon(organism, src, dst);
+  const evolab::NeuralAxon* after = organism.findNeuralAxon(src, dst);
+  if (after == nullptr) {
+    after = joiningAxon(organism, src, dst);
+  }
   REQUIRE(after != nullptr);
   return after->lastCarriedBytes;
 }
@@ -208,7 +233,7 @@ TEST_CASE("HGT graft: brushing a dying computer grafts it, with its store",
   REQUIRE(ghostHubStore > 0);
   REQUIRE(evolab::countDanglingAxons(ghost) > 0);  // stubs anchored on the hub
 
-  evolab::Organism recipient = makeCamperAtOrigin(2, kEndowment);
+  evolab::Organism recipient = makeToucherAtOrigin(2, kEndowment);
   const std::size_t recipientNodes = recipient.nodes.size();
   const std::size_t recipientLinks = recipient.skeletonLinks().size();
   const std::size_t recipientAxons = recipient.neuralAxons.size();
@@ -281,14 +306,21 @@ TEST_CASE("HGT graft: brushing a dying computer grafts it, with its store",
   const std::uint64_t structureAfter = totalStructure(population);
   CHECK(storeBefore + structureBefore == storeAfter + structureAfter + (heatAfter - heatBefore) +
                                              (releasedAfter - releasedBefore));
-  // The insertion is held as the joining axon's structural mass (D55; it was heat), and the
-  // move's entropy is heat.
-  CHECK(structureAfter - structureBefore == evolab::kHgtInsertionCostBytes);
+  // The insertion is held as the joining axon's structural mass (D55; it was heat), priced by
+  // the joining bone's length (2026-11-27: kHgtInsertionCostBytes x length / 1.26, whole bytes
+  // by stochastic rounding; was a flat 4), and the move's entropy is heat.
+  int joining = 0;
   for (const evolab::NeuralAxon& axon : recipientAfter.neuralAxons) {
     if (axon.srcNodeId == grafted.id || axon.dstNodeId == grafted.id) {
-      CHECK(axon.structuralMass == evolab::kHgtInsertionCostBytes);
+      ++joining;
+      const float cost = evolab::stem::lengthPricedCost(
+          static_cast<float>(evolab::kHgtInsertionCostBytes), evolab::stem::axonBoneLength(axon));
+      CHECK(static_cast<float>(axon.structuralMass) >= std::floor(cost));
+      CHECK(static_cast<float>(axon.structuralMass) <= std::ceil(cost));
+      CHECK(structureAfter - structureBefore == axon.structuralMass);
     }
   }
+  CHECK(joining == 1);
   CHECK(heatAfter - heatBefore >= 1u);
 
   // The population drops it at the end of the tick (CellPopulation::tick removes !alive).
@@ -312,7 +344,7 @@ TEST_CASE("HGT graft: a donor that keeps a live cell stays alive", "[hgt][graft]
   }
   killCell(donor, evolab::kCampPerceptorId);
   REQUIRE(evolab::countDanglingAxons(donor) > 0);
-  std::vector<evolab::Organism> population{donor, makeCamperAtOrigin(2, kEndowment)};
+  std::vector<evolab::Organism> population{donor, makeToucherAtOrigin(2, kEndowment, 0.785398f)};
   REQUIRE(runPass(population, 1.0f, 42));
   CHECK(population[0].hasLiveFunctionalNeurons());
   CHECK(population[0].alive);
@@ -336,7 +368,7 @@ TEST_CASE("HGT graft: a grafted or re-docked cord stub is an ordinary energy axo
       }
     }
     REQUIRE(cords > 0);
-    evolab::Organism toucher = makeCamperAtOrigin(2, kEndowment);
+    evolab::Organism toucher = makeToucherAtOrigin(2, kEndowment);
     seedRegisters(toucher, 4);
     std::vector<evolab::Organism> population{ghost, toucher};
     REQUIRE(runPass(population, 1.0f, 42));
@@ -366,10 +398,14 @@ TEST_CASE("HGT graft: a grafted or re-docked cord stub is an ordinary energy axo
   }
 
   SECTION("internal re-dock of a cord stub") {
-    // The actuator (tail) dies and its stubs are marked cords. Only the mouth sits within dock
-    // radius of the open end, and the computer and mouth are not yet joined, so the computer's
-    // stubs re-dock onto the mouth. (Since D46 the perceptor's stubs re-dock onto it too, as
-    // twins of the existing P <-> M axons; the mouth's own stubs cannot: no self-loop.)
+    // The actuator (tail) dies and its stubs are marked cords. Only the mouth touches the tip of
+    // an open end, and the computer and mouth are not yet joined, so the computer's stubs
+    // re-dock onto the mouth. Since D76 (2026-11-27) a re-dock goes only into a free junction
+    // with room for its new bone: the mouth's junction for the computer is free (the C <-> M
+    // axons are removed), and the cells sit where the C - M bone runs clear (was: P and C
+    // co-located at (50, 50), the dead actuator on the mouth): M at the origin, the dead
+    // actuator one step beyond it on the line from C, P off that line. The perceptor's stubs no
+    // longer reach the mouth (their twins: the D46 twin test below).
     evolab::Organism organism = makeCamperAtOrigin(1, kEndowment);
     seedRegisters(organism, 5);
     organism.neuralAxons.erase(
@@ -382,10 +418,31 @@ TEST_CASE("HGT graft: a grafted or re-docked cord stub is an ordinary energy axo
                        }),
         organism.neuralAxons.end());
     for (evolab::SkeletonNode& node : organism.nodes) {
-      if (node.id != evolab::kCampMouthId && node.id != evolab::kCampActuatorId) {
+      if (node.id == evolab::kCampComputerId) {
         node.worldX = 50.0f;
         node.worldZ = 50.0f;
+      } else if (node.id == evolab::kCampPerceptorId) {
+        node.worldX = -50.0f;
+        node.worldZ = 50.0f;
+      } else if (node.id == evolab::kCampActuatorId) {
+        node.worldX = -1.0f;
+        node.worldZ = -1.0f;
       }
+    }
+    // Both of C's stubs (C -> A, A -> C) reach the mouth; its one free junction takes the first
+    // in axon order (A -> C, so M -> C), so it is given a mutant second one (an empty vent) for
+    // C -> M.
+    {
+      evolab::SkeletonNode& mouth = *organism.findNode(evolab::kCampMouthId);
+      bool mutated = false;
+      for (std::uint8_t s = 0; s < evolab::kRegisterSocketCount && !mutated; ++s) {
+        if (mouth.socketTypes[s] != evolab::SocketType::Junction &&
+            evolab::socketEmpty(organism, evolab::kCampMouthId, s)) {
+          mouth.socketTypes[s] = evolab::SocketType::Junction;
+          mutated = true;
+        }
+      }
+      REQUIRE(mutated);
     }
     killCell(organism, evolab::kCampActuatorId);
     int cords = 0;
@@ -402,14 +459,18 @@ TEST_CASE("HGT graft: a grafted or re-docked cord stub is an ordinary energy axo
     random.beginTick(1);
     evolab::HgtDockPassOptions options;
     options.dockRateOverride = 1.0f;
+    options.autapseRateOverride = 0.0f;  // D76: no autapse share here (redock 6 tests it)
     evolab::EnergonField field(42);
     evolab::tickHgtDockPass(population, field, 1.0f, random, options);
     evolab::Organism& docked = population[0];
     REQUIRE(docked.neuralAxons.size() == axonsBefore);
     REQUIRE(evolab::countDanglingAxons(docked) < cords);  // at least one stub re-docked
 
+    // The computer's re-docked stub (computer -> mouth): the computer holds the store. Either
+    // direction was taken before (the torpedo's first joining axon in vector order happened to be
+    // the computer's; the kite's is the mouth's, whose store is nearly empty).
     const evolab::NeuralAxon* join =
-        joiningAxon(docked, evolab::kCampComputerId, evolab::kCampMouthId);
+        docked.findNeuralAxon(evolab::kCampComputerId, evolab::kCampMouthId);
     REQUIRE(join != nullptr);
     CHECK_FALSE(join->cord);
     CHECK(join->lastDrive == 0.0f);
@@ -431,15 +492,38 @@ TEST_CASE("HGT graft: an internal re-dock can create a twin, which carries energ
           "[hgt][graft][twins]") {
   const std::uint32_t P = evolab::kCampPerceptorId;
   const std::uint32_t M = evolab::kCampMouthId;
-  // The actuator dies; only the mouth is within dock radius of its open ends. P is wired to M
+  // The actuator dies; only the mouth touches the tips of its open ends. P is wired to M
   // already, so P's stubs (P -> A, A -> P) re-dock as twins of P -> M and M -> P.
+  // Since D76 (2026-11-27) a re-dock goes only into a free junction with room for its new bone:
+  // every junction of the mouth holds a bond, so it is given two mutant junctions (two of its
+  // empty vents), and the cells sit where the P - M bone runs clear (was: C and P co-located at
+  // (50, 50), the dead actuator on the mouth): M at the origin, the dead actuator one step beyond
+  // it on the line from P, C off that line.
   evolab::Organism organism = makeCamperAtOrigin(1, kEndowment);
   seedRegisters(organism, 5);
   for (evolab::SkeletonNode& node : organism.nodes) {
-    if (node.id != M && node.id != evolab::kCampActuatorId) {
+    if (node.id == P) {
       node.worldX = 50.0f;
       node.worldZ = 50.0f;
+    } else if (node.id == evolab::kCampComputerId) {
+      node.worldX = -50.0f;
+      node.worldZ = 50.0f;
+    } else if (node.id == evolab::kCampActuatorId) {
+      node.worldX = -1.0f;
+      node.worldZ = -1.0f;
     }
+  }
+  {
+    int mutants = 0;
+    evolab::SkeletonNode& mouth = *organism.findNode(M);
+    for (std::uint8_t s = 0; s < evolab::kRegisterSocketCount && mutants < 2; ++s) {
+      if (mouth.socketTypes[s] != evolab::SocketType::Junction &&
+          evolab::socketEmpty(organism, M, s)) {
+        mouth.socketTypes[s] = evolab::SocketType::Junction;
+        ++mutants;
+      }
+    }
+    REQUIRE(mutants == 2);
   }
   killCell(organism, evolab::kCampActuatorId);
   const auto countEdge = [](const evolab::Organism& o, std::uint32_t s, std::uint32_t d) {
@@ -454,6 +538,7 @@ TEST_CASE("HGT graft: an internal re-dock can create a twin, which carries energ
   random.beginTick(1);
   evolab::HgtDockPassOptions options;
   options.dockRateOverride = 1.0f;
+  options.autapseRateOverride = 0.0f;  // D76: no autapse share here (redock 6 tests it)
   evolab::EnergonField field(42);
   evolab::tickHgtDockPass(population, field, 1.0f, random, options);
   evolab::Organism& docked = population[0];
@@ -473,10 +558,14 @@ TEST_CASE("HGT graft: an internal re-dock can create a twin, which carries energ
   }
   REQUIRE(twinIds.size() == 2);
   CHECK(twinIds[0] != twinIds[1]);
-  // The re-docked twin keeps the socket its live end sat in at P (the stub's bone did not move);
-  // only its docked end is seated anew, at M, in P's socket there (a twin shares it).
-  CHECK(docked.findNeuralAxonById(twinIds[0])->dstSocket ==
+  // The re-docked twin keeps the socket its live end sat in at P; its docked end is seated anew
+  // at M, in a free junction (D76), so not in P's socket there (was: a twin shares it).
+  CHECK(docked.findNeuralAxonById(twinIds[0])->dstSocket !=
         docked.findNeuralAxonById(twinIds[1])->dstSocket);
+  for (std::uint32_t id : twinIds) {
+    CHECK(docked.findNode(M)->socketTypes[docked.findNeuralAxonById(id)->dstSocket] ==
+          evolab::SocketType::Junction);
+  }
   for (std::uint32_t id : twinIds) {
     const std::uint8_t socket = docked.findNeuralAxonById(id)->srcSocket;
     for (evolab::RegisterTemplate& t : docked.findNode(P)->energyRegister.templates) {
@@ -538,12 +627,13 @@ TEST_CASE("HGT graft: happens at the world dock rate (rare)", "[hgt][graft]") {
   // Each open end tries once per tick at kAxonDockRate; a ghost hub with n stubs is grafted in a
   // pass with probability 1 - (1 - rate)^n.
   const evolab::Organism ghostTemplate = makeGhost(1);
-  // n is the open ends whose tip the recipient touches (dock on contact, 2026-11-26): here the
-  // stubs on the tree edges into the dead cells (C <-> P, C <-> A). The long-range stubs (C <-> M)
-  // end on the P-M edge, which has no length in this co-located ghost, so nothing touches their
-  // tip region.
+  // n is the open ends whose tip the recipient touches (dock on contact, 2026-11-26): every stub
+  // of the ghost's computer, both ways to each of its three dead cells. Since every bone is held
+  // (D79, 2026-11-27) each runs straight from the computer to its dead cell at the origin, where
+  // the toucher's mouth is. Under the torpedo the long-range stubs (C <-> M) lay along the tree
+  // path and ended on the P-M edge, which has no length in this co-located ghost, so n was 4.
   const int stubs = [&]() {
-    std::vector<evolab::Organism> probe{ghostTemplate, makeCamperAtOrigin(2, kEndowment)};
+    std::vector<evolab::Organism> probe{ghostTemplate, makeToucherAtOrigin(2, kEndowment)};
     engine::core::random::WorldRandom random(1);
     random.beginTick(1);
     evolab::HgtDockPassOptions options;
@@ -551,12 +641,12 @@ TEST_CASE("HGT graft: happens at the world dock rate (rare)", "[hgt][graft]") {
     evolab::EnergonField field(1);
     return evolab::tickHgtDockPass(probe, field, 1.0f, random, options).candidates;
   }();
-  REQUIRE(stubs == 4);
+  REQUIRE(stubs == 6);
   const double p = 1.0 - std::pow(1.0 - static_cast<double>(evolab::kAxonDockRate), stubs);
   constexpr int kTrials = 2000;
   int grafts = 0;
   for (int trial = 0; trial < kTrials; ++trial) {
-    std::vector<evolab::Organism> population{ghostTemplate, makeCamperAtOrigin(2, kEndowment)};
+    std::vector<evolab::Organism> population{ghostTemplate, makeToucherAtOrigin(2, kEndowment)};
     engine::core::random::WorldRandom random(static_cast<std::uint64_t>(trial) + 1000);
     random.beginTick(1);
     const std::size_t before = population[1].nodes.size();
@@ -574,7 +664,7 @@ TEST_CASE("HGT graft: happens at the world dock rate (rare)", "[hgt][graft]") {
 TEST_CASE("HGT graft: the grafted body still moves and can still reproduce", "[hgt][graft]") {
   evolab::SimConfig config;
   evolab::BarrenWorld world(config.seed, config.resolution, evolab::makeTideFromConfig(config));
-  std::vector<evolab::Organism> population{makeGhost(1), makeCamperAtOrigin(2, kEndowment)};
+  std::vector<evolab::Organism> population{makeGhost(1), makeToucherAtOrigin(2, kEndowment)};
   REQUIRE(runPass(population, 1.0f, 42));
   evolab::Organism& grafted = population[1];
 
@@ -596,9 +686,19 @@ TEST_CASE("HGT graft: the grafted body still moves and can still reproduce", "[h
   const float span = std::hypot(child->worldX - parent->worldX, child->worldZ - parent->worldZ);
   CHECK(span <= bone.restLength * 1.5f + 1e-3f);
 
-  // The body is still a valid camper genotype and spawn morphology (it can have children).
+  // The body is still a valid camper genotype and can start a child: its computer can build a
+  // placenta at a bud site (the factory's start). Until 2026-11-27 this also asserted the legacy
+  // shape check campSpawnMorphologyValid (a torpedo chain or hub arms), which has not been on the
+  // birth path since budding v1 and which the gen-0 kite is neither.
   CHECK(evolab::campGenotypeValid(grafted));
-  CHECK(evolab::campSpawnMorphologyValid(grafted));
+  {
+    evolab::Organism parent = grafted;
+    evolab::Rng rng(42);
+    evolab::ParthenogenesisPassOptions options;
+    options.forceBudStart = true;
+    CHECK(evolab::initiateBud(parent, parent.computerNodeId, evolab::kWorldCellSize, 0, rng,
+                              options));
+  }
 }
 
 // Review fix (approved 2026-11-26): node ids are unique only within one organism. The self-loop
@@ -684,7 +784,7 @@ TEST_CASE("HGT graft: twins on one pair of cells are separate wires", "[hgt][gra
     REQUIRE(twinId != kept.id);
     REQUIRE(evolab::countDanglingAxons(ghost) == 2);
 
-    evolab::Organism recipient = makeCamperAtOrigin(2, kEndowment);
+    evolab::Organism recipient = makeToucherAtOrigin(2, kEndowment);
     const std::size_t axonsBefore = recipient.neuralAxons.size();
     std::vector<evolab::Organism> population{ghost, recipient};
     const std::uint64_t storeBefore = totalStore(population);
@@ -744,7 +844,7 @@ TEST_CASE("HGT graft: twins on one pair of cells are separate wires", "[hgt][gra
     REQUIRE(evolab::countDanglingAxons(donor) == 1);
 
     // The recipient is listed first, so it is the nearest toucher (ties go to the earlier).
-    std::vector<evolab::Organism> population{makeCamperAtOrigin(2, kEndowment), donor};
+    std::vector<evolab::Organism> population{makeToucherAtOrigin(2, kEndowment, 0.785398f), donor};
     const std::size_t recipientNodes = population[0].nodes.size();
     engine::core::random::WorldRandom random(42);
     random.beginTick(1);

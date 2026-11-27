@@ -7,7 +7,7 @@ Phases there are approved one at a time by Paul. Do not start a phase without th
 
 1. **Do not tune constants.** Do not change values in `src/sim/CellConstants.hpp`,
    `src/sim/WorldConstants.hpp`, `src/sim/Chaos.hpp`, `src/sim/WorldBinding.hpp` or
-   `src/sim/CampNeuronGating.hpp` without Paul's explicit approval in the conversation.
+   `src/sim/StemPhysicsConstants.hpp` without Paul's explicit approval in the conversation.
    If a test fails, report it. Do not "fix" it by retuning.
 2. **No hand-authored behaviour.** No reflexes, thresholds, bias terms or special cases added to
    make organisms behave. Behaviour comes from evolution plus lifetime plasticity. If a behaviour
@@ -53,6 +53,10 @@ Tier decision flow: [tests/TEST_PLAN.md](tests/TEST_PLAN.md).
 - **Camper**: the CAMP organism (Perceptor, Mouth, Computer, Actuator). This is the only name for
   organisms; the old name was retired on 2026-10-20, so don't reintroduce it in code, tests or docs.
   Energon is food, not a camper.
-- **Gen-0 morphology** is the **torpedo chain** M—P—C—A (ram-nose mouth, actuator at the tail).
-  The Y-star / hub-star skeleton is legacy and only used by some test morphologies.
+- **Gen-0 morphology** is the **kite** (diamond, D79, 2026-11-27): mouth forward (north),
+  perceptor west, computer east, actuator south; every pair wired one axon each way (12 axons, each
+  a bone), every bone held (four sides 1.26, diagonals M–A and P–C 1.78); built from its genome
+  (`gen0KiteGenome`, `src/sim/StemBinding.hpp`) in build order M, A, P, C (locus ids 1–4). The
+  torpedo chain M—P—C—A (gen-0 until 2026-11-27) and the Y-star / hub-star skeleton are legacy and
+  only used by some test morphologies.
 - **Energon**: the byte-string food substrate.

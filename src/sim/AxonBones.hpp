@@ -20,13 +20,16 @@
 //     bone on it is; a cord never is.
 //   - The articulated solver needs a tree: it is the minimum spanning tree of the edges by mean
 //     rest length (ties: the pair whose first axon comes first). Every other edge closes a loop
-//     (e.g. the gen-0 torpedo is wired every cell to every other, so its M-C, M-A and P-A axons
-//     close loops over the chain): it is not held, it has no collider of its own and it lies
-//     along the tree path between its cells. A straight, held bone there would make the torpedo
-//     a rigid truss and would run through the cells between its ends.
+//     (e.g. the gen-0 kite is wired every cell to every other: three of its four sides are the
+//     tree, its fourth side and both diagonals close loops). Every bone is held (D79,
+//     2026-11-27): a loop-closing edge is held at its rest length by the body's bone solve, in
+//     the same sweep as the tree's edges (engine LoopBone), and it is a capsule like a tree edge.
+//     Bones of one body do not collide with each other (D80, CollisionRules.hpp), so the kite's
+//     two diagonals cross at its centre. Until 2026-11-27 loop edges were not held, had no
+//     collider and lay along the tree path (the torpedo's long-range wires).
 //   - An edge points parent -> child the way of the first of its axons that points within a
 //     quarter turn of the link frame's forward (else the first axon's way). This only sets the
-//     walk order; it is chosen so the gen-0 torpedo's tree is the one it had (A->C->P->M).
+//     walk order.
 //
 // Open ends (NeuralAxon::uncappedNodeId):
 //   - while the dead cell is still in the body (the rest of the tick it died in), the open bone
@@ -44,6 +47,7 @@ namespace evolab {
 class Organism;
 struct NeuralAxon;
 struct SkeletonLink;
+enum class Handedness : std::uint8_t;  // Genome.hpp
 
 // Directions within this of each other are one direction when bones are averaged (engineering
 // tolerance for the float round trip of a reversed direction, not physics).
@@ -62,8 +66,10 @@ std::uint8_t boneEndSocket(const NeuralAxon& axon, std::uint32_t nodeId);
 //   - an end whose cell already has an axon (either direction, any state) to the same neighbour
 //     takes that neighbour's socket: twins and reverse axons share it;
 //   - otherwise it takes the free socket nearest its bone direction at that cell (free: no other
-//     neighbour's axon end in it); between two equally near sockets, the one on the negative
-//     turn (e.g. 7 before 1 for a bone at 0); if all 8 are taken, the nearest (shared).
+//     neighbour's axon end in it); between two equally near sockets, the organism's handedness
+//     decides (D67, 2026-11-27): right-handed takes the clockwise one (the negative turn, e.g. 7
+//     before 1 for a bone at 0: the old rule), left-handed the anticlockwise one (1 before 7);
+//     if all 8 are taken, the nearest (shared), ties the same way.
 //   - a gen-0 body is seated in one batch (seatAxonSocketsFromAssembly): per cell, its neighbours
 //     in order of their bone's rest length (shortest first; ties by neighbour id), so the direct
 //     bone of a chain takes the socket on its line and a longer bone along the same line takes
@@ -80,8 +86,11 @@ void seatAxonSocketsFromAssembly(Organism& organism);
 // True if no axon end of the body sits in that socket of that cell.
 bool socketEmpty(const Organism& organism, std::uint32_t nodeId, std::uint8_t socket);
 // The pick shared by bodies and genomes: the free socket nearest `direction` (a turn from the
-// link frame), with `taken[s]` marking sockets other neighbours hold.
-std::uint8_t nearestFreeSocket(float direction, const bool* taken);
+// link frame), with `taken[s]` marking sockets other neighbours hold; ties by `hand` (above).
+std::uint8_t nearestFreeSocket(float direction, const bool* taken, Handedness hand);
+// One step around the clock in the hand's direction, in socket indices: right-handed -1
+// (clockwise, the negative turn), left-handed +1.
+int handSocketStep(Handedness hand);
 
 // Derived graph (see above). `pairs` is every edge in first-axon order with inTree set; `tree`
 // the tree's edges in the same order.
@@ -104,14 +113,14 @@ void updateFreeBoneTips(Organism& organism);
 
 // The open end of an open bone, as the segment its tip region lies on (dock on contact,
 // OrganismHgt.hpp): from (x0, z0) to the open end (x1, z1). A free tip: its stick, live cell to
-// tip. An open end at a dead cell still in the body: the tree edge that reaches the dead cell on
-// the way from the live cell (the bone itself when it is a tree edge; a loop-closing bone lies
-// along the tree path, so its last stretch is that edge). False if the axon is not open.
+// tip. An open end at a dead cell still in the body: the bone itself, live cell to dead cell
+// (every bone is held straight, D79; before 2026-11-27 a loop-closing bone lay along the tree
+// path and its last stretch was taken). False if the axon is not open.
 bool openBoneEndSegment(const Organism& organism, const NeuralAxon& axon, float& x0, float& z0,
                         float& x1, float& z1);
 
-// The core segment of every bone collider of the body: one per tree edge (both cells), one per
-// free-tipped axon (keyB = 0: no cell at the tip). Loop-closing edges have none.
+// The core segment of every bone collider of the body: one per pair edge (both cells; the tree's
+// and the loop-closing ones, D79), one per free-tipped axon (keyB = 0: no cell at the tip).
 struct BoneSegment {
   std::uint32_t keyA = 0;    // first end cell (the live cell of a free tip)
   std::uint32_t keyB = 0;    // second end cell; 0 = free tip
@@ -130,9 +139,9 @@ void seatAxonBone(const Organism& organism, NeuralAxon& axon);
 
 // Gen-0 assembly: every axon's bone from the body's assembly records (stemAssembly chains and
 // binds, as bound). An axon on a recorded pair takes that bone (turned by pi when it runs the
-// other way); any other axon takes the rest geometry between its cells along the recorded bones
-// (length and direction of the straight line; not a muscle). Used where gen-0 bodies are built
-// and after their spawn jitter.
+// other way; the record's muscle flag); any other axon takes the rest geometry between its cells
+// along the recorded bones (length and direction of the straight line; it keeps its own muscle
+// flag, false for a fresh axon). Used where gen-0 bodies are built and after their spawn jitter.
 void seatAxonBonesFromAssembly(Organism& organism);
 
 }  // namespace evolab

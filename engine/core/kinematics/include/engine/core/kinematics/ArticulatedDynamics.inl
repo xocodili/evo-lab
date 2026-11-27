@@ -253,6 +253,8 @@ bool stepArticulatedBody(const KinematicSkeleton& skeleton, ArticulatedBodyState
     collisionParams.boneRadius = solveCollision ? params.boneColliderRadius : 0.0f;
     collisionParams.boneLayer = params.boneColliderLayer;
     collisionParams.sticks = params.boneSticks;
+    collisionParams.loopBones = params.loopBones;
+    boneParams.loops = params.loopBones;
     // Sweep the change of shape only: the body's own turn and travel this step are rigid.
     collisionParams.bodyFrame = true;
     collisionParams.frameYaw = state.rootWorldYaw;

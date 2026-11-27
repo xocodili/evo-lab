@@ -34,8 +34,16 @@ add_executable(evo-lab-tests
   unit/test_water_column.cpp
   unit/test_axon_short_term.cpp
   unit/test_push_rule.cpp
+  unit/test_growth_placement.cpp
   unit/test_stem_taste.cpp
   unit/test_dead_cell_deletion.cpp
+  unit/test_handedness.cpp
+  unit/test_wiring_rent.cpp
+  unit/test_socket_types.cpp
+  unit/test_energon_ligation.cpp
+  unit/test_gen0_kite.cpp
+  unit/test_redock.cpp
+  unit/test_perceptor_cone.cpp
 )
 
 target_include_directories(evo-lab-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})

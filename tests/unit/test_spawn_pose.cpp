@@ -4,8 +4,8 @@
 // reads a bind as a turn from the parent bone. When the authored directions were handed to the
 // solver unconverted, every joint bent by the spawn heading: straight at heading 0, folded back
 // on itself near pi. The spawn heading belongs to the root only, so a gen-0 camper is the same
-// colinear torpedo chain M-P-C-A at every heading, and so is a budded child whatever way its
-// parent faces.
+// kite (since 2026-11-27, D79; before, the colinear torpedo chain M-P-C-A) at every heading, and
+// so is a budded child whatever way its parent faces.
 
 #include "sim/BarrenWorld.hpp"
 #include "sim/CampTopology.hpp"
@@ -15,7 +15,10 @@
 #include "sim/OrganismParthenogenesis.hpp"
 #include "sim/SimConfig.hpp"
 #include "sim/CellConstants.hpp"
+#include "sim/WorldBinding.hpp"
 #include "sim/WorldConstants.hpp"
+
+#include "engine/core/kinematics/Math.hpp"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -61,34 +64,54 @@ std::map<std::uint32_t, Point> bodyFrameShape(const evolab::Organism& organism) 
   return shape;
 }
 
-// M-P-C-A: each bone at its rest length (nominal within jitter), the ends one chain apart.
+// The gen-0 kite (D79, 2026-11-27; was the torpedo M-P-C-A): every one of its six pairs held at
+// its rest length, the sides nominal and the diagonals nominal x sqrt 2 within jitter, and the
+// diamond in the body frame: the actuator straight behind the mouth, the perceptor on the -x side
+// (socket 5 of the mouth) and the computer on the +x side (socket 3), level with each other.
 // `jitters`: how many multiplicative copy errors the bone lengths carry (1 for a gen-0 spawn; 2
-// for a budded child: the parent's spawn jitter, then the genome copy's).
-void requireStraightTorpedo(const evolab::Organism& organism, int jitters = 1) {
-  const float nominal = evolab::nominalBoneLength(kCell);
-  float chainLength = 0.0f;
-  for (const auto& edge : evolab::kCampTorpedoChainLinks) {
-    const evolab::SkeletonNode* parent = organism.findNode(edge.first);
-    const evolab::SkeletonNode* child = organism.findNode(edge.second);
-    REQUIRE(parent != nullptr);
-    REQUIRE(child != nullptr);
+// for a budded child: the parent's spawn jitter, then the genome copy's). A side or diagonal the
+// factory derives from two jittered bones (the straight line between their cells) is within the
+// same relative bound to first order. `otherPairs`: pairs of the body that are not the kite's (a
+// parent carrying a complete bud: the cord, the placenta's one feed bone and the child's six).
+void requireKite(const evolab::Organism& organism, int jitters = 1, std::size_t otherPairs = 0) {
+  const float side = evolab::nominalBoneLength(kCell);
+  const float diagonal = side * std::sqrt(2.0f);
+  const float bound = std::pow(1.0f + evolab::kChaosJitterRate, static_cast<float>(jitters)) - 1.0f;
+  const std::uint32_t M = evolab::kCampMouthId;
+  const std::uint32_t A = evolab::kCampActuatorId;
+  const std::uint32_t P = evolab::kCampPerceptorId;
+  const std::uint32_t C = evolab::kCampComputerId;
+  const struct {
+    std::uint32_t a;
+    std::uint32_t b;
+    float nominal;
+  } pairs[] = {{M, A, diagonal}, {M, P, side}, {M, C, side},
+               {A, P, side},     {A, C, side}, {P, C, diagonal}};
+  REQUIRE(organism.bonePairs().size() == 6 + otherPairs);
+  for (const auto& pair : pairs) {
+    INFO("pair " << pair.a << "-" << pair.b);
     const evolab::SkeletonLink* bone = nullptr;
-    for (const evolab::SkeletonLink& link : organism.skeletonLinks()) {
-      if (link.parentNodeId == edge.first && link.childNodeId == edge.second) {
+    for (const evolab::SkeletonLink& link : organism.bonePairs()) {
+      if ((link.parentNodeId == pair.a && link.childNodeId == pair.b) ||
+          (link.parentNodeId == pair.b && link.childNodeId == pair.a)) {
         bone = &link;
       }
     }
     REQUIRE(bone != nullptr);
-    const float bound = std::pow(1.0f + evolab::kChaosJitterRate, static_cast<float>(jitters)) - 1.0f;
-    CHECK(std::fabs(bone->restLength - nominal) <= nominal * bound + 1.0e-4f);
-    CHECK(distanceXZ(*parent, *child) == Catch::Approx(bone->restLength).margin(kPoseTol));
-    chainLength += bone->restLength;
+    const evolab::SkeletonNode* a = organism.findNode(pair.a);
+    const evolab::SkeletonNode* b = organism.findNode(pair.b);
+    REQUIRE(a != nullptr);
+    REQUIRE(b != nullptr);
+    CHECK(std::fabs(bone->restLength - pair.nominal) <= pair.nominal * bound * 1.01f + 1.0e-4f);
+    // Held: every bone at its rest length, the loop-closing ones too.
+    CHECK(distanceXZ(*a, *b) == Catch::Approx(bone->restLength).margin(kPoseTol));
   }
-  const evolab::SkeletonNode* mouth = organism.findNode(evolab::kCampMouthId);
-  const evolab::SkeletonNode* actuator = organism.findNode(evolab::kCampActuatorId);
-  REQUIRE(mouth != nullptr);
-  REQUIRE(actuator != nullptr);
-  CHECK(distanceXZ(*mouth, *actuator) == Catch::Approx(chainLength).margin(kPoseTol));
+  const std::map<std::uint32_t, Point> shape = bodyFrameShape(organism);
+  CHECK(shape.at(A).x == Catch::Approx(0.0f).margin(kPoseTol));
+  CHECK(shape.at(A).z < -side);
+  CHECK(shape.at(P).x < -0.5f * side);
+  CHECK(shape.at(C).x > 0.5f * side);
+  CHECK(std::fabs(shape.at(P).z - shape.at(C).z) <= side * bound * 2.0f + kPoseTol);
 }
 
 // A gen-0 camper as the population spawns one (factory, gen-0 jitter, birth pose), with the same
@@ -114,17 +137,17 @@ std::vector<float> spawnHeadings() {
 
 }  // namespace
 
-TEST_CASE("spawn pose: a gen-0 camper is a colinear torpedo chain at every spawn heading",
+TEST_CASE("spawn pose: a gen-0 camper is the kite at every spawn heading",
           "[kinematics][birth][spawn-pose]") {
   evolab::BarrenWorld world(42, 128, evolab::makeTideFromConfig(evolab::SimConfig{}));
   const evolab::Organism reference = spawnCamper(world, 0.0f);
-  requireStraightTorpedo(reference);
+  requireKite(reference);
   const std::map<std::uint32_t, Point> referenceShape = bodyFrameShape(reference);
 
   for (float heading : spawnHeadings()) {
     INFO("spawn heading " << heading);
     const evolab::Organism organism = spawnCamper(world, heading);
-    requireStraightTorpedo(organism);
+    requireKite(organism);
 
     // The same body, turned: identical shape in the body frame.
     const std::map<std::uint32_t, Point> shape = bodyFrameShape(organism);
@@ -135,9 +158,17 @@ TEST_CASE("spawn pose: a gen-0 camper is a colinear torpedo chain at every spawn
       CHECK(p.z == Catch::Approx(referenceShape.at(id).z).margin(kPoseTol));
     }
 
-    // The genome holds the body-frame shape, not the facing.
-    for (const evolab::StemChainRecord& record : organism.stemAssembly.chains) {
-      CHECK(record.segmentAngleOffset == Catch::Approx(0.0f).margin(1.0e-5f));
+    // The genome holds the body-frame shape, not the facing: the build plan's records (M -> A,
+    // M -> P, M -> C, D85) point along the mouth's sockets 4, 5 and 3 at every heading (the
+    // torpedo's chain records all pointed forward, 0).
+    REQUIRE(organism.stemAssembly.chains.size() == 3);
+    const std::uint8_t sockets[] = {4, 5, 3};
+    for (std::size_t i = 0; i < 3; ++i) {
+      const evolab::StemChainRecord& record = organism.stemAssembly.chains[i];
+      CHECK(record.parentNodeId == evolab::kCampMouthId);
+      CHECK(std::fabs(engine::core::kinematics::normalizeAngle(
+                record.segmentAngleOffset - evolab::hubSocketAngleRad(0.0f, sockets[i]))) <=
+            1.0e-5f);
     }
 
     // The rest pose the solver rebuilds every tick is the same: a few unpowered ticks keep it.
@@ -145,11 +176,11 @@ TEST_CASE("spawn pose: a gen-0 camper is a colinear torpedo chain at every spawn
     for (int t = 0; t < 5; ++t) {
       moving.updateKinematics(world, kCell, kHeight);
     }
-    requireStraightTorpedo(moving);
+    requireKite(moving);
   }
 }
 
-TEST_CASE("spawn pose: a budded child is a colinear torpedo chain whatever its parent's facing",
+TEST_CASE("spawn pose: a budded child is the kite whatever its parent's facing",
           "[kinematics][birth][spawn-pose][budding]") {
   evolab::BarrenWorld world(42, 128, evolab::makeTideFromConfig(evolab::SimConfig{}));
   evolab::EnergonConfig energonConfig;
@@ -176,9 +207,11 @@ TEST_CASE("spawn pose: a budded child is a colinear torpedo chain whatever its p
       while (!evolab::budPlanComplete(parent.buds.front())) {
         REQUIRE(evolab::tryBuildStep(parent, 0, rng));
       }
-      // The attached bud hangs off the hub; the parent's own chain stays straight.
+      // The attached bud hangs off the hub; the parent's own kite keeps its shape. Its other
+      // pairs: the cord, the placenta's one feed bone into the child's M (D89) and the child's
+      // six (was requireKite(parent), never reached while no kite bud could be built).
       parent.syncKinematicsPose(world, kCell, kHeight);
-      requireStraightTorpedo(parent);
+      requireKite(parent, 1, 8);
 
       std::vector<evolab::Organism> newborns;
       std::uint32_t nextId = 500;
@@ -190,7 +223,7 @@ TEST_CASE("spawn pose: a budded child is a colinear torpedo chain whatever its p
       REQUIRE(newborns.size() == 1);
       // Two copy errors on its bones: the parent's spawn jitter and the genome copy's (each of a
       // pair's axons carries its own since 2026-11-26; the edge is their mean).
-      requireStraightTorpedo(newborns.front(), 2);
+      requireKite(newborns.front(), 2);
       ++births;
     }
   }

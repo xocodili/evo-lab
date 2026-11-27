@@ -9,16 +9,19 @@
 //         cells may not sit closer than one cell diameter, centre to centre. Energon is food,
 //         not a collider.
 //   bone  a capsule of radius kBoneColliderRadius around the segment between its two cells
-//         (2026-11-26, step 2: every axon is a bone, sim/AxonBones.hpp). One capsule per tree
-//         edge of the body (it stands for every bone on that pair: twins and reverse axons
-//         overlap exactly) and one per bone with a free tip (no cell at its open end; keyB = 0).
-//         Loop-closing edges have none (they lie along the tree path).
+//         (2026-11-26, step 2: every axon is a bone, sim/AxonBones.hpp). One capsule per pair
+//         of cells joined by bones (it stands for every bone on that pair: twins and reverse
+//         axons overlap exactly), the tree's edges and the loop-closing ones alike (every bone
+//         is held, D79, 2026-11-27), and one per bone with a free tip (no cell at its open end;
+//         keyB = 0).
 //
 // Rules:
 //   between organisms: everything is solid (cell-cell, bone-cell, bone-bone);
-//   within one organism: a bone does not touch its own end cells, nor a bone that shares a
-//   cell with it, and a free-tipped bone touches nothing of its own body (D55); everything else
-//   is solid (cell-cell included, bonded neighbours too).
+//   within one organism: bones never touch each other (D80, 2026-11-27: the body's fibre
+//   bundles are a layered sheet, so crossing bundles pass over each other, as the gen-0 kite's
+//   two diagonals do at its centre); a bone does not touch its own end cells, and a free-tipped
+//   bone touches nothing of its own body (D55); everything else is solid (cell-cell included,
+//   bonded neighbours too, and a bone against every other cell of its body).
 
 #include "engine/core/collision/Collider.hpp"
 #include "engine/core/collision/Contacts.hpp"
@@ -61,7 +64,8 @@ inline bool collidersRespond(const engine::core::collision::Collider& a,
     return key != 0 && (key == c.keyA || key == c.keyB);
   };
   // A free-tipped bone (a dangling axon, keyB = 0) touches nothing of its own body (D55,
-  // 2026-11-26, awaiting Paul's approval). It is the wire a loop-closing bone was, with its far
+  // 2026-11-26). PROVISIONAL: Paul deferred this rule on 2026-11-27 to the contraction and
+  // geometry work; it is left unchanged until then. It is the wire a loop-closing bone was, with its far
   // cell gone: a long-range axon (the gen-0 torpedo's M-C, M-A, P-A) dangles rigid at its bind
   // direction straight through the cells and bones between its ends, where its loop-closing bone
   // had no collider either. Solid against them, every deletion jammed the body (bones off by up
@@ -70,8 +74,9 @@ inline bool collidersRespond(const engine::core::collision::Collider& a,
   if ((aBone && a.keyB == 0) || (bBone && b.keyB == 0)) {
     return false;
   }
+  // Bones of one body pass over each other (D80).
   if (aBone && bBone) {
-    return !shares(a.keyA, b) && !shares(a.keyB, b);
+    return false;
   }
   const auto& bone = aBone ? a : b;
   const auto& cell = aBone ? b : a;

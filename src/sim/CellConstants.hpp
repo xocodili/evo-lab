@@ -82,11 +82,6 @@ inline constexpr float kPerceptorFocusHalfAngle = 0.7853982f;
 // Photoreceptor-inspired scan + transduction costs (bytes per tick, see DESIGN-NOTES).
 inline constexpr std::uint32_t kPerceptorScanCostPerTick = 1u;
 inline constexpr std::uint32_t kPerceptorTransductionCostPerTick = 1u;
-// Chemotaxis horizon in multiples of cellSize (~camper body scale). Ram-nose torpedo: P sits one
-// segment aft of M — doubled P horizon (4×) previews the corridor before mouth contact; M taste
-// stays at 4× (decoupled from 2×P) so bite/taste overlap does not grow with P. Berg & Purcell
-// run-and-tumble bias is body-length scaled (Gardiner & Atema 2010; Hueter et al. 2004 JEB).
-inline constexpr float kPerceptorSenseRadiusFactor = 4.0f;
 // Diurnal transduction: night shrinks the receptor's effective radius.
 inline constexpr float kPerceptDiurnalRadiusFloor = 0.35f;
 inline constexpr float kOrganismCampReflexMinValence = 0.12f;
@@ -95,8 +90,10 @@ inline constexpr float kOrganismCampReflexMinValence = 0.12f;
 inline constexpr std::uint32_t kAxonChannelCapacity = 64u;
 // R0 HGT: idle/dangling axon line maintenance debited from downstream dst (or live cap if dst dead).
 inline constexpr std::uint32_t kAxonTransitBasalCostPerTick = 1u;
-// Uncapped-end INSERTION: brush radius and dock entropy (see docs/HGT-INSERTION.md).
-inline constexpr float kAxonDockRadiusFactor = 0.5f;
+// Dock on contact (2026-11-26, axon bones; OrganismHgt.hpp): a dock or graft candidate touches
+// the last kAxonDockTipFraction of the segment an open axon end is on, measured from its far end.
+// Approved by Paul 2026-11-27: the outer third of a loose axon is its tip.
+inline constexpr float kAxonDockTipFraction = 1.0f / 3.0f;
 inline constexpr std::uint32_t kHgtInsertionCostBytes = 4u;
 
 // Reproduction (budding v1, see docs/PARTHENOGENESIS.md for the retired pipeline).
@@ -105,9 +102,6 @@ inline constexpr std::uint32_t kParthenogenesisStepBasalCost = 8u;
 // A child's birth endowment, water-filled across its cells by capacity: gives each cell's
 // starting share (the placenta moves it into the cell when it builds that cell).
 inline constexpr std::uint32_t kParthenogenesisChildEndowmentBytes = kStemCellReserveUnitBytes * 2u;
-// Cord pump work: paid by the hub per byte pumped, on top of the hop's entropy loss (so a pumped
-// byte costs twice a passive hop). Approved by Paul 2026-11-25.
-inline constexpr float kPumpWorkPerByte = kEntropyRate;
 // Abscission is passive (it costs nothing, so there is no cost constant) and fails with the
 // world entropy rate: the placenta dies attached, passes what it can back up the cord to the hub
 // (D35) and is reabsorbed (no dead placenta, open end or held socket is left on the parent).

@@ -38,6 +38,7 @@ add_library(evolab_sim STATIC
   sim/OrganismFactories.cpp
   sim/NeuralAxon.cpp
   sim/AxonBones.cpp
+  sim/GrowthPlacement.cpp
   sim/Chaos.cpp
   sim/OrganismHgt.cpp
   sim/WorldBinding.cpp

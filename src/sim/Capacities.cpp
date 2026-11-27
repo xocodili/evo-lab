@@ -33,57 +33,42 @@ bool isLiveCell(const SkeletonNode& node) {
 
 // --- Perceptor ------------------------------------------------------------------------------
 
-std::uint32_t scanCost(bool transductionDue) {
-  return kPerceptorScanCostPerTick + (transductionDue ? kPerceptorTransductionCostPerTick : 0u);
-}
-
 // Dim light shortens the receptor's reach.
 float diurnalRadiusScale(float sunIntensity) {
   const float sun = clamp01f(sunIntensity);
   return kPerceptDiurnalRadiusFloor + (1.0f - kPerceptDiurnalRadiusFloor) * sun;
 }
 
-void mirrorPerceptor(Organism& organism, const SkeletonNode& perceptor, bool paid,
-                     std::uint32_t bytesPaid) {
+void mirrorPerceptor(Organism& organism, const SkeletonNode& perceptor) {
   organism.lastPerceptConfidence = perceptor.lastEmittedByte;
   organism.lastPerceptDiurnalConfidence = perceptor.perceptDiurnalConfidence;
   organism.lastPerceptSunIntensity = perceptor.perceptSunIntensity;
   organism.lastPerceptIntensity = perceptor.perceptIntensity;
-  organism.lastPerceptScanPaid = paid;
-  organism.lastPerceptBytesPaid = bytesPaid;
+  organism.lastPerceptScanPaid = true;  // it senses every tick; the cost is its upkeep
+  organism.lastPerceptBytesPaid = 0;    // nothing is spent here (see senseCostPerTick)
 }
 
-void scan(Organism& organism, SkeletonNode& perceptor, const EnergonField& energon,
-          float cellSize, float sunIntensity, Rng& rng) {
-  perceptor.perceptIntensity = 0.0f;
-  perceptor.gazeHeading = campLocomotionBodyYaw(organism);
+// The perceptor is a reshaped taste (D94): the energon intensity in its cone, at its own
+// position, every tick (attenuated with distance, saturating at one chomp; dry-land energon
+// included, it is a photoreceptor). The cone is fixed to the cell: its direction is a turn from
+// the body's forward axis (the cell has no rotation of its own), so the body's own movement
+// sweeps it. Its cost is upkeep (senseCostPerTick, charged in stem::payUpkeep), not paid here.
+void sense(Organism& organism, SkeletonNode& perceptor, const EnergonField& energon,
+           float cellSize, float sunIntensity) {
   perceptor.perceptDiurnalConfidence = diurnalLightConfidence(sunIntensity);
   perceptor.perceptSunIntensity = sunIntensity;
-
-  // The scan is paid first; transduction is paid only if there is energon to transduce. A cell
-  // that can afford the scan but not the transduction sees nothing this tick.
-  if (!chaosBernoulli(perceptor.activation, rng) ||
-      !stem::trySpendFromCell(organism, perceptor, scanCost(false))) {
-    mirrorPerceptor(organism, perceptor, false, 0);
-    return;
-  }
-  std::uint32_t paid = scanCost(false);
-  const float radius = cellSize * organism.senseRadiusFactor * diurnalRadiusScale(sunIntensity);
-  const float intensity = energonReceptorIntensity(energon, perceptor.worldX, perceptor.worldZ,
-                                                   radius, perceptor.gazeHeading,
-                                                   kPerceptorFocusHalfAngle);
-  if (intensity > 0.0f &&
-      stem::trySpendFromCell(organism, perceptor, kPerceptorTransductionCostPerTick)) {
-    paid += kPerceptorTransductionCostPerTick;
-    perceptor.perceptIntensity = intensity;
-  }
-  mirrorPerceptor(organism, perceptor, true, paid);
+  const float range = senseConeRange(perceptor, cellSize) * diurnalRadiusScale(sunIntensity);
+  const float direction = campLocomotionBodyYaw(organism) + perceptor.senseConeDirection;
+  perceptor.perceptIntensity =
+      energonReceptorIntensity(energon, perceptor.worldX, perceptor.worldZ, range, direction,
+                               std::clamp(perceptor.senseConeHalfAngle, 0.0f, 3.14159265f));
+  mirrorPerceptor(organism, perceptor);
 }
 
 // --- Stem: passive taste --------------------------------------------------------------------
 
-// A cell with a specialised receptor reads that instead of tasting: the perceptor's cone (light
-// plus energon) and the actuator's resistance supersede passive taste.
+// A cell with a specialised receptor reads that instead of tasting: the perceptor's sense (light
+// plus energon in its cone) and the actuator's resistance supersede passive taste.
 bool hasSpecialisedReceptor(const SkeletonNode& node) {
   return node.neuron == NeuronType::Perceptor || node.neuron == NeuronType::Actuator;
 }
@@ -334,8 +319,28 @@ float tasteRadius(const SkeletonNode& node, float cellSize) {
 }
 
 float tasteCostPerTick(float tasteRadiusFactor) {
-  const float relative = std::max(0.0f, tasteRadiusFactor) / kStemTasteRadiusSeedFactor;
-  return kTasteBaseCostPerTick * std::pow(relative, kTasteCostRadiusExponent);
+  return senseAreaCostPerTick(tasteRadiusFactor, 3.14159265f);
+}
+
+float senseAreaCostPerTick(float radiusFactor, float halfAngle) {
+  constexpr float kPiRad = 3.14159265f;
+  const float relative = std::max(0.0f, radiusFactor) / kStemTasteRadiusSeedFactor;
+  const float sector = std::clamp(halfAngle, 0.0f, kPiRad) / kPiRad;
+  return kTasteBaseCostPerTick * sector * std::pow(relative, kTasteCostRadiusExponent);
+}
+
+float senseConeRange(const SkeletonNode& node, float cellSize) {
+  return cellSize * std::max(0.0f, node.senseConeRangeFactor);
+}
+
+float senseCostPerTick(const SkeletonNode& node) {
+  if (stemTastes(node)) {
+    return tasteCostPerTick(node.tasteRadiusFactor);
+  }
+  if (node.alive && node.neuron == NeuronType::Perceptor) {
+    return senseAreaCostPerTick(node.senseConeRangeFactor, node.senseConeHalfAngle);
+  }
+  return 0.0f;  // the actuator's resistance reading is free (it reads its own stroke)
 }
 
 float senseDrive(const Organism& organism, const SkeletonNode& node) {
@@ -355,7 +360,7 @@ float senseDrive(const Organism& organism, const SkeletonNode& node) {
 }
 
 void runReceptors(Organism& organism, const EnergonField& energon, float cellSize,
-                  float sunIntensity, Rng& rng) {
+                  float sunIntensity, Rng& /*rng*/) {
   organism.lastTasteSalience = 0.0f;
   organism.lastPerceptScanPaid = false;
   organism.lastPerceptBytesPaid = 0;
@@ -369,7 +374,7 @@ void runReceptors(Organism& organism, const EnergonField& energon, float cellSiz
     }
     node.tasteSalience = 0.0f;  // a specialised receptor supersedes taste: no stale reading
     if (node.neuron == NeuronType::Perceptor) {
-      scan(organism, node, energon, cellSize, sunIntensity, rng);
+      sense(organism, node, energon, cellSize, sunIntensity);
     }
   }
 }

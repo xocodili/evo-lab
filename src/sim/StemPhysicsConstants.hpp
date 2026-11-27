@@ -87,6 +87,14 @@ inline constexpr float kPushComputerFullDriveSeed = 0.0f;
 // through their return axons. No constant of its own.
 // Every drive on a socket the gen-0 body leaves empty: 0, so gen-0 does not fruit.
 inline constexpr float kPushEmptySocketDriveSeed = 0.0f;
+// Socket types (D71, 2026-11-27, Paul), gen-0 seed: the computer's bud site is its socket 2, the
+// perpendicular one, where the gen-0 cord leaves under the growth-room rule (2026-11-27 (a)).
+// Every socket holding a bond is a junction and every other socket a vent. Seed only.
+inline constexpr std::uint8_t kComputerBudSiteSocketSeed = 2;
+// The placenta's gen-0 seed (Question 12 revisited, 2026-11-27 (e)): its "hungry" template drives
+// every junction toward a cell it will build at the computer's hungry drive
+// (kPushComputerHungryDriveSeed, 1.0); every other drive is kPushEmptySocketDriveSeed (0). No
+// constant of its own.
 // Per-cell state-byte fuel weight: the perceptor's is tilted towards its own fill (other cells
 // keep kStemStateFuelWeightSeed).
 inline constexpr float kStemStateFuelWeightSeedPerceptor = 0.8f;  // gen-0 seed, approved by Paul 2026-11-25
