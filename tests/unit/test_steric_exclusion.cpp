@@ -16,8 +16,10 @@
 #include "sim/BarrenWorld.hpp"
 #include "sim/CellConstants.hpp"
 #include "sim/CellPopulation.hpp"
+#include "sim/Chaos.hpp"
 #include "sim/CollisionRules.hpp"
 #include "sim/Energon.hpp"
+#include "sim/OrganismKinematicBirth.hpp"
 #include "sim/OrganismParthenogenesis.hpp"
 #include "sim/SimConfig.hpp"
 #include "sim/StemPhysicsConstants.hpp"
@@ -28,12 +30,14 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <optional>
 #include <array>
 #include <cmath>
 #include <iostream>
 #include <map>
 #include <random>
 #include <span>
+#include <tuple>
 #include <vector>
 
 namespace {
@@ -161,7 +165,7 @@ struct StillTank {
 }  // namespace
 
 TEST_CASE("steric 1: a body forced into a fold keeps every cell a diameter apart",
-          "[steric][kinematics][engine]") {
+          "[steric][kinematics][engine][part][gate1]") {
   // Five-cell chain, bones a little longer than a diameter (as a camper's 1.05 cell sizes).
   constexpr float kDiameter = 1.0f;
   constexpr float kBone = 1.05f;
@@ -240,20 +244,24 @@ TEST_CASE("steric 1: a body forced into a fold keeps every cell a diameter apart
     }
   }
 
-  SECTION("a fold placed in one step (cells already crossed): bones keep their length") {
-    // A pose that has already passed through itself cannot be untangled by excluding points.
-    // Until 2026-11-27 the step ended with exclusion-only sweeps, so this section asserted that
-    // the cells ended a diameter apart: they did, on bones stretched by 0.74 (0.91 after a few
-    // steps), which the next FK put back at rest length, so the body snapped back every tick.
-    // That was the B1 tear (review 2026-11-26 (j)). Now collision and bones are solved
-    // together and the bones have the last word: every step ends at rest length, and the
-    // overlap the jam cannot undo stays visible as overlap (measured: closest pair 0.58-0.60
-    // of a diameter, the same every step: no snapping, nothing worse).
+  SECTION("a fold placed in one step (cells already crossed) is a stable jam, not resolved: "
+          "bones keep their length, the overlap stays as it was, nothing snaps") {
+    // The exception to this case's title, named as one (2026-11-28; QA 2026-11-27 minor 7). A pose
+    // that has already passed through itself cannot be untangled by excluding points. Until
+    // 2026-11-27 the step ended with exclusion-only sweeps, so this section asserted that the
+    // cells ended a diameter apart: they did, on bones stretched by 0.74 (0.91 after a few steps),
+    // which the next FK put back at rest length, so the body snapped back every tick. That was
+    // the B1 tear (review 2026-11-26 (j)). Now collision and bones are solved together and the
+    // bones have the last word: every step ends at rest length, and the overlap the jam cannot
+    // undo stays visible as overlap. Asserted: the overlap is real (closer than a diameter: the
+    // jam is reported, not hidden), every bone is at rest length on every step, and the closest
+    // pair holds still within 0.05 of its first value on every step (no snapping either way).
     auto nodes = freshNodes();
     kin::ArticulatedBodyState state = foldedState();
     float worstBone = 0.0f;
     float firstPair = 0.0f;
     float worstPair = 1.0e30f;
+    float bestPair = 0.0f;
     for (int tick = 0; tick < 20; ++tick) {
       runStep(true, true, nodes, state, {});
       worstBone = std::max(worstBone, kin::maxBoneLengthError(skeleton, std::span(nodes)));
@@ -261,15 +269,19 @@ TEST_CASE("steric 1: a body forced into a fold keeps every cell a diameter apart
         firstPair = minPairDistance(nodes);
       }
       worstPair = std::min(worstPair, minPairDistance(nodes));
+      bestPair = std::max(bestPair, minPairDistance(nodes));
     }
-    INFO("first pair " << firstPair << " worst pair " << worstPair << " worst bone " << worstBone);
+    INFO("first pair " << firstPair << " closest pair " << worstPair << " widest closest pair "
+                       << bestPair << " worst bone " << worstBone);
+    CHECK(firstPair < kDiameter - kContactTol);  // a jam: the overlap is there to see
     CHECK(worstBone < 1.0e-3f);
     CHECK(worstPair >= firstPair - 0.05f);
+    CHECK(bestPair <= firstPair + 0.05f);
   }
 }
 
 TEST_CASE("steric 2: the cross-body broad phase finds exactly the brute-force contacts",
-          "[steric][kinematics][engine]") {
+          "[steric][kinematics][engine][part][gate1]") {
   std::mt19937 rng(7);
   std::uniform_real_distribution<float> pos(-12.0f, 12.0f);
   std::vector<kin::KinematicNodePose> nodes(240);
@@ -339,7 +351,7 @@ TEST_CASE("steric 2: the cross-body broad phase finds exactly the brute-force co
 }
 
 TEST_CASE("steric 3: two campers pushed together separate to at least a diameter",
-          "[steric][kinematics]") {
+          "[steric][kinematics][part][gate1]") {
   StillTank tank;
   const std::uint32_t a = tank.seedAt(tank.siteX, tank.siteZ, 42);
   const std::uint32_t b = tank.seedAt(tank.siteX + 8.0f * kCell, tank.siteZ, 43);
@@ -348,10 +360,17 @@ TEST_CASE("steric 3: two campers pushed together separate to at least a diameter
 
   // Push b at a, 0.1 world units a tick for 150 ticks (it travels well past a's position), as
   // a rigid shove of its whole body before each tick.
+  const float aStartX = tank.population.findById(a)->rootWorldX();
+  const float aStartZ = tank.population.findById(a)->rootWorldZ();
+  const float pushX0 = aStartX - tank.population.findById(b)->rootWorldX();
+  const float pushZ0 = aStartZ - tank.population.findById(b)->rootWorldZ();
+  const float pushLen0 = std::hypot(pushX0, pushZ0);
+  bool contactAtEnd = false;
   float worstCross = 1.0e30f;
   float worstIntra = 1.0e30f;
   float closestCentres = 1.0e30f;
   int contactTicks = 0;
+  int firstContact = -1;
   for (int t = 0; t < 150; ++t) {
     evolab::Organism* pushed = tank.population.findById(b);
     const evolab::Organism* target = tank.population.findById(a);
@@ -366,27 +385,44 @@ TEST_CASE("steric 3: two campers pushed together separate to at least a diameter
       node.worldZ += dz / len * 0.1f;
     }
     tank.step();
-    if (tank.population.lastStericReport().contactPairs > 0) {
+    contactAtEnd = tank.population.lastStericReport().contactPairs > 0;
+    if (contactAtEnd) {
       ++contactTicks;
+      firstContact = firstContact < 0 ? t : firstContact;
     }
     worstCross = std::min(worstCross, minCrossOrganismDistance(tank.population.organisms()));
     for (const evolab::Organism& organism : tank.population.organisms()) {
       worstIntra = std::min(worstIntra, minLiveCellDistance(organism));
     }
   }
+  const int pressTicks = firstContact < 0 ? 0 : 150 - firstContact;
+  // How far b's root got along the original push line, measured from a's starting centre.
+  const evolab::Organism* pushedEnd = tank.population.findById(b);
+  REQUIRE(pushedEnd != nullptr);
+  const float pastCentre = ((pushedEnd->rootWorldX() - aStartX) * pushX0 +
+                            (pushedEnd->rootWorldZ() - aStartZ) * pushZ0) /
+                           pushLen0;
   std::cout << "[steric 3] closestRoots=" << closestCentres << " contactTicks=" << contactTicks
+            << " firstContact=" << firstContact << " pressTicks=" << pressTicks
+            << " pastCentre=" << pastCentre << " contactAtEnd=" << contactAtEnd
             << " worstCross=" << worstCross << " worstIntra=" << worstIntra << '\n';
-  // They were pressed together: in contact for most of the push. (Until 2026-11-26 this read
-  // closestRoots < 2 cells; how close the two roots get depends on how b slides round a, which
-  // continuous detection changed: a's tumbling tail is now stopped against b instead of being
-  // pushed out of it from inside. Seed 42: 1.46 before, 2.66 after.)
-  CHECK(contactTicks >= 50);
+  // They were pressed together. Until 2026-11-26 this read closestRoots < 2 cells (how close the
+  // two roots get depends on how b slides round a, which continuous detection changed); then
+  // only "in contact on 50 of 150 ticks", which a glancing pass also meets (audit 2026-11-27).
+  // Since 2026-11-28 the pressure itself (audit 2026-11-27): once they touch, the shove keeps
+  // them in contact on a majority of the remaining push ticks, for at least 30 ticks; and at the
+  // end b is still held against a or has been pushed past a's starting centre line (slid round
+  // it), so the separation below is held against pressure, not reached by drifting apart.
+  REQUIRE(firstContact >= 0);
+  CHECK(pressTicks >= 30);
+  CHECK(contactTicks * 2 > pressTicks);
+  CHECK((contactAtEnd || pastCentre > 0.0f));
   CHECK(worstCross >= kCell - kContactTol);
   CHECK(worstIntra >= kCell - kContactTol);
 }
 
 TEST_CASE("steric 4: a gen-0 camper at rest is unchanged by the exclusion",
-          "[steric][kinematics]") {
+          "[steric][kinematics][part][gate1]") {
   StillTank tank;
   const std::uint32_t id = tank.seedAt(tank.siteX, tank.siteZ, 42);
   evolab::Organism& camper = *tank.population.findById(id);
@@ -433,7 +469,7 @@ TEST_CASE("steric 4: a gen-0 camper at rest is unchanged by the exclusion",
   }
 }
 
-TEST_CASE("steric 5: the mouth still bites food it touches", "[steric][kinematics][taste]") {
+TEST_CASE("steric 5: the mouth still bites food it touches", "[steric][kinematics][taste][part][gate1]") {
   StillTank tank;
   const std::uint32_t id = tank.seedAt(tank.siteX, tank.siteZ, 42);
   // A second camper parked against the first: bodies in contact must not block the bite.
@@ -466,165 +502,176 @@ TEST_CASE("steric 5: the mouth still bites food it touches", "[steric][kinematic
 }
 
 TEST_CASE("steric 6: through gestation the parent drags its bud and they never overlap",
-          "[steric][kinematics][budding]") {
-  StillTank tank;
-  const std::uint32_t id = tank.seedAt(tank.siteX, tank.siteZ, 42);
-  evolab::Organism& parent = *tank.population.findById(id);
+          "[steric][kinematics][budding][part][gate2]") {
+  for (int extraTicks = 0; extraTicks < 20; ++extraTicks) {
+    StillTank tank;
+    const std::uint32_t id = tank.seedAt(tank.siteX, tank.siteZ, 42);
+    evolab::Organism& parent = *tank.population.findById(id);
 
-  // Start a bud and build every step but the last (test_budding's fixture pattern), so the bud
-  // stays attached on its cord while the parent moves.
-  evolab::Rng rng = evolab::chaosSpawnRng(7, 99);
-  REQUIRE(evolab::initiateBud(parent, parent.computerNodeId, kCell, 1, rng, {}));
-  evolab::SkeletonNode* placenta = parent.findNode(parent.buds.front().placentaNodeId);
-  REQUIRE(placenta != nullptr);
-  placenta->store.assign(evolab::kParthenogenesisChildEndowmentBytes + 10000u,
-                         evolab::kNeuronConfidenceNeutral);
-  placenta->ledgerBirthIn += placenta->store.size();
-  const std::size_t steps = parent.buds.front().genome.fruiting.buildOrder.size();
-  REQUIRE(steps >= 2);
-  while (parent.buds.front().nextStep + 1 < steps) {
-    REQUIRE(evolab::tryBuildStep(parent, 0, rng));
-  }
-  REQUIRE(!evolab::budPlanComplete(parent.buds.front()));
-  const std::uint32_t placentaId = parent.buds.front().placentaNodeId;
-  std::vector<std::uint32_t> budCells{placentaId};
-  for (std::uint32_t cell : parent.buds.front().builtNodeIds) {
-    if (cell != 0) {
-      budCells.push_back(cell);
+    // Start a bud and build every step but the last (test_budding's fixture pattern), so the bud
+    // stays attached on its cord while the parent moves.
+    evolab::Rng rng = evolab::chaosSpawnRng(7, 99);
+    REQUIRE(evolab::initiateBud(parent, parent.computerNodeId, kCell, 1, rng, {}));
+    evolab::SkeletonNode* placenta = parent.findNode(parent.buds.front().placentaNodeId);
+    REQUIRE(placenta != nullptr);
+    placenta->store.assign(evolab::kParthenogenesisChildEndowmentBytes + 10000u,
+                           evolab::kNeuronConfidenceNeutral);
+    placenta->ledgerBirthIn += placenta->store.size();
+    const std::size_t steps = parent.buds.front().genome.fruiting.buildOrder.size();
+    REQUIRE(steps >= 2);
+    while (parent.buds.front().nextStep + 1 < steps) {
+      REQUIRE(evolab::tryBuildStep(parent, 0, rng));
     }
-  }
-  REQUIRE(budCells.size() >= 3);
-
-  // Every bud cell, the placenta and the cord bone are in the parent's kinematic skeleton.
-  parent.updateKinematics(tank.world, kCell, kHeight);
-  REQUIRE(parent.kinematicsSkeletonScratchValid_);
-  for (std::uint32_t cell : budCells) {
-    CHECK(parent.kinematicsSkeletonScratch_.hasJoint(cell));
-  }
-
-  // Drive the parent: a stroke at its actuator along the spine and a steady turn.
-  const evolab::SkeletonNode* hub = parent.findNode(parent.computerNodeId);
-  REQUIRE(hub != nullptr);
-  std::map<std::uint32_t, float> hubDistance;
-  for (std::uint32_t cell : budCells) {
-    const evolab::SkeletonNode* node = parent.findNode(cell);
-    hubDistance[cell] = std::hypot(node->worldX - hub->worldX, node->worldZ - hub->worldZ);
-  }
-  const float startX = hub->worldX;
-  const float startZ = hub->worldZ;
-  const float startYaw = parent.bodyDynamics.rootWorldYaw;
-  float worstPair = 1.0e30f;
-  float worstFollow = 0.0f;
-  float worstCord = 0.0f;
-  for (int t = 0; t < 300; ++t) {
-    const evolab::SkeletonNode* mouth = parent.findNode(parent.rootNodeId);
-    const evolab::SkeletonNode* actuator = parent.findNode(4);
-    REQUIRE(mouth != nullptr);
-    REQUIRE(actuator != nullptr);
-    const float sx = mouth->worldX - actuator->worldX;
-    const float sz = mouth->worldZ - actuator->worldZ;
-    const float len = std::hypot(sx, sz);
-    parent.pendingImpulseNodeId = actuator->id;
-    parent.pendingImpulseX = sx / len * 0.05f;
-    parent.pendingImpulseZ = sz / len * 0.05f;
-    parent.bodyDynamics.rootYawRate = 0.004f;
-    parent.updateKinematics(tank.world, kCell, kHeight);
-
-    worstPair = std::min(worstPair, minLiveCellDistance(parent));
-    hub = parent.findNode(parent.computerNodeId);
-    for (std::uint32_t cell : budCells) {
-      const evolab::SkeletonNode* node = parent.findNode(cell);
-      const float d = std::hypot(node->worldX - hub->worldX, node->worldZ - hub->worldZ);
-      worstFollow = std::max(worstFollow, std::abs(d - hubDistance[cell]));
-    }
-    const evolab::SkeletonNode* cordEnd = parent.findNode(placentaId);
-    for (const evolab::SkeletonLink& link : parent.skeletonLinks()) {
-      if (link.parentNodeId == parent.computerNodeId && link.childNodeId == placentaId) {
-        worstCord = std::max(worstCord, std::abs(std::hypot(cordEnd->worldX - hub->worldX,
-                                                            cordEnd->worldZ - hub->worldZ) -
-                                                 link.restLength));
+    REQUIRE(!evolab::budPlanComplete(parent.buds.front()));
+    const std::uint32_t placentaId = parent.buds.front().placentaNodeId;
+    std::vector<std::uint32_t> budCells{placentaId};
+    for (std::uint32_t cell : parent.buds.front().builtNodeIds) {
+      if (cell != 0) {
+        budCells.push_back(cell);
       }
     }
-  }
-  const float travelled = std::hypot(hub->worldX - startX, hub->worldZ - startZ);
-  const float turned = std::abs(kin::normalizeAngle(parent.bodyDynamics.rootWorldYaw - startYaw));
-  std::cout << "[steric 6] travelled=" << travelled << " turned=" << turned
-            << " worstPair=" << worstPair << " worstFollow=" << worstFollow
-            << " worstCord=" << worstCord << '\n';
-  CHECK(travelled > 5.0f * kCell);
-  CHECK(turned > 0.3f);
-  CHECK(worstPair >= kCell - kContactTol);  // parent and bud never overlap
-  CHECK(worstFollow < 0.5f * kCell);        // the bud keeps its place on the body: dragged
-  CHECK(worstCord < 0.05f);                 // through the cord bone, held at its rest length
+    REQUIRE(budCells.size() >= 3);
 
-  // Abscission: the last step and the cut. No cell of the child jumps by a cell or more. The
-  // child keeps the bud's pose at release (docs/RESEARCH-LOG.md 2026-11-26 (d); exact continuity
-  // is test_body_continuity's); what is printed here is one whole tick, the parent's motion and
-  // the last build step included.
-  std::map<std::uint32_t, std::pair<float, float>> lastPose;  // locus id -> position
-  // The parent's frame before the tick (its mouth and yaw): the jump is measured net of the
-  // body's own rigid motion over the tick (a tumble on that tick turns the whole body, bud
-  // included, by up to ~0.7 rad: 2.2 at the bud for the draw this build makes).
-  const evolab::SkeletonNode* mouthBefore = parent.findNode(parent.rootNodeId);
-  REQUIRE(mouthBefore != nullptr);
-  const float frameX = mouthBefore->worldX;
-  const float frameZ = mouthBefore->worldZ;
-  const float frameYaw = parent.bodyDynamics.rootWorldYaw;
-  const auto& bud = parent.buds.front();
-  for (std::size_t i = 0; i < bud.builtNodeIds.size(); ++i) {
-    if (const evolab::SkeletonNode* node = parent.findNode(bud.builtNodeIds[i])) {
-      lastPose[bud.genome.morphology.loci[i].nodeId] = {node->worldX, node->worldZ};
+    // Every bud cell, the placenta and the cord bone are in the parent's kinematic skeleton.
+    parent.updateKinematics(tank.world, kCell, kHeight);
+    REQUIRE(parent.kinematicsSkeletonScratchValid_);
+    for (std::uint32_t cell : budCells) {
+      CHECK(parent.kinematicsSkeletonScratch_.hasJoint(cell));
     }
-  }
-  tank.step();
-  if (tank.population.lastReproductionReport().births != 1) {
+
+    // Drive the parent: a stroke at its actuator along the spine and a steady turn.
+    const evolab::SkeletonNode* hub = parent.findNode(parent.computerNodeId);
+    REQUIRE(hub != nullptr);
+    std::map<std::uint32_t, float> hubDistance;
+    for (std::uint32_t cell : budCells) {
+      const evolab::SkeletonNode* node = parent.findNode(cell);
+      hubDistance[cell] = std::hypot(node->worldX - hub->worldX, node->worldZ - hub->worldZ);
+    }
+    const float startX = hub->worldX;
+    const float startZ = hub->worldZ;
+    const float startYaw = parent.bodyDynamics.rootWorldYaw;
+    float worstPair = 1.0e30f;
+    float worstFollow = 0.0f;
+    float worstCord = 0.0f;
+    for (int t = 0; t < 300; ++t) {
+      const evolab::SkeletonNode* mouth = parent.findNode(parent.rootNodeId);
+      const evolab::SkeletonNode* actuator = parent.findNode(4);
+      REQUIRE(mouth != nullptr);
+      REQUIRE(actuator != nullptr);
+      const float sx = mouth->worldX - actuator->worldX;
+      const float sz = mouth->worldZ - actuator->worldZ;
+      const float len = std::hypot(sx, sz);
+      parent.pendingImpulseNodeId = actuator->id;
+      parent.pendingImpulseX = sx / len * 0.05f;
+      parent.pendingImpulseZ = sz / len * 0.05f;
+      parent.bodyDynamics.rootYawRate = 0.004f;
+      parent.updateKinematics(tank.world, kCell, kHeight);
+
+      worstPair = std::min(worstPair, minLiveCellDistance(parent));
+      hub = parent.findNode(parent.computerNodeId);
+      for (std::uint32_t cell : budCells) {
+        const evolab::SkeletonNode* node = parent.findNode(cell);
+        const float d = std::hypot(node->worldX - hub->worldX, node->worldZ - hub->worldZ);
+        worstFollow = std::max(worstFollow, std::abs(d - hubDistance[cell]));
+      }
+      const evolab::SkeletonNode* cordEnd = parent.findNode(placentaId);
+      for (const evolab::SkeletonLink& link : parent.skeletonLinks()) {
+        if (link.parentNodeId == parent.computerNodeId && link.childNodeId == placentaId) {
+          worstCord = std::max(worstCord, std::abs(std::hypot(cordEnd->worldX - hub->worldX,
+                                                              cordEnd->worldZ - hub->worldZ) -
+                                                   link.restLength));
+        }
+      }
+    }
+    const float travelled = std::hypot(hub->worldX - startX, hub->worldZ - startZ);
+    const float turned = std::abs(kin::normalizeAngle(parent.bodyDynamics.rootWorldYaw - startYaw));
+    std::cout << "[steric 6] travelled=" << travelled << " turned=" << turned
+              << " worstPair=" << worstPair << " worstFollow=" << worstFollow
+              << " worstCord=" << worstCord << '\n';
+    CHECK(travelled > 5.0f * kCell);
+    CHECK(turned > 0.3f);
+    CHECK(worstPair >= kCell - kContactTol);  // parent and bud never overlap
+    CHECK(worstFollow < 0.5f * kCell);        // the bud keeps its place on the body: dragged
+    CHECK(worstCord < 0.05f);                 // through the cord bone, held at its rest length
+
+    // Abscission: the last step and the cut. No cell of the child jumps by a cell or more. The
+    // child keeps the bud's pose at release (docs/RESEARCH-LOG.md 2026-11-26 (d); exact continuity
+    // is test_body_continuity's); what is printed here is one whole tick, the parent's motion and
+    // the last build step included.
+    std::map<std::uint32_t, std::pair<float, float>> lastPose;  // locus id -> position
+    // The parent's frame before the tick (its mouth and yaw): the jump is measured net of the
+    // body's own rigid motion over the tick (a tumble on that tick turns the whole body, bud
+    // included, by up to ~0.7 rad: 2.2 at the bud for the draw this build makes).
+    const evolab::SkeletonNode* mouthBefore = parent.findNode(parent.rootNodeId);
+    REQUIRE(mouthBefore != nullptr);
+    const float frameX = mouthBefore->worldX;
+    const float frameZ = mouthBefore->worldZ;
+    const float frameYaw = parent.bodyDynamics.rootWorldYaw;
+    const auto& bud = parent.buds.front();
+    for (std::size_t i = 0; i < bud.builtNodeIds.size(); ++i) {
+      if (const evolab::SkeletonNode* node = parent.findNode(bud.builtNodeIds[i])) {
+        lastPose[bud.genome.morphology.loci[i].nodeId] = {node->worldX, node->worldZ};
+      }
+    }
     // The cut fails at the world entropy rate and then makes a colony (nothing is released).
-    WARN("no birth on the last step (failed cut: colony); abscission continuity not measured");
+    // Until 2026-11-28 a failed cut ended the case with a WARN, so the abscission half could be
+    // skipped silently. Now the whole fixture is rebuilt with the world clock advanced by 1, 2,
+    // ... ticks before the cut tick (the world's tick seed draws the cut; nothing else in the
+    // still tank moves), and the first that cuts clean is measured: the half always runs.
+    for (int k = 0; k < extraTicks; ++k) {
+      tank.world.tick();
+    }
+    tank.step();
+    if (tank.population.lastReproductionReport().births != 1) {
+      continue;  // a failed cut: a colony; draw the cut again
+    }
+    StillTank& born = tank;
+    const evolab::Organism* child = nullptr;
+    for (const evolab::Organism& organism : born.population.organisms()) {
+      if (organism.id != id) {
+        child = &organism;
+      }
+    }
+    REQUIRE(child != nullptr);
+    const evolab::Organism* after = born.population.findById(id);
+    REQUIRE(after != nullptr);
+    const evolab::SkeletonNode* mouthAfter = after->findNode(after->rootNodeId);
+    REQUIRE(mouthAfter != nullptr);
+    const float turn = after->bodyDynamics.rootWorldYaw - frameYaw;
+    const float c = std::cos(turn);
+    const float sn = std::sin(turn);
+    float worstJump = 0.0f;     // in the world
+    float worstInFrame = 0.0f;  // net of the parent's rigid motion over the tick
+    for (const evolab::SkeletonNode& node : child->nodes) {
+      const auto it = lastPose.find(node.id);
+      if (it != lastPose.end()) {
+        worstJump = std::max(worstJump, std::hypot(node.worldX - it->second.first,
+                                                   node.worldZ - it->second.second));
+        const float lx = it->second.first - frameX;
+        const float lz = it->second.second - frameZ;
+        const float carriedX = mouthAfter->worldX + lx * c + lz * sn;
+        const float carriedZ = mouthAfter->worldZ + lz * c - lx * sn;
+        worstInFrame = std::max(worstInFrame,
+                                std::hypot(node.worldX - carriedX, node.worldZ - carriedZ));
+      }
+    }
+    std::cout << "[steric 6] abscission worstJump=" << worstJump << " inBodyFrame=" << worstInFrame
+              << " parentTumbled=" << after->lastTumbled << " extraTicks=" << extraTicks << '\n';
+    CHECK(worstInFrame < kCell);
+    // A newborn keeps the bud's pose, which the parent's solve kept a diameter apart; its own
+    // body step keeps it so.
+    const std::uint32_t childId = child->id;
+    born.step();
+    child = born.population.findById(childId);
+    REQUIRE(child != nullptr);
+    CHECK(minLiveCellDistance(*child) >= kCell - kContactTol);
     return;
   }
-  const evolab::Organism* child = nullptr;
-  for (const evolab::Organism& organism : tank.population.organisms()) {
-    if (organism.id != id) {
-      child = &organism;
-    }
-  }
-  REQUIRE(child != nullptr);
-  const evolab::Organism* after = tank.population.findById(id);
-  REQUIRE(after != nullptr);
-  const evolab::SkeletonNode* mouthAfter = after->findNode(after->rootNodeId);
-  REQUIRE(mouthAfter != nullptr);
-  const float turn = after->bodyDynamics.rootWorldYaw - frameYaw;
-  const float c = std::cos(turn);
-  const float sn = std::sin(turn);
-  float worstJump = 0.0f;     // in the world
-  float worstInFrame = 0.0f;  // net of the parent's rigid motion over the tick
-  for (const evolab::SkeletonNode& node : child->nodes) {
-    const auto it = lastPose.find(node.id);
-    if (it != lastPose.end()) {
-      worstJump = std::max(worstJump, std::hypot(node.worldX - it->second.first,
-                                                 node.worldZ - it->second.second));
-      const float lx = it->second.first - frameX;
-      const float lz = it->second.second - frameZ;
-      const float carriedX = mouthAfter->worldX + lx * c + lz * sn;
-      const float carriedZ = mouthAfter->worldZ + lz * c - lx * sn;
-      worstInFrame = std::max(worstInFrame,
-                              std::hypot(node.worldX - carriedX, node.worldZ - carriedZ));
-    }
-  }
-  std::cout << "[steric 6] abscission worstJump=" << worstJump << " inBodyFrame=" << worstInFrame
-            << " parentTumbled=" << after->lastTumbled << '\n';
-  CHECK(worstInFrame < kCell);
-  // A newborn keeps the bud's pose, which the parent's solve kept a diameter apart; its own
-  // body step keeps it so.
-  const std::uint32_t childId = child->id;
-  tank.step();
-  child = tank.population.findById(childId);
-  REQUIRE(child != nullptr);
-  CHECK(minLiveCellDistance(*child) >= kCell - kContactTol);
+  FAIL("no clean cut in 20 draws of the cut (each fails with p = 3%)");
 }
 
 TEST_CASE("steric 7: a joint swung across a neighbour in one tick stays on its side (purse)",
-          "[steric][kinematics][engine]") {
+          "[steric][kinematics][engine][part][gate1]") {
   // Five-cell chain (bones 1.05, diameter 1.0, as steric 1), root pinned, curled so that cell 5
   // lies beside cell 1. A hard muscle (stiffness 1, no damping) then turns the last joint by
   // +1.16 rad in one tick, which swings cell 5 about cell 4 straight across cell 1: the body
@@ -700,7 +747,7 @@ TEST_CASE("steric 7: a joint swung across a neighbour in one tick stays on its s
 }
 
 TEST_CASE("steric 8: two campers driven through each other in one tick do not jam",
-          "[steric][kinematics]") {
+          "[steric][kinematics][part][gate1]") {
   StillTank tank;
   const std::uint32_t a = tank.seedAt(tank.siteX, tank.siteZ, 42);
   const std::uint32_t b = tank.seedAt(tank.siteX + 6.0f * kCell, tank.siteZ, 43);
@@ -743,6 +790,12 @@ TEST_CASE("steric 8: two campers driven through each other in one tick do not ja
             << " substeps=" << tank.population.lastStericReport().substeps << '\n';
   CHECK(tank.population.lastStericReport().crossings > 0);  // the end pose alone would fail
   CHECK(tank.population.lastStericReport().substeps > 1);
+  // The sub-step count is clamped at kMaxCrossBodySubsteps (CollisionRules.hpp). At the clamp a
+  // sub-step is longer than half the thinnest meeting pair's radius, so the guarantee the pass is
+  // built on (no shape can pass another within a sub-step) does not hold for this tick, and the
+  // outcome below would rest on luck. Until 2026-11-28 only substeps > 1 was asserted (audit
+  // 2026-11-27: it is 64, the clamp).
+  CHECK(tank.population.lastStericReport().substeps < evolab::kMaxCrossBodySubsteps);
   CHECK(sideAfter > -kCell);  // stopped against a (or sliding by it), not through
   CHECK(worstAfterTick >= kCell - kContactTol);
 
@@ -756,7 +809,120 @@ TEST_CASE("steric 8: two campers driven through each other in one tick do not ja
   CHECK(worst >= kCell - kContactTol);
 }
 
-TEST_CASE("steric 9: collision response rules (pair classes)", "[steric][collision]") {
+TEST_CASE("steric 10: three bodies in a mutual contact resolve identically under all six "
+          "orderings",
+          "[steric][kinematics][order][part][gate1]") {
+  // Three gen-0 kites at the corners of a triangle, each moved toward the centre in one tick, so
+  // that every pair of them ends in contact. The cross-body pass is run on the six orderings of
+  // the population, and on each with every body's cells and axons in reverse order too: every
+  // cell must end at the same place to the bit, and the pass report must be the same (law 2 at
+  // the part level; 2026-11-28, the pass made simultaneous). Two travels: one that ends in
+  // overlap after a few sub-steps and one sub-stepped through bone crossings, both below the
+  // sub-step clamp (so the no-tunnelling bound holds).
+  StillTank tank;
+  const std::array<std::uint32_t, 3> ids{7u, 3u, 12u};  // not in corner order
+  constexpr float kStartRadius = 2.4f;
+  struct Body {
+    evolab::Organism organism;
+    float dirX = 0.0f;  // unit, toward the centre
+    float dirZ = 0.0f;
+  };
+  std::vector<Body> bodies;
+  for (std::size_t k = 0; k < ids.size(); ++k) {
+    const float angle = 0.3f + static_cast<float>(k) * 6.2831853f / 3.0f;
+    const float x = tank.siteX + std::sin(angle) * kStartRadius;
+    const float z = tank.siteZ + std::cos(angle) * kStartRadius;
+    const float yaw = 0.7f * static_cast<float>(k) + 0.2f;
+    evolab::Organism organism = evolab::makeCamperOrganism(
+        ids[k], x, z, 1.0f, 100000, 0, evolab::nominalBoneLength(kCell), yaw);
+    organism.alive = true;
+    evolab::Rng rng(5 + k);
+    organism.finalizeSpawn(rng);
+    evolab::initializeArticulatedSpawnPose(organism, tank.world, kCell, kHeight, yaw);
+    bodies.push_back({organism, -std::sin(angle), -std::cos(angle)});
+  }
+
+  using Pose = std::map<std::pair<std::uint32_t, std::uint32_t>, std::pair<float, float>>;
+  struct Outcome {
+    Pose pose;
+    std::tuple<std::size_t, std::size_t, std::size_t, int, int> report;
+    bool operator==(const Outcome& other) const {
+      return pose == other.pose && report == other.report;
+    }
+  };
+  // Every pair of bodies has a cell pair closer than a diameter (at the end pose, before the
+  // pass), and the closest cross-body pair after it.
+  bool mutualContact = true;
+  float worstAfter = 1.0e30f;
+  const auto run = [&](const std::array<std::size_t, 3>& order, bool reverseInside,
+                       float travel) {
+    std::vector<evolab::Organism> population;
+    for (const std::size_t k : order) {
+      population.push_back(bodies[k].organism);
+      if (reverseInside) {
+        std::reverse(population.back().nodes.begin(), population.back().nodes.end());
+        std::reverse(population.back().neuralAxons.begin(), population.back().neuralAxons.end());
+      }
+    }
+    evolab::PopulationStericScratch scratch;
+    evolab::capturePopulationStartPose(population, scratch);
+    for (std::size_t i = 0; i < population.size(); ++i) {
+      const Body& body = bodies[order[i]];
+      for (evolab::SkeletonNode& node : population[i].nodes) {
+        node.worldX += body.dirX * travel;
+        node.worldZ += body.dirZ * travel;
+      }
+    }
+    for (std::size_t i = 0; i < population.size(); ++i) {
+      for (std::size_t j = i + 1; j < population.size(); ++j) {
+        mutualContact = mutualContact &&
+                        minCrossOrganismDistance({population[i], population[j]}) < kCell;
+      }
+    }
+    const evolab::PopulationStericReport report =
+        evolab::resolvePopulationStericExclusion(population, tank.world, kCell, kHeight, scratch);
+    worstAfter = std::min(worstAfter, minCrossOrganismDistance(population));
+    Outcome out;
+    for (const evolab::Organism& organism : population) {
+      for (const evolab::SkeletonNode& node : organism.nodes) {
+        out.pose[{organism.id, node.id}] = {node.worldX, node.worldZ};
+      }
+    }
+    out.report = {report.contactPairs, report.sweptContacts, report.crossings, report.substeps,
+                  report.bodiesMoved};
+    return out;
+  };
+
+  for (const float travel : {1.1f, 1.4f}) {
+    mutualContact = true;
+    worstAfter = 1.0e30f;
+    const Outcome reference = run({0, 1, 2}, false, travel);
+    int orderings = 0;
+    int same = 0;
+    std::array<std::size_t, 3> order{0, 1, 2};
+    do {
+      for (const bool reverseInside : {false, true}) {
+        ++orderings;
+        same += run(order, reverseInside, travel) == reference ? 1 : 0;
+      }
+    } while (std::next_permutation(order.begin(), order.end()));
+    const int substeps = std::get<3>(reference.report);
+    std::cout << "[steric 10] travel=" << travel << " contacts=" << std::get<0>(reference.report)
+              << " crossings=" << std::get<2>(reference.report) << " substeps=" << substeps
+              << " bodiesMoved=" << std::get<4>(reference.report) << " mutualContact="
+              << mutualContact << " same=" << same << "/" << orderings
+              << " worstAfter=" << worstAfter << '\n';
+    REQUIRE(mutualContact);
+    CHECK(std::get<4>(reference.report) == 3);
+    CHECK(orderings == 12);
+    CHECK(same == orderings);
+    CHECK(worstAfter >= kCell - kContactTol);
+    CHECK(substeps > 1);
+    CHECK(substeps < evolab::kMaxCrossBodySubsteps);
+  }
+}
+
+TEST_CASE("steric 9: collision response rules (pair classes)", "[steric][collision][part][gate1]") {
   using evolab::ColliderClass;
   const auto cell = [](std::uint32_t body, std::uint32_t id) {
     return col::Collider::circle({}, {}, 0.6f, body, id,

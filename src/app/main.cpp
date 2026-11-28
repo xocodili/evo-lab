@@ -18,8 +18,14 @@ int main(int argc, char** argv) {
       return 0;
     }
 
+    if (!args.saveGen0GenomePath.empty()) {
+      return evolab::writeGen0Genome(args);
+    }
+    if (!args.headless && (!args.genomePath.empty() || !args.saveGenomesDir.empty())) {
+      throw std::runtime_error("--genome and --save-genomes need --headless");
+    }
     if (args.headless) {
-      if (args.debugIntervalMs > 0) {
+      if (args.debugIntervalMs > 0 || !args.genomePath.empty() || !args.saveGenomesDir.empty()) {
         return evolab::runHeadlessDebugSession(args);
       }
       return evolab::runHeadlessSmoke(args);

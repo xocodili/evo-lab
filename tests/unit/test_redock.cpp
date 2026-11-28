@@ -17,6 +17,8 @@
 
 #include "engine/core/kinematics/Math.hpp"
 #include "engine/core/random/Random.hpp"
+#include "sim/LocalFrames.hpp"
+#include "sim/StemBinding.hpp"
 #include "sim/AxonBones.hpp"
 #include "sim/BarrenWorld.hpp"
 #include "sim/CampTopology.hpp"
@@ -71,9 +73,12 @@ struct Fixture {
 
 // See the header comment. `loseDiagonal`: the M <-> A axons are removed first (the kite stays
 // one piece through its sides).
-Fixture makeFixture(bool loseDiagonal) {
-  evolab::Organism o = evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 100000, 0,
-                                                  evolab::nominalBoneLength(kCell), 0.0f);
+// `hand`: the kite of that hand (a left-handed kite is the mirror image, D98).
+Fixture makeFixture(bool loseDiagonal, evolab::Handedness hand = evolab::Handedness::Right) {
+  evolab::Genome kite = evolab::gen0KiteGenome(evolab::nominalBoneLength(kCell));
+  kite.organism.handedness = hand;
+  evolab::Organism o = evolab::assembleOrganismFromGenome(kite, 1, 0.0f, 0.0f, 1.0f, 100000, 0,
+                                                          0.0f);  // makeCamperOrganism's path
   o.alive = true;
   evolab::Rng rng(5);
   o.finalizeSpawn(rng);
@@ -134,8 +139,10 @@ float tipTurnAt(const evolab::Organism& o, const evolab::NeuralAxon& stick, std:
       evolab::frameTurnToWorldDirection(o, cellId, 0.0f));
 }
 
-float socketDelta(std::uint8_t socket, float turn) {
-  return engine::core::kinematics::normalizeAngle(evolab::hubSocketAngleRad(0.0f, socket) - turn);
+// The turn from `turn` (link frame, at the cell) to the cell's socket, through its frame (D98).
+float socketDelta(const evolab::Organism& o, std::uint32_t cellId, std::uint8_t socket, float turn) {
+  return engine::core::kinematics::normalizeAngle(
+      evolab::socketLinkTurn(evolab::cellSocketFrame(*o.findNode(cellId)), socket) - turn);
 }
 
 std::vector<std::uint8_t> freeJunctions(const evolab::Organism& o, std::uint32_t cellId) {
@@ -166,7 +173,7 @@ bool binomialWithin(int observed, int trials, double p, double sds = 4.0) {
 }  // namespace
 
 TEST_CASE("redock 1: the fixture: one open end touches another cell of its own body",
-          "[redock][hgt]") {
+          "[redock][hgt][part][gate1]") {
   Fixture f = makeFixture(true);
   const evolab::HgtDockPassReport report = pass(f.body, 1, 1, 0.0f);
   CHECK(report.candidates == 1);
@@ -181,7 +188,7 @@ TEST_CASE("redock 1: the fixture: one open end touches another cell of its own b
 
 TEST_CASE("redock 2: a re-dock goes into the free junction nearest the tip, pays the insertion "
           "and seats its bone where the cells are",
-          "[redock][hgt]") {
+          "[redock][hgt][part][gate1]") {
   Fixture f = makeFixture(true);
   evolab::Organism& o = f.body;
   const std::uint8_t expected = freeJunctions(o, A).front();
@@ -207,7 +214,8 @@ TEST_CASE("redock 2: a re-dock goes into the free junction nearest the tip, pays
   CHECK(std::fabs(axon.boneRestLength - distance) < 1.0e-4f);
   const float measured = std::atan2(a.worldX - m.worldX, a.worldZ - m.worldZ);
   CHECK(std::fabs(engine::core::kinematics::normalizeAngle(
-            evolab::frameTurnToWorldDirection(o, M, axon.boneAngle) - measured)) < 1.0e-3f);
+            evolab::frameTurnToWorldDirection(o, M, evolab::axonBoneLinkTurn(o, axon, M)) -
+            measured)) < 1.0e-3f);
   CHECK_FALSE(axon.boneMuscle);
   CHECK(o.bonePairs().size() == pairs + 1);  // the M - A pair is back
   // The insertion: A paid it, the axon holds it (D55); nothing made or lost. Its price is
@@ -225,7 +233,7 @@ TEST_CASE("redock 2: a re-dock goes into the free junction nearest the tip, pays
 }
 
 TEST_CASE("redock 3: no free junction, no re-dock: never into a vent, a bud site or a flagellum",
-          "[redock][hgt][socket-types]") {
+          "[redock][hgt][socket-types][part][gate1]") {
   SECTION("the full kite: every junction of A holds a bond") {
     Fixture f = makeFixture(false);
     const std::uint64_t store = storeOf(f.body);
@@ -266,7 +274,7 @@ TEST_CASE("redock 3: no free junction, no re-dock: never into a vent, a bud site
   }
 }
 
-TEST_CASE("redock 4: no room for the new bone, no re-dock", "[redock][hgt][growth]") {
+TEST_CASE("redock 4: no room for the new bone, no re-dock", "[redock][hgt][growth][part][gate1]") {
   Fixture f = makeFixture(true);
   // A live cell of the same body (no bonds, every socket a vent) in the way of the M - A bone,
   // off the stick's tip region (it touches the stick's base third only, so it is no candidate):
@@ -289,7 +297,7 @@ TEST_CASE("redock 4: no room for the new bone, no re-dock", "[redock][hgt][growt
   };
   evolab::SkeletonNode blocker = c;
   blocker.id = f.body.freshNodeId();
-  blocker.socketTypes = evolab::kAllVents;
+  blocker.socketTypes = evolab::allVents();
   place(0.35f, blocker);
   f.body.nodes.push_back(blocker);
   const std::uint64_t store = storeOf(f.body);
@@ -308,14 +316,15 @@ TEST_CASE("redock 4: no room for the new bone, no re-dock", "[redock][hgt][growt
 }
 
 TEST_CASE("redock 5: the nearest free junction to the tip; ties by the organism's hand",
-          "[redock][hgt][handedness]") {
+          "[redock][hgt][handedness][part][gate1]") {
   // The full kite with every empty socket of A made a junction (mutants): the tip lies straight
   // toward M, whose socket and both neighbours hold bonds, so the nearest free junctions are the
-  // two a quarter turn either side, equally near.
+  // two a quarter turn either side, equally near. Since D98 the hand is the cells' count: the
+  // left-handed kite is the mirror body (the tip mirrored too), and each takes the candidate
+  // further along its count (until D98 the hand was flipped on the same right-handed body).
   std::uint8_t picked[2] = {0, 0};
   for (int h = 0; h < 2; ++h) {
-    Fixture f = makeFixture(false);
-    f.body.handedness = h == 0 ? evolab::Handedness::Right : evolab::Handedness::Left;
+    Fixture f = makeFixture(false, h == 0 ? evolab::Handedness::Right : evolab::Handedness::Left);
     for (std::uint8_t s = 0; s < evolab::kRegisterSocketCount; ++s) {
       if (evolab::socketEmpty(f.body, A, s)) {
         f.body.findNode(A)->socketTypes[s] = SocketType::Junction;
@@ -326,23 +335,26 @@ TEST_CASE("redock 5: the nearest free junction to the tip; ties by the organism'
     REQUIRE(free.size() >= 2);
     float nearest = 10.0f;
     for (std::uint8_t s : free) {
-      nearest = std::min(nearest, std::fabs(socketDelta(s, turn)));
+      nearest = std::min(nearest, std::fabs(socketDelta(f.body, A, s, turn)));
     }
     REQUIRE(pass(f.body, 3, 1, 1.0f, 0.0f).internalDocks == 1);
     const evolab::NeuralAxon& axon = *f.body.findNeuralAxonById(f.stickId);
     picked[h] = axon.dstSocket;
-    const float delta = socketDelta(axon.dstSocket, turn);
+    const float delta = socketDelta(f.body, A, axon.dstSocket, turn);
     INFO("hand " << h << " socket " << int(axon.dstSocket) << " delta " << delta);
     CHECK(std::fabs(std::fabs(delta) - nearest) < 1.0e-3f);
     CHECK(std::fabs(nearest - 0.5f * 3.14159265f) < 1.0e-2f);
-    // Right-handed takes the clockwise one (the negative turn), left-handed the anticlockwise.
-    CHECK((h == 0 ? delta < 0.0f : delta > 0.0f));
+    // Right-handed takes the clockwise one, left-handed the anticlockwise. Clockwise runs right
+    // (Paul, 2026-11-28): a positive turn (north -> east).
+    CHECK((h == 0 ? delta > 0.0f : delta < 0.0f));
   }
-  CHECK(picked[0] != picked[1]);
+  // The mirror bodies pick the same socket of their own counts (was: different sockets of one
+  // count).
+  CHECK(picked[0] == picked[1]);
 }
 
 TEST_CASE("redock 6: an autapse: onto the axon's own live cell, same socket rule, no bone",
-          "[redock][hgt][autapse]") {
+          "[redock][hgt][autapse][part][gate1]") {
   Fixture f = makeFixture(true);
   evolab::Organism& o = f.body;
   const std::uint8_t expected = freeJunctions(o, M).front();
@@ -400,7 +412,7 @@ TEST_CASE("redock 6: an autapse: onto the axon's own live cell, same socket rule
   CHECK(evolab::axonIsDangling(*full.body.findNeuralAxonById(full.stickId)));
 }
 
-TEST_CASE("redock 7: re-docks happen at the entropy rate per contact tick", "[redock][hgt][rate]") {
+TEST_CASE("redock 7: re-docks happen at the entropy rate per contact tick", "[redock][hgt][rate][part][gate1]") {
   const Fixture f = makeFixture(true);
   constexpr int kTrials = 6000;
   int events = 0;
@@ -422,7 +434,7 @@ TEST_CASE("redock 7: re-docks happen at the entropy rate per contact tick", "[re
 }
 
 TEST_CASE("redock 8: autapses are the entropy share of re-docks (rate^2 of contact ticks)",
-          "[redock][hgt][autapse][rate]") {
+          "[redock][hgt][autapse][rate][part][gate1]") {
   const Fixture f = makeFixture(true);
   SECTION("of re-dock events") {
     constexpr int kTrials = 20000;
@@ -454,7 +466,7 @@ TEST_CASE("redock 8: autapses are the entropy share of re-docks (rate^2 of conta
 }
 
 TEST_CASE("redock 9: deterministic under the same seed; the ledger holds every tick",
-          "[redock][hgt]") {
+          "[redock][hgt][law][gate1]") {
   const auto run = [](std::uint64_t seed) {
     Fixture f = makeFixture(true);
     std::vector<evolab::Organism> population{f.body};

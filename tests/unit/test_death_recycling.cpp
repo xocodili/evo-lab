@@ -127,7 +127,7 @@ std::size_t roomOf(const evolab::Organism& organism, const evolab::SkeletonNode&
 }  // namespace
 
 TEST_CASE("recycle a: a dying peripheral passes its store to live neighbours, the rest to the field",
-          "[recycle]") {
+          "[recycle][part][gate1]") {
   evolab::EnergonField field(42, noSunfall());
   evolab::Organism camper = makeCamper(1, 7);
   std::uint32_t dyingId = evolab::kCampPerceptorId;
@@ -239,7 +239,7 @@ TEST_CASE("recycle a: a dying peripheral passes its store to live neighbours, th
 }
 
 TEST_CASE("recycle b: a dying cell with no live neighbour (or no room) releases everything",
-          "[recycle]") {
+          "[recycle][part][gate1]") {
   evolab::EnergonField field(42, noSunfall());
   evolab::Organism camper = makeCamper(2, 8);
   for (evolab::SkeletonNode& node : camper.nodes) {
@@ -317,7 +317,7 @@ TEST_CASE("recycle b: a dying cell with no live neighbour (or no room) releases 
 }
 
 TEST_CASE("recycle c: a bud aborting while attached recycles into the parent, not straight to the field",
-          "[recycle][budding]") {
+          "[recycle][budding][part][gate1]") {
   evolab::SimConfig config;
   evolab::BarrenWorld world(config.seed, config.resolution, evolab::Tide(stillWater()));
   evolab::EnergonField field(42, noSunfall());

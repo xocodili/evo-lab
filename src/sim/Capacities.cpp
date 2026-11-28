@@ -1,5 +1,8 @@
 #include "sim/Capacities.hpp"
+#include "sim/LocalFrames.hpp"
+#include "sim/NonFiniteWatch.hpp"
 
+#include "engine/core/kinematics/ForwardKinematics.hpp"
 #include "engine/core/kinematics/Math.hpp"
 #include "engine/core/kinematics/WorldPoseSync.hpp"
 #include "sim/BarrenWorld.hpp"
@@ -13,6 +16,7 @@
 #include "sim/NeuronMusculature.hpp"
 #include "sim/NeuronSignal.hpp"
 #include "sim/Organism.hpp"
+#include "sim/ShoreBoundary.hpp"
 #include "sim/StemPhysics.hpp"
 #include "sim/TideAdvection.hpp"
 
@@ -50,15 +54,15 @@ void mirrorPerceptor(Organism& organism, const SkeletonNode& perceptor) {
 
 // The perceptor is a reshaped taste (D94): the energon intensity in its cone, at its own
 // position, every tick (attenuated with distance, saturating at one chomp; dry-land energon
-// included, it is a photoreceptor). The cone is fixed to the cell: its direction is a turn from
-// the body's forward axis (the cell has no rotation of its own), so the body's own movement
+// included, it is a photoreceptor). The cone is fixed to the cell: its direction is a turn in
+// the cell's local frame (D98; the cell has no rotation of its own), so the body's own movement
 // sweeps it. Its cost is upkeep (senseCostPerTick, charged in stem::payUpkeep), not paid here.
 void sense(Organism& organism, SkeletonNode& perceptor, const EnergonField& energon,
            float cellSize, float sunIntensity) {
   perceptor.perceptDiurnalConfidence = diurnalLightConfidence(sunIntensity);
   perceptor.perceptSunIntensity = sunIntensity;
   const float range = senseConeRange(perceptor, cellSize) * diurnalRadiusScale(sunIntensity);
-  const float direction = campLocomotionBodyYaw(organism) + perceptor.senseConeDirection;
+  const float direction = campLocomotionBodyYaw(organism) + senseConeLinkTurn(perceptor);
   perceptor.perceptIntensity =
       energonReceptorIntensity(energon, perceptor.worldX, perceptor.worldZ, range, direction,
                                std::clamp(perceptor.senseConeHalfAngle, 0.0f, 3.14159265f));
@@ -209,16 +213,36 @@ float resistanceReading(float actualDisplacement, float intendedDisplacement) {
   return ratio / (1.0f + ratio);
 }
 
+// The body's live actuator with the lowest cell id (a stable key, as findPrimaryMouthNode's;
+// until 2026-11-28 the first in the cell list, so a body's own cell order chose it: D105).
 SkeletonNode* firstLiveActuator(Organism& organism) {
+  SkeletonNode* best = nullptr;
   for (SkeletonNode& node : organism.nodes) {
-    if (node.alive && node.neuron == NeuronType::Actuator) {
-      return &node;
+    if (node.alive && node.neuron == NeuronType::Actuator && (best == nullptr || node.id < best->id)) {
+      best = &node;
     }
   }
-  return nullptr;
+  return best;
 }
 
-void tumble(Organism& organism, Rng& rng) {
+// The share of the body's cells in water (dead cells included: they are carried mass). Motion
+// the water carries (the stroke's glide, the tumble's turn, the current) is shared by every cell
+// of the body; a dry cell takes no share of it (no buoyancy on land), so a half-stranded body
+// moves by its wet share (D97).
+float wetShare(const Organism& organism, const BarrenWorld& world, float cellSize) {
+  if (organism.nodes.empty()) {
+    return 0.0f;
+  }
+  int wet = 0;
+  for (const SkeletonNode& node : organism.nodes) {
+    wet += world.isWetWorld(node.worldX, node.worldZ, cellSize) ? 1 : 0;
+  }
+  return static_cast<float>(wet) / static_cast<float>(organism.nodes.size());
+}
+
+// The actuator's turn needs water too: with its cell dry it does not turn the body (the draws
+// are made either way, so the stream does not depend on the shore).
+void tumble(Organism& organism, Rng& rng, float waterShare) {
   if (!chaosBernoulli(organism.tumbleRateFactor * kActuatorTumbleRate, rng)) {
     return;
   }
@@ -226,11 +250,18 @@ void tumble(Organism& organism, Rng& rng) {
       0.5f + 0.5f * std::clamp(organism.tumbleChiralityBias, -kTumbleChiralityBiasMax,
                                kTumbleChiralityBiasMax);
   const float sign = chaosBernoulli(rightProb, rng) ? 1.0f : -1.0f;
-  applyCampBodyTumble(organism, sign * organism.tumbleTurnFactor * kActuatorTumbleTurn);
+  if (waterShare <= 0.0f) {
+    return;
+  }
+  applyCampBodyTumble(organism,
+                      sign * organism.tumbleTurnFactor * kActuatorTumbleTurn * waterShare);
   organism.lastTumbled = true;
 }
 
-void stroke(Organism& organism, SkeletonNode& actuator) {
+// Thrust needs water (D97): the stroke pushes only while the actuator's own cell is wet
+// (lastInWater), and the body glides by its wet share of the push. Its cost and its intended
+// thrust (the resistance reading's reference) are the whole stroke's.
+void stroke(Organism& organism, SkeletonNode& actuator, float waterShare) {
   const std::uint32_t bytes = actuator.pendingStrokeBytes;
   if (bytes == 0 || !organism.lastInWater || !stem::trySpendFromCell(organism, actuator, bytes)) {
     return;
@@ -242,36 +273,59 @@ void stroke(Organism& organism, SkeletonNode& actuator) {
   organism.lastIntendedThrust = grossThrust;
   organism.lastMechanicalThrust = mechanicalThrust;
   organism.lastTranslationEntropyLoss = static_cast<float>(bytes) * (1.0f - kActuatorTranslationEta);
+  const float carried = mechanicalThrust * waterShare;
   const float yaw = campLocomotionBodyYaw(organism);
   if (organism.usesArticulatedLocomotion()) {
-    queueCampStrokeImpulse(organism, actuator.id, mechanicalThrust, yaw,
-                           clamp01f(actuator.activation));
+    queueCampStrokeImpulse(organism, actuator.id, carried, yaw, clamp01f(actuator.activation));
   } else {
     engine::core::kinematics::translateNodesXZ(std::span(organism.nodes),
-                                               std::sin(yaw) * mechanicalThrust,
-                                               std::cos(yaw) * mechanicalThrust);
+                                               std::sin(yaw) * carried,
+                                               std::cos(yaw) * carried);
   }
 }
 
-void drift(Organism& organism, SkeletonNode& root, const BarrenWorld& world, float cellSize,
-           float halfExtent) {
+// The current acts on each wet cell (D97): a drag toward the flow where that cell is
+// (shoreAdvection, as for energon), none on a dry cell. The body step takes each cell's own flow
+// for its cells' drag and the mean over every cell (the resultant on the whole mass) for its
+// floating base; the bones carry it to the rest of the body. The world's energy: free.
+void drift(Organism& organism, const BarrenWorld& world, float cellSize, float halfExtent) {
   organism.lastTideVelX = 0.0f;
   organism.lastTideVelZ = 0.0f;
-  if (organism.disableTideAdvection || !organism.lastInWater) {
+  organism.nodeTideVelX.clear();
+  organism.nodeTideVelZ.clear();
+  if (organism.disableTideAdvection || organism.nodes.empty()) {
     return;
   }
-  const AdvectionVelocity velocity =
-      shoreAdvection(world, root.worldX, root.worldZ, cellSize, halfExtent);
-  float targetX = root.worldX;
-  float targetZ = root.worldZ;
-  applyShoreAdvection(targetX, targetZ, velocity, halfExtent, cellSize * 0.25f);
-  organism.lastTideVelX = targetX - root.worldX;
-  organism.lastTideVelZ = targetZ - root.worldZ;
+  const std::size_t count = organism.nodes.size();
+  organism.nodeTideVelX.assign(count, 0.0f);
+  organism.nodeTideVelZ.assign(count, 0.0f);
+  float sumX = 0.0f;
+  float sumZ = 0.0f;
+  for (std::size_t i = 0; i < count; ++i) {
+    const SkeletonNode& node = organism.nodes[i];
+    if (!world.isWetWorld(node.worldX, node.worldZ, cellSize)) {
+      continue;
+    }
+    const AdvectionVelocity velocity =
+        shoreAdvection(world, node.worldX, node.worldZ, cellSize, halfExtent);
+    float targetX = node.worldX;
+    float targetZ = node.worldZ;
+    applyShoreAdvection(targetX, targetZ, velocity, halfExtent, cellSize * 0.25f);
+    organism.nodeTideVelX[i] = targetX - node.worldX;
+    organism.nodeTideVelZ[i] = targetZ - node.worldZ;
+    sumX += organism.nodeTideVelX[i];
+    sumZ += organism.nodeTideVelZ[i];
+  }
+  organism.lastTideVelX = sumX / static_cast<float>(count);
+  organism.lastTideVelZ = sumZ / static_cast<float>(count);
   if (!organism.usesArticulatedLocomotion()) {
+    // No dynamics: the body is posed from its root and takes the resultant as a whole.
     for (SkeletonNode& node : organism.nodes) {
       node.worldX += organism.lastTideVelX;
       node.worldZ += organism.lastTideVelZ;
     }
+    organism.nodeTideVelX.clear();
+    organism.nodeTideVelZ.clear();
   }
 }
 
@@ -393,7 +447,8 @@ void runIngestion(Organism& organism, EnergonField& energon, float cellSize, Rng
 }
 
 void runLocomotion(Organism& organism, const BarrenWorld& world, float cellSize,
-                   float heightScale, float halfExtent, Rng& rng) {
+                   float heightScale, float halfExtent, Rng& rng, const ShoreBoundary* shore,
+                   NonFiniteWatch* watch) {
   // The root by its rule before anything moves it (a root cell that died this tick hands over
   // to the next by ensureKinematicRootNodeId; drift and the stroke's travel act on that cell).
   ensureKinematicRootNodeId(organism);
@@ -408,21 +463,42 @@ void runLocomotion(Organism& organism, const BarrenWorld& world, float cellSize,
   organism.lastTranslationEntropyLoss = 0.0f;
   organism.lastStrokeBytesPaid = 0;
 
+  // No body state from one probe cell (D97): lastInWater is the actuator's own cell, and gates
+  // only the actuator's own work (thrust needs water). Every cell feels the current by its own
+  // wetness, and the shore stops the move cell by cell.
   SkeletonNode* actuator = firstLiveActuator(organism);
   const SkeletonNode& probe = actuator != nullptr ? *actuator : *root;
   organism.lastInWater = world.isWetWorld(probe.worldX, probe.worldZ, cellSize);
   organism.lastTideDelta = world.waterLevelDelta();
   const float startX = root->worldX;
   const float startZ = root->worldZ;
+  NodeStartPose start;
+  if (shore != nullptr) {
+    start.capture(organism);
+  }
 
   if (actuator != nullptr && !organism.disableNurseryLocomotion) {
-    tumble(organism, rng);
-    stroke(organism, *actuator);
+    const float waterShare = organism.lastInWater ? wetShare(organism, world, cellSize) : 0.0f;
+    tumble(organism, rng, waterShare);
+    stroke(organism, *actuator, waterShare);
   }
-  drift(organism, *root, world, cellSize, halfExtent);
+  drift(organism, world, cellSize, halfExtent);
+  // A bug detector (NonFiniteWatch.hpp): which of the body's own passes left a cell non-finite.
+  const auto watchAfter = [&](const char* pass) {
+    if (watch != nullptr) {
+      watch->check(organism, world.tickCount(), pass);
+    }
+  };
+  watchAfter("locomotion: tumble, stroke and drift");
 
   organism.updateKinematics(world, cellSize, heightScale);
+  watchAfter("locomotion: body step");
   organism.finalizeKinematicsBoundary(world, cellSize, heightScale, halfExtent);
+  watchAfter("locomotion: map edge");
+  if (shore != nullptr) {
+    resolveShoreContacts(organism, *shore, start, world, cellSize, heightScale);
+    watchAfter("locomotion: shore");
+  }
   organism.landAdjacent = organismLandAdjacent(world, root->worldX, root->worldZ, cellSize);
 
   // Actuator receptor: how far the body went for the stroke it paid for (read next tick).

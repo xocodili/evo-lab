@@ -1,20 +1,15 @@
 #pragma once
 
-#include "engine/core/kinematics/ArticulatedDynamics.hpp"
-#include "engine/core/kinematics/KinematicSkeleton.hpp"
+// The actuator's stroke impulse. The joint-bending muscle that lived here (signal traffic ->
+// joint yaw target, +/-0.38 rad flex limits, gain 0.34, stiffness 0.82; D48/D52) retired on
+// 2026-11-28 (D60, D77): bones now contract by the energy flowing through their fibres
+// (sim/Contraction.hpp), and bending emerges from antagonist bundles.
+
 #include "sim/Organism.hpp"
 
-#include <vector>
+#include <cstdint>
 
 namespace evolab {
-
-std::vector<engine::core::kinematics::MuscleCommand> buildMuscleCommands(
-    const Organism& organism, const engine::core::kinematics::KinematicSkeleton& skeleton);
-
-void applyCampJointFlexLimits(engine::core::kinematics::KinematicSkeleton& skeleton);
-
-float campAxonBundleTension(const Organism& organism, std::uint32_t parentId,
-                            std::uint32_t childId);
 
 void queueCampStrokeImpulse(Organism& organism, std::uint32_t effectorNodeId, float mechanicalThrust,
                             float intentHeading, float carveScale = 1.0f);

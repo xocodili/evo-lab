@@ -20,11 +20,20 @@ namespace evolab {
 // every axon is a bone at its socket's direction (AxonGenes): the four sides at `sideLength`
 // (gen-0: nominalBoneLength of the world cell, 1.26) and the two diagonals M-A and P-C at
 // sideLength x sqrt 2 (derived geometry, 1.78). Every bone is held (D79; AxonBones.hpp). Sockets
-// (J junction, V vent, B bud site, F flagellum; socket 0..7):
+// (J junction, V vent, B bud site, F flagellum; socket 0..7), as authored in the body frame's
+// count (socket k at k x 45 degrees from the body's forward, north -> east):
 //   M (locus 1)  V V V J J J V V   C 3, A 4, P 5
 //   A (locus 2)  J J V V F V V J   M 0, C 1, flagellum 4, P 7
 //   P (locus 3)  V J J J V V V V   M 1, C 2, A 3
 //   C (locus 4)  V V B V V J J J   bud site 2 (kComputerBudSiteSocketSeed), A 5, P 6, M 7
+// The genome holds them in each cell's own count (D98, LocalFrames.hpp: socket 0 toward the cell
+// it grows from, M's toward where its placenta would be, i.e. north; counted clockwise, north ->
+// east, the gen-0 hand being right; 2026-11-28: clockwise runs right): the same directions,
+//   M  V V V J J J V V   C 3, A 4, P 5          (frame: north)
+//   A  J J V V F V V J   M 0, C 1, flagellum 4, P 7   (frame: north, toward M)
+//   P  J J J V V V V V   M 0, C 1, A 2          (frame: north-east, toward M)
+//   C  J V V B V V J J   M 0, bud site 3, A 6, P 7   (frame: north-west, toward M)
+// and every bone as a turn from its source cell's socket 0.
 // Build order (D85): M, A, P, C (locus ids 1..4: id 0 is "no cell" in the body code). By the
 // build step's attach rule (planBuildAttach) M is the root, A hangs off M by the diagonal (its
 // only built neighbour), P off M at M 5 and C off M at M 3; the other bonds close as loops. The
@@ -51,6 +60,19 @@ StemAssemblyPlan defaultCampStemAssemblyPlan();
 Organism assembleOrganismFromGenome(const Genome& genome, std::uint32_t id, float wx, float wz,
                                     float wy, std::size_t storageBytes,
                                     std::uint64_t createdAtTick, float heading);
+
+// A body spawned from a loaded genome (D59, 2026-11-28: plans saved at the end of a run and
+// reloaded to start the next), through the gen-0 path: the same factory
+// (assembleOrganismFromGenome: cells, axons grown at the plan, the build plan's records, sockets)
+// and the same world-given endowment (`storageBytes` water-filled across the cells, by the
+// capacities of the genome's own organism genes; the structural mass of D55,
+// Organism::endowGen0Structure). Unlike a gen-0 spawn nothing is seeded or jittered: every gene is
+// the genome's (finalizeSpawn's seeds and spawn jitter are not applied), and every axon that grew
+// to its target carries its own bone and socket genes (the factory's re-derivation from the plan
+// records is for gen-0's spawn jitter). No draws.
+Organism spawnOrganismFromGenome(const Genome& genome, std::uint32_t id, float wx, float wz,
+                                 float wy, std::size_t storageBytes, std::uint64_t createdAtTick,
+                                 float heading);
 
 StemAssemblyPlan extractStemAssemblyPlan(const Organism& organism);
 

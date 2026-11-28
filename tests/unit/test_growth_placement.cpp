@@ -34,6 +34,7 @@
 #include "sim/Tide.hpp"
 #include "sim/WorldBinding.hpp"
 #include "sim/WorldConstants.hpp"
+#include "support/GenomeDerived.hpp"
 
 #include "engine/core/kinematics/Math.hpp"
 
@@ -147,7 +148,17 @@ struct Room {
     energon.tick(world, 1.0f, kCell, kHeight, 1);
     feedbag.supply(population, energon, kCell, world.tickCount());
     population.tick(world, energon, kCell, kHeight, 1.0f);
+    if (holdContraction) {
+      // Fixture (2026-11-28): the flows the push recorded are cleared, so no bone contracts
+      // (D77) in the next body step; the case measures the passive frame.
+      for (const evolab::Organism& o : population.organisms()) {
+        for (evolab::NeuralAxon& axon : population.findById(o.id)->neuralAxons) {
+          axon.lastCarriedBytes = 0;
+        }
+      }
+    }
   }
+  bool holdContraction = false;
 };
 
 // Mutant gene value: the computer drives `socket` at `drive` in every template.
@@ -253,17 +264,22 @@ evolab::Organism makeToucher() {
 
 TEST_CASE("growth 1: a socket without room is never used for a placenta, and a drive into it "
           "moves no energy",
-          "[growth][fruiting]") {
+          "[growth][fruiting][part][gate2]") {
   Room room;
   evolab::Organism& camper = *room.camper();
   // Socket types (D71, 2026-11-27): only a bud site fills a sac or holds a cord, and the gen-0
-  // computer's socket 0 is a vent. A mutant gene value: socket 0 is made a bud site too, so what
-  // is tested here is still the room rule (a bud site without room).
-  constexpr std::uint8_t kNoRoom = 0;
+  // computer's forward socket (north, the body frame's socket 0) is a vent. A mutant gene value:
+  // it is made a bud site too, so what is tested here is still the room rule (a bud site without
+  // room). Since D98 the computer counts from M, so the sockets are read in its own count
+  // (socketFacing; the literals were the body frame's 0, 1, 2, 3, 4).
+  const auto bodySocket = [&](std::uint8_t k) {
+    return evolab::testsupport::socketFacing(camper, C, k);
+  };
+  const std::uint8_t kNoRoom = bodySocket(0);
   camper.findNode(C)->socketTypes[kNoRoom] = evolab::SocketType::BudSite;
-  // The gen-0 kite's computer (D79): A on socket 5, P on 6, M on 7. Socket 0 (forward) is empty,
-  // but a placenta one cord length out there would sit 0.96 from M: no room. (The torpedo's case
-  // was socket 1, 0.96 from P.)
+  // The gen-0 kite's computer (D79): A south-west, P west, M north-west. Its north socket is
+  // empty, but a placenta one cord length out there would sit 0.96 from M: no room. (The
+  // torpedo's case was socket 1, 0.96 from P.)
   const float cord = evolab::placentaBoneLength(camper);
   REQUIRE(evolab::socketEmpty(camper, C, kNoRoom));
   CHECK_FALSE(evolab::socketAvailableForGrowth(camper, C, kNoRoom, cord, kCell));
@@ -272,21 +288,24 @@ TEST_CASE("growth 1: a socket without room is never used for a placenta, and a d
   evolab::socketGrowthSpot(camper, C, kNoRoom, cord, x, z);
   const evolab::SkeletonNode& m = *camper.findNode(M);
   const float toM = std::hypot(x - m.worldX, z - m.worldZ);
-  INFO("socket 0 spot to M " << toM);
+  INFO("north socket spot to M " << toM);
   CHECK(toM < kDiameter);
-  // The outward sockets have room, the perpendicular one (2) among them (the H of the cord). The
-  // torpedo's were 2 and 6; the kite's 6 holds P, and 4 is 0.96 from A.
-  CHECK(evolab::socketAvailableForGrowth(camper, C, 1, cord, kCell));
-  CHECK(evolab::socketAvailableForGrowth(camper, C, 2, cord, kCell));
-  CHECK(evolab::socketAvailableForGrowth(camper, C, 3, cord, kCell));
-  CHECK_FALSE(evolab::socketAvailableForGrowth(camper, C, 4, cord, kCell));
+  // The outward sockets have room, the perpendicular one (east, the bud site) among them (the H
+  // of the cord). The torpedo's were 2 and 6; the kite's west holds P, and south is 0.96 from A.
+  CHECK(evolab::socketAvailableForGrowth(camper, C, bodySocket(1), cord, kCell));
+  CHECK(evolab::socketAvailableForGrowth(camper, C, bodySocket(2), cord, kCell));
+  CHECK(evolab::socketAvailableForGrowth(camper, C, bodySocket(3), cord, kCell));
+  CHECK_FALSE(evolab::socketAvailableForGrowth(camper, C, bodySocket(4), cord, kCell));
 
   SECTION("a drive on it fills no sac and leaves every store as it was without the drive") {
     Room control;
     driveSocket(*room.camper(), C, kNoRoom, 1.0f);
+    // The world ledger on every tick (until 2026-11-28 only after the last).
+    std::int64_t driftAbs = 0;
     for (int t = 0; t < 2000; ++t) {
       room.step();
       control.step();
+      driftAbs += std::abs(room.population.energyAudit().drift());
       REQUIRE(room.camper()->sacs.empty());
       REQUIRE(room.camper()->buds.empty());
     }
@@ -300,7 +319,7 @@ TEST_CASE("growth 1: a socket without room is never used for a placenta, and a d
       CHECK(a.nodes[i].store.size() == b.nodes[i].store.size());
       CHECK(a.nodes[i].ledgerAxonOut == b.nodes[i].ledgerAxonOut);
     }
-    CHECK(room.population.energyAudit().drift() == 0);
+    CHECK(driftAbs == 0);
   }
 
   SECTION("a sac left at it is unfed and decays by the sac rule") {
@@ -318,8 +337,10 @@ TEST_CASE("growth 1: a socket without room is never used for a placenta, and a d
     driveSocket(*room.camper(), C, kNoRoom, 1.0f);  // the drive is there; the room is not
     const auto forget = static_cast<int>(room.camper()->forgetTicks);
     int decayedAt = -1;
+    std::int64_t driftAbs = 0;  // every tick (until 2026-11-28 only after the last)
     for (int t = 1; t <= forget + 5 && decayedAt < 0; ++t) {
       room.step();
+      driftAbs += std::abs(room.population.energyAudit().drift());
       if (room.camper()->sacs.empty()) {
         decayedAt = t;
       } else {
@@ -330,7 +351,7 @@ TEST_CASE("growth 1: a socket without room is never used for a placenta, and a d
     std::cout << "[growth 1] forgetTicks=" << forget << " sacDecayedAfter=" << decayedAt << '\n';
     CHECK(decayedAt >= forget - 1);
     CHECK(decayedAt <= forget + 1);
-    CHECK(room.population.energyAudit().drift() == 0);
+    CHECK(driftAbs == 0);
   }
 
   SECTION("the forced start's scan from the exit-socket gene skips it: the cord leaves at 90") {
@@ -344,10 +365,29 @@ TEST_CASE("growth 1: a socket without room is never used for a placenta, and a d
     REQUIRE(evolab::initiateBud(mother, C, kCell, 0, rng, options));
     const evolab::NeuralAxon* cordAxon = mother.findNeuralAxonById(mother.buds.front().cordAxonId);
     REQUIRE(cordAxon != nullptr);
-    const float degrees = cordAxon->boneAngle * 180.0f / 3.14159265f;
+    const float degrees =
+        evolab::axonBoneLinkTurn(mother, *cordAxon, cordAxon->srcNodeId) * 180.0f / 3.14159265f;
     std::cout << "[growth 1] gen-0 cord socket=" << static_cast<int>(cordAxon->srcSocket)
               << " angle from body axis=" << degrees << " deg\n";
-    CHECK(cordAxon->srcSocket == 2);
+    // Expected: the first bud site with room, scanning up from the exit-socket gene (socket 0
+    // here is a bud site without room; gen-0's own bud site is socket 2). Derived from the body
+    // (2026-11-28; was a literal 2).
+    std::uint8_t expected = evolab::kNoSocket;
+    const evolab::Organism& before = *room.camper();
+    for (std::uint8_t k = 0; k < evolab::kRegisterSocketCount && expected == evolab::kNoSocket;
+         ++k) {
+      const std::uint8_t s = static_cast<std::uint8_t>((before.fruiting.cord.exitSocket + k) %
+                                                       evolab::kRegisterSocketCount);
+      if (before.findNode(C)->socketTypes[s] == evolab::SocketType::BudSite &&
+          evolab::socketEmpty(before, C, s) &&
+          evolab::socketAvailableForGrowth(before, C, s, evolab::placentaBoneLength(before),
+                                           kCell)) {
+        expected = s;
+      }
+    }
+    REQUIRE(expected != evolab::kNoSocket);
+    CHECK(expected != kNoRoom);
+    CHECK(cordAxon->srcSocket == expected);
     CHECK(std::fabs(degrees - 90.0f) < 1.0e-3f);
     const evolab::SkeletonNode& placenta = *mother.findNode(mother.buds.front().placentaNodeId);
     for (const evolab::SkeletonNode& n : mother.nodes) {
@@ -361,14 +401,17 @@ TEST_CASE("growth 1: a socket without room is never used for a placenta, and a d
 
 TEST_CASE("growth 2: fruiting in the clean room places every new cell a diameter clear, bones "
           "at rest length through gestation and birth",
-          "[growth][fruiting][kinematics]") {
+          "[growth][fruiting][kinematics][part][gate2]") {
   Room room;
   // Mutant gene values (not tuned constants, as push 8): the computer drives its empty socket 2
   // and the bud's computer starts with a small store, so a birth comes within a few hundred
   // ticks. The copy is exact (the plan is the parent's), so what is measured is placement and
   // gestation, not a copy error (a duplicated locus is now seated by geometry, D67: see the
   // research log 2026-11-27 (d) and test_handedness.cpp).
-  driveSocket(*room.camper(), C, 2, 1.0f);
+  // The computer's bud site, read off its socket types (gen-0: socket 2; was a literal 2).
+  const std::uint8_t site = evolab::testsupport::budSiteSocket(*room.camper(), C);
+  REQUIRE(site != evolab::kNoSocket);
+  driveSocket(*room.camper(), C, site, 1.0f);
   room.camper()->findNode(C)->startingStoreGene = 20000.0f;
   evolab::ParthenogenesisPassOptions options;
   options.copyRates = evolab::GenomeCopyRates{0.0f, 0.0f};
@@ -384,12 +427,18 @@ TEST_CASE("growth 2: fruiting in the clean room places every new cell a diameter
   float worstBone = 0.0f;
   float worstStepJump = 0.0f;
   float worstPlacementGap = 1.0e30f;
+  // The world ledger on every tick, through gestation and birth (until 2026-11-28 only after the
+  // last tick, and only if a birth came: it sat after the REQUIREs).
+  std::int64_t driftAbs = 0;
+  int auditTicks = 0;
   for (int t = 0; t < 4000 && (!bornAt || room.world.tickCount() < *bornAt + 300); ++t) {
     const evolab::Organism* before = room.camper();
     REQUIRE(before != nullptr);
     const Pose pose = poseOf(*before);
     const std::size_t nodesBefore = before->nodes.size();
     room.step();
+    driftAbs += std::abs(room.population.energyAudit().drift());
+    ++auditTicks;
     REQUIRE(room.camper() != nullptr);  // the parent is alive (was dereferenced unchecked)
     const evolab::Organism& parent = *room.camper();
     const evolab::ReproductionPassReport& report = room.population.lastReproductionReport();
@@ -441,7 +490,9 @@ TEST_CASE("growth 2: fruiting in the clean room places every new cell a diameter
             << " stepsBeforeBirth=" << steps
             << " blockedStepTicks=" << blocked << " closestPairParent=" << worstPairParent
             << " closestPairChild=" << worstPairChild << " closestNewCell=" << worstPlacementGap
-            << " worstBone=" << worstBone << " worstStepTickShapeJump=" << worstStepJump << '\n';
+            << " worstBone=" << worstBone << " worstStepTickShapeJump=" << worstStepJump
+            << " auditDrift=" << driftAbs << " over " << auditTicks << " ticks\n";
+  CHECK(driftAbs == 0);
   REQUIRE(placentaAt.has_value());
   REQUIRE(bornAt.has_value());
   CHECK(steps == 4);
@@ -450,12 +501,11 @@ TEST_CASE("growth 2: fruiting in the clean room places every new cell a diameter
   CHECK(worstPairChild >= kDiameter - kTouch);
   CHECK(worstBone < kBoneTolerance);
   CHECK(worstStepJump < kShapeJumpBound);
-  CHECK(room.population.energyAudit().drift() == 0);
 }
 
 TEST_CASE("growth 3: a graft seats the grafted cell clear of the recipient, at its bone, and "
           "nothing jumps",
-          "[growth][hgt][graft][kinematics]") {
+          "[growth][hgt][graft][kinematics][part][gate1]") {
   evolab::SimConfig config;
   evolab::BarrenWorld world(config.seed, config.resolution, evolab::Tide(stillWater()));
   std::vector<evolab::Organism> population{makeGhost(), makeToucher()};
@@ -496,10 +546,8 @@ TEST_CASE("growth 3: a graft seats the grafted cell clear of the recipient, at i
   }
   // The bone's direction is the one it was seated in: the kinematic edge's bind direction at
   // the mouth, mapped to the world, points at the grafted cell.
-  const float bind = evolab::frameTurnToWorldDirection(
-      recipient, M, join->srcNodeId == M ? join->boneAngle
-                                         : engine::core::kinematics::normalizeAngle(
-                                               join->boneAngle + 3.14159265f));
+  const float bind =
+      evolab::frameTurnToWorldDirection(recipient, M, evolab::axonBoneLinkTurn(recipient, *join, M));
   const float actual = std::atan2(grafted.worldX - mouth.worldX, grafted.worldZ - mouth.worldZ);
   CHECK(std::fabs(engine::core::kinematics::normalizeAngle(bind - actual)) < 1.0e-3f);
   // Nothing of the recipient moved in the graft itself, and its next steps do not jump.
@@ -522,7 +570,7 @@ TEST_CASE("growth 3: a graft seats the grafted cell clear of the recipient, at i
 }
 
 TEST_CASE("growth 3b: a graft with no room for the cell does not happen that tick",
-          "[growth][hgt][graft]") {
+          "[growth][hgt][graft][part][gate1]") {
   std::vector<evolab::Organism> population{makeGhost(), makeToucher()};
   // A cell of the toucher's own body sits where the grafted cell would be seated.
   evolab::Organism& toucher = population[1];
@@ -545,9 +593,10 @@ TEST_CASE("growth 3b: a graft with no room for the cell does not happen that tic
 
 TEST_CASE("growth 4: a change of the bone graph re-measures the joint state; the shape does not "
           "jump",
-          "[growth][kinematics]") {
+          "[growth][kinematics][part][gate1]") {
   SECTION("prune: both chain axons M <-> P removed, M hangs on its long-range wire to C") {
     Room room;
+    room.holdContraction = true;
     for (int t = 0; t < 300; ++t) {
       room.step();  // swimming and bending
     }
@@ -586,7 +635,8 @@ TEST_CASE("growth 4: a change of the bone graph re-measures the joint state; the
 
   SECTION("build steps: the parent's shape on every build-step tick (gestation as growth 2)") {
     Room room;
-    driveSocket(*room.camper(), C, 2, 1.0f);
+    room.holdContraction = true;
+    driveSocket(*room.camper(), C, evolab::testsupport::budSiteSocket(*room.camper(), C), 1.0f);
     room.camper()->findNode(C)->startingStoreGene = 20000.0f;
     evolab::ParthenogenesisPassOptions options;
     options.copyRates = evolab::GenomeCopyRates{0.0f, 0.0f};
@@ -615,7 +665,7 @@ TEST_CASE("growth 4: a change of the bone graph re-measures the joint state; the
 }
 
 TEST_CASE("growth 5: a build step whose spot is blocked waits, then builds once the spot clears",
-          "[growth][fruiting]") {
+          "[growth][fruiting][part][gate1]") {
   Room room;
   evolab::Organism mother = *room.camper();
   evolab::Rng rng(3);
@@ -629,7 +679,8 @@ TEST_CASE("growth 5: a build step whose spot is blocked waits, then builds once 
   placenta.ledgerBirthIn += placenta.store.size();
   // The first step hangs P off the placenta, one nominal bone further along the cord.
   const evolab::NeuralAxon& cord = *mother.findNeuralAxonById(mother.buds.front().cordAxonId);
-  const float along = evolab::frameTurnToWorldDirection(mother, placenta.id, cord.boneAngle);
+  const float along = evolab::frameTurnToWorldDirection(
+      mother, placenta.id, evolab::axonBoneLinkTurn(mother, cord, cord.srcNodeId));
   const float spotX = placenta.worldX + std::sin(along) * evolab::nominalBoneLength(kCell);
   const float spotZ = placenta.worldZ + std::cos(along) * evolab::nominalBoneLength(kCell);
   // An obstacle of the body's own: a cell on the spot.

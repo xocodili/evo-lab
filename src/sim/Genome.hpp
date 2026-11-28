@@ -14,6 +14,7 @@
 #include "sim/Chaos.hpp"
 #include "sim/WorldBinding.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -69,31 +70,43 @@ struct StemAssemblyPlan {
 
 // --- Signal register and push rule v2 (D57, 2026-11-26) -----------------------------------
 // Each cell matches a pattern and pushes energy according to it. Its input pattern is its own
-// state byte plus the state byte last received on each of its kWorldHubSocketCount sockets (an
-// empty socket, or one on which nothing has been received, is left out). Each template of the
-// cell's heritable stack holds an expected pattern (one value per input slot, on the state-byte
-// scale 0..kNeuronConfidenceMax) with one width, and a routing vector (a drive in [0, 1] per
-// socket):
+// state byte plus the state byte last received on each of its sockets (an empty socket, or one on
+// which nothing has been received, is left out). Each template of the cell's heritable stack
+// holds an expected pattern (one value per input slot, on the signal-level scale
+// 0..kSignalLevelMax, 64 levels since D60/D69) with one width, and a routing vector (a drive in [0, 1] per socket):
 //   match = exp(-mean over present slots of ((S - T) / sigma)^2)
 // The best-matching template wins the tick (ties: the earlier template) and its routing vector
 // is applied: every outbound axon in socket s carries drive[s] x its own bandwidth, and a drive
 // on an empty socket pushes into a bud sac there (fruiting). Replaces the gate templates (T,
 // sigma, s, b) of the register v1.
+//
+// Socket count is heritable (D92, 2026-11-28, Paul): every cell has its own number of sockets,
+// the length of its LocusGenes::socketTypes, and every per-socket value it holds (the routing
+// vector, and the expected pattern [own, s0 .. s(n-1)]) has that length. kRegisterSocketCount is
+// only the base: the gen-0 seed of every cell (and the default of a cell nothing seeded).
 inline constexpr std::size_t kRegisterSocketCount = kWorldHubSocketCount;
-// An axon end not seated in a socket yet.
+// An axon end not seated in a socket yet. (Socket indices are bytes, so a cell can hold at most
+// kNoSocket sockets: the representation's limit, not a tuned maximum; D92.)
 inline constexpr std::uint8_t kNoSocket = 0xFFu;
-// Input slot 0 is the cell's own state byte; slot 1 + s is socket s.
+// Input slot 0 is the cell's own state byte; slot 1 + s is socket s. The base cell's slot count.
 inline constexpr std::size_t kRegisterInputSlots = 1 + kRegisterSocketCount;
 inline constexpr std::size_t kRegisterOwnSlot = 0;
 
+// One value per socket (a routing vector) or per input slot (an expected pattern) of one cell,
+// sized by the cell's socket count (D92).
+struct SocketValues : std::vector<float> {
+  using std::vector<float>::vector;
+  void fill(float v) { std::fill(begin(), end(), v); }
+};
+
 struct RegisterTemplate {
-  // Expected pattern T, per input slot (own byte, then one per socket), on the byte scale.
-  std::array<float, kRegisterInputSlots> expected{};
-  float width = 1.0f;  // sigma (> 0), on the byte scale
+  // Expected pattern T, per input slot (own level, then one per socket), on the 0..63 level scale.
+  SocketValues expected = SocketValues(kRegisterInputSlots, 0.0f);
+  float width = 1.0f;  // sigma (> 0), on the level scale
   // Routing: the drive in [0, 1] applied to each socket while this template wins. A drive copies
   // exactly unless a mutation event fires (probability = the copy's jitter rate per drive); then
   // it moves by up to ±rate and reflects off 0 and 1 (2026-11-27).
-  std::array<float, kRegisterSocketCount> drive{};
+  SocketValues drive = SocketValues(kRegisterSocketCount, 0.0f);
 };
 
 // The template stack. An empty stack pushes nothing.
@@ -121,11 +134,17 @@ struct EnergyRegister {
 // longer a junction re-seats at the nearest junction with room, or fails (Genome.cpp).
 enum class SocketType : std::uint8_t { Junction = 0, Vent = 1, BudSite = 2, Flagellum = 3 };
 inline constexpr std::size_t kSocketTypeCount = 4;
-using SocketTypes = std::array<SocketType, kRegisterSocketCount>;
-// Every socket a vent (the default of a cell nothing has seeded).
-inline constexpr SocketTypes kAllVents = {SocketType::Vent, SocketType::Vent, SocketType::Vent,
-                                          SocketType::Vent, SocketType::Vent, SocketType::Vent,
-                                          SocketType::Vent, SocketType::Vent};
+// A cell's socket types, one per socket in its own count (D98); the length is its socket count
+// (D92).
+struct SocketTypes : std::vector<SocketType> {
+  using std::vector<SocketType>::vector;
+  void fill(SocketType t) { std::fill(begin(), end(), t); }
+};
+// Every socket a vent, at the base count (the default of a cell nothing has seeded).
+// (A function, not a global: a dynamically initialised global would race static initialisation.)
+inline SocketTypes allVents(std::size_t count = kRegisterSocketCount) {
+  return SocketTypes(count, SocketType::Vent);
+}
 
 // The sense cone (D94, 2026-11-27, Paul): taste's disc narrowed into a cone fixed to the cell
 // (in the body frame: the cell has no rotation of its own). Every cell carries the three genes;
@@ -148,16 +167,20 @@ struct LocusGenes {
   float stemStateFuelWeight = 0.5f;
   // Passive taste radius in cell sizes (D42, 2026-11-25); copied with multiplicative jitter.
   float tasteRadiusFactor = kStemTasteRadiusSeedFactor;
-  // Sense cone (D94): direction (radians, a signed turn from the body's forward axis; additive
-  // jitter, like boneAngle), half-angle (radians, multiplicative jitter, kept in [0, pi]) and
+  // Sense cone (D94): direction (radians, a signed turn from the cell's socket 0, counted in its
+  // hand: its local frame, D98, LocalFrames.hpp; additive jitter, like boneAngle), half-angle (radians, multiplicative jitter, kept in [0, pi]) and
   // range (cell sizes, multiplicative jitter, >= 0).
   float senseConeDirection = 0.0f;
   float senseConeHalfAngle = kPerceptorFocusHalfAngle;
   float senseConeRangeFactor = senseConeRangeSeedFactor(kPerceptorFocusHalfAngle);
   EnergyRegister energyRegister;
-  // The type of each of the cell's sockets (D71). Every socket a planned bond occupies is a
-  // junction (normaliseSocketTypes).
-  SocketTypes socketTypes = kAllVents;
+  // The type of each of the cell's sockets (D71), indexed in the cell's own count (D98). Every
+  // socket a planned bond occupies is a junction (normaliseSocketTypes). Its length is the cell's
+  // socket count (D92): socket i of n sits at i x 360/n degrees from socket 0, counted in the
+  // hand (D100, LocalFrames.hpp). Gen-0 seed: kRegisterSocketCount (8). Copy: per socket, one
+  // structural event at the structural rate (duplication, deletion or insertion of a socket; rule
+  // in Genome.cpp, applySocketCountErrors), drawn last.
+  SocketTypes socketTypes = allVents();
   // Fruiting factory (D33, 2026-11-26): the store the placenta moves into this cell when it
   // builds it (bytes, rounded). Gen-0 seed: the old fixed child endowment
   // (kParthenogenesisChildEndowmentBytes) water-filled across the cells by capacity. Negative =
@@ -167,6 +190,11 @@ struct LocusGenes {
 
 // Per-axon genes (directed edge between two loci). Every axon is also a bone (2026-11-26,
 // AxonBones.hpp): its rest length, its direction and its muscle flag are genes here too.
+// Unended axons are heritable (D102, 2026-11-28): a gene with dstLocusId 0 has no target. It is
+// placed with its source cell and grows from its source socket along its bone direction to its
+// reach (its rest length) by ray cast (D99, AxonGrowth.hpp); if it meets nothing it stays an open
+// pipe. Copied, jittered and mutated like every axon gene (a reversal has no other end and is
+// lost); it holds no bond, so it makes no junction and never migrates.
 struct AxonGenes {
   std::uint32_t srcLocusId = 0;
   std::uint32_t dstLocusId = 0;
@@ -186,12 +214,14 @@ struct AxonGenes {
   // grace every axon had before). Copied with multiplicative jitter, drawn after every other draw
   // of the copy.
   float upkeepGraceGene = 1.0f;
-  // Bone genes. Rest length (world units); direction src -> dst as a turn from the body frame;
+  // Bone genes. Rest length (world units); direction src -> dst at the source cell, as a turn
+  // from the source's socket 0 counted in its hand (its local frame, D98, LocalFrames.hpp);
   // whether the joint follows the fibre bundle. Seeds: the gen-0 bones (AxonBones.hpp).
   float boneRestLength = nominalBoneLength(kWorldCellSize);
   float boneAngle = 0.0f;
   bool boneMuscle = false;
-  // The socket each end sits in on its cell (0..kWorldHubSocketCount-1; kNoSocket = not seated).
+  // The socket each end sits in on its cell, in that cell's own count (D98;
+  // 0..that cell's socket count - 1; kNoSocket = not seated).
   // Discrete, copied exactly; a structural error that gives a cell a new neighbour seats its new
   // end in the nearest free socket (normaliseAxonSockets). See AxonBones.hpp.
   std::uint8_t srcSocket = kNoSocket;
@@ -199,13 +229,15 @@ struct AxonGenes {
 };
 
 // Handedness (D67, 2026-11-27, Paul): an organism-wide, heritable sense of turn for the body's
-// geometry, separate from tumbleChiralityBias (steering). Clockwise and anticlockwise are as seen
-// from above (+y up): a negative turn (lower socket index) is clockwise. Right-handed turns
-// clockwise, left-handed anticlockwise. It sets
-//   - which way a new locus's socket search runs around its attach cell (genome copy: a
-//     duplicated or inserted locus is seated at the nearest socket with room, Genome.cpp), and
-//   - every socket tie (nearestFreeSocket, AxonBones.hpp): right takes the clockwise candidate.
-// Gen-0 seed: right (the old negative-turn tie, so gen-0 bodies seat as before). Copy: flips with
+// geometry, separate from tumbleChiralityBias (steering). Clockwise runs right (Paul, 2026-11-28):
+// north -> east on the body's own compass, a positive turn of the link frame; anticlockwise
+// (widdershins) runs left. Since D98 (2026-11-28,
+// local frames, LocalFrames.hpp) it is the direction every cell counts its sockets in: right-
+// handed cells count clockwise from their socket 0, left-handed anticlockwise. Every socket
+// index, outbound bone turn and cone turn a cell holds is read in that count, so a flip builds
+// the mirror-image body (snail coiling). The searches and ties of D67 run along the count (a new
+// locus's socket search, nearestFreeSocket's tie), which is right: clockwise, left: anticlockwise,
+// as before. Gen-0 seed: right. Copy: flips with
 // probability GenomeCopyRates::structural (kMisalignmentRate = kEntropyRate) per copy, one draw.
 // Since 2026-11-27 (e) the draw is made just before the structural errors (it was the last draw),
 // so every seating in the copy uses the child's hand.
@@ -301,17 +333,18 @@ void normaliseSocketTypes(Genome& genome);
 
 // --- Extract --------------------------------------------------------------------------------
 // Read the genome off a body: every live cell (except the ids in `exclude`, e.g. a bud still
-// attached), the capped axons among them (each with its bone), and the organism genes. Learned state,
-// stores and positions are not part of it.
+// attached), the capped axons among them (each with its bone), every open axon of one of them with
+// a free tip as an unended axon gene (D102: dst 0), and the organism genes. Learned state, stores
+// and positions are not part of it.
 Genome extractGenome(const Organism& organism, const std::vector<std::uint32_t>& exclude = {});
 
 // --- Copy with entropy ----------------------------------------------------------------------
 // Where the factory's placenta will sit relative to the child's plan, when known (natural births:
 // the sac sits at a known bud-site socket of the hub). The placenta is one nominal bone from the
-// first-built cell, back along the cord; the cord leaves the hub at `hubSocket`'s direction. The
-// child grows back from its mouth (D88, 2026-11-27): its frame follows the cord, so in the
-// genome's frame the placenta is due north of the first-built cell whatever `hubSocket` is
-// (`hubSocket` sets only the placenta's own sockets, in the parent's frame). The genome copy then
+// first-built cell, back along the cord. The child grows back from its mouth (D88, 2026-11-27):
+// its first cell counts from the placenta (D98), so in the genome's frame the placenta is due
+// north of the first-built cell whatever `hubSocket` is (the placenta counts from its cord, so
+// its own sockets do not depend on it either). The genome copy then
 // judges room for a new or re-seated cell with the placenta in the layout (2026-11-27 (d), point
 // b).
 struct PlacentaPlan {
@@ -322,15 +355,38 @@ struct PlacentaPlan {
 struct GenomeCopyReport {
   int socketTypeFlips = 0;  // sockets whose type mutated
   int bondsReseated = 0;    // planned bonds that migrated to another socket (D72, 2026-11-27 (g))
-  int bondsFailed = 0;      // planned bonds lost: no socket of the cell with room (axons removed)
+  int limbsSwung = 0;       // of bondsReseated: attachment bonds, whose limb swung (2026-11-28)
+  // Cells re-counted by the step because their own attachment bond moved (2026-11-28): their
+  // per-socket genes and outbound bones are turned, so they no longer compare index by index.
+  std::vector<std::uint32_t> lociRecounted;
+  int bondsFailed = 0;      // planned bonds lost: no empty socket on the cell (axons removed)
   int axonsRemoved = 0;     // axons of the failed bonds
+  // New cells (a duplication or an insertion) with no socket with room (D67): the genome is left
+  // without them, and a bud made from this copy dies (D99, Q24, Paul 2026-11-28).
+  int lociUnseated = 0;
+  // Socket count (D92): socket records whose structural event fired, by outcome (the genome's
+  // loci and the placenta's cell). A deletion of socket 0 (the attachment) or of an occupied
+  // socket (an axon end of the plan sits in it) is lost.
+  int socketsDuplicated = 0;
+  int socketsInserted = 0;
+  int socketsDeleted = 0;
+  int socketDeletionsLost = 0;
+  // The cells whose socket list one of those ops changed (locus ids, genome order; 0 = the
+  // placenta's cell): their per-socket genes no longer compare index by index with the source's.
+  std::vector<std::uint32_t> socketListsChanged;
+  // Planned bonds whose socket moved to a new angle because their cell's count changed (D100),
+  // and of those, the attachment bonds whose limb swung with it.
+  int bondsTurnedByCount = 0;
+  int limbsSwungByCount = 0;
 };
 // Draw order of one copy: organism, per-cell and per-axon jitter, bone jitter; the handedness
 // flip (moved here on 2026-11-27 so the structural errors are seated in the child's hand); the
 // structural errors (seated in the child's hand, with `placenta` in the layout when known);
 // the fruiting genes; then, appended last, one draw per socket per cell for its type (the
-// genome's loci in order, then the placenta's cell), at the structural rate. No draw at rate 0.
-// After the draws, a planned bond whose socket is no longer a junction re-seats (no draws).
+// genome's loci in order, then the placenta's cell), at the structural rate; the grace genes;
+// then, appended last, the socket-count errors (D92: per socket per cell, the loci in genome
+// order, then the placenta's cell). No draw at rate 0. After the type draws, a planned bond whose
+// socket is no longer a junction re-seats (no draws).
 Genome copyGenomeWithEntropy(const Genome& source, Rng& rng, const GenomeCopyRates& rates = {},
                              const PlacentaPlan& placenta = {}, GenomeCopyReport* report = nullptr);
 // One structural copy error, as the copy applies it (exposed for tests): a duplication of
@@ -342,24 +398,49 @@ bool duplicateGenomeLocus(Genome& genome, std::uint32_t sourceId, Rng& rng,
                           const PlacentaPlan& placenta = {});
 bool insertGenomeLocus(Genome& genome, std::uint32_t sourceId, Rng& rng,
                        const PlacentaPlan& placenta = {});
-// A mutated junction migrates (D72, D83; 2026-11-27 (g), corrected (h); exposed for tests; the
-// copy calls it after the type draws): every planned bond (the axons between two cells) whose
-// socket at one of its cells is no longer a junction moves that end to the nearest socket of that
-// cell with room, of any type (bud site included), searched around the clock from its old socket
-// in the genome's hand. The types swap: that socket becomes a junction and the vacated socket
-// takes its old type (the cell's multiset of types is unchanged). With no socket with room the bond fails and its axons
-// are removed (the child is built without them; a body left in pieces is split by the existing
-// rules). Rule in Genome.cpp. No draws.
+// A mutated junction migrates (D72, D83; 2026-11-27 (g), corrected (h); the limb swings,
+// 2026-11-28; exposed for tests; the copy calls it after the type draws): every planned bond whose
+// socket at one of its cells is no longer a junction moves that end to the first empty socket of
+// that cell, of any type (bud site included), searched around the clock from its old socket along
+// the cell's count. The types swap: that socket becomes a junction and the vacated socket takes
+// its old type (the cell's multiset of types is unchanged). An attachment bond of the build tree
+// takes its limb with it: the cell hanging off it, and everything downstream, turns by the socket
+// step (Paul, 2026-11-28: the cell's 0 follows its attachment bond); room is judged at placement.
+// With no empty socket the bond fails and its axons are removed. Rule in Genome.cpp. No draws.
 void reseatMutatedJunctions(Genome& genome, const PlacentaPlan& placenta = {},
                             GenomeCopyReport* report = nullptr);
+// Socket-count copy errors (D92, D100; exposed for tests; the copy calls it last): every socket of
+// every cell (the genome's loci in genome order, then the placenta's cell) has one chance at
+// `rate`; when it fires the op is drawn with the structural mix (deletion / duplication /
+// insertion, as for loci and axons). Rule in Genome.cpp. No draws at rate 0.
+void applySocketCountErrors(Genome& genome, float rate, Rng& rng,
+                            GenomeCopyReport* report = nullptr);
+// One socket-count op on one locus (exposed for tests; no draws except an insertion's type and
+// expected values): duplicate socket k (a copy at k + 1), insert a fresh socket at k + 1, or
+// delete socket k. False if the op was lost (deleting socket 0 or an occupied socket; a count
+// at the byte limit).
+bool duplicateLocusSocket(Genome& genome, std::uint32_t locusId, std::uint8_t socket);
+bool insertLocusSocket(Genome& genome, std::uint32_t locusId, std::uint8_t socket, Rng& rng);
+bool deleteLocusSocket(Genome& genome, std::uint32_t locusId, std::uint8_t socket);
 
 // --- Build ----------------------------------------------------------------------------------
+// The attach choice of a build step (lengths only): among the built loci (`built`), the one whose
+// plan edge to `locusId` is shortest (the mean rest length of the pair's axons; ties: the first in
+// genome axon order). It is also the build tree the local frames follow (LocalFrames.hpp).
+struct BuildAttachChoice {
+  bool found = false;
+  std::uint32_t attachLocusId = 0;
+  float restLength = 0.0f;
+};
+BuildAttachChoice chooseBuildAttach(const Genome& genome, std::uint32_t locusId,
+                                    const std::function<bool(std::uint32_t)>& built);
 // Where a build step places a locus (D33; the rule a fruiting build step uses, shared with the
 // gen-0 factory, D59): its bones are the plan's axons between it and cells already built, and the
 // edge to a built cell is the mean of those (D52). It is placed off the built cell whose edge is
 // shortest (the edge the kinematic tree takes; ties: the first in genome axon order), one mean
-// rest length out along that edge's mean direction (a turn from the body frame, built cell ->
-// new cell). `builtNode(locusId)` gives the node a built locus is on (0 = not built, or not
+// rest length out along that edge's mean direction (built cell -> new cell, a turn from the
+// genome's frame: each bone read in its source cell's local frame, the first cell's socket 0 at
+// turn 0; LocalFrames.hpp). `builtNode(locusId)` gives the node a built locus is on (0 = not built, or not
 // alive). found = false: no plan axon to a built cell.
 struct BuildAttach {
   bool found = false;
@@ -384,12 +465,12 @@ NeuralAxon buildAxon(const AxonGenes& genes, std::uint32_t srcNodeId, std::uint3
 void seedGen0CellGenes(const Organism& organism, SkeletonNode& node, Rng& rng);
 // Gen-0 seed of a cell's sense-cone direction (D94), unjittered: the direction from the cell to
 // where its placenta is built (one bond forward of the mouth), from the body's bone geometry, as a
-// turn from the body's forward axis. No draws.
+// turn in the cell's local frame (D98: from its socket 0, counted in its hand). No draws.
 float gen0SenseConeDirection(const Organism& organism, const SkeletonNode& node);
 // Seat every axon end the genome left unseated, and re-seat an end whose socket another neighbour
 // of its cell already holds: twins and reverse axons to the same neighbour share its socket; any
-// other end takes the nearest free socket to its bone direction (ties: the genome's handedness,
-// right = clockwise). Axons keep their order; earlier ones keep theirs. A duplicated or inserted
+// other end takes the nearest free socket to its bone direction in that cell's local frame
+// (ties: further along the cell's count, D98). Axons keep their order; earlier ones keep theirs. A duplicated or inserted
 // locus is seated by the copy itself (seatNewLocus in Genome.cpp), so this finds nothing to move.
 void normaliseAxonSockets(Genome& genome);
 // Gen-0 seed of the fruiting factory genes on a spawned body (no draws): the build order is its

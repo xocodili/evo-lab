@@ -259,7 +259,7 @@ void report(const char* label, const RunResult& r, const std::string& logPath) {
 
 }  // namespace
 
-TEST_CASE("single camper plumbing, food on every tick, energon log", "[plumbing][camper]") {
+TEST_CASE("single camper plumbing, food on every tick, energon log", "[plumbing][camper][part][gate2]") {
   const int ticks = envInt("EVOLAB_PLUMBING_TICKS", 600);
   const std::string logPath = "plumbing_energon.csv";
   const RunResult r = runSingleCamper(evolab::harness::FoodSchedule{}, ticks, logPath);
@@ -270,7 +270,7 @@ TEST_CASE("single camper plumbing, food on every tick, energon log", "[plumbing]
 
 // Famine: no food ever. The camper runs on its birth endowment; the log shows how it dies
 // (drawdown of each cell, which cell dies first, what the body does on the way down).
-TEST_CASE("single camper famine, no food, watch it die", "[plumbing][famine][camper]") {
+TEST_CASE("single camper famine, no food, watch it die", "[plumbing][famine][camper][part][.measure]") {
   const int maxTicks = envInt("EVOLAB_FAMINE_MAX_TICKS", 60000);
   const std::string logPath = "plumbing_famine.csv";
   const RunResult r = runSingleCamper(std::nullopt, maxTicks, logPath);
@@ -284,7 +284,7 @@ TEST_CASE("single camper famine, no food, watch it die", "[plumbing][famine][cam
 // Pulsed feeding: food on for onTicks, off for offTicks, repeating.
 // Env: EVOLAB_PULSE_ON (default 300), EVOLAB_PULSE_OFF (default 300), EVOLAB_PULSE_TICKS
 // (default 18000 = 10 days).
-TEST_CASE("single camper pulsed feeding, energon log", "[plumbing][pulse][camper]") {
+TEST_CASE("single camper pulsed feeding, energon log", "[plumbing][pulse][camper][part][.measure]") {
   evolab::harness::FoodSchedule schedule;
   schedule.onTicks = envInt("EVOLAB_PULSE_ON", 300);
   schedule.offTicks = envInt("EVOLAB_PULSE_OFF", 300);
@@ -298,7 +298,7 @@ TEST_CASE("single camper pulsed feeding, energon log", "[plumbing][pulse][camper
 
 // Sweep (hidden; run explicitly): how much feeding time a camper needs to hold its store.
 // One row per schedule; no per-tick logs.
-TEST_CASE("single camper pulse sweep: survival against feeding duty", "[.pulse_sweep]") {
+TEST_CASE("single camper pulse sweep: survival against feeding duty", "[.pulse_sweep][part][.measure]") {
   const int ticks = envInt("EVOLAB_PULSE_TICKS", 18000);
   const int period = envInt("EVOLAB_PULSE_PERIOD", 600);
   std::cout << "on,off,duty,ticksRun,bites,storeStart,storeEnd,netPerTick,deathTick,ledgerBad\n";
@@ -581,7 +581,7 @@ void runValveVariant(ValveVariant variant, int maxTicks) {
 
 }  // namespace
 
-TEST_CASE("single camper mouth valve: one-way M->C fills C to M's peak", "[.valve]") {
+TEST_CASE("single camper mouth valve: one-way M->C fills C to M's peak", "[.valve][part][.measure]") {
   const int ticks = envInt("EVOLAB_VALVE_TICKS", 18000);
   for (ValveVariant v : {ValveVariant::Baseline, ValveVariant::Valve, ValveVariant::LeakyValve,
                          ValveVariant::MouthOneWay}) {

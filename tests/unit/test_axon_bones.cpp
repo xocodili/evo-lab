@@ -25,6 +25,8 @@
 #include "sim/StemPhysics.hpp"
 #include "sim/Tide.hpp"
 #include "sim/WorldConstants.hpp"
+#include "support/GenomeDerived.hpp"
+#include "support/WorldStateHash.hpp"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -114,7 +116,17 @@ struct Tank {
     energon.tick(world, 1.0f, kCell, kHeight, 1);
     feedbag.supply(population, energon, kCell, world.tickCount());
     population.tick(world, energon, kCell, kHeight, 1.0f);
+    if (holdContraction) {
+      // Fixture (2026-11-28): the flows the push recorded are cleared, so no bone contracts
+      // (D77) in the next body step; the case measures the passive frame.
+      for (const evolab::Organism& o : population.organisms()) {
+        for (evolab::NeuralAxon& axon : population.findById(o.id)->neuralAxons) {
+          axon.lastCarriedBytes = 0;
+        }
+      }
+    }
   }
+  bool holdContraction = false;
 };
 
 const evolab::SkeletonLink* edge(const evolab::Organism& o, std::uint32_t a, std::uint32_t b,
@@ -164,8 +176,9 @@ evolab::Organism restCamper(std::uint32_t id, float x, float z, const evolab::Ba
 
 }  // namespace
 
-TEST_CASE("axon bones 1: a gen-0 kite is bit-identical, its bones on its axons",
-          "[axon-bones][kinematics]") {
+TEST_CASE("axon bones 1: a fed gen-0 kite keeps its bones on its axons and at rest length every "
+          "tick; the same run twice is bit-identical",
+          "[axon-bones][kinematics][part][gate1]") {
   Tank tank;
   const std::uint32_t id = tank.seedAt(tank.siteX, tank.siteZ, 42);
   tank.feedbag.attachFirstCamper(tank.population);
@@ -198,73 +211,107 @@ TEST_CASE("axon bones 1: a gen-0 kite is bit-identical, its bones on its axons",
     }
     // Each bone end sits in the socket nearest its direction (8 sockets, D49).
     for (const evolab::NeuralAxon& axon : camper.neuralAxons) {
-      CHECK(evolab::boneEndSocket(axon, axon.srcNodeId) == axon.srcSocket);
-      CHECK(evolab::boneEndSocket(axon, axon.dstNodeId) == axon.dstSocket);
+      CHECK(evolab::boneEndSocket(camper, axon, axon.srcNodeId) == axon.srcSocket);
+      CHECK(evolab::boneEndSocket(camper, axon, axon.dstNodeId) == axon.dstSocket);
     }
   }
 
-  // Reference trace: the same tank, the same fed camper, 1000 ticks; every float is equal.
-  // Re-recorded 2026-11-27 (perceptor) from the perceptor's sense cone (D94): a cone fixed to the
-  // cell by three per-cell genes (seeded with three more draws per cell), sensing every tick (no
-  // gaze, no activation-gated scan), paid at taste's price per area as upkeep.
-  // Before, re-recorded 2026-11-27 (i) from the gen-0 kite build (D79-D81, D85): a new body, new node
-  // order and ids, every bone held, the stroke's torque about the root. Before, from the push v2
-  // build (2026-11-26 (i)), and before that from the build with bones as a separate list (axon
-  // bones step 2). Re-recorded again 2026-11-27 from the length-priced wiring build (D84, D86,
-  // D93: axon rent and hop loss by length, socket rent): P and A now end the 1000 fed ticks at
-  // store 0 (were 27 and 27), M at 22 (was 23); and again from D95/D96 (socket rent is basal, so
-  // the push's one-tick reserve and the death threshold count it; length-scaled heritable axon
-  // grace): M 21, A 1, P 0. Re-recorded 2026-11-27 from the merged build (perceptor cone D94,
-  // gestation D88/D89, re-dock D76 and the rent wave D84-D96 together; deterministic across two
-  // runs): M 26, A 25, P 24, C 183288. It guards against unintended changes from here on.
+
+  // Until 2026-11-28 this case compared 1000 fed ticks with a trace of positions, stores and
+  // joint state recorded from the same build (a change detector, re-recorded after every change:
+  // QA 2026-11-27 M5). The trace is replaced by what the physics says must hold on every tick:
+  //   - every bone is held (D79): each pair of cells sits at its bone's rest length (tree and
+  //     loop-closing bones alike);
+  //   - every axon still carries its pair's bone and sits in its socket;
+  //   - the ledger: every cell balances and the world audit drift is 0;
+  //   - determinism: a second tank built the same way, stepped alongside, is bit-identical to the
+  //     first on every tick (the two runs are compared with each other, not with a recording).
+  constexpr float kBoneTol = 1.0e-3f;  // world units, on bones of 1.26 and 1.78
+  Tank twin;
+  tank.holdContraction = true;
+  twin.holdContraction = true;
+  const std::uint32_t twinId = twin.seedAt(twin.siteX, twin.siteZ, 42);
+  REQUIRE(twinId == id);
+  twin.feedbag.attachFirstCamper(twin.population);
+  float worstBone = 0.0f;
+  int ledgerBad = 0;
+  std::int64_t driftAbs = 0;
+  int diverged = 0;
+  int firstDiverged = -1;
+  int axonsOffBone = 0;
+  int ticks = 0;
   for (int t = 0; t < 1000; ++t) {
     tank.step();
+    twin.step();
+    const evolab::Organism* camper = tank.population.findById(id);
+    REQUIRE(camper != nullptr);
+    REQUIRE(camper->alive);
+    ++ticks;
+    for (const evolab::SkeletonLink& pair : camper->bonePairs()) {
+      const evolab::SkeletonNode* a = camper->findNode(pair.parentNodeId);
+      const evolab::SkeletonNode* b = camper->findNode(pair.childNodeId);
+      REQUIRE(a != nullptr);
+      REQUIRE(b != nullptr);
+      worstBone = std::max(worstBone, std::abs(dist(*a, *b) - pair.restLength));
+      for (const evolab::NeuralAxon& axon : camper->neuralAxons) {
+        if ((axon.srcNodeId == pair.parentNodeId && axon.dstNodeId == pair.childNodeId) ||
+            (axon.srcNodeId == pair.childNodeId && axon.dstNodeId == pair.parentNodeId)) {
+          axonsOffBone += std::abs(axon.boneRestLength - pair.restLength) <= 1.0e-5f ? 0 : 1;
+        }
+      }
+    }
+    ledgerBad += evolab::stem::ledgerImbalancedNodes(*camper);
+    driftAbs += std::abs(tank.population.energyAudit().drift());
+    const bool same = evolab::testsupport::worldStateHash(tank.population, tank.energon) ==
+                      evolab::testsupport::worldStateHash(twin.population, twin.energon);
+    if (!same) {
+      ++diverged;
+      firstDiverged = firstDiverged < 0 ? t : firstDiverged;
+    }
   }
   const evolab::Organism& camper = *tank.population.findById(id);
+  std::cout << "[axon bones 1] ticks=" << ticks << " worstBone=" << worstBone
+            << " ledgerBad=" << ledgerBad << " auditDrift=" << driftAbs
+            << " divergedTicks=" << diverged << " firstDiverged=" << firstDiverged
+            << " stores";
+  for (const evolab::SkeletonNode& n : camper.nodes) {
+    std::cout << ' ' << n.id << ':' << n.store.size();
+  }
+  std::cout << '\n';
   REQUIRE(camper.nodes.size() == 4);
-  {
-    // The trace as recorded (to re-record it after an intended change).
-    std::ostringstream trace;
-    trace << std::hexfloat << "[axon bones 1] yaw " << camper.bodyDynamics.rootWorldYaw;
-    for (const evolab::SkeletonNode& n : camper.nodes) {
-      trace << " | " << n.id << ' ' << n.worldX << ' ' << n.worldZ << ' ' << n.store.size();
-    }
-    for (const float d : camper.bodyDynamics.jointYawDelta) {
-      trace << " | " << d;
-    }
-    std::cout << trace.str() << '\n';
+  CHECK(ticks == 1000);
+  CHECK(worstBone < kBoneTol);
+  CHECK(axonsOffBone == 0);
+  CHECK(ledgerBad == 0);
+  CHECK(driftAbs == 0);
+  CHECK(diverged == 0);
+  for (const evolab::NeuralAxon& axon : camper.neuralAxons) {
+    CHECK(evolab::boneEndSocket(camper, axon, axon.srcNodeId) == axon.srcSocket);
+    CHECK(evolab::boneEndSocket(camper, axon, axon.dstNodeId) == axon.dstSocket);
   }
-  CHECK(camper.bodyDynamics.rootWorldYaw == 0x1.64647p-1f);
-  const float expected[4][2] = {{0x1.078aa4p+4f, -0x1.a47f3p+5f},
-                                {0x1.ed127cp+3f, -0x1.af81ccp+5f},
-                                {0x1.e7ccb4p+3f, -0x1.a5c244p+5f},
-                                {0x1.0a2238p+4f, -0x1.ae952cp+5f}};
-  const std::size_t expectedStore[4] = {26, 25, 24, 183288};
-  for (std::size_t i = 0; i < 4; ++i) {
-    INFO("node " << camper.nodes[i].id);
-    CHECK(camper.nodes[i].worldX == expected[i][0]);
-    CHECK(camper.nodes[i].worldZ == expected[i][1]);
-    CHECK(camper.nodes[i].store.size() == expectedStore[i]);
-  }
-  REQUIRE(camper.bodyDynamics.jointYawDelta.size() == 4);
-  CHECK(camper.bodyDynamics.jointYawDelta[1] == -0x1.3b488p-5f);
-  CHECK(camper.bodyDynamics.jointYawDelta[2] == 0x1p-18f);
-  CHECK(camper.bodyDynamics.jointYawDelta[3] == 0x1.2p-19f);
 }
 
-TEST_CASE("axon bones 2: the genome carries every axon's bone genes", "[axon-bones][genome]") {
+TEST_CASE("axon bones 2: the genome carries every axon's bone genes", "[axon-bones][genome][part][gate1]") {
   evolab::BarrenWorld world(42, 128, evolab::makeTideFromConfig(evolab::SimConfig{}));
   const evolab::Organism camper = restCamper(1, 0.0f, 0.0f, world);
   const evolab::Genome genome = evolab::extractGenome(camper);
   REQUIRE(genome.axons.size() == camper.neuralAxons.size());
   CHECK(genome.morphology.chains.empty());
   CHECK(genome.morphology.binds.empty());
+  // Each bone gene is written in its source cell's frame (D98), and a cell is counted from the
+  // cell it hangs off in the genome's build tree. The spawn jitters the plan's rest lengths, which
+  // can make P or C hang off A instead of M (two equal sides), so the read genome re-counts that
+  // cell: the bone is the same direction in the link frame (it was compared turn for turn).
+  const evolab::GenomeFrames frames = evolab::genomeFrames(genome);
   for (std::size_t i = 0; i < genome.axons.size(); ++i) {
     const evolab::AxonGenes& g = genome.axons[i];
     const evolab::NeuralAxon& a = camper.neuralAxons[i];
     INFO("axon " << a.srcNodeId << " -> " << a.dstNodeId);
     CHECK(g.boneRestLength == a.boneRestLength);
-    CHECK(g.boneAngle == a.boneAngle);
+    CHECK(std::abs(kin::normalizeAngle(
+              evolab::localToLinkTurn(evolab::locusSocketFrame(genome, frames, g.srcLocusId),
+                                      g.boneAngle) -
+              evolab::axonBoneLinkTurn(camper, a, a.srcNodeId))) <= 1.0e-5f);
     CHECK(g.boneMuscle == a.boneMuscle);
   }
 
@@ -293,8 +340,9 @@ TEST_CASE("axon bones 2: the genome carries every axon's bone genes", "[axon-bon
   int outOfBounds = 0;
   for (int i = 0; i < 200; ++i) {
     evolab::Rng rng(static_cast<std::uint64_t>(i) + 100);
-    const evolab::Genome c =
-        evolab::copyGenomeWithEntropy(genome, rng, evolab::GenomeCopyRates{r, 0.0f});
+    // Read in the source's frames (a copy whose jitter re-hangs P or C is re-counted, D98).
+    const evolab::Genome c = evolab::testsupport::inSourceFrames(
+        evolab::copyGenomeWithEntropy(genome, rng, evolab::GenomeCopyRates{r, 0.0f}), genome);
     REQUIRE(c.axons.size() == genome.axons.size());
     for (std::size_t k = 0; k < c.axons.size(); ++k) {
       const float L = genome.axons[k].boneRestLength;
@@ -323,7 +371,7 @@ TEST_CASE("axon bones 2: the genome carries every axon's bone genes", "[axon-bon
 }
 
 TEST_CASE("axon bones 3: twins are bones of their own; the kinematic edge is their mean",
-          "[axon-bones][twins][kinematics]") {
+          "[axon-bones][twins][kinematics][part][gate1]") {
   evolab::BarrenWorld world(42, 128, evolab::makeTideFromConfig(evolab::SimConfig{}));
   evolab::Organism camper = restCamper(1, 0.0f, 0.0f, world);
   const evolab::SkeletonLink before = *edge(camper, P, M);
@@ -338,11 +386,13 @@ TEST_CASE("axon bones 3: twins are bones of their own; the kinematic edge is the
   constexpr float kTwinLong = 0.3f;
   evolab::NeuralAxon twin = *camper.findNeuralAxon(P, M);
   twin.boneRestLength = L0 + kTwinLong;
-  twin.boneAngle = kin::normalizeAngle(offset0 + 0.2f);
+  // Bone turns are written in the source cell's frame (D98): given here in the link frame.
+  twin.boneAngle = evolab::axonBoneFromLinkTurn(camper, twin, kin::normalizeAngle(offset0 + 0.2f));
   camper.addNeuralAxon(twin);
   evolab::NeuralAxon reverse = *camper.findNeuralAxon(M, P);
   reverse.boneRestLength = L0 - kTwinLong;
-  reverse.boneAngle = kin::normalizeAngle(offset0 - 0.1f + kin::kPi);
+  reverse.boneAngle =
+      evolab::axonBoneFromLinkTurn(camper, reverse, kin::normalizeAngle(offset0 - 0.1f + kin::kPi));
   camper.addNeuralAxon(reverse);
 
   REQUIRE(edge(camper, P, M) != nullptr);
@@ -389,7 +439,7 @@ TEST_CASE("axon bones 3: twins are bones of their own; the kinematic edge is the
 }
 
 TEST_CASE("axon bones 4: an open bone with no cell at its tip hangs from its live cell and collides",
-          "[axon-bones][dangling][collision]") {
+          "[axon-bones][dangling][collision][part][gate1]") {
   evolab::BarrenWorld world(42, 128, evolab::makeTideFromConfig(evolab::SimConfig{}));
   evolab::Organism camper = restCamper(1, 0.0f, 0.0f, world);
   // An open axon from the mouth whose open end has no cell (a dispersed cell, step 3): a bone
@@ -397,7 +447,7 @@ TEST_CASE("axon bones 4: an open bone with no cell at its tip hangs from its liv
   evolab::NeuralAxon open = evolab::makeDevelopmentalAxon(M, 99);
   open.uncappedNodeId = 99;
   open.boneRestLength = 1.5f;
-  open.boneAngle = 0.5f * kin::kPi;
+  open.boneAngle = evolab::axonBoneFromLinkTurn(camper, open, 0.5f * kin::kPi);  // link frame (D98)
   open.boneMuscle = false;
   const std::uint32_t openId = camper.addNeuralAxon(open).id;
   REQUIRE(evolab::axonHasFreeTip(camper, *camper.findNeuralAxonById(openId)));
@@ -417,7 +467,7 @@ TEST_CASE("axon bones 4: an open bone with no cell at its tip hangs from its liv
   const float tipYaw = std::atan2(stick.uncappedWorldX - mouth.worldX, stick.uncappedWorldZ - mouth.worldZ);
   // M -> P points along the mouth's socket 5 in the kite (its bone direction; the torpedo's
   // pointed back, pi); the stick a quarter turn from forward.
-  const float mpTurn = camper.findNeuralAxon(M, P)->boneAngle;
+  const float mpTurn = evolab::axonBoneLinkTurn(camper, *camper.findNeuralAxon(M, P), M);
   CHECK(std::abs(kin::normalizeAngle(tipYaw - (boneYaw - mpTurn) - 0.5f * kin::kPi)) <= 0.05f);
 
   // A foreign cell on the stick is pushed off it (bone-cell is solid between bodies).
@@ -446,7 +496,7 @@ TEST_CASE("axon bones 4: an open bone with no cell at its tip hangs from its liv
 }
 
 TEST_CASE("axon bones 5: a dock needs contact with the open bone's tip, not its base",
-          "[axon-bones][hgt][graft]") {
+          "[axon-bones][hgt][graft][part][gate1]") {
   evolab::BarrenWorld world(42, 128, evolab::makeTideFromConfig(evolab::SimConfig{}));
   // A donor with only its mouth alive: the mouth's open bones run M -> P (dead P on the tree
   // edge). The toucher is one live cell of another body, placed beside the M - P bone.
@@ -495,7 +545,7 @@ TEST_CASE("axon bones 5: a dock needs contact with the open bone's tip, not its 
 }
 
 TEST_CASE("axon bones 6: a graft through the tip: the stub's bone joins the grafted cell",
-          "[axon-bones][hgt][graft]") {
+          "[axon-bones][hgt][graft][part][gate1]") {
   evolab::BarrenWorld world(42, 128, evolab::makeTideFromConfig(evolab::SimConfig{}));
   evolab::Organism donor = restCamper(1, 0.0f, 0.0f, world);
   killCell(donor, P);
@@ -544,7 +594,7 @@ TEST_CASE("axon bones 6: a graft through the tip: the stub's bone joins the graf
 }
 
 TEST_CASE("axon bones 7: the cord is an axon with its bone, and it drags the bud",
-          "[axon-bones][budding][kinematics]") {
+          "[axon-bones][budding][kinematics][part][gate1]") {
   Tank tank;
   const std::uint32_t id = tank.seedAt(tank.siteX, tank.siteZ, 42);
   evolab::Organism& parent = *tank.population.findById(id);
@@ -556,9 +606,10 @@ TEST_CASE("axon bones 7: the cord is an axon with its bone, and it drags the bud
   CHECK(cord->cord);
   CHECK(cord->boneRestLength == bud.genome.fruiting.cord.restLength);
   // The gen-0 cord's socket: since 2026-11-27 a socket counts only where the placenta has room
-  // (GrowthPlacement.hpp). Socket 1 (45 degrees) would put it 0.96 from P, inside it; the scan
-  // from the exit-socket gene (0) skips it and takes socket 2, perpendicular to the body axis.
-  CHECK(evolab::boneEndSocket(*cord, cord->srcNodeId) == 2);
+  // (GrowthPlacement.hpp), and only a bud site builds one (D71): the computer's bud site,
+  // perpendicular to the body axis (east). Since D98 it is read in the computer's own count.
+  CHECK(evolab::boneEndSocket(parent, *cord, cord->srcNodeId) ==
+        evolab::testsupport::budSiteSocket(parent, cord->srcNodeId));
   CHECK_FALSE(cord->boneMuscle);
   const std::uint32_t hubId = bud.hubNodeId;
   const std::uint32_t placentaId = bud.placentaNodeId;
@@ -613,7 +664,7 @@ TEST_CASE("axon bones 7: the cord is an axon with its bone, and it drags the bud
 }
 
 TEST_CASE("axon bones 8: a bone of one body cannot pass through another body's cell in a tick",
-          "[axon-bones][collision][steric]") {
+          "[axon-bones][collision][steric][part][gate1]") {
   evolab::BarrenWorld world(42, 128, evolab::makeTideFromConfig(evolab::SimConfig{}));
   // Body a: two cells 4 apart on one bone (the gap between them is wide open to cells alone).
   evolab::Organism a;
@@ -629,7 +680,7 @@ TEST_CASE("axon bones 8: a bone of one body cannot pass through another body's c
   }
   evolab::NeuralAxon bone = evolab::makeDevelopmentalAxon(1, 2);
   bone.boneRestLength = 4.0f;
-  bone.boneAngle = 0.5f * kin::kPi;
+  bone.boneAngle = evolab::axonBoneFromLinkTurn(a, bone, 0.5f * kin::kPi);  // east (D98)
   a.addNeuralAxon(bone);
   a.rootNodeId = 1;
   REQUIRE(a.skeletonLinks().size() == 1);
@@ -659,7 +710,7 @@ TEST_CASE("axon bones 8: a bone of one body cannot pass through another body's c
   CHECK(population[1].nodes.front().worldZ == -1.5f);
 }
 
-TEST_CASE("axon bones 9: the world-edge clamp moves every cell once", "[axon-bones][kinematics]") {
+TEST_CASE("axon bones 9: the world-edge clamp moves every cell once", "[axon-bones][kinematics][part][gate1]") {
   evolab::BarrenWorld world(42, 128, evolab::makeTideFromConfig(evolab::SimConfig{}));
   const float half = static_cast<float>(world.heightmap().resolution - 1) * kCell * 0.5f;
   evolab::Organism camper = restCamper(1, 0.0f, 0.0f, world);

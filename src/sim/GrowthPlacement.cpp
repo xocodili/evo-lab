@@ -5,6 +5,7 @@
 #include "sim/Chaos.hpp"
 #include "sim/CollisionRules.hpp"
 #include "sim/Genome.hpp"
+#include "sim/LocalFrames.hpp"
 #include "sim/NeuralAxon.hpp"
 #include "sim/Organism.hpp"
 #include "sim/WorldBinding.hpp"
@@ -37,6 +38,55 @@ bool overlaps(const col::Collider& a, const col::Collider& b) {
 float frameTurnToWorldDirection(const Organism& organism, std::uint32_t cellId, float turn) {
   return engine::core::kinematics::normalizeAngle(cellLinkToWorldYaw(organism, cellId) +
                                                   organism.linkFrameYaw + turn);
+}
+
+// A world direction (atan2(dx, dz)) as a turn in `cellId`'s link frame (the inverse of
+// frameTurnToWorldDirection).
+float worldDirectionToFrameTurn(const Organism& organism, std::uint32_t cellId,
+                                float worldDirection) {
+  return engine::core::kinematics::normalizeAngle(
+      worldDirection - frameTurnToWorldDirection(organism, cellId, 0.0f));
+}
+
+// Room for a new bone between two cells already in the body (the bone half of the growth-room
+// rule, GrowthPlacement.hpp: no cell is placed): its capsule overlaps, deeper than the touch
+// tolerance, no collider of the body the response rules make solid against it (every other
+// cell, dead ones still in the body included; bones of one body never respond to each other,
+// D80, and a free-tipped stick touches nothing of its own body, D55).
+bool newBoneClear(const Organism& organism, const SkeletonNode& a, const SkeletonNode& b,
+                  float cellSize) {
+  const col::Vec2 pa{a.worldX, a.worldZ};
+  const col::Vec2 pb{b.worldX, b.worldZ};
+  const col::Collider bone =
+      col::Collider::capsule(pa, pb, pa, pb, kBoneColliderRadius, 0, a.id, b.id,
+                             static_cast<std::uint8_t>(ColliderClass::Bone));
+  const auto blocks = [&](const col::Collider& other) {
+    if (!collidersRespond(bone, other)) {
+      return false;
+    }
+    const col::CoreSeparation sep =
+        col::coreSeparation(bone.kind, bone.p0, bone.p1, other.kind, other.p0, other.p1);
+    return sep.distance < bone.radius + other.radius - kContactTouchTolerance;
+  };
+  const float cellRadius = cellColliderRadius(cellSize);
+  for (const SkeletonNode& node : organism.nodes) {
+    const col::Vec2 p{node.worldX, node.worldZ};
+    if (blocks(col::Collider::circle(p, p, cellRadius, 0, node.id,
+                                     static_cast<std::uint8_t>(ColliderClass::Cell)))) {
+      return false;
+    }
+  }
+  std::vector<BoneSegment> segments;
+  collectBoneSegments(organism, segments);
+  for (const BoneSegment& s : segments) {
+    const col::Vec2 p0{s.ax, s.az};
+    const col::Vec2 p1{s.bx, s.bz};
+    if (blocks(col::Collider::capsule(p0, p1, p0, p1, kBoneColliderRadius, 0, s.keyA, s.keyB,
+                                      static_cast<std::uint8_t>(ColliderClass::Bone)))) {
+      return false;
+    }
+  }
+  return true;
 }
 
 bool growthSpotClear(const Organism& organism, std::uint32_t attachId, float x, float z,
@@ -122,17 +172,17 @@ void socketGrowthSpot(const Organism& organism, std::uint32_t cellId, std::uint8
     z = 0.0f;
     return;
   }
-  // The socket's direction in the cell's own socket frame (D88: a child's cell in its parent's
-  // body points its sockets in the child's frame).
+  // The socket's direction through the cell's own frame (D98).
   const float direction = frameTurnToWorldDirection(
-      organism, cellId, hubSocketAngleRad(cell->socketFrameTurn, socket));
+      organism, cellId, socketLinkTurn(cellSocketFrame(*cell), socket));
   x = cell->worldX + std::sin(direction) * restLength;
   z = cell->worldZ + std::cos(direction) * restLength;
 }
 
 bool socketAvailableForGrowth(const Organism& organism, std::uint32_t cellId, std::uint8_t socket,
                               float restLength, float cellSize) {
-  if (socket >= kWorldHubSocketCount || !socketEmpty(organism, cellId, socket)) {
+  const SkeletonNode* cell = organism.findNode(cellId);
+  if (cell == nullptr || socket >= socketCount(*cell) || !socketEmpty(organism, cellId, socket)) {
     return false;
   }
   float x = 0.0f;
@@ -226,10 +276,13 @@ bool plannedLayout(const Genome& genome, std::uint32_t anchorId, Organism& out,
       cell.worldX = firstCell->worldX + std::sin(north) * bone;
       cell.worldZ = firstCell->worldZ + std::cos(north) * bone;
       cell.socketTypes = genome.fruiting.placenta.cell.socketTypes;
+      // The placenta counts from its cord (D98): its socket 0 faces the hub, beyond it (north),
+      // and the first cell hangs off its socket 4.
+      setCellSocketFrame(cell, SocketFrame{north, genome.organism.handedness});
       out.nodes.push_back(cell);
       NeuralAxon feed = buildAxon(genome.fruiting.placenta.feedAxon, kPlannedPlacentaId, first);
       feed.boneRestLength = bone;
-      feed.boneAngle = engine::core::kinematics::normalizeAngle(north + 3.14159265358979323846f);
+      feed.boneAngle = 3.14159265358979323846f;  // opposite its cord, in its own frame
       feed.boneMuscle = false;
       feed.srcSocket = kNoSocket;
       feed.dstSocket = kNoSocket;
@@ -241,21 +294,22 @@ bool plannedLayout(const Genome& genome, std::uint32_t anchorId, Organism& out,
   return true;
 }
 
-bool plannedPlacentaSockets(const Genome& genome, std::uint8_t hubSocket, PlacentaSockets& out) {
-  using engine::core::kinematics::normalizeAngle;
+bool plannedPlacentaSockets(const Genome& genome, PlacentaSockets& out) {
   out.cord = kNoSocket;
   out.feed = kNoSocket;
   if (genome.morphology.loci.empty()) {
     return false;
   }
-  const Handedness hand = genome.organism.handedness;
-  const float cordTurn = hubSocketAngleRad(0.0f, hubSocket);
-  bool taken[kWorldHubSocketCount] = {};
-  // The cord runs hub -> placenta: at the placenta it leaves back toward the hub.
-  out.cord = nearestFreeSocket(normalizeAngle(cordTurn + 3.14159265358979323846f), taken, hand);
+  // The placenta counts from its cord (D98): the cord ends in its socket 0, which faces the hub,
+  // and the first cell hangs off it straight along the cord, the free socket nearest the turn
+  // opposite (socket 4 of 8), whatever bud site the cord leaves and whichever hand. With another
+  // socket count (D92) the feed is the socket nearest the half-turn (D100's even spacing; an odd
+  // count has none exactly opposite: the tie goes along the count).
+  const std::size_t count = socketCount(genome.fruiting.placenta.cell);
+  SocketMask taken(count, false);
+  out.cord = nearestFreeSocket(0.0f, count, &taken);
   taken[out.cord] = true;
-  // The first cell hangs off the placenta along the cord (D89: the only cell the placenta feeds).
-  out.feed = nearestFreeSocket(normalizeAngle(cordTurn), taken, hand);
+  out.feed = nearestFreeSocket(3.14159265358979323846f, count, &taken);
   return true;
 }
 

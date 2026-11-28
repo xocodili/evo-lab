@@ -26,10 +26,13 @@ add_executable(evo-lab-tests
   unit/test_spawn_pose.cpp
   unit/test_steric_exclusion.cpp
   unit/test_muscle_bundle.cpp
+  unit/test_contraction.cpp
   unit/test_body_continuity.cpp
   unit/test_axon_bones.cpp
   unit/test_sprite_animator.cpp
   unit/test_tide_advection.cpp
+  unit/test_shore_collider.cpp
+  unit/test_shore_integrity.cpp
   unit/test_hydrology.cpp
   unit/test_water_column.cpp
   unit/test_axon_short_term.cpp
@@ -42,11 +45,20 @@ add_executable(evo-lab-tests
   unit/test_socket_types.cpp
   unit/test_energon_ligation.cpp
   unit/test_gen0_kite.cpp
+  unit/test_local_frames.cpp
+  unit/test_socket_count.cpp
   unit/test_redock.cpp
   unit/test_perceptor_cone.cpp
+  unit/test_laws.cpp
+  unit/test_axon_growth.cpp
+  unit/test_genome_io.cpp
+  unit/test_life.cpp
+  unit/test_signal_levels.cpp
 )
 
 target_include_directories(evo-lab-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+# The repository root, for data files the tests read (data/genomes/gen0-kite.json).
+target_compile_definitions(evo-lab-tests PRIVATE EVOLAB_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 
 target_link_libraries(evo-lab-tests PRIVATE evolab_harness evolab_sim evolab_game engine::core Catch2::Catch2WithMain)
 
@@ -54,27 +66,37 @@ if(WIN32)
   target_link_libraries(evo-lab-tests PRIVATE opengl32 imm32 version setupapi winmm)
 endif()
 
-include(Catch)
-catch_discover_tests(evo-lab-tests DISCOVERY_MODE PRE_TEST)
+# Gates (tests/TEST_PLAN.md, D87). Every TEST_CASE carries one layer tag ([law], [part] or
+# [life1]..[life7]) and one gate tag. The gates are disjoint: run all three before a commit.
+#   gate1   fast parts and fast laws (every agent, every change; target under ~30 s)
+#   gate2   clean-room life-scale runs (the integrator, once per wave of merges)
+#   gate3   world-scale runs and world-scale laws (before Paul's end-of-day commit)
+#   [.measure] hidden long measurement runs (on request: evo-lab-tests "[measure]")
+# Each case is registered once, in its gate, so a bare `ctest` runs the suite once (no per-case
+# discovery). The gates run from the build directory: life tests write their CSVs there.
+foreach(gate gate1 gate2 gate3)
+  add_test(
+    NAME ${gate}
+    COMMAND evo-lab-tests "[${gate}]"
+    WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
+  )
+  set_tests_properties(${gate} PROPERTIES LABELS "${gate}")
+  # A gate that matches no test gates nothing: this check fails if the filter matches 0 cases.
+  add_test(
+    NAME ${gate}_not_empty
+    COMMAND ${CMAKE_COMMAND} -DTEST_EXE=$<TARGET_FILE:evo-lab-tests> "-DFILTER=[${gate}]"
+            -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckGateNotEmpty.cmake
+  )
+  set_tests_properties(${gate}_not_empty PROPERTIES LABELS "${gate};gate-check")
+endforeach()
 
-# Tiered regression gates — see tests/TEST_PLAN.md
+# The hidden measurement runs are not part of any gate, but their filter must match too.
 add_test(
-  NAME tier3_marathon
-  COMMAND evo-lab-tests "[tier3][marathon]"
+  NAME measure_not_empty
+  COMMAND ${CMAKE_COMMAND} -DTEST_EXE=$<TARGET_FILE:evo-lab-tests> "-DFILTER=[measure]"
+          -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckGateNotEmpty.cmake
 )
-set_tests_properties(tier3_marathon PROPERTIES LABELS "tier3;marathon")
-
-add_test(
-  NAME tier2_nursery
-  COMMAND evo-lab-tests "[nursery]"
-)
-set_tests_properties(tier2_nursery PROPERTIES LABELS "tier2;nursery")
-
-add_test(
-  NAME tier1_diagnostic
-  COMMAND evo-lab-tests "~[nursery]~[marathon]~[ultra-marathon]~[maxathon]~[long]~[drift]~[optional]"
-)
-set_tests_properties(tier1_diagnostic PROPERTIES LABELS "tier1;diagnostic")
+set_tests_properties(measure_not_empty PROPERTIES LABELS "gate-check")
 
 add_test(
   NAME smoke_headless

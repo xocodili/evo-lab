@@ -52,9 +52,9 @@ struct NeuralAxon {
   // fields are genes (AxonGenes), copied with the axon's other genes.
   // Rest length in world units. Negative = not seated yet (Organism::addNeuralAxon seats it).
   float boneRestLength = -1.0f;
-  // Direction src -> dst as a turn from the body's link frame (Organism::linkFrameYaw): in the
-  // link frame the bone points along linkFrameYaw + boneAngle. A reverse axon of the same bone
-  // carries boneAngle + pi.
+  // Direction src -> dst at the source cell, in the source cell's local frame (D98,
+  // LocalFrames.hpp): a turn from its socket 0, counted in its hand. As a turn from the body's
+  // link frame it is axonBoneLinkTurn (AxonBones.hpp), the one conversion.
   float boneAngle = 0.0f;
   // The joint on this bone follows the fibre bundle (a muscle). Passive: the cord, a graft.
   bool boneMuscle = false;
@@ -86,6 +86,12 @@ struct NeuralAxon {
   float feedWeightGene = 0.33f;
   float feedLearnRate = 0.05f;
   std::uint32_t lastCarriedBytes = 0;
+  // Telemetry: of those, the bytes that arrived at the far end after the hop loss (D86) in the
+  // last push (life-test recording, tests/TEST_PLAN.md: bytes in per socket).
+  std::uint32_t lastDeliveredBytes = 0;
+  // The bandwidth (axonFeedBandwidth) this axon had in the last push, before feed-weight learning
+  // moved it. With lastCarriedBytes it is the fibre's drive (sim/Contraction.hpp, D77). Not a gene.
+  std::uint32_t lastBandwidthBytes = 0;
   // Telemetry: the sender's drive on this axon's socket in the last push (push v2, D57).
   float lastDrive = 0.0f;
   // Unpaid upkeep carried forward on this axon.

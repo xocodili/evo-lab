@@ -18,7 +18,7 @@
 #include "sim/Chaos.hpp"
 #include "sim/Energon.hpp"
 #include "sim/Genome.hpp"
-#include "sim/NeuronMusculature.hpp"
+#include "sim/Contraction.hpp"
 #include "sim/OrganismKinematicBirth.hpp"
 #include "sim/OrganismParthenogenesis.hpp"
 #include "sim/SimConfig.hpp"
@@ -35,6 +35,7 @@
 #include <cstdint>
 #include <iostream>
 #include <map>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -116,7 +117,17 @@ struct StillTank {
     energon.tick(world, 1.0f, kCell, kHeight, 1);
     feedbag.supply(population, energon, kCell, world.tickCount());
     population.tick(world, energon, kCell, kHeight, 1.0f);
+    if (holdContraction) {
+      // Fixture (2026-11-28): the flows the push recorded are cleared, so no bone contracts
+      // (D77) in the next body step; the case measures the passive frame.
+      for (const evolab::Organism& o : population.organisms()) {
+        for (evolab::NeuralAxon& axon : population.findById(o.id)->neuralAxons) {
+          axon.lastCarriedBytes = 0;
+        }
+      }
+    }
   }
+  bool holdContraction = false;
 };
 
 PoseMap poseOf(const evolab::Organism& organism) {
@@ -184,12 +195,15 @@ void driveParent(evolab::Organism& parent, const evolab::BarrenWorld& world) {
 }
 
 // A parent with a complete bud on its cord, dragged and turned through gestation so the bud is
-// carried at whatever pose the body physics gave it (not its rest pose).
-evolab::Organism gestatedParent(StillTank& tank, std::uint64_t copySalt = 99) {
+// carried at whatever pose the body physics gave it (not its rest pose). Empty if the copy's plan
+// could not be gestated (the bud did not start, or a build step could not be placed).
+std::optional<evolab::Organism> tryGestatedParent(StillTank& tank, std::uint64_t copySalt) {
   const std::uint32_t id = tank.seedAt(tank.siteX, tank.siteZ, 42);
   evolab::Organism parent = *tank.population.findById(id);
   evolab::Rng rng = evolab::chaosSpawnRng(7, copySalt);
-  REQUIRE(evolab::initiateBud(parent, parent.computerNodeId, kCell, 1, rng, {}));
+  if (!evolab::initiateBud(parent, parent.computerNodeId, kCell, 1, rng, {})) {
+    return std::nullopt;
+  }
   evolab::SkeletonNode* placenta = parent.findNode(parent.buds.front().placentaNodeId);
   REQUIRE(placenta != nullptr);
   placenta->store.assign(evolab::kParthenogenesisChildEndowmentBytes + 10000u,
@@ -197,17 +211,26 @@ evolab::Organism gestatedParent(StillTank& tank, std::uint64_t copySalt = 99) {
   placenta->ledgerBirthIn += placenta->store.size();
   const std::size_t steps = parent.buds.front().genome.fruiting.buildOrder.size();
   while (parent.buds.front().nextStep + 1 < steps) {
-    REQUIRE(evolab::tryBuildStep(parent, 0, rng));
+    if (!evolab::tryBuildStep(parent, 0, rng)) {
+      return std::nullopt;
+    }
   }
   for (int t = 0; t < 300; ++t) {
     driveParent(parent, tank.world);
   }
-  REQUIRE(evolab::tryBuildStep(parent, 0, rng));
-  REQUIRE(evolab::budPlanComplete(parent.buds.front()));
+  if (!evolab::tryBuildStep(parent, 0, rng) || !evolab::budPlanComplete(parent.buds.front())) {
+    return std::nullopt;
+  }
   for (int t = 0; t < 5; ++t) {  // the last cell is carried a few ticks too
     driveParent(parent, tank.world);
   }
   return parent;
+}
+
+evolab::Organism gestatedParent(StillTank& tank, std::uint64_t copySalt = 99) {
+  std::optional<evolab::Organism> parent = tryGestatedParent(tank, copySalt);
+  REQUIRE(parent.has_value());
+  return *parent;
 }
 
 // Locus id -> the bud cell's position on the parent.
@@ -225,16 +248,27 @@ PoseMap budPoseByLocus(const evolab::Organism& parent) {
 }  // namespace
 
 TEST_CASE("continuity 1: at a clean cut the child's cells stay where the bud's cells were",
-          "[kinematics][budding][spawn-pose][abscission]") {
-  // Several gestations (genome-copy streams): torpedo children, and with stream 99 a copy error
-  // that duplicated a cell and bound the twin onto its source's neighbour (a jammed body).
-  int torpedoes = 0;
-  // Stream 2 gave a non-viable plan after push v2 moved the copy's draws (each template now draws
-  // 18 genes); stream 4 replaces it.
-  for (std::uint64_t copySalt : {4u, 1u, 3u, 99u}) {
+          "[kinematics][budding][spawn-pose][abscission][part][gate2]") {
+  // Every genome-copy stream 1..8 at the world's copy rates, none hand-picked (until 2026-11-28 a
+  // hand-picked list of four: stream 2 was dropped when it gave a non-viable plan). A copy whose
+  // plan cannot be gestated at rest (a blocked step: hand 5 measures how often, and why) or whose
+  // child the cut does not release is counted and printed, not skipped silently; the claim needs
+  // at least the four released children the hand-picked list gave, every one checked.
+  constexpr std::uint64_t kStreams = 8;
+  int fourCells = 0;
+  int releasedStreams = 0;
+  int notGestated = 0;
+  int notReleased = 0;
+  for (std::uint64_t copySalt = 1; copySalt <= kStreams; ++copySalt) {
     INFO("genome copy stream " << copySalt);
     StillTank tank;
-    const evolab::Organism parent = gestatedParent(tank, copySalt);
+    const std::optional<evolab::Organism> gestated = tryGestatedParent(tank, copySalt);
+    if (!gestated.has_value()) {
+      ++notGestated;
+      std::cout << "[continuity 1] copy=" << copySalt << " plan could not be gestated\n";
+      continue;
+    }
+    const evolab::Organism& parent = *gestated;
     const PoseMap budPose = budPoseByLocus(parent);
     const evolab::Genome budGenome = parent.buds.front().genome;
 
@@ -325,20 +359,30 @@ TEST_CASE("continuity 1: at a clean cut the child's cells stay where the bud's c
       CHECK(worstBoneError(child) < 0.01f);
       CHECK(minNodeDistance(child) >= kCell - kContactTol);
       if (child.nodes.size() == 4) {
-        ++torpedoes;
+        ++fourCells;
         // No tick moves a cell further than unwinding the whole birth bend at once would, and
         // the bend has relaxed to rest by the end.
         CHECK(worstTick <= bendSum * chainLength + 1.0e-3f);
         CHECK(lateTick < 1.0e-3f);
       }
     }
-    CHECK(released);
+    if (released) {
+      ++releasedStreams;
+    } else {
+      ++notReleased;
+      std::cout << "[continuity 1] copy=" << copySalt
+                << " no clean cut in 399 release streams (the child is not released)\n";
+    }
   }
-  CHECK(torpedoes >= 3);
+  std::cout << "[continuity 1] streams=" << kStreams << " released=" << releasedStreams
+            << " notGestated=" << notGestated << " notReleased=" << notReleased
+            << " fourCellChildren=" << fourCells << '\n';
+  CHECK(releasedStreams >= 4);
+  CHECK(fourCells >= 3);
 }
 
 TEST_CASE("continuity 2: a failed cut releases nothing and moves nothing",
-          "[kinematics][budding][spawn-pose][abscission]") {
+          "[kinematics][budding][spawn-pose][abscission][part][gate1]") {
   StillTank tank;
   const evolab::Organism parent = gestatedParent(tank);
 
@@ -392,6 +436,8 @@ struct DeadCellRun {
   int skeletonChecks = 0;
   int missingJoints = 0;
   int freeSticks = 0;  // dangling axons with a free tip after the deletion
+  int anotherCellDiedTick = -1;  // the run ends when a second cell dies (the body is starving)
+  int firstUnposedTick = -1;     // the first tick the body step left no skeleton to check
 };
 
 // Kill one cell of a fed gen-0 camper in still water and let it live. Since D55 (2026-11-26) the
@@ -406,6 +452,9 @@ struct DeadCellRun {
 DeadCellRun runWithDeadCell(std::uint32_t deadId, int ticks, std::uint32_t& rootAfter,
                             bool hubAlwaysFeeds = false) {
   StillTank tank;
+  // The passive frame: the case is about the dead cell, not contraction (D77), whose strain
+  // would move the bones off their rest lengths (2026-11-28).
+  tank.holdContraction = true;
   const std::uint32_t id = tank.seedAt(tank.siteX, tank.siteZ, 42);
   tank.feedbag.attach(id);
   for (int t = 0; t < 20; ++t) {
@@ -435,13 +484,21 @@ DeadCellRun runWithDeadCell(std::uint32_t deadId, int ticks, std::uint32_t& root
     if (camper == nullptr) {
       break;  // starved: the run ends with the body
     }
-    REQUIRE(camper->nodes.size() == 3);  // the dead cell was deleted (D55)
-    REQUIRE(camper->findNode(deadId) == nullptr);
+    REQUIRE(camper->findNode(deadId) == nullptr);  // the dead cell was deleted (D55)
+    if (camper->nodes.size() != 3) {
+      // Another cell died and was deleted too: the body is starving. The run ends with the
+      // three-cell body (2026-11-28; before, a REQUIRE that only a mutant fixture could meet).
+      run.anotherCellDiedTick = t;
+      break;
+    }
     if (t == 0) {
       run.deletionTick = worstMove(before, *camper);
       for (const evolab::NeuralAxon& axon : camper->neuralAxons) {
         run.freeSticks += evolab::axonHasFreeTip(*camper, axon) ? 1 : 0;
       }
+    }
+    if (!camper->kinematicsSkeletonScratchValid_ && run.firstUnposedTick < 0) {
+      run.firstUnposedTick = t;
     }
     if (camper->kinematicsSkeletonScratchValid_) {
       ++run.skeletonChecks;
@@ -465,30 +522,67 @@ DeadCellRun runWithDeadCell(std::uint32_t deadId, int ticks, std::uint32_t& root
 }  // namespace
 
 TEST_CASE("continuity 3: a camper whose perceptor dies loses the cell and keeps its shape",
-          "[kinematics][steric][dead-cell]") {
+          "[kinematics][steric][dead-cell][part][gate2]") {
   // Changed with D55 (2026-11-26): the dead perceptor used to stay, held at its bones; now it is
   // deleted the tick it dies. The gen-0 body (the kite since 2026-11-27; the torpedo before) is
   // wired every cell to every other, so M is still joined to C and A: one body of three cells, not
   // a split. The six axons on P (M<->P, P<->C, P<->A) dangle as free sticks.
-  std::uint32_t root = 0;
-  const DeadCellRun run = runWithDeadCell(evolab::kCampPerceptorId, 4000, root, true);
-  std::cout << "[continuity 3] ticks=" << run.ticks << " travelled=" << run.travelled
-            << " worstBone=" << run.worstBone << " worstPair=" << run.worstPair
-            << " worstTick=" << run.worstTick << " deletionTick=" << run.deletionTick
-            << " freeSticks=" << run.freeSticks << " root=" << root << '\n';
-  CHECK(run.ticks >= 3000);
-  CHECK(root == evolab::kCampMouthId);   // the live mouth stays the root
-  CHECK(run.skeletonChecks > 1000);
-  CHECK(run.missingJoints == 0);         // M, C and A posed every tick
-  CHECK(run.freeSticks == 6);
-  CHECK(run.worstBone < 0.01f);          // M-C and C-A at bone length
-  CHECK(run.worstPair >= kCell - kContactTol);  // every pair of cells a diameter apart
-  CHECK(run.deletionTick < 0.25f * kCell);      // deleting the cell moves nothing far
-  CHECK(run.travelled > 2.0f * kCell);   // the body moved
+  //
+  // "Keeps its shape" on every tick it lives: every bone at its length, every pair of cells a
+  // diameter apart, every live cell posed, and nothing jumps. A jump is a cell moving more than
+  // a cell radius (half a diameter) in one tick: two cells closing faster than that can pass each
+  // other between ticks. Until 2026-11-28 the per-tick move (worstTick) was computed and printed
+  // but not asserted (QA 2026-11-27 minor 4: it was 1.34, more than a diameter).
+  auto checkShape = [](const DeadCellRun& run, std::uint32_t root) {
+    CHECK(run.ticks >= 1);
+    CHECK(root == evolab::kCampMouthId);       // the live mouth stays the root
+    INFO("first tick with no skeleton to check " << run.firstUnposedTick);
+    // The body step posed the body on every tick but at most one (the tick the dead cell is
+    // deleted rebuilds the skeleton after the step, so its cache is not valid then).
+    CHECK(run.skeletonChecks >= run.ticks - 1);
+    CHECK(run.missingJoints == 0);             // M, C and A posed every tick
+    CHECK(run.freeSticks == 6);
+    CHECK(run.worstBone < 0.01f);              // M-C and C-A at bone length
+    CHECK(run.worstPair >= kCell - kContactTol);  // every pair of cells a diameter apart
+    CHECK(run.deletionTick < 0.25f * kCell);      // deleting the cell moves nothing far
+    CHECK(run.worstTick < 0.5f * kCell);          // nothing jumps on any tick
+  };
+
+  SECTION("gen-0 genes: the shape holds on every tick the body lives") {
+    // Until 2026-11-28 the only run used a mutant computer (below) and required 3,000 ticks of
+    // life. With its gen-0 genes the body may starve once the perceptor is gone; the run then
+    // ends with the body, and the shape is asserted over the ticks it lived.
+    std::uint32_t root = 0;
+    const DeadCellRun run = runWithDeadCell(evolab::kCampPerceptorId, 4000, root);
+    std::cout << "[continuity 3 gen-0] ticks=" << run.ticks << " travelled=" << run.travelled
+              << " worstBone=" << run.worstBone << " worstPair=" << run.worstPair
+              << " worstTick=" << run.worstTick << " deletionTick=" << run.deletionTick
+              << " freeSticks=" << run.freeSticks << " root=" << root
+              << " anotherCellDiedTick=" << run.anotherCellDiedTick
+              << " firstUnposedTick=" << run.firstUnposedTick << '\n';
+    checkShape(run, root);
+  }
+
+  SECTION("a computer that always feeds (mutant: its hungry template alone) keeps the body "
+          "fed: it travels and keeps its shape") {
+    // The computer keeps only its first ("hungry") template, so it feeds every neighbour every
+    // tick and the actuator keeps stroking: the body moves, so the shape is tested in motion.
+    std::uint32_t root = 0;
+    const DeadCellRun run = runWithDeadCell(evolab::kCampPerceptorId, 4000, root, true);
+    std::cout << "[continuity 3 fed] ticks=" << run.ticks << " travelled=" << run.travelled
+              << " worstBone=" << run.worstBone << " worstPair=" << run.worstPair
+              << " worstTick=" << run.worstTick << " deletionTick=" << run.deletionTick
+              << " freeSticks=" << run.freeSticks << " root=" << root
+              << " anotherCellDiedTick=" << run.anotherCellDiedTick
+              << " firstUnposedTick=" << run.firstUnposedTick << '\n';
+    CHECK(run.ticks >= 3000);
+    checkShape(run, root);
+    CHECK(run.travelled > 2.0f * kCell);  // the body moved
+  }
 }
 
 TEST_CASE("continuity 4: when the root cell dies the body is re-rooted by the rule, no jump",
-          "[kinematics][steric][dead-cell]") {
+          "[kinematics][steric][dead-cell][part][gate2]") {
   // The mouth is the root. Dead, the root goes to the first live node in body order
   // (ensureKinematicRootNodeId: live mouth, else the current root if alive, else the first live
   // node): the actuator, second in the gen-0 kite's node order M, A, P, C (D85, 2026-11-27; the
@@ -510,6 +604,7 @@ TEST_CASE("continuity 4: when the root cell dies the body is re-rooted by the ru
   // it dead. The new root's joint state is measured from where the cells are (joint velocities
   // start at rest), so the body takes an ordinary step, not a jump.
   StillTank tank;
+  tank.holdContraction = true;  // the passive frame, as above
   const std::uint32_t id = tank.seedAt(tank.siteX, tank.siteZ, 42);
   tank.feedbag.attach(id);
   for (int t = 0; t < 200; ++t) {
@@ -555,55 +650,49 @@ TEST_CASE("continuity 4: when the root cell dies the body is re-rooted by the ru
   const float moveDeleted = worstMove(before, deleted);
   std::cout << "[continuity 4] deleted root: move=" << moveDeleted
             << " boneError=" << worstBoneError(deleted) << '\n';
-  // The body lost a cell and the dead cell's drag, and its unmuscled joints relax (the joint
-  // constraint's passive return): an ordinary step, not a jump of a bone length (1.26).
+  // The body lost a cell and the dead cell's drag: an ordinary step, not a jump of a bone length
+  // (1.26). (Until 2026-11-28 its unmuscled joints also relaxed by the joint constraint's
+  // passive return; joints are free since the joint muscle retired, D60/D77.)
   CHECK(moveDeleted < 0.5f * kCell);
   CHECK(worstBoneError(deleted) < 0.01f);
 }
 
-TEST_CASE("continuity 5: a dead cell's bones carry no muscle command",
-          "[kinematics][muscle-bundle][dead-cell]") {
+TEST_CASE("continuity 5: a dead cell's bones do not contract",
+          "[kinematics][contraction][dead-cell][part][gate1]") {
+  // Until 2026-11-28: "a dead cell's bones carry no muscle command" (the joint muscle, retired
+  // with D60/D77). Now a bone contracts by the energy through its fibres, and a dead cell neither
+  // pushes nor is pushed to, so its fibres carry nothing and its bones hold their rest lengths:
+  // no rule names the dead cell.
   StillTank tank;
   const std::uint32_t id = tank.seedAt(tank.siteX, tank.siteZ, 42);
   evolab::Organism& camper = *tank.population.findById(id);
   evolab::Rng rng(5);
   evolab::stem::killCell(camper, *camper.findNode(evolab::kCampPerceptorId), tank.energon, rng);
-  camper.updateKinematics(tank.world, kCell, kHeight);
-  REQUIRE(camper.kinematicsSkeletonScratchValid_);
-  const kin::KinematicSkeleton& skeleton = camper.kinematicsSkeletonScratch_;
-  for (std::uint32_t cell : {evolab::kCampMouthId, evolab::kCampPerceptorId,
-                             evolab::kCampComputerId, evolab::kCampActuatorId}) {
-    CHECK(skeleton.hasJoint(cell));
-  }
-  const std::vector<kin::MuscleCommand> commands = evolab::buildMuscleCommands(camper, skeleton);
-  for (const kin::MuscleCommand& command : commands) {
-    const kin::KinematicSkeleton::Joint& joint = skeleton.joint(command.jointIndex);
-    const std::uint32_t parentId =
-        skeleton.joint(static_cast<std::size_t>(joint.parentIndex)).nodeId;
-    CHECK(joint.nodeId != evolab::kCampPerceptorId);
-    CHECK(parentId != evolab::kCampPerceptorId);
-  }
-  // Every live muscle bone of the tree keeps its command. Until 2026-11-27 this checked the
-  // torpedo's C-A bone by name; which of the kite's sides are the tree's depends on the bones'
-  // jittered lengths (minimum spanning tree), so the live muscle joints are counted instead.
-  int liveMuscleJoints = 0;
-  for (std::size_t j = 0; j < skeleton.jointCount(); ++j) {
-    const kin::KinematicSkeleton::Joint& joint = skeleton.joint(j);
-    if (joint.parentIndex < 0) {
-      continue;
+  // Every live cell drives every socket at full: whatever can flow, flows.
+  for (evolab::SkeletonNode& node : camper.nodes) {
+    for (evolab::RegisterTemplate& t : node.energyRegister.templates) {
+      std::fill(t.drive.begin(), t.drive.end(), 1.0f);
     }
-    const std::uint32_t parentId = skeleton.joint(static_cast<std::size_t>(joint.parentIndex)).nodeId;
-    const evolab::SkeletonNode* a = camper.findNode(parentId);
-    const evolab::SkeletonNode* b = camper.findNode(joint.nodeId);
-    bool muscle = false;
-    for (const evolab::SkeletonLink& link : camper.skeletonLinks()) {
-      if ((link.parentNodeId == parentId && link.childNodeId == joint.nodeId) ||
-          (link.parentNodeId == joint.nodeId && link.childNodeId == parentId)) {
-        muscle = link.muscleBundle;
-      }
-    }
-    liveMuscleJoints += muscle && a != nullptr && b != nullptr && a->alive && b->alive ? 1 : 0;
   }
-  CHECK(liveMuscleJoints > 0);
-  CHECK(static_cast<int>(commands.size()) == liveMuscleJoints);
+  evolab::stem::push(camper, 1, rng);
+  bool liveFlow = false;
+  for (const evolab::NeuralAxon& axon : camper.neuralAxons) {
+    const bool touchesDead = axon.srcNodeId == evolab::kCampPerceptorId ||
+                             axon.dstNodeId == evolab::kCampPerceptorId;
+    if (touchesDead) {
+      CHECK(axon.lastCarriedBytes == 0);
+      CHECK(evolab::fibreContraction(axon) == 0.0f);
+    } else {
+      liveFlow = liveFlow || axon.lastCarriedBytes > 0;
+    }
+  }
+  CHECK(liveFlow);  // the live cells' bones do carry (and contract)
+  for (const evolab::SkeletonLink& link : camper.bonePairs()) {
+    if (link.parentNodeId == evolab::kCampPerceptorId ||
+        link.childNodeId == evolab::kCampPerceptorId) {
+      CHECK(evolab::bondTargetLength(camper, link.parentNodeId, link.childNodeId,
+                                     link.restLength) == link.restLength);
+    }
+  }
 }
+

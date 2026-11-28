@@ -116,7 +116,7 @@ std::uint8_t transmitThroughShortTermPlasticity(NeuralAxon& axon, std::uint8_t s
   const float efficacy = u * x / use;
   const float activity = confidenceToUnit(sentByte);
   const float delivered = std::clamp(static_cast<float>(sentByte) * efficacy, 0.0f,
-                                     static_cast<float>(kNeuronConfidenceMax));
+                                     static_cast<float>(kSignalLevelMax));
 
   // Use: release depletes resource; activity facilitates the next release.
   axon.stpResource = std::clamp(x - u * x * activity, 0.0f, 1.0f);

@@ -27,6 +27,11 @@ struct CellRange {
   }
 };
 
+bool finiteBox(const Aabb& box) {
+  return std::isfinite(box.minX) && std::isfinite(box.minZ) && std::isfinite(box.maxX) &&
+         std::isfinite(box.maxZ);
+}
+
 CellRange cellRange(const Aabb& box, float inverseCell) {
   return {cellCoord(box.minX, inverseCell), cellCoord(box.minZ, inverseCell),
           cellCoord(box.maxX, inverseCell), cellCoord(box.maxZ, inverseCell)};
@@ -78,6 +83,13 @@ std::size_t findOverlappingPairs(std::span<const Aabb> boxes, float cellSize,
   // to it).
   std::size_t entryCount = 0;
   for (std::uint32_t i = 0; i < n; ++i) {
+    // A box with a non-finite bound (a caller's bug) cannot be put in cells (the conversion to
+    // a cell index is undefined): it goes to the oversize list, where it overlaps nothing (every
+    // comparison with NaN is false) and an infinite bound is still compared exactly.
+    if (!finiteBox(boxes[i])) {
+      scratch.oversize.push_back(i);
+      continue;
+    }
     const CellRange range = cellRange(boxes[i], inverseCell);
     if (range.count() > kMaxCellsPerBox) {
       scratch.oversize.push_back(i);

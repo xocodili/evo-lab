@@ -1,4 +1,5 @@
 #include "sim/StemPhysics.hpp"
+#include "sim/LocalFrames.hpp"
 
 #include "sim/CellConstants.hpp"
 #include "sim/Chaos.hpp"
@@ -75,7 +76,7 @@ float jitterSigned(float value, Rng& rng) {
 float signalDeviation(const NeuralAxon& axon) {
   const auto byte = static_cast<float>(axon.lastReceived.byte);
   const float baseline = axon.preMeanPrimed ? axon.preMean : byte;
-  return (byte - baseline) / static_cast<float>(kNeuronConfidenceMax);
+  return (byte - baseline) / static_cast<float>(kSignalLevelMax);
 }
 
 // Both ends of a capped axon, if both are live cells.
@@ -123,6 +124,8 @@ void resetAxonLearned(NeuralAxon& axon) {
   axon.preMean = 0.0f;
   axon.preMeanPrimed = false;
   axon.lastCarriedBytes = 0;
+  axon.lastDeliveredBytes = 0;
+  axon.lastBandwidthBytes = 0;
   axon.upkeepDebtBytes = 0;
   axon.transitArrearsTicks = 0;
 }
@@ -560,10 +563,13 @@ std::uint8_t stemStateByte(const Organism& organism, const SkeletonNode& node) {
   const float weight = clamp01f(node.stemStateFuelWeight);
   const float state = clamp01f(clamp01f(fill) * weight +
                                capacity::senseDrive(organism, node) * (1.0f - weight));
-  return static_cast<std::uint8_t>(std::lround(state * static_cast<float>(kNeuronConfidenceMax)));
+  return static_cast<std::uint8_t>(std::lround(state * static_cast<float>(kSignalLevelMax)));
 }
 
-void emitSignals(Organism& organism, std::uint64_t simTick) {
+void emitSignals(Organism& organism, std::uint64_t simTick, Rng& rng) {
+  // The signal loss draws on one stream per axon, keyed by its id (D11: no draw depends on where
+  // the axon sits in the list), from one seed taken off the organism's tick stream.
+  const Rng lossBase(rng());
   for (SkeletonNode& node : organism.nodes) {
     if (!isCell(node)) {
       continue;
@@ -573,9 +579,14 @@ void emitSignals(Organism& organism, std::uint64_t simTick) {
       SkeletonNode* src = nullptr;
       SkeletonNode* dst = nullptr;
       if (axon.srcNodeId == node.id && axonConnected(organism, axon, src, dst)) {
-        writeAxonConfidence(axon, byte, simTick);
+        Rng lossRng = lossBase.fork(axon.id);
+        transmitSignalLevel(axon, byte, simTick, lossRng);
       }
     }
+    // The price of change (D62/D69): the bits this level flips against the last one (a cell born
+    // this tick changes from dark, 0, as a dead cell's light goes out to 0, D66). Paid in
+    // payUpkeep.
+    node.levelBitsFlipped = static_cast<std::uint8_t>(signalBitsFlipped(node.lastEmittedByte, byte));
     node.lastEmittedByte = byte;
   }
 }
@@ -605,16 +616,17 @@ std::size_t outboundDrainCapacity(const Organism& organism, const SkeletonNode& 
 // --- Signal register and push rule v2 (D57) ---------------------------------------------------
 
 RegisterInputs registerInputs(const Organism& organism, const SkeletonNode& node) {
-  RegisterInputs inputs{};
+  const std::size_t sockets = socketCount(node);
+  RegisterInputs inputs(1 + sockets);
   inputs[kRegisterOwnSlot] = node.lastEmittedByte;
   // Per socket: the latest deliveries on the axons into this cell that sit in it. With several
   // (twins, or two neighbours sharing a socket) the reading is their rounded mean, so no axon
   // wins by its place in the list.
-  std::array<std::uint64_t, kRegisterSocketCount> latest{};
-  std::array<bool, kRegisterSocketCount> any{};
+  std::vector<std::uint64_t> latest(sockets, 0);
+  std::vector<bool> any(sockets, false);
   const auto counts = [&](const NeuralAxon& axon) {
     if (axon.dstNodeId != node.id || axon.uncappedNodeId != 0 ||
-        axon.dstSocket >= kRegisterSocketCount || !axon.lastReceived.valid ||
+        axon.dstSocket >= sockets || !axon.lastReceived.valid ||
         !isNeuronConfidenceByte(axon.lastReceived.byte)) {
       return false;
     }
@@ -629,15 +641,15 @@ RegisterInputs registerInputs(const Organism& organism, const SkeletonNode& node
     latest[s] = any[s] ? std::max(latest[s], axon.lastReceived.tick) : axon.lastReceived.tick;
     any[s] = true;
   }
-  std::array<int, kRegisterSocketCount> sum{};
-  std::array<int, kRegisterSocketCount> count{};
+  std::vector<int> sum(sockets, 0);
+  std::vector<int> count(sockets, 0);
   for (const NeuralAxon& axon : organism.neuralAxons) {
     if (counts(axon) && axon.lastReceived.tick == latest[axon.dstSocket]) {
       sum[axon.dstSocket] += axon.lastReceived.byte;
       ++count[axon.dstSocket];
     }
   }
-  for (std::size_t s = 0; s < kRegisterSocketCount; ++s) {
+  for (std::size_t s = 0; s < sockets; ++s) {
     if (count[s] > 0) {
       inputs[1 + s] = static_cast<std::uint8_t>(
           std::lround(static_cast<float>(sum[s]) / static_cast<float>(count[s])));
@@ -650,7 +662,7 @@ float templateMatch(const RegisterTemplate& t, const RegisterInputs& inputs) {
   const float width = std::max(1.0e-3f, t.width);
   float sum = 0.0f;
   int present = 0;
-  for (std::size_t i = 0; i < kRegisterInputSlots; ++i) {
+  for (std::size_t i = 0; i < inputs.size() && i < t.expected.size(); ++i) {
     if (!inputs[i].has_value()) {
       continue;
     }
@@ -677,6 +689,30 @@ int bestTemplate(const EnergyRegister& reg, const RegisterInputs& inputs, float*
   return best;
 }
 
+std::size_t valveChanges(const EnergyRegister& reg, int fromTemplate, int toTemplate,
+                         std::size_t sockets) {
+  // A valve's setting while template t wins: its drive, as push applies it (clamped to [0, 1]);
+  // closed (0) with no winner (an empty register, or a cell that has not routed yet).
+  const auto setting = [&](int t, std::size_t s) {
+    if (t < 0 || static_cast<std::size_t>(t) >= reg.templates.size()) {
+      return 0.0f;
+    }
+    const SocketValues& drive = reg.templates[static_cast<std::size_t>(t)].drive;
+    return s < drive.size() ? clamp01f(drive[s]) : 0.0f;
+  };
+  std::size_t changed = 0;
+  for (std::size_t s = 0; s < sockets; ++s) {
+    changed += setting(fromTemplate, s) != setting(toTemplate, s) ? 1 : 0;
+  }
+  return changed;
+}
+
+float changeCostThisTick(const SkeletonNode& node) {
+  return static_cast<float>(static_cast<unsigned>(node.levelBitsFlipped) +
+                            static_cast<unsigned>(node.valvesChanged)) *
+         kEntropyRate;
+}
+
 namespace {
 
 // An outbound, capped axon of `node` to a live cell.
@@ -694,9 +730,9 @@ std::size_t registerSlotCount(const Organism& organism, const SkeletonNode& node
   if (node.energyRegister.templates.empty()) {
     return 0;
   }
-  std::array<bool, kRegisterSocketCount> wired{};
+  std::vector<bool> wired(socketCount(node), false);
   for (const NeuralAxon& axon : organism.neuralAxons) {
-    if (axon.srcSocket < kRegisterSocketCount && outboundToLiveCell(organism, node, axon)) {
+    if (axon.srcSocket < wired.size() && outboundToLiveCell(organism, node, axon)) {
       wired[axon.srcSocket] = true;
     }
   }
@@ -746,12 +782,14 @@ void push(Organism& organism, std::uint64_t simTick, Rng& rng) {
 
   // 1. Routing: every live cell's best template, from the bytes delivered this tick (set before
   //    this phase) and its own emitted byte, so the routing does not depend on list order.
-  std::vector<std::array<float, kRegisterSocketCount>> routing(nodeCount);
+  std::vector<std::vector<float>> routing(nodeCount);
   for (std::size_t i = 0; i < nodeCount; ++i) {
     SkeletonNode& node = organism.nodes[i];
-    routing[i].fill(0.0f);
+    routing[i].assign(socketCount(node), 0.0f);
+    const int previous = node.lastTemplate;  // last tick's winner: the valves as they are set
     node.lastTemplate = -1;
     node.lastMatch = 0.0f;
+    node.valvesChanged = 0;
     if (!isCell(node)) {
       continue;
     }
@@ -759,9 +797,14 @@ void push(Organism& organism, std::uint64_t simTick, Rng& rng) {
     const int best = bestTemplate(node.energyRegister, registerInputs(organism, node), &match);
     node.lastTemplate = best;
     node.lastMatch = match;
+    // The price of change (D62/D69): every valve whose setting this winner changes (none while
+    // the same template keeps winning). Paid in payUpkeep.
+    node.valvesChanged = static_cast<std::uint16_t>(
+        std::min<std::size_t>(valveChanges(node.energyRegister, previous, best, routing[i].size()),
+                              0xFFFFu));
     if (best >= 0) {
       const RegisterTemplate& t = node.energyRegister.templates[static_cast<std::size_t>(best)];
-      for (std::size_t s = 0; s < kRegisterSocketCount; ++s) {
+      for (std::size_t s = 0; s < routing[i].size() && s < t.drive.size(); ++s) {
         routing[i][s] = clamp01f(t.drive[s]);
       }
     }
@@ -787,11 +830,14 @@ void push(Organism& organism, std::uint64_t simTick, Rng& rng) {
   for (std::size_t k = 0; k < axonCount; ++k) {
     NeuralAxon& axon = organism.neuralAxons[k];
     axon.lastCarriedBytes = 0;
+    axon.lastDeliveredBytes = 0;
     axon.lastDrive = 0.0f;
     bandwidthOf[k] = axonFeedBandwidth(axon);
+    axon.lastBandwidthBytes = static_cast<std::uint32_t>(bandwidthOf[k]);
     SkeletonNode* src = nullptr;
     SkeletonNode* dst = nullptr;
-    if (!axonConnected(organism, axon, src, dst) || axon.srcSocket >= kRegisterSocketCount) {
+    if (!axonConnected(organism, axon, src, dst) ||
+        axon.srcSocket >= routing[indexOf(src)].size()) {
       continue;
     }
     const float drive = routing[indexOf(src)][axon.srcSocket];
@@ -820,7 +866,8 @@ void push(Organism& organism, std::uint64_t simTick, Rng& rng) {
     if (!isCell(node)) {
       continue;
     }
-    for (std::uint8_t s = 0; s < kRegisterSocketCount; ++s) {
+    for (std::size_t si = 0; si < routing[i].size(); ++si) {
+      const auto s = static_cast<std::uint8_t>(si);
       const float drive = routing[i][s];
       if (drive <= 0.0f) {
         continue;
@@ -1006,6 +1053,9 @@ void push(Organism& organism, std::uint64_t simTick, Rng& rng) {
     const std::uint32_t delivered = std::min<std::uint32_t>(
         carried, flowRng[f].roundStochastic(static_cast<float>(carried) * eta));
     organism.ledgerHeat += carried - delivered;
+    if (flow.axon < axonCount) {
+      organism.neuralAxons[flow.axon].lastDeliveredBytes = delivered;
+    }
     std::vector<std::uint8_t>* into = nullptr;
     if (flow.to != nullptr) {
       into = &flow.to->store;
@@ -1087,7 +1137,32 @@ void payUpkeep(Organism& organism, EnergonField& field, Rng& rng) {
   // sensing upkeep (D42 taste; D94 the perceptor's cone, at the same price per area); then each
   // inbound axon's rent, scaled by its length (D86; paid by the receiving cell). Fractional costs
   // are charged by stochastic rounding on the organism's tick stream.
-  for (SkeletonNode& node : organism.nodes) {
+  //
+  // The price of change (D62/D69, strict CMOS): kEntropyRate per bit the cell's 6-bit level
+  // flipped this tick and per valve its winning template changed (changeCostThisTick), paid by
+  // the changing cell after its other upkeep, as heat; unpaid, it is debt like any other. Each
+  // cell's whole bytes are drawn on its own stream keyed by its id (a seed taken off the tick
+  // stream only on a tick with a change), so a steady body draws nothing extra.
+  std::vector<std::uint32_t> changeDue(organism.nodes.size(), 0);
+  bool anyChange = false;
+  for (const SkeletonNode& node : organism.nodes) {
+    anyChange = anyChange || (isCell(node) && changeCostThisTick(node) > 0.0f);
+  }
+  if (anyChange) {
+    const Rng changeBase(rng());
+    for (std::size_t i = 0; i < organism.nodes.size(); ++i) {
+      const SkeletonNode& node = organism.nodes[i];
+      const float cost = isCell(node) ? changeCostThisTick(node) : 0.0f;
+      if (cost > 0.0f) {
+        Rng changeRng = changeBase.fork(node.id);
+        changeDue[i] = changeRng.roundStochastic(cost);
+      }
+    }
+  }
+  for (std::size_t i = 0; i < organism.nodes.size(); ++i) {
+    SkeletonNode& node = organism.nodes[i];
+    node.levelBitsFlipped = 0;
+    node.valvesChanged = 0;
     if (!isCell(node)) {
       continue;
     }
@@ -1097,16 +1172,19 @@ void payUpkeep(Organism& organism, EnergonField& field, Rng& rng) {
         slots > 0 ? rng.roundStochastic(static_cast<float>(slots) * kRegisterSlotUpkeepPerTick) : 0;
     const float senseCost = capacity::senseCostPerTick(node);
     const std::uint32_t tasteDue = senseCost > 0.0f ? rng.roundStochastic(senseCost) : 0;
-    const std::uint32_t due = node.debtBytes + basalDue + registerDue + tasteDue;
+    const std::uint32_t due = node.debtBytes + basalDue + registerDue + tasteDue + changeDue[i];
     const std::uint32_t paid = spendFromCell(organism, node, due);
     node.debtBytes = due - paid;
     // Telemetry: debt and basal (socket rent included) are paid first, then the register, then
-    // taste.
-    const std::uint32_t aheadOfRegister = due - registerDue - tasteDue;
-    const std::uint32_t aheadOfTaste = due - tasteDue;
+    // taste, then the price of change.
+    const std::uint32_t aheadOfRegister = due - registerDue - tasteDue - changeDue[i];
+    const std::uint32_t aheadOfTaste = due - tasteDue - changeDue[i];
+    const std::uint32_t aheadOfChange = due - changeDue[i];
     node.registerUpkeepPaidTotal +=
         paid > aheadOfRegister ? std::min(paid, aheadOfTaste) - aheadOfRegister : 0;
-    node.tasteUpkeepPaidTotal += paid > aheadOfTaste ? paid - aheadOfTaste : 0;
+    node.tasteUpkeepPaidTotal +=
+        paid > aheadOfTaste ? std::min(paid, aheadOfChange) - aheadOfTaste : 0;
+    node.changeCostPaidTotal += paid > aheadOfChange ? paid - aheadOfChange : 0;
     // Ticks spent in debt (consecutive); the debt itself is in debtBytes.
     node.basalArrearsTicks =
         node.debtBytes > 0 ? static_cast<std::uint16_t>(std::min(node.basalArrearsTicks + 1, 0xFFFF))
@@ -1185,7 +1263,7 @@ void learn(Organism& organism, Rng& rng) {
       axon.preMean = byte;
       axon.preMeanPrimed = true;
     }
-    const float pre = (byte - axon.preMean) / static_cast<float>(kNeuronConfidenceMax);
+    const float pre = (byte - axon.preMean) / static_cast<float>(kSignalLevelMax);
     axon.preMean += (byte - axon.preMean) / window;
 
     const float post = dst->activation * 2.0f - 1.0f;
@@ -1425,6 +1503,12 @@ DisposalReport disposeDeadCells(Organism& organism, EnergonField& field, Rng& rn
       }
       if (srcDead) {
         silenceAxonFromDeadCell(axon);  // D66: idempotent after a death through killCells
+        // Its bone was written in the removed cell's frame (D98): kept as the same direction, in
+        // the frame a bone with no source cell is read in (axonBoneLinkTurn: turn 0, right).
+        if (const SkeletonNode* src = organism.findNode(axon.srcNodeId)) {
+          axon.boneAngle =
+              linkToLocalTurn(SocketFrame{}, localToLinkTurn(cellSocketFrame(*src), axon.boneAngle));
+        }
       }
       axon.transitArrearsTicks = 0;
       ++report.axonsFreed;

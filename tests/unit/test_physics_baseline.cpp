@@ -72,7 +72,7 @@ std::string readSource(const char* relative) {
 }  // namespace
 
 TEST_CASE("I1/I3: every cell's energy ledger balances every tick (no teleports)",
-          "[invariant][ledger]") {
+          "[invariant][ledger][law][gate3]") {
   Tank tank(7, 12, 10.0f);
   int imbalanced = 0;
   bool reported = false;
@@ -97,7 +97,7 @@ TEST_CASE("I1/I3: every cell's energy ledger balances every tick (no teleports)"
   REQUIRE(imbalanced == 0);
 }
 
-TEST_CASE("I4: the push loses energy as heat, never creates it", "[invariant][heat]") {
+TEST_CASE("I4: the push loses energy as heat, never creates it", "[invariant][heat][law][gate1]") {
   Tank tank(11, 1, 0.0f);
   evolab::Organism& camper = *tank.cells.findById(tank.cells.organisms().front().id);
   const auto totalStore = [&]() {
@@ -145,7 +145,7 @@ TEST_CASE("I4: the push loses energy as heat, never creates it", "[invariant][he
 }
 
 TEST_CASE("I5: unpaid upkeep becomes debt, is repaid first, and kills past the grace amount",
-          "[invariant][debt]") {
+          "[invariant][debt][law][gate1]") {
   Tank tank(13, 1, 0.0f);
   evolab::Organism& camper = *tank.cells.findById(tank.cells.organisms().front().id);
   for (evolab::SkeletonNode& node : camper.nodes) {
@@ -193,7 +193,7 @@ TEST_CASE("I5: unpaid upkeep becomes debt, is repaid first, and kills past the g
 }
 
 TEST_CASE("I2/I6: the stem core reads no oracle and never branches on cell type",
-          "[invariant][typeblind]") {
+          "[invariant][typeblind][law][gate1]") {
   const std::string src = readSource("src/sim/StemPhysics.cpp");
   REQUIRE_FALSE(src.empty());
   for (const char* forbidden :
@@ -238,7 +238,7 @@ TEST_CASE("I2/I6: the stem core reads no oracle and never branches on cell type"
 }
 
 TEST_CASE("Indifferent sun: rain does not depend on how many organisms are alive",
-          "[invariant][sun]") {
+          "[invariant][sun][law][gate1]") {
   evolab::SimConfig config;
   evolab::BarrenWorld world(config.seed, config.resolution, evolab::makeTideFromConfig(config));
   evolab::EnergonConfig e;
@@ -256,7 +256,7 @@ TEST_CASE("Indifferent sun: rain does not depend on how many organisms are alive
 
 // Baseline measurement (hidden; run explicitly): survival and births against the supply dial.
 // Env: EVOLAB_BASELINE_TICKS (default 18000 = 10 days), EVOLAB_BASELINE_SEEDS (default 3).
-TEST_CASE("Baseline measurement: survival against food supply", "[.baseline]") {
+TEST_CASE("Baseline measurement: survival against food supply", "[.baseline][part][.measure]") {
   const char* ticksEnv = std::getenv("EVOLAB_BASELINE_TICKS");
   const char* seedsEnv = std::getenv("EVOLAB_BASELINE_SEEDS");
   const int ticks = ticksEnv != nullptr ? std::atoi(ticksEnv) : 18000;

@@ -26,13 +26,13 @@ evolab::Heightmap landbridgeBasinMap() {
 
 }  // namespace
 
-TEST_CASE("spill height equals landbridge saddle", "[hydrology]") {
+TEST_CASE("spill height equals landbridge saddle", "[hydrology][part][gate1]") {
   const evolab::Heightmap map = landbridgeBasinMap();
   const std::vector<float> spill = evolab::computeSpillHeights(map);
   REQUIRE(spill[static_cast<std::size_t>(3 * 7 + 3)] == Catch::Approx(4.0f).margin(0.05f));
 }
 
-TEST_CASE("flow direction follows steepest descent on a slope", "[hydrology]") {
+TEST_CASE("flow direction follows steepest descent on a slope", "[hydrology][part][gate1]") {
   evolab::Heightmap map;
   map.resolution = 5;
   map.samples = {
@@ -49,7 +49,7 @@ TEST_CASE("flow direction follows steepest descent on a slope", "[hydrology]") {
   REQUIRE(mid.dz < -0.5f);
 }
 
-TEST_CASE("map edge flow includes virtual ocean off terrain", "[hydrology]") {
+TEST_CASE("map edge flow includes virtual ocean off terrain", "[hydrology][part][gate1]") {
   evolab::Heightmap map;
   map.resolution = 5;
   map.minHeight = 5.0f;
@@ -61,7 +61,7 @@ TEST_CASE("map edge flow includes virtual ocean off terrain", "[hydrology]") {
   REQUIRE(leftEdge.dx < -0.5f);
 }
 
-TEST_CASE("isolated basin stays dry until spill is overtopped", "[hydrology]") {
+TEST_CASE("isolated basin stays dry until spill is overtopped", "[hydrology][part][gate1]") {
   const float spill = 4.0f;
   const float floor = 1.0f;
   bool impounded = false;
@@ -76,7 +76,7 @@ TEST_CASE("isolated basin stays dry until spill is overtopped", "[hydrology]") {
   REQUIRE(impounded);
 }
 
-TEST_CASE("impounded basin stops draining below spill height", "[hydrology]") {
+TEST_CASE("impounded basin stops draining below spill height", "[hydrology][part][gate1]") {
   const float spill = 4.0f;
   const float floor = 1.0f;
   bool impounded = true;
@@ -85,7 +85,7 @@ TEST_CASE("impounded basin stops draining below spill height", "[hydrology]") {
   REQUIRE(evolab::localWaterSurface(2.0f, spill, impounded) == Catch::Approx(4.0f).margin(1e-4f));
 }
 
-TEST_CASE("barren world impounds basins after tide drops below spill", "[hydrology][barren_world]") {
+TEST_CASE("barren world impounds basins after tide drops below spill", "[hydrology][barren_world][part][gate1]") {
   evolab::BarrenWorld world(42, 64);
   const float cellSize = evolab::kWorldCellSize;
   const int res = world.heightmap().resolution;
@@ -135,7 +135,7 @@ TEST_CASE("barren world impounds basins after tide drops below spill", "[hydrolo
   REQUIRE(isolatedDepth == Catch::Approx(basinSpill - terrain).margin(0.25f));
 }
 
-TEST_CASE("impounded basin has no tidal advection on ebb", "[hydrology][barren_world]") {
+TEST_CASE("impounded basin has no tidal advection on ebb", "[hydrology][barren_world][part][gate1]") {
   evolab::BarrenWorld world(42, 64);
   const float cellSize = evolab::kWorldCellSize;
   const int res = world.heightmap().resolution;

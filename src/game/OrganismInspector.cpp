@@ -3,6 +3,7 @@
 #include "sim/Capacities.hpp"
 #include "sim/CellConstants.hpp"
 #include "sim/NeuralAxon.hpp"
+#include "sim/NeuronSignal.hpp"
 #include "sim/StemPhysics.hpp"
 #include "sim/WorldConstants.hpp"
 
@@ -57,18 +58,21 @@ std::string formatOrganismArchitectureLabel(const Organism& organism, std::uint6
                 daysOfEnergon(organism), static_cast<double>(upkeepPerTick(organism)),
                 static_cast<unsigned long long>(organism.ledgerHeat));
   out << line;
-  out << "Cells: type store/cap  activation  debt  emitted\n";
+  out << "Cells: type store/cap  activation  debt  level (0-63)  change paid\n";
   for (const SkeletonNode& node : organism.nodes) {
     if (node.neuron == NeuronType::None && node.store.empty()) {
       continue;
     }
-    std::snprintf(line, sizeof(line), "  %u %s %zu/%zu  a=%.2f  debt=%u  byte=%u%s\n", node.id,
-                  cellTypeLabel(node.neuron), node.store.size(),
+    std::snprintf(line, sizeof(line), "  %u %s %zu/%zu  a=%.2f  debt=%u  level=%u/%u  change=%llu%s\n",
+                  node.id, cellTypeLabel(node.neuron), node.store.size(),
                   capacity::storeCapacity(organism, node), node.activation, node.debtBytes,
-                  static_cast<unsigned>(node.lastEmittedByte), node.alive ? "" : " (dead)");
+                  static_cast<unsigned>(node.lastEmittedByte),
+                  static_cast<unsigned>(kSignalLevelMax),
+                  static_cast<unsigned long long>(node.changeCostPaidTotal),
+                  node.alive ? "" : " (dead)");
     out << line;
   }
-  out << "Axons: src>dst  believe  feed  carried  last byte\n";
+  out << "Axons: src>dst  believe  feed  carried  last level\n";
   for (const NeuralAxon& axon : organism.neuralAxons) {
     std::snprintf(line, sizeof(line), "  %u>%u  w=%+.2f  f=%.2f  %u  %u%s\n", axon.srcNodeId,
                   axon.dstNodeId, axon.believeWeight, axon.feedWeight, axon.lastCarriedBytes,

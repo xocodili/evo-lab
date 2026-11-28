@@ -31,11 +31,26 @@
 namespace evolab {
 
 class Organism;
+struct SkeletonNode;
 
-// World direction of a turn from the body's link frame (a bone or socket direction, as the genome
-// and the axons write them), at one cell: the turn plus the link frame plus that cell's measured
+// World direction of a turn from the body's link frame (a bone or socket direction read through a
+// cell's frame: axonBoneLinkTurn, socketLinkTurn; D98), at one cell: the turn plus the link frame plus that cell's measured
 // link-to-world rotation (cellLinkToWorldYaw, from where its bones actually are).
 float frameTurnToWorldDirection(const Organism& organism, std::uint32_t cellId, float turn);
+
+// A world direction (atan2(dx, dz)) as a turn in `cellId`'s link frame (the inverse of
+// frameTurnToWorldDirection).
+float worldDirectionToFrameTurn(const Organism& organism, std::uint32_t cellId,
+                                float worldDirection);
+
+// Room for a new bone between two cells already in the body (the bone half of the growth-room
+// rule: no cell is placed): its capsule overlaps, deeper than the touch tolerance, no collider of
+// the body the response rules make solid against it (every other cell, dead ones still in the body
+// included; bones of one body never respond to each other, D80, and a free-tipped stick touches
+// nothing of its own body, D55). Used by a re-dock (D76) and an axon's growth into a cell it hit
+// (D99, AxonGrowth.hpp).
+bool newBoneClear(const Organism& organism, const SkeletonNode& a, const SkeletonNode& b,
+                  float cellSize);
 
 // True if a new cell at (x, z), joined by a new bone to `attachId`, would overlap nothing of the
 // body (rules above).
@@ -75,7 +90,9 @@ float placentaBoneLength(const Organism& organism);
 // first cell's socket 0) points from the first-built cell to the placenta. In the genome's frame
 // the placenta is therefore one nominal bone due north of the first-built cell, joined to it by
 // its feed axon (a bone running south, placenta -> cell, seated in that cell's socket nearest
-// it, as a build step seats it), whatever socket of the hub the cord leaves. Its id is
+// it, as a build step seats it: its socket 0, D98), whatever socket of the hub the cord leaves.
+// The placenta counts from its cord: its socket 0 faces north (the hub's side), its feed leaves
+// its socket 4. Its id is
 // kPlannedPlacentaId. It is the placenta a child's cells are built against in gestation.
 bool plannedLayout(const Genome& genome, std::uint32_t anchorId, Organism& out,
                    const PlacentaPlan& placenta = {});
@@ -85,16 +102,15 @@ inline constexpr std::uint32_t kPlannedPlacentaId = 0xFFFFFF00u;
 
 // The placenta's planned sockets (build plans, D71; the placenta feeds only the child's first
 // cell, D89, 2026-11-27): where its cord ends and where its one feed axon, into the first cell of
-// the build order (the cell it attaches to), sits. Both are on the placenta, in the parent's frame
-// (the placenta is a cell of the parent's body): the cord leaves the hub at `hubSocket`'s
-// direction, so at the placenta it ends in the socket nearest the direction back to the hub, and
-// the first cell hangs off the placenta along the cord, so the feed takes the free socket nearest
-// the cord's direction (ties by the genome's hand), as a build step seats it. False if the genome
-// has no locus.
+// the build order (the cell it attaches to), sits. The placenta counts from its cord (D98,
+// LocalFrames.hpp): the cord ends in its socket 0, facing the hub, and the first cell hangs off it
+// straight along the cord, so the feed takes the free socket nearest the opposite turn (socket 4). Both are independent of the bud site the cord leaves (before D98 they
+// were read in the parent's frame, so a moved bud site moved the feed socket away from the seeded
+// feed drive: QA M1). False if the genome has no locus.
 struct PlacentaSockets {
   std::uint8_t cord = 0xFFu;
   std::uint8_t feed = 0xFFu;
 };
-bool plannedPlacentaSockets(const Genome& genome, std::uint8_t hubSocket, PlacentaSockets& out);
+bool plannedPlacentaSockets(const Genome& genome, PlacentaSockets& out);
 
 }  // namespace evolab

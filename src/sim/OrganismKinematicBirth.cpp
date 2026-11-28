@@ -40,8 +40,9 @@ void resetArticulatedBodyStateAtSpawn(Organism& organism, float spawnWorldYaw) {
 
 }  // namespace
 
-// Bone directions are turns from the link frame (NeuralAxon::boneAngle), so moving the frame to
-// the spawn yaw turns every bone with it: nothing to rewrite since 2026-11-26 (axon bones). Kept
+// Bone directions are turns in their source cells' frames, which are turns from the link frame
+// (NeuralAxon::boneAngle, SkeletonNode::socketFrameTurn; D98), so moving the frame to the spawn
+// yaw turns every bone with it: nothing to rewrite since 2026-11-26 (axon bones). Kept
 // for callers; the frame itself is set by initializeArticulatedSpawnPose.
 void reconcileLinkJointAnglesFromSpawnYaw(Organism& /*organism*/, float /*spawnWorldYaw*/) {}
 

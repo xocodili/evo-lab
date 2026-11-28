@@ -15,13 +15,15 @@
 #include "sim/CampTopology.hpp"
 #include "sim/CellConstants.hpp"
 #include "sim/CollisionRules.hpp"
-#include "sim/NeuronMusculature.hpp"
+#include "sim/Contraction.hpp"
+#include "sim/ShoreBoundary.hpp"
 #include "sim/TideAdvection.hpp"
 #include "sim/WaterColumn.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <numeric>
 #include <span>
 #include <unordered_map>
 #include <utility>
@@ -31,17 +33,11 @@ namespace evolab {
 
 namespace {
 
-bool skeletonHasMuscleBundles(const Organism& organism) {
-  for (const SkeletonLink& link : organism.skeletonLinks()) {
-    if (link.muscleBundle) {
-      return true;
-    }
-  }
-  return false;
-}
-
+// cellSize and heightScale by value: they are this function's own parameters, gone once it
+// returns (captured by reference until 2026-11-28, the lambda read a dead stack slot, and a
+// cell's height came out as garbage that differed from run to run: law 1).
 auto makeHeightAtXZ(const BarrenWorld& world, float cellSize, float heightScale) {
-  return [&](float x, float z) {
+  return [&world, cellSize, heightScale](float x, float z) {
     const WaterColumn column = sampleWaterColumn(world, x, z, cellSize, heightScale);
     return placementY(column, CamperHabitat::Surface);
   };
@@ -105,7 +101,8 @@ std::vector<engine::core::kinematics::KinematicBone> buildAuthoredBones(const Or
     engine::core::kinematics::KinematicBone bone;
     bone.parentNodeId = parentId;
     bone.childNodeId = childId;
-    bone.restLength = link.restLength;
+    // The bone's length this tick: its rest length less its bundle's contraction (D77).
+    bone.restLength = bondTargetLength(organism, parentId, childId, link.restLength);
     bone.jointAngle = jointAngle;
     bones.push_back(bone);
     placed.push_back(childId);
@@ -183,10 +180,6 @@ std::vector<engine::core::kinematics::KinematicNodePose> computeRestNodePosesAnc
   if (!refSkeleton.valid()) {
     return poses;
   }
-  if (skeletonHasMuscleBundles(organism)) {
-    applyCampJointFlexLimits(refSkeleton);
-  }
-
   const auto heightAtXZ = makeHeightAtXZ(world, cellSize, heightScale);
   const engine::core::kinematics::KinematicLocalPose zeroPose =
       engine::core::kinematics::KinematicLocalPose::zeros(refSkeleton.jointCount());
@@ -283,7 +276,8 @@ std::vector<engine::core::kinematics::KinematicBone> buildKinematicBonesFromRoot
       engine::core::kinematics::KinematicBone bone;
       bone.parentNodeId = current;
       bone.childNodeId = neighbor;
-      bone.restLength = link.restLength;
+      // The bone's length this tick: its rest length less its bundle's contraction (D77).
+      bone.restLength = bondTargetLength(organism, current, neighbor, link.restLength);
       bone.jointAngle = bindLocalYaw;
       bones.push_back(bone);
 
@@ -309,20 +303,12 @@ engine::core::kinematics::KinematicSkeleton buildEngineSkeleton(Organism& organi
     const std::vector<engine::core::kinematics::KinematicBone> bones =
         buildKinematicBonesFromRoot(organism, organism.rootNodeId, kinematicRootWorldYaw(organism),
                                     restPoses);
-    engine::core::kinematics::KinematicSkeleton skeleton =
-        engine::core::kinematics::KinematicSkeleton::buildFromBones(bones, organism.rootNodeId);
-    if (skeletonHasMuscleBundles(organism)) {
-      applyCampJointFlexLimits(skeleton);
-    }
-    return skeleton;
+    // Joints are free (the default constraint): the joint-bending muscle and its flex limits
+    // retired with D60/D77. The shape is held by the bones alone, every bone held (D79).
+    return engine::core::kinematics::KinematicSkeleton::buildFromBones(bones, organism.rootNodeId);
   }
 
-  engine::core::kinematics::KinematicSkeleton skeleton =
-      buildAuthoredSkeleton(organism, organism.rootNodeId);
-  if (skeletonHasMuscleBundles(organism)) {
-    applyCampJointFlexLimits(skeleton);
-  }
-  return skeleton;
+  return buildAuthoredSkeleton(organism, organism.rootNodeId);
 }
 
 engine::core::kinematics::KinematicSkeleton takeKinematicsSkeleton(Organism& organism,
@@ -338,10 +324,24 @@ engine::core::kinematics::KinematicSkeleton takeKinematicsSkeleton(Organism& org
 void syncCampKinematicsPose(Organism& organism, const engine::core::kinematics::KinematicSkeleton& skeleton,
                             const BarrenWorld& world, float cellSize, float heightScale);
 
-// What the joint state is indexed by: each joint's node, its parent's node and its rest length,
-// in joint order. Bind directions are left out: the mouth-rooted skeleton derives them from the
-// rest pose at the current root yaw, so their float bits move with the body's turn.
-std::uint64_t kinematicSkeletonGraphKey(const engine::core::kinematics::KinematicSkeleton& skeleton) {
+// The rest length of the tree edge joining two cells (either way round); 0 if none.
+float treeEdgeRestLength(const Organism& organism, std::uint32_t a, std::uint32_t b) {
+  for (const SkeletonLink& link : organism.skeletonLinks()) {
+    if ((link.parentNodeId == a && link.childNodeId == b) ||
+        (link.parentNodeId == b && link.childNodeId == a)) {
+      return link.restLength;
+    }
+  }
+  return 0.0f;
+}
+
+// What the joint state is indexed by: each joint's node, its parent's node and its edge's rest
+// length, in joint order. Bind directions are left out: the mouth-rooted skeleton derives them
+// from the rest pose at the current root yaw, so their float bits move with the body's turn. The
+// joint's length this tick (rest less contraction, D77) is left out too: a contracting bone is
+// the same graph, and its joint state stays valid.
+std::uint64_t kinematicSkeletonGraphKey(const Organism& organism,
+                                        const engine::core::kinematics::KinematicSkeleton& skeleton) {
   std::uint64_t h = 1469598103934665603ull;
   const auto add = [&h](std::uint64_t v) {
     for (int i = 0; i < 8; ++i) {
@@ -357,7 +357,9 @@ std::uint64_t kinematicSkeletonGraphKey(const engine::core::kinematics::Kinemati
         joint.parentIndex < 0 ? 0u
                               : skeleton.joint(static_cast<std::size_t>(joint.parentIndex)).nodeId;
     std::uint32_t lengthBits = 0;
-    std::memcpy(&lengthBits, &joint.restLength, sizeof(lengthBits));
+    const float restLength =
+        joint.parentIndex < 0 ? 0.0f : treeEdgeRestLength(organism, parentId, joint.nodeId);
+    std::memcpy(&lengthBits, &restLength, sizeof(lengthBits));
     add((static_cast<std::uint64_t>(joint.nodeId) << 32) | parentId);
     add(lengthBits);
   }
@@ -368,7 +370,16 @@ std::uint64_t kinematicSkeletonGraphKey(const engine::core::kinematics::Kinemati
 // tip's pose now (AxonBones.hpp). Rigid with the cell within the step.
 std::vector<engine::core::kinematics::BodyStick> freeTipSticks(Organism& organism) {
   std::vector<engine::core::kinematics::BodyStick> sticks;
+  // In axon-id order, not list order: the colliders' order is the solve's (D105).
+  std::vector<const NeuralAxon*> byId;
+  byId.reserve(organism.neuralAxons.size());
   for (const NeuralAxon& axon : organism.neuralAxons) {
+    byId.push_back(&axon);
+  }
+  std::sort(byId.begin(), byId.end(),
+            [](const NeuralAxon* a, const NeuralAxon* b) { return a->id < b->id; });
+  for (const NeuralAxon* tipAxon : byId) {
+    const NeuralAxon& axon = *tipAxon;
     float x = 0.0f;
     float z = 0.0f;
     if (!freeBoneTipPose(organism, axon, x, z)) {
@@ -391,14 +402,17 @@ std::vector<engine::core::kinematics::BodyStick> freeTipSticks(Organism& organis
 constexpr std::uint8_t kBoneLayer = static_cast<std::uint8_t>(ColliderClass::Bone);
 
 // Every bone is held (D79, 2026-11-27): the pair edges that close a loop over the tree, each at
-// its mean rest length, for the body's bone solve and its colliders (AxonBones.hpp).
+// its length this tick (its mean rest length less its bundle's contraction, D77), for the body's
+// bone solve and its colliders (AxonBones.hpp).
 std::vector<engine::core::kinematics::LoopBone> heldLoopBones(const Organism& organism) {
   std::vector<engine::core::kinematics::LoopBone> loops;
   for (const SkeletonLink& link : organism.bonePairs()) {
     if (link.inTree) {
       continue;
     }
-    loops.push_back({link.parentNodeId, link.childNodeId, link.restLength});
+    loops.push_back({link.parentNodeId, link.childNodeId,
+                     bondTargetLength(organism, link.parentNodeId, link.childNodeId,
+                                      link.restLength)});
   }
   return loops;
 }
@@ -407,8 +421,8 @@ void stepCampBodyDynamics(Organism& organism, const engine::core::kinematics::Ki
                           const BarrenWorld& world, float cellSize, float heightScale) {
   organism.bodyDynamics.ensureJointCount(skeleton.jointCount());
 
-  std::vector<engine::core::kinematics::MuscleCommand> muscles =
-      buildMuscleCommands(organism, skeleton);
+  // No joint muscle (retired with D60/D77): bones contract instead, through their lengths.
+  const std::vector<engine::core::kinematics::MuscleCommand> muscles;
 
   const bool hasStroke =
       organism.pendingImpulseNodeId != 0 &&
@@ -418,8 +432,12 @@ void stepCampBodyDynamics(Organism& organism, const engine::core::kinematics::Ki
   const std::uint32_t strokeNodeId = organism.pendingImpulseNodeId;
 
   engine::core::kinematics::ArticulatedStepParams params;
+  // The current (D97): the floating base takes the body's resultant (each wet cell's drag toward
+  // its own flow, shared by every cell; a dry cell feels none), each non-root cell its own flow.
   params.mediumVelX = organism.lastTideVelX;
   params.mediumVelZ = organism.lastTideVelZ;
+  params.nodeMediumVelX = organism.nodeTideVelX;
+  params.nodeMediumVelZ = organism.nodeTideVelZ;
   params.linearDrag = kBodyLinearDrag;
   params.nodeLinearDrag = kBodyNodeLinearDrag;
   params.nodeDragDepthGain = kBodyNodeDragDepthGain;
@@ -429,6 +447,9 @@ void stepCampBodyDynamics(Organism& organism, const engine::core::kinematics::Ki
   params.solveBoneConstraints = true;
   params.boneConstraintIterations = kBoneDistanceConstraintIterations;
   params.boneConstraintStiffness = 1.0f;
+  // The body's own solve turns it by nothing (internal forces): with bones contracting (D77) a
+  // held frame is strained, and a pinned sequential solve would spin it on that strain.
+  params.holdTurnInBoneSolve = true;
   // Excluded volume: every cell a circle of half the world cell size (one diameter apart),
   // continuous over the tick's motion, by the sim's response rules (sim/CollisionRules.hpp).
   params.cellColliderRadius = cellColliderRadius(cellSize);
@@ -476,6 +497,7 @@ void stepCampBodyDynamics(Organism& organism, const engine::core::kinematics::Ki
           std::span(organism.nodes));
       engine::core::kinematics::BoneDistanceConstraintParams boneParams;
       boneParams.iterationCount = params.boneConstraintIterations;
+      boneParams.holdTurn = params.holdTurnInBoneSolve;
       engine::core::kinematics::BodyCollisionParams collisionParams;
       collisionParams.cellRadius = params.cellColliderRadius;
       collisionParams.pairFilter = params.collisionPairFilter;
@@ -518,6 +540,8 @@ void stepCampBodyDynamics(Organism& organism, const engine::core::kinematics::Ki
   organism.pendingImpulseZ = 0.0f;
   organism.lastTideVelX = 0.0f;
   organism.lastTideVelZ = 0.0f;
+  organism.nodeTideVelX.clear();
+  organism.nodeTideVelZ.clear();
 }
 
 void syncCampKinematicsPose(Organism& organism, const engine::core::kinematics::KinematicSkeleton& skeleton,
@@ -589,12 +613,11 @@ void refreshNodeHeightsFromTerrain(Organism& organism,
 // delta is measured from the world as the body step does (syncJointYawDeltasFromWorld, within
 // the joint limits). Joint velocities start at rest. Used where the skeleton's root changes under
 // a living body (its root cell died) and where a released bud becomes a body of its own.
-void adoptWorldPoseAsJointState(Organism& organism,
-                                const engine::core::kinematics::KinematicSkeleton& skeleton) {
+// The root yaw that fits the root's own bones where the cells are (circular mean of each one's
+// measured direction less its bind turn); unchanged when no root bone has a direction.
+void fitRootYawToWorldPose(Organism& organism,
+                           const engine::core::kinematics::KinematicSkeleton& skeleton) {
   namespace kin = engine::core::kinematics;
-  if (!skeleton.valid()) {
-    return;
-  }
   const SkeletonNode* root = organism.findNode(skeleton.rootNodeId());
   if (root != nullptr) {
     float sumSin = 0.0f;
@@ -622,6 +645,15 @@ void adoptWorldPoseAsJointState(Organism& organism,
       organism.bodyDynamics.rootWorldYaw = kin::normalizeAngle(std::atan2(sumSin, sumCos));
     }
   }
+}
+
+void adoptWorldPoseAsJointState(Organism& organism,
+                                const engine::core::kinematics::KinematicSkeleton& skeleton) {
+  namespace kin = engine::core::kinematics;
+  if (!skeleton.valid()) {
+    return;
+  }
+  fitRootYawToWorldPose(organism, skeleton);
   const std::size_t jointCount = skeleton.jointCount();
   organism.bodyDynamics.jointYawDelta.assign(jointCount, 0.0f);
   organism.bodyDynamics.jointYawVel.assign(jointCount, 0.0f);
@@ -705,7 +737,7 @@ void Organism::updateKinematics(const BarrenWorld& world, float cellSize, float 
   // joints' angles.
   const bool rootChanged =
       kinematicStateRootId_ != 0 && kinematicStateRootId_ != skeleton.rootNodeId();
-  const std::uint64_t graphKey = kinematicSkeletonGraphKey(skeleton);
+  const std::uint64_t graphKey = kinematicSkeletonGraphKey(*this, skeleton);
   const bool graphChanged =
       kinematicStateGraphKeyValid_ && kinematicStateGraphKey_ != graphKey;
   const bool stale = kinematicStateStale_ || graphChanged;
@@ -736,7 +768,7 @@ void Organism::adoptKinematicStateFromWorldPose(const BarrenWorld& world, float 
       buildEngineSkeleton(*this, world, cellSize, heightScale);
   kinematicStateRootId_ = skeleton.valid() ? skeleton.rootNodeId() : 0;
   kinematicStateStale_ = false;
-  kinematicStateGraphKey_ = kinematicSkeletonGraphKey(skeleton);
+  kinematicStateGraphKey_ = kinematicSkeletonGraphKey(*this, skeleton);
   kinematicStateGraphKeyValid_ = skeleton.valid();
   adoptWorldPoseAsJointState(*this, skeleton);
   updateFreeBoneTips(*this);
@@ -783,7 +815,10 @@ namespace col = engine::core::collision;
 
 // The colliders of every live body: a circle per cell, a capsule per pair edge (the tree's and
 // the loop-closing ones: every bone is held, D79) and per free tip (AxonBones.hpp), each from its
-// points' start to their end.
+// points' start to their end. Built in an order derived from what the things are, never from
+// where they sit in a list: bodies by organism id, a body's cells by node id, its bones by their
+// end node ids, its free tips by axon id. The contacts (sorted by collider) and every sum over
+// them are then the same whatever the order of the population or of a body's cells and axons.
 void buildPopulationColliders(std::vector<Organism>& population, float cellSize,
                               PopulationStericScratch& scratch) {
   using Point = PopulationStericScratch::Point;
@@ -791,28 +826,58 @@ void buildPopulationColliders(std::vector<Organism>& population, float cellSize,
   scratch.colliders.clear();
   scratch.colliderPointA.clear();
   scratch.colliderPointB.clear();
-  scratch.bodyPointBegin.assign(population.size(), 0u);
-  scratch.bodyPointEnd.assign(population.size(), 0u);
-  scratch.bodyCells.assign(population.size(), 0.0f);
-  const float radius = cellColliderRadius(cellSize);
-  // The start pose is matched to the organism by index and id; a node (or tip) not found there
-  // (built this tick) is taken as not having moved.
-  const bool haveStart = scratch.hasStart && scratch.bodyStarts.size() == population.size();
-  for (std::size_t bodyIndex = 0; bodyIndex < population.size(); ++bodyIndex) {
-    Organism& organism = population[bodyIndex];
-    if (!organism.alive) {
-      continue;
+  scratch.bodyOrganism.clear();
+  for (std::size_t i = 0; i < population.size(); ++i) {
+    if (population[i].alive) {
+      scratch.bodyOrganism.push_back(static_cast<std::uint32_t>(i));
     }
-    const PopulationStericScratch::BodyStart* start =
-        haveStart && scratch.bodyStarts[bodyIndex].organismId == organism.id
-            ? &scratch.bodyStarts[bodyIndex]
-            : nullptr;
-    const auto body = static_cast<std::uint32_t>(bodyIndex);
+  }
+  std::stable_sort(scratch.bodyOrganism.begin(), scratch.bodyOrganism.end(),
+                   [&](std::uint32_t a, std::uint32_t b) {
+                     return population[a].id < population[b].id;
+                   });
+  const std::size_t bodies = scratch.bodyOrganism.size();
+  scratch.bodyPointBegin.assign(bodies, 0u);
+  scratch.bodyPointEnd.assign(bodies, 0u);
+  scratch.bodyCells.assign(bodies, 0.0f);
+  const float radius = cellColliderRadius(cellSize);
+  // The start pose is matched to the organism by id (and a node by its index and id, a tip by
+  // its axon id); a node (or tip) not found there (built this tick) is taken as not having moved.
+  const auto startOf = [&](std::size_t index,
+                           std::uint32_t id) -> const PopulationStericScratch::BodyStart* {
+    if (!scratch.hasStart) {
+      return nullptr;
+    }
+    if (index < scratch.bodyStarts.size() && scratch.bodyStarts[index].organismId == id) {
+      return &scratch.bodyStarts[index];
+    }
+    for (const PopulationStericScratch::BodyStart& start : scratch.bodyStarts) {
+      if (start.organismId == id) {
+        return &start;
+      }
+    }
+    return nullptr;
+  };
+  std::vector<std::uint32_t> nodeOrder;
+  std::vector<SkeletonLink> pairs;
+  std::vector<std::uint32_t> tipOrder;
+  for (std::size_t rank = 0; rank < bodies; ++rank) {
+    const std::size_t bodyIndex = scratch.bodyOrganism[rank];
+    Organism& organism = population[bodyIndex];
+    const PopulationStericScratch::BodyStart* start = startOf(bodyIndex, organism.id);
+    const auto body = static_cast<std::uint32_t>(rank);
     const auto begin = static_cast<std::uint32_t>(scratch.points.size());
-    scratch.bodyPointBegin[bodyIndex] = begin;
+    scratch.bodyPointBegin[rank] = begin;
     // Every node of the body, dead ones included: a dying cell keeps its volume and is shoved
     // with its body until it is dispersed.
+    nodeOrder.resize(organism.nodes.size());
     for (std::size_t n = 0; n < organism.nodes.size(); ++n) {
+      nodeOrder[n] = static_cast<std::uint32_t>(n);
+    }
+    std::stable_sort(nodeOrder.begin(), nodeOrder.end(), [&](std::uint32_t a, std::uint32_t b) {
+      return organism.nodes[a].id < organism.nodes[b].id;
+    });
+    for (const std::uint32_t n : nodeOrder) {
       SkeletonNode& node = organism.nodes[n];
       Point point;
       point.endX = node.worldX;
@@ -836,7 +901,7 @@ void buildPopulationColliders(std::vector<Organism>& population, float cellSize,
           {point.startX, point.startZ}, {point.endX, point.endZ}, radius, body, node.id,
           static_cast<std::uint8_t>(ColliderClass::Cell)));
     }
-    scratch.bodyCells[bodyIndex] = static_cast<float>(organism.nodes.size());
+    scratch.bodyCells[rank] = static_cast<float>(organism.nodes.size());
     const auto pointOf = [&](std::uint32_t nodeId) -> std::uint32_t {
       for (std::uint32_t i = begin; i < begin + organism.nodes.size(); ++i) {
         if (scratch.points[i].node->id == nodeId) {
@@ -855,14 +920,27 @@ void buildPopulationColliders(std::vector<Organism>& population, float cellSize,
           {a.startX, a.startZ}, {b.startX, b.startZ}, {a.endX, a.endZ}, {b.endX, b.endZ},
           kBoneColliderRadius, body, keyA, keyB, static_cast<std::uint8_t>(ColliderClass::Bone)));
     };
-    for (const SkeletonLink& link : organism.bonePairs()) {
+    pairs.assign(organism.bonePairs().begin(), organism.bonePairs().end());
+    std::stable_sort(pairs.begin(), pairs.end(), [](const SkeletonLink& a, const SkeletonLink& b) {
+      return a.parentNodeId != b.parentNodeId ? a.parentNodeId < b.parentNodeId
+                                              : a.childNodeId < b.childNodeId;
+    });
+    for (const SkeletonLink& link : pairs) {
       const std::uint32_t pa = pointOf(link.parentNodeId);
       const std::uint32_t pb = pointOf(link.childNodeId);
       if (pa != static_cast<std::uint32_t>(-1) && pb != static_cast<std::uint32_t>(-1)) {
         addCapsule(pa, pb, link.parentNodeId, link.childNodeId);
       }
     }
-    for (NeuralAxon& axon : organism.neuralAxons) {
+    tipOrder.resize(organism.neuralAxons.size());
+    for (std::size_t k = 0; k < organism.neuralAxons.size(); ++k) {
+      tipOrder[k] = static_cast<std::uint32_t>(k);
+    }
+    std::stable_sort(tipOrder.begin(), tipOrder.end(), [&](std::uint32_t a, std::uint32_t b) {
+      return organism.neuralAxons[a].id < organism.neuralAxons[b].id;
+    });
+    for (const std::uint32_t k : tipOrder) {
+      NeuralAxon& axon = organism.neuralAxons[k];
       float x = 0.0f;
       float z = 0.0f;
       if (!freeBoneTipPose(organism, axon, x, z)) {
@@ -880,10 +958,10 @@ void buildPopulationColliders(std::vector<Organism>& population, float cellSize,
       tip.startX = x;
       tip.startZ = z;
       if (start != nullptr) {
-        for (std::uint32_t k = 0; k < start->tipCount; ++k) {
-          if (scratch.startTipAxonId[start->tipOffset + k] == axon.id) {
-            tip.startX = scratch.startTipX[start->tipOffset + k];
-            tip.startZ = scratch.startTipZ[start->tipOffset + k];
+        for (std::uint32_t t = 0; t < start->tipCount; ++t) {
+          if (scratch.startTipAxonId[start->tipOffset + t] == axon.id) {
+            tip.startX = scratch.startTipX[start->tipOffset + t];
+            tip.startZ = scratch.startTipZ[start->tipOffset + t];
             break;
           }
         }
@@ -896,7 +974,7 @@ void buildPopulationColliders(std::vector<Organism>& population, float cellSize,
       scratch.points.push_back(tip);
       addCapsule(pa, index, liveId, 0u);
     }
-    scratch.bodyPointEnd[bodyIndex] = static_cast<std::uint32_t>(scratch.points.size());
+    scratch.bodyPointEnd[rank] = static_cast<std::uint32_t>(scratch.points.size());
   }
 }
 
@@ -914,12 +992,19 @@ col::Collider colliderAtPose(const PopulationStericScratch& scratch, std::size_t
                                 path.layer);
 }
 
-// One Gauss-Seidel sweep of the rigid response over the contacts, along each pair's current
-// separation: a contact moves the two bodies as wholes (every point of each body by the same
-// translation), shared by inverse cell count. Two cells are solved exactly as before bones
-// (coincident centres part along +X).
-int projectPopulationContactsRigid(PopulationStericScratch& scratch) {
-  int corrected = 0;
+// One simultaneous (Jacobi) sweep of the rigid response over the listed contacts. Every contact
+// is measured at the same pose (no response of this sweep is applied before all are measured),
+// along its current separation. A pair of rigid bodies is separated along its deepest contact
+// (the other contacts between the same two bodies are the same overlap seen through other
+// shapes; adding them would push the pair apart several times over), shared by inverse cell
+// count, every point of each body moved by the same translation. A body in contact with several
+// others takes the sum of its pairs' responses: each pair's is equal and opposite, so the
+// cluster's mass centre stays where it was. Then every body moves at once. Two cells are solved
+// exactly as before bones (coincident centres part along +X, the lower organism id to -X).
+// Returns the number of body pairs that responded.
+int projectPopulationContactsSimultaneous(PopulationStericScratch& scratch) {
+  using Response = PopulationStericScratch::PairResponse;
+  scratch.responses.clear();
   for (const col::Contact& contact : scratch.contacts.contacts) {
     const col::Collider a = colliderAtPose(scratch, contact.a);
     const col::Collider b = colliderAtPose(scratch, contact.b);
@@ -944,23 +1029,60 @@ int projectPopulationContactsRigid(PopulationStericScratch& scratch) {
       normal = sep.normal;
       correction = minDistance - sep.distance;
     }
-    const float invA = 1.0f / std::max(1.0f, scratch.bodyCells[a.body]);
-    const float invB = 1.0f / std::max(1.0f, scratch.bodyCells[b.body]);
-    const float shareA = correction * invA / (invA + invB);
-    const float shareB = correction * invB / (invA + invB);
-    for (std::uint32_t i = scratch.bodyPointBegin[a.body]; i < scratch.bodyPointEnd[a.body]; ++i) {
-      scratch.points[i].worldX -= normal.x * shareA;
-      scratch.points[i].worldZ -= normal.z * shareA;
-    }
-    for (std::uint32_t i = scratch.bodyPointBegin[b.body]; i < scratch.bodyPointEnd[b.body]; ++i) {
-      scratch.points[i].worldX += normal.x * shareB;
-      scratch.points[i].worldZ += normal.z * shareB;
-    }
-    ++corrected;
-    scratch.touched[a.body] = true;
-    scratch.touched[b.body] = true;
+    // Colliders are built body by body in rank order and a contact's a is the lower collider,
+    // so a's body is the lower rank (cross-body contacts only).
+    scratch.responses.push_back(Response{a.body, b.body, normal.x, normal.z, correction});
   }
-  return corrected;
+  if (scratch.responses.empty()) {
+    return 0;
+  }
+  std::stable_sort(scratch.responses.begin(), scratch.responses.end(),
+                   [](const Response& x, const Response& y) {
+                     return x.bodyA != y.bodyA ? x.bodyA < y.bodyA : x.bodyB < y.bodyB;
+                   });
+  const std::size_t bodies = scratch.bodyPointBegin.size();
+  scratch.stepX.assign(bodies, 0.0f);
+  scratch.stepZ.assign(bodies, 0.0f);
+  int pairs = 0;
+  for (std::size_t i = 0; i < scratch.responses.size();) {
+    // The pair's deepest contact (the first of equals, in collider order).
+    const Response* deepest = &scratch.responses[i];
+    std::size_t j = i + 1;
+    for (; j < scratch.responses.size() && scratch.responses[j].bodyA == deepest->bodyA &&
+           scratch.responses[j].bodyB == deepest->bodyB;
+         ++j) {
+      if (scratch.responses[j].correction > deepest->correction) {
+        deepest = &scratch.responses[j];
+      }
+    }
+    i = j;
+    const std::uint32_t a = deepest->bodyA;
+    const std::uint32_t b = deepest->bodyB;
+    const float invA = 1.0f / std::max(1.0f, scratch.bodyCells[a]);
+    const float invB = 1.0f / std::max(1.0f, scratch.bodyCells[b]);
+    const float shareA = deepest->correction * invA / (invA + invB);
+    const float shareB = deepest->correction * invB / (invA + invB);
+    scratch.stepX[a] -= deepest->normalX * shareA;
+    scratch.stepZ[a] -= deepest->normalZ * shareA;
+    scratch.stepX[b] += deepest->normalX * shareB;
+    scratch.stepZ[b] += deepest->normalZ * shareB;
+    scratch.touched[a] = true;
+    scratch.touched[b] = true;
+    ++pairs;
+  }
+  // Every body at once: a point is its path's place plus its body's shove (a rigid shove).
+  for (std::size_t body = 0; body < bodies; ++body) {
+    if (scratch.stepX[body] == 0.0f && scratch.stepZ[body] == 0.0f) {
+      continue;
+    }
+    scratch.shoveX[body] += scratch.stepX[body];
+    scratch.shoveZ[body] += scratch.stepZ[body];
+    for (std::uint32_t p = scratch.bodyPointBegin[body]; p < scratch.bodyPointEnd[body]; ++p) {
+      scratch.points[p].worldX = scratch.points[p].alongX + scratch.shoveX[body];
+      scratch.points[p].worldZ = scratch.points[p].alongZ + scratch.shoveZ[body];
+    }
+  }
+  return pairs;
 }
 
 }  // namespace
@@ -970,9 +1092,12 @@ PopulationStericReport resolvePopulationStericExclusion(std::vector<Organism>& p
                                                         float heightScale,
                                                         PopulationStericScratch& scratch) {
   PopulationStericReport report;
+  scratch.organismShoveX.assign(population.size(), 0.0f);
+  scratch.organismShoveZ.assign(population.size(), 0.0f);
   buildPopulationColliders(population, cellSize, scratch);
   // The start pose is this tick's only.
   scratch.hasStart = false;
+  const std::size_t bodies = scratch.bodyOrganism.size();
 
   // 1. Continuous detection over the tick's motion: which shapes of different bodies meet.
   col::CollectParams swept;
@@ -993,7 +1118,7 @@ PopulationStericReport resolvePopulationStericExclusion(std::vector<Organism>& p
   // (rA + rB) / 2 of such a pair per sub-step, so two shapes close by at most that mean radius,
   // less than the sum (half a cell radius when only cells cross, as before bones). Otherwise there is one
   // sub-step, the end pose alone: the position-only exclusion as it was.
-  scratch.meets.assign(population.size(), false);
+  scratch.meets.assign(bodies, false);
   float thinnest = cellColliderRadius(cellSize);
   for (const col::Contact& contact : scratch.contacts.contacts) {
     if (contact.toi <= 0.0f) {
@@ -1024,26 +1149,26 @@ PopulationStericReport resolvePopulationStericExclusion(std::vector<Organism>& p
   // 3. At each sub-step every point is put at that fraction of its path plus its body's shove so
   // far, and the contacts there (position only, along each pair's current separation) move the
   // two bodies as wholes, shared by cell count: a contact never compresses a bone or shoves a
-  // cell into its own neighbour; the bodies bend through their own dynamics. Gauss-Seidel
-  // sweeps in the body step's iteration budget; once the listed contacts are resolved the list
-  // is collected again (a shove can make new ones). A body that would have passed through
-  // another is stopped against it, on the side it came from. With one sub-step this is the
-  // position-only pass.
+  // cell into its own neighbour; the bodies bend through their own dynamics. Simultaneous
+  // (Jacobi) sweeps in the body step's iteration budget; once the listed contacts are resolved
+  // the list is collected again (a shove can make new ones). A body that would have passed
+  // through another is stopped against it, on the side it came from. With one sub-step this is
+  // the position-only pass.
   const std::size_t count = scratch.colliders.size();
   scratch.atPose.resize(count);
-  scratch.touched.assign(population.size(), false);
-  scratch.shoveX.assign(population.size(), 0.0f);
-  scratch.shoveZ.assign(population.size(), 0.0f);
+  scratch.touched.assign(bodies, false);
+  scratch.shoveX.assign(bodies, 0.0f);
+  scratch.shoveZ.assign(bodies, 0.0f);
   col::CollectParams atPose;
   atPose.detection = col::Detection::Discrete;
   atPose.cellSize = cellSize;
   for (int step = 1; step <= substeps; ++step) {
     const float f = static_cast<float>(step) / static_cast<float>(substeps);
     for (PopulationStericScratch::Point& point : scratch.points) {
-      const float alongX = step == substeps ? point.endX : point.startX + (point.endX - point.startX) * f;
-      const float alongZ = step == substeps ? point.endZ : point.startZ + (point.endZ - point.startZ) * f;
-      point.worldX = alongX + scratch.shoveX[point.body];
-      point.worldZ = alongZ + scratch.shoveZ[point.body];
+      point.alongX = step == substeps ? point.endX : point.startX + (point.endX - point.startX) * f;
+      point.alongZ = step == substeps ? point.endZ : point.startZ + (point.endZ - point.startZ) * f;
+      point.worldX = point.alongX + scratch.shoveX[point.body];
+      point.worldZ = point.alongZ + scratch.shoveZ[point.body];
     }
     auto collectAtPose = [&]() {
       for (std::size_t i = 0; i < count; ++i) {
@@ -1054,18 +1179,9 @@ PopulationStericReport resolvePopulationStericExclusion(std::vector<Organism>& p
     };
     if (collectAtPose() > 0) {
       for (int iteration = 0; iteration < kBoneDistanceConstraintIterations; ++iteration) {
-        if (projectPopulationContactsRigid(scratch) == 0 && collectAtPose() == 0) {
+        if (projectPopulationContactsSimultaneous(scratch) == 0 && collectAtPose() == 0) {
           break;
         }
-      }
-    }
-    if (step < substeps) {
-      // A shove is rigid: every point of the body has the same offset from its path.
-      for (const PopulationStericScratch::Point& point : scratch.points) {
-        const float alongX = point.startX + (point.endX - point.startX) * f;
-        const float alongZ = point.startZ + (point.endZ - point.startZ) * f;
-        scratch.shoveX[point.body] = point.worldX - alongX;
-        scratch.shoveZ[point.body] = point.worldZ - alongZ;
       }
     }
   }
@@ -1083,16 +1199,283 @@ PopulationStericReport resolvePopulationStericExclusion(std::vector<Organism>& p
       point.tip->uncappedWorldZ = point.worldZ;
     }
   }
-  for (std::size_t b = 0; b < population.size(); ++b) {
+  for (std::size_t b = 0; b < bodies; ++b) {
     if (!scratch.touched[b]) {
       continue;
     }
+    const std::uint32_t index = scratch.bodyOrganism[b];
+    scratch.organismShoveX[index] = scratch.shoveX[b];
+    scratch.organismShoveZ[index] = scratch.shoveZ[b];
     // A rigid shove: the root's position is body state and the joint state is unchanged; only
     // the cells' surface heights follow the new place.
-    refreshAllNodeSurfaceHeights(population[b], world, cellSize, heightScale);
+    refreshAllNodeSurfaceHeights(population[index], world, cellSize, heightScale);
     ++report.bodiesMoved;
   }
   return report;
+}
+
+namespace {
+
+// One pass of the shore over a body's nodes: each swept from its start to where it is now and
+// stopped at the waterline (sliding). Adds the stopped nodes' boundary normals.
+int stopNodesAtShore(Organism& organism, const ShoreBoundary& shore, const NodeStartPose& start,
+                     float cellSize, float& normalX, float& normalZ) {
+  int stopped = 0;
+  // Each cell's sweep is its own; the normals are summed in cell-id order, so the sum's float
+  // bits do not depend on the order of the body's cell list (D105).
+  std::vector<std::size_t> byId(organism.nodes.size());
+  std::iota(byId.begin(), byId.end(), std::size_t{0});
+  std::sort(byId.begin(), byId.end(), [&](std::size_t a, std::size_t b) {
+    return organism.nodes[a].id < organism.nodes[b].id;
+  });
+  for (const std::size_t i : byId) {
+    SkeletonNode& node = organism.nodes[i];
+    const col::Vec2 from{start.x[i], start.z[i]};
+    const col::Vec2 to{node.worldX, node.worldZ};
+    if (from.x == to.x && from.z == to.z) {
+      continue;
+    }
+    const col::FieldSweep sweep = shore.sweepCell(from, to, cellSize);
+    if (!sweep.blocked) {
+      continue;
+    }
+    node.worldX = sweep.end.x;
+    node.worldZ = sweep.end.z;
+    normalX += sweep.normal.x;
+    normalZ += sweep.normal.z;
+    ++stopped;
+  }
+  return stopped;
+}
+
+// One translation for every node from its start, clipped (with sliding) until every node allows
+// it; no translation if none is found within the iteration budget. Simultaneous: each pass
+// sweeps every node with the same move, and the move becomes the most restrictive node's
+// allowance (the shortest; between equals, the lowest node id), so the result does not depend on
+// the order of the body's cells.
+col::Vec2 clipRigidTranslation(const Organism& organism, const ShoreBoundary& shore,
+                               const NodeStartPose& start, col::Vec2 move, float cellSize,
+                               bool& clipped) {
+  clipped = false;
+  for (int pass = 0; pass < kBoneDistanceConstraintIterations; ++pass) {
+    bool any = false;
+    col::Vec2 strictest = move;
+    float strictestLengthSq = 0.0f;
+    std::uint32_t strictestId = 0;
+    for (std::size_t i = 0; i < organism.nodes.size(); ++i) {
+      const col::Vec2 from{start.x[i], start.z[i]};
+      const col::FieldSweep sweep = shore.sweepCell(from, from + move, cellSize);
+      if (!sweep.blocked) {
+        continue;
+      }
+      const col::Vec2 allowed = sweep.end - from;
+      const float lengthSq = allowed.x * allowed.x + allowed.z * allowed.z;
+      const std::uint32_t id = organism.nodes[i].id;
+      if (!any || lengthSq < strictestLengthSq ||
+          (lengthSq == strictestLengthSq && id < strictestId)) {
+        strictest = allowed;
+        strictestLengthSq = lengthSq;
+        strictestId = id;
+      }
+      any = true;
+    }
+    if (!any) {
+      return move;
+    }
+    move = strictest;
+    clipped = true;
+  }
+  return {0.0f, 0.0f};
+}
+
+void finishShoreMove(Organism& organism, const BarrenWorld& world, float cellSize,
+                     float heightScale) {
+  refreshAllNodeSurfaceHeights(organism, world, cellSize, heightScale);
+  updateFreeBoneTips(organism);
+}
+
+// Whether the pose now has two cells of the body closer than one diameter (D47) and closer than
+// they were in `before`: the shore's stops made the body's own excluded volume worse.
+bool shoreDeepenedOwnOverlap(const Organism& organism, const NodeStartPose& before,
+                             float cellSize) {
+  const float minDistance = 2.0f * cellColliderRadius(cellSize);
+  const float minSq = minDistance * minDistance;
+  const std::size_t n = organism.nodes.size();
+  for (std::size_t i = 0; i < n; ++i) {
+    for (std::size_t j = i + 1; j < n; ++j) {
+      const float dx = organism.nodes[j].worldX - organism.nodes[i].worldX;
+      const float dz = organism.nodes[j].worldZ - organism.nodes[i].worldZ;
+      const float nowSq = dx * dx + dz * dz;
+      if (!(nowSq < minSq)) {
+        continue;
+      }
+      const float bx = before.x[j] - before.x[i];
+      const float bz = before.z[j] - before.z[i];
+      if (nowSq < bx * bx + bz * bz) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+}  // namespace
+
+int resolveShoreContacts(Organism& organism, const ShoreBoundary& shore, const NodeStartPose& start,
+                         const BarrenWorld& world, float cellSize, float heightScale) {
+  namespace kin = engine::core::kinematics;
+  if (!shore.valid() || organism.nodes.empty() || start.x.size() != organism.nodes.size() ||
+      start.z.size() != organism.nodes.size()) {
+    return 0;
+  }
+  if (!organism.usesArticulatedLocomotion()) {
+    // No dynamics: the body is posed from its root, so it is stopped as a whole. Its root's
+    // travel is the move; the pose about the root is left as it is.
+    std::size_t rootIndex = 0;
+    for (std::size_t i = 0; i < organism.nodes.size(); ++i) {
+      if (organism.nodes[i].id == organism.rootNodeId) {
+        rootIndex = i;
+        break;
+      }
+    }
+    const col::Vec2 travel{organism.nodes[rootIndex].worldX - start.x[rootIndex],
+                           organism.nodes[rootIndex].worldZ - start.z[rootIndex]};
+    NodeStartPose from;
+    from.x.resize(organism.nodes.size());
+    from.z.resize(organism.nodes.size());
+    for (std::size_t i = 0; i < organism.nodes.size(); ++i) {
+      from.x[i] = organism.nodes[i].worldX - travel.x;
+      from.z[i] = organism.nodes[i].worldZ - travel.z;
+    }
+    bool clipped = false;
+    const col::Vec2 allowed = clipRigidTranslation(organism, shore, from, travel, cellSize, clipped);
+    if (!clipped) {
+      return 0;
+    }
+    for (SkeletonNode& node : organism.nodes) {
+      node.worldX += allowed.x - travel.x;
+      node.worldZ += allowed.z - travel.z;
+    }
+    finishShoreMove(organism, world, cellSize, heightScale);
+    return 1;
+  }
+
+  float normalX = 0.0f;
+  float normalZ = 0.0f;
+  // The pose the body's own step left (its excluded volume solved): the shore may not make it
+  // worse.
+  NodeStartPose moved;
+  moved.capture(organism);
+  const int stopped = stopNodesAtShore(organism, shore, start, cellSize, normalX, normalZ);
+  if (stopped == 0) {
+    return 0;
+  }
+  // The bones carry the stop to the rest of the body, and the body's own excluded volume (D47:
+  // no two of its cells closer than one diameter, by the body step's rules, CollisionRules.hpp)
+  // holds against it: bone projections (no cell pinned, so the stop holds the cells behind it as
+  // well as before it), the body's own exclusion and shore stops in turn, the shore having the
+  // last word. Until 2026-11-28 the exclusion was not in this solve: each cell was stopped on its
+  // own, so a stopped cell and one that went on (a body turning into the waterline, a cell
+  // folding past its stopped neighbour) could end on one spot, and a concave shore corner put
+  // two cells of one body exactly on each other (seed 42).
+  kin::KinematicSkeleton built;
+  const kin::KinematicSkeleton* skeleton = &organism.kinematicsSkeletonScratch_;
+  if (!organism.kinematicsSkeletonScratchValid_) {
+    built = buildEngineSkeleton(organism, world, cellSize, heightScale);
+    skeleton = &built;
+  }
+  if (skeleton->valid() && skeleton->jointCount() >= 2) {
+    const std::vector<kin::LoopBone> loops = heldLoopBones(organism);
+    kin::BoneDistanceConstraintParams boneParams;
+    boneParams.iterationCount = 1;
+    boneParams.loops = loops;
+    const std::vector<kin::BodyStick> sticks = freeTipSticks(organism);
+    kin::BodyCollisionParams collisionParams;
+    collisionParams.cellRadius = cellColliderRadius(cellSize);
+    collisionParams.detection = col::Detection::Discrete;  // the pose: the start is the shore's
+    collisionParams.pairFilter = &organismCollisionFilter();
+    collisionParams.boneRadius = kBoneColliderRadius;
+    collisionParams.boneLayer = kBoneLayer;
+    collisionParams.sticks = sticks;
+    collisionParams.loopBones = loops;
+    const kin::NodeSpanIndex<SkeletonNode> nodeIndex(std::span(organism.nodes));
+    kin::BodyCollisionScratch collision;
+    kin::prepareBodyCollision(*skeleton, std::span(organism.nodes), nodeIndex, collisionParams,
+                              collision);
+    for (int iteration = 0; iteration < kBoneDistanceConstraintIterations; ++iteration) {
+      kin::solveBoneDistanceConstraints(*skeleton, std::span(organism.nodes), boneParams);
+      kin::projectPreparedBodyCollision(std::span(organism.nodes), collision);
+      if (stopNodesAtShore(organism, shore, start, cellSize, normalX, normalZ) == 0) {
+        break;
+      }
+    }
+    // When the solve cannot both stop the body at the shore and keep its cells apart (the stops
+    // still pressed two of its cells closer than the body step left them, and closer than a
+    // diameter), the wall has jammed the body's change of shape: the body keeps the shape it
+    // started the tick with, and its move is the root's travel alone, clipped rigidly at the
+    // shore (as a body without dynamics is). That pose meets the shore and is no worse than the
+    // start for every pair of cells, so the shore can never put two cells of one body on each
+    // other.
+    if (shoreDeepenedOwnOverlap(organism, moved, cellSize)) {
+      std::size_t rootIndex = 0;
+      for (std::size_t i = 0; i < organism.nodes.size(); ++i) {
+        if (organism.nodes[i].id == skeleton->rootNodeId()) {
+          rootIndex = i;
+          break;
+        }
+      }
+      const col::Vec2 travel{moved.x[rootIndex] - start.x[rootIndex],
+                             moved.z[rootIndex] - start.z[rootIndex]};
+      bool clipped = false;
+      const col::Vec2 allowed =
+          clipRigidTranslation(organism, shore, start, travel, cellSize, clipped);
+      for (std::size_t i = 0; i < organism.nodes.size(); ++i) {
+        organism.nodes[i].worldX = start.x[i] + allowed.x;
+        organism.nodes[i].worldZ = start.z[i] + allowed.z;
+      }
+      shore.noteJam();
+    }
+    organism.bodyDynamics.ensureJointCount(skeleton->jointCount());
+    fitRootYawToWorldPose(organism, *skeleton);
+    kin::syncJointYawDeltasFromWorld(*skeleton, std::span(organism.nodes), organism.bodyDynamics);
+    organism.heading = organism.bodyDynamics.rootWorldYaw;  // diagnostic mirror
+  }
+  // An inelastic wall: the body's velocity into the shore is gone.
+  const float normalLength = std::hypot(normalX, normalZ);
+  if (normalLength > 1.0e-6f) {
+    const float nx = normalX / normalLength;
+    const float nz = normalZ / normalLength;
+    const float into = organism.bodyDynamics.rootVelX * nx + organism.bodyDynamics.rootVelZ * nz;
+    if (into < 0.0f) {
+      organism.bodyDynamics.rootVelX -= nx * into;
+      organism.bodyDynamics.rootVelZ -= nz * into;
+    }
+  }
+  finishShoreMove(organism, world, cellSize, heightScale);
+  return stopped;
+}
+
+bool clipRigidMoveAtShore(Organism& organism, const ShoreBoundary& shore,
+                          const NodeStartPose& start, engine::core::collision::Vec2 move,
+                          const BarrenWorld& world, float cellSize, float heightScale) {
+  if (!shore.valid() || organism.nodes.empty() || start.x.size() != organism.nodes.size() ||
+      start.z.size() != organism.nodes.size()) {
+    return false;
+  }
+  if (move.x == 0.0f && move.z == 0.0f) {
+    return false;
+  }
+  bool clipped = false;
+  const col::Vec2 allowed = clipRigidTranslation(organism, shore, start, move, cellSize, clipped);
+  if (!clipped) {
+    return false;
+  }
+  for (std::size_t i = 0; i < organism.nodes.size(); ++i) {
+    organism.nodes[i].worldX = start.x[i] + allowed.x;
+    organism.nodes[i].worldZ = start.z[i] + allowed.z;
+  }
+  finishShoreMove(organism, world, cellSize, heightScale);
+  return true;
 }
 
 bool Organism::sampleArticulatedRenderPoses(const BarrenWorld& /*world*/, float /*cellSize*/,

@@ -10,6 +10,7 @@
 #include "sim/AxonBones.hpp"
 #include "sim/CollisionRules.hpp"
 #include "sim/GrowthPlacement.hpp"
+#include "sim/LocalFrames.hpp"
 
 #include "engine/core/collision/Collision.hpp"
 #include "engine/core/kinematics/Math.hpp"
@@ -76,32 +77,29 @@ void becomeOrdinaryEnergyAxon(NeuralAxon& axon) {
   axon.cord = false;
   axon.lastDrive = 0.0f;
   axon.lastCarriedBytes = 0;
+  axon.lastDeliveredBytes = 0;
+  axon.lastBandwidthBytes = 0;
 }
 
 // --- Re-dock (D76, settled by Paul 2026-11-27) -----------------------------------------------
 // The rule is in OrganismHgt.hpp (tickHgtDockPass). No new constant: the rates are the world
 // entropy rate, room is the collision physics (GrowthPlacement.hpp's overlap rule), the socket
-// pick is nearestFreeSocket with the organism's hand.
+// pick is nearestFreeSocket in the touched cell's own frame (D98). A re-dock moves one axon end,
+// not a cell: no cell's frame changes.
 
 namespace col = engine::core::collision;
 
-// A world direction (atan2(dx, dz)) as a turn in `cellId`'s link frame (the inverse of
-// frameTurnToWorldDirection).
-float worldDirectionToFrameTurn(const Organism& organism, std::uint32_t cellId,
-                                float worldDirection) {
-  return engine::core::kinematics::normalizeAngle(
-      worldDirection - frameTurnToWorldDirection(organism, cellId, 0.0f));
-}
-
 // The free junction socket of `cellId` nearest the direction from the cell to (towardX,
-// towardZ), ties by the organism's hand; kNoSocket if the cell has no free junction. Free: no
+// towardZ), ties along the cell's count (D98); kNoSocket if the cell has no free junction. Free: no
 // axon end of the body sits in it (socketEmpty). Only a junction holds a bond (D71).
 std::uint8_t freeJunctionNearest(const Organism& organism, const SkeletonNode& cell,
                                  float towardX, float towardZ) {
-  bool taken[kWorldHubSocketCount] = {};
+  const std::size_t count = socketCount(cell);
+  SocketMask taken(count, false);
   bool any = false;
-  for (std::uint8_t s = 0; s < kWorldHubSocketCount; ++s) {
-    const bool free = s < kRegisterSocketCount && cell.socketTypes[s] == SocketType::Junction &&
+  for (std::size_t si = 0; si < count; ++si) {
+    const auto s = static_cast<std::uint8_t>(si);
+    const bool free = cell.socketTypes[s] == SocketType::Junction &&
                       socketEmpty(organism, cell.id, s);
     taken[s] = !free;
     any = any || free;
@@ -111,48 +109,7 @@ std::uint8_t freeJunctionNearest(const Organism& organism, const SkeletonNode& c
   }
   const float turn = worldDirectionToFrameTurn(
       organism, cell.id, std::atan2(towardX - cell.worldX, towardZ - cell.worldZ));
-  return nearestFreeSocket(turn, taken, organism.handedness);
-}
-
-// Room for a new bone between two cells already in the body (the bone half of the growth-room
-// rule, GrowthPlacement.hpp: no cell is placed): its capsule overlaps, deeper than the touch
-// tolerance, no collider of the body the response rules make solid against it (every other
-// cell, dead ones still in the body included; bones of one body never respond to each other,
-// D80, and a free-tipped stick touches nothing of its own body, D55).
-bool newBoneClear(const Organism& organism, const SkeletonNode& a, const SkeletonNode& b,
-                  float cellSize) {
-  const col::Vec2 pa{a.worldX, a.worldZ};
-  const col::Vec2 pb{b.worldX, b.worldZ};
-  const col::Collider bone =
-      col::Collider::capsule(pa, pb, pa, pb, kBoneColliderRadius, 0, a.id, b.id,
-                             static_cast<std::uint8_t>(ColliderClass::Bone));
-  const auto blocks = [&](const col::Collider& other) {
-    if (!collidersRespond(bone, other)) {
-      return false;
-    }
-    const col::CoreSeparation sep =
-        col::coreSeparation(bone.kind, bone.p0, bone.p1, other.kind, other.p0, other.p1);
-    return sep.distance < bone.radius + other.radius - kContactTouchTolerance;
-  };
-  const float cellRadius = cellColliderRadius(cellSize);
-  for (const SkeletonNode& node : organism.nodes) {
-    const col::Vec2 p{node.worldX, node.worldZ};
-    if (blocks(col::Collider::circle(p, p, cellRadius, 0, node.id,
-                                     static_cast<std::uint8_t>(ColliderClass::Cell)))) {
-      return false;
-    }
-  }
-  std::vector<BoneSegment> segments;
-  collectBoneSegments(organism, segments);
-  for (const BoneSegment& s : segments) {
-    const col::Vec2 p0{s.ax, s.az};
-    const col::Vec2 p1{s.bx, s.bz};
-    if (blocks(col::Collider::capsule(p0, p1, p0, p1, kBoneColliderRadius, 0, s.keyA, s.keyB,
-                                      static_cast<std::uint8_t>(ColliderClass::Bone)))) {
-      return false;
-    }
-  }
-  return true;
+  return nearestFreeSocket(linkToLocalTurn(cellSocketFrame(cell), turn), count, &taken);
 }
 
 enum class RedockOutcome { Docked, NoRoom, Unpaid };
@@ -315,9 +272,27 @@ bool applyGraft(std::vector<Organism>& population, EnergonField& field,
   grafted.ledgerStructureIn = grafted.structuralMass;
   grafted.ledgerStructureOut = 0;
   grafted.ateThisTick = false;
-  // Its register is indexed by its own sockets, so it comes as it is (push v2); the joining axon
-  // keeps the stub's socket at this cell.
   grafted.registerUpkeepPaidTotal = 0;
+  grafted.changeCostPaidTotal = 0;
+  // It counts from its graft bond (D98): the stub's socket at this cell becomes its socket 0,
+  // facing the dock cell, and it counts in the recipient's hand. Every per-socket gene it holds
+  // (types, register, cone) is re-indexed so each socket keeps its place on the cell's rim
+  // relative to the bond (mirrored in its order when the hands differ).
+  {
+    const std::uint8_t graftSocket = axonEndSocket(*stub, liveEndId);
+    const SocketFrame donorFrame = cellSocketFrame(*donorCell);
+    // Its rim as it lay on the donor, turned so the graft socket points along the new frame.
+    const std::size_t count = socketCount(grafted);
+    const SocketFrame from{engine::core::kinematics::normalizeAngle(
+                               -countSign(donorFrame.hand) *
+                               socketLocalTurn(graftSocket < count ? graftSocket : std::uint8_t{0},
+                                               count)),
+                           donorFrame.hand, count};
+    const SocketFrame to{0.0f, recipient.handedness, count};
+    changeCellGenes(grafted, from, to);
+    setCellSocketFrame(grafted, SocketFrame{engine::core::kinematics::normalizeAngle(offset + engine::core::kinematics::kPi),
+                                            recipient.handedness});
+  }
 
   // The donor loses the cell: its slot stays as a dead placeholder for the rest of this tick, so
   // the donor's other axons on it follow the ordinary death rules; the deletion pass then removes
@@ -347,14 +322,18 @@ bool applyGraft(std::vector<Organism>& population, EnergonField& field,
   // The stub joins the recipient under a fresh id of the recipient's body.
   NeuralAxon joined = liveEndIsSrc ? cloneAxonMotif(stubCopy, newId, request.dockNodeId)
                                    : cloneAxonMotif(stubCopy, request.dockNodeId, newId);
-  joined.boneAngle = liveEndIsSrc ? engine::core::kinematics::normalizeAngle(
-                                        offset + engine::core::kinematics::kPi)
-                                  : offset;
+  // Its bone in its source's frame (D98): from the grafted cell straight along its socket 0; from
+  // the dock cell, the measured direction in the dock's frame.
+  joined.boneAngle = liveEndIsSrc ? 0.0f
+                                  : linkToLocalTurn(cellSocketFrame(*recipient.findNode(
+                                                        request.dockNodeId)),
+                                                    offset);
   joined.boneRestLength = restLength;
   joined.boneMuscle = false;
-  // The recipient's end is new: seated by addNeuralAxon (push v2). The grafted cell's end keeps
-  // the stub's socket.
+  // The recipient's end is new: seated by addNeuralAxon (push v2). The grafted cell's end is its
+  // socket 0, the graft bond (D98).
   (liveEndIsSrc ? joined.dstSocket : joined.srcSocket) = kNoSocket;
+  (liveEndIsSrc ? joined.srcSocket : joined.dstSocket) = 0;
   joined.structuralMass += insertionMass;  // the stub's own mass came with it (D55)
   recipient.addNeuralAxon(joined);
   recipient.kinematicsSkeletonScratchValid_ = false;

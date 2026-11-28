@@ -32,7 +32,7 @@ SpriteClip makeLoopClip() {
 
 }  // namespace
 
-TEST_CASE("sprite animator loops and advances frames", "[engine][sprites]") {
+TEST_CASE("sprite animator loops and advances frames", "[engine][sprites][part][gate1]") {
   SpriteClip clip = makeLoopClip();
   SpriteAnimator animator;
   animator.setClip(&clip);
@@ -48,7 +48,7 @@ TEST_CASE("sprite animator loops and advances frames", "[engine][sprites]") {
   REQUIRE(animator.frameIndex() == 1);
 }
 
-TEST_CASE("sprite animator once clip finishes", "[engine][sprites]") {
+TEST_CASE("sprite animator once clip finishes", "[engine][sprites][part][gate1]") {
   SpriteClip clip = makeLoopClip();
   clip.loop = SpriteLoopMode::Once;
   SpriteAnimator animator;
@@ -58,7 +58,7 @@ TEST_CASE("sprite animator once clip finishes", "[engine][sprites]") {
   REQUIRE(animator.finished());
 }
 
-TEST_CASE("mouth sprite manifest and image load from assets", "[engine][sprites]") {
+TEST_CASE("mouth sprite manifest and image load from assets", "[engine][sprites][part][gate1]") {
   const std::filesystem::path manifestPath = repoAssetPath("resources/sprites/mouth_sprites.json");
   REQUIRE(std::filesystem::exists(manifestPath));
 
@@ -76,7 +76,7 @@ TEST_CASE("mouth sprite manifest and image load from assets", "[engine][sprites]
   REQUIRE(frameDurationSec(*idle, 0) == (1.0f / 6.0f));
 }
 
-TEST_CASE("perceptor sprite manifest and image load from assets", "[engine][sprites]") {
+TEST_CASE("perceptor sprite manifest and image load from assets", "[engine][sprites][part][gate1]") {
   const std::filesystem::path manifestPath =
       repoAssetPath("resources/sprites/perceptor_sprites.json");
   REQUIRE(std::filesystem::exists(manifestPath));
@@ -90,7 +90,7 @@ TEST_CASE("perceptor sprite manifest and image load from assets", "[engine][spri
   REQUIRE(atlas.heightPx == 16);
 }
 
-TEST_CASE("actuator sprite manifest and image load from assets", "[engine][sprites]") {
+TEST_CASE("actuator sprite manifest and image load from assets", "[engine][sprites][part][gate1]") {
   const std::filesystem::path manifestPath =
       repoAssetPath("resources/sprites/actuator_sprites.json");
   REQUIRE(std::filesystem::exists(manifestPath));

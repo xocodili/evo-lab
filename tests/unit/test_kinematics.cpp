@@ -65,7 +65,7 @@ void solveChainFk(const KinematicSkeleton& skeleton, std::span<KinematicNodePose
 
 // Gen-0 is the kite since 2026-11-27 (D79): with bone length 1 its diagonal M-A is sqrt 2,
 // straight behind the mouth. Under the torpedo the actuator sat three bones behind (spread > 2.5).
-TEST_CASE("camp birth layout expands the gen-0 kite from mouth anchor", "[engine][kinematics][birth]") {
+TEST_CASE("camp birth layout expands the gen-0 kite from mouth anchor", "[engine][kinematics][birth][part][gate1]") {
   evolab::BarrenWorld world(42, 128, evolab::makeTideFromConfig(evolab::SimConfig{}));
   evolab::Organism organism =
       evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 100, 0, 1.0f, 0.25f);
@@ -91,7 +91,7 @@ TEST_CASE("camp birth layout expands the gen-0 kite from mouth anchor", "[engine
   }
 }
 
-TEST_CASE("kinematic skeleton caches joint depth from root", "[engine][kinematics]") {
+TEST_CASE("kinematic skeleton caches joint depth from root", "[engine][kinematics][part][gate1]") {
   const KinematicSkeleton skeleton = buildColinearChain(3, 1.0f);
   REQUIRE(skeleton.jointDepths().size() == skeleton.jointCount());
   REQUIRE(skeleton.jointDepth(0) == 0);
@@ -100,7 +100,7 @@ TEST_CASE("kinematic skeleton caches joint depth from root", "[engine][kinematic
   REQUIRE(skeleton.jointDepth(3) == 3);
 }
 
-TEST_CASE("kinematic skeleton builds tree and skips closing bone", "[engine][kinematics]") {
+TEST_CASE("kinematic skeleton builds tree and skips closing bone", "[engine][kinematics][part][gate1]") {
   const KinematicSkeleton skeleton =
       KinematicSkeleton::buildFromBones(nominalTriangleBones(), 1);
   REQUIRE(skeleton.valid());
@@ -114,7 +114,7 @@ TEST_CASE("kinematic skeleton builds tree and skips closing bone", "[engine][kin
           Catch::Approx(-1.0471976f).margin(1e-4f));
 }
 
-TEST_CASE("engine forward kinematics places equilateral triangle", "[engine][kinematics]") {
+TEST_CASE("engine forward kinematics places equilateral triangle", "[engine][kinematics][part][gate1]") {
   std::array<KinematicNodePose, 3> nodes = {{
       {1, 0.0f, 0.0f, 0.0f},
       {2, 0.0f, 0.0f, 0.0f},
@@ -130,7 +130,7 @@ TEST_CASE("engine forward kinematics places equilateral triangle", "[engine][kin
   REQUIRE(edgeLength(nodes[1], nodes[2]) == Catch::Approx(side).margin(0.05f));
 }
 
-TEST_CASE("hierarchical FK composes parent yaw along chain", "[engine][kinematics]") {
+TEST_CASE("hierarchical FK composes parent yaw along chain", "[engine][kinematics][part][gate1]") {
   const std::vector<KinematicBone> bones = {
       {1, 2, 1.0f, 1.5707963f},
       {2, 3, 1.0f, 0.0f},
@@ -152,7 +152,7 @@ TEST_CASE("hierarchical FK composes parent yaw along chain", "[engine][kinematic
   REQUIRE(nodes[2].worldZ == Catch::Approx(0.0f).margin(0.05f));
 }
 
-TEST_CASE("local pose delta rotates joint from bind", "[engine][kinematics]") {
+TEST_CASE("local pose delta rotates joint from bind", "[engine][kinematics][part][gate1]") {
   const std::vector<KinematicBone> bones = {{1, 2, 1.0f, 0.0f}};
   KinematicSkeleton skeleton = KinematicSkeleton::buildFromBones(bones, 1);
   std::array<KinematicNodePose, 2> nodes = {{
@@ -170,7 +170,7 @@ TEST_CASE("local pose delta rotates joint from bind", "[engine][kinematics]") {
   REQUIRE(nodes[1].worldZ == Catch::Approx(0.0f).margin(0.05f));
 }
 
-TEST_CASE("joint constraint clamps local yaw", "[engine][kinematics]") {
+TEST_CASE("joint constraint clamps local yaw", "[engine][kinematics][part][gate1]") {
   engine::core::kinematics::JointConstraint constraint;
   constraint.maxLocalYaw = 0.25f;
   constraint.minLocalYaw = -0.25f;
@@ -179,7 +179,7 @@ TEST_CASE("joint constraint clamps local yaw", "[engine][kinematics]") {
   REQUIRE(constraint.resolve(0.0f, 0.1f) == Catch::Approx(0.1f));
 }
 
-TEST_CASE("skeleton joint constraint limits solved pose", "[engine][kinematics]") {
+TEST_CASE("skeleton joint constraint limits solved pose", "[engine][kinematics][part][gate1]") {
   const std::vector<KinematicBone> bones = {{1, 2, 1.0f, 0.0f}};
   KinematicSkeleton skeleton = KinematicSkeleton::buildFromBones(bones, 1);
   skeleton.joint(1).constraint.maxLocalYaw = 0.0f;
@@ -199,7 +199,7 @@ TEST_CASE("skeleton joint constraint limits solved pose", "[engine][kinematics]"
   REQUIRE(nodes[1].worldZ == Catch::Approx(1.0f).margin(0.05f));
 }
 
-TEST_CASE("engine translateNodesXZ moves every node equally", "[engine][kinematics]") {
+TEST_CASE("engine translateNodesXZ moves every node equally", "[engine][kinematics][part][gate1]") {
   std::array<KinematicNodePose, 2> nodes = {{
       {1, 1.0f, 0.0f, 2.0f},
       {2, 4.0f, 0.0f, -1.0f},
@@ -214,7 +214,7 @@ TEST_CASE("engine translateNodesXZ moves every node equally", "[engine][kinemati
 }
 
 TEST_CASE("axial impulse at root propagates to distal node with bone constraints",
-          "[engine][kinematics][dynamics]") {
+          "[engine][kinematics][dynamics][part][gate1]") {
   const KinematicSkeleton skeleton = buildColinearChain(3, 1.0f);
   std::array<KinematicNodePose, 4> nodes = {{
       {1, 0.0f, 0.0f, 0.0f},
@@ -252,7 +252,7 @@ TEST_CASE("axial impulse at root propagates to distal node with bone constraints
 }
 
 TEST_CASE("medium drag without impulse still restores bone lengths when constraints enabled",
-          "[engine][kinematics][dynamics]") {
+          "[engine][kinematics][dynamics][part][gate1]") {
   const KinematicSkeleton skeleton = buildColinearChain(3, 1.0f);
   std::array<KinematicNodePose, 4> nodes = {{
       {1, 0.0f, 0.0f, 0.0f},
@@ -285,7 +285,7 @@ TEST_CASE("medium drag without impulse still restores bone lengths when constrai
 }
 
 TEST_CASE("world pose sync keeps camp chain stable across consecutive drag ticks",
-          "[engine][kinematics][dynamics]") {
+          "[engine][kinematics][dynamics][part][gate1]") {
   const KinematicSkeleton skeleton = buildColinearChain(3, 1.0f);
   std::array<KinematicNodePose, 4> nodes = {{
       {1, 0.0f, 0.0f, 0.0f},
@@ -325,7 +325,7 @@ TEST_CASE("world pose sync keeps camp chain stable across consecutive drag ticks
           Catch::Approx(0.0f).margin(0.04f));
 }
 
-TEST_CASE("muscle PD bends joint toward target yaw delta", "[engine][kinematics][dynamics]") {
+TEST_CASE("muscle PD bends joint toward target yaw delta", "[engine][kinematics][dynamics][part][gate1]") {
   const std::vector<KinematicBone> bones = {{1, 2, 1.0f, 0.0f}};
   KinematicSkeleton skeleton = KinematicSkeleton::buildFromBones(bones, 1);
   std::array<KinematicNodePose, 2> nodes = {{
@@ -354,7 +354,7 @@ TEST_CASE("muscle PD bends joint toward target yaw delta", "[engine][kinematics]
 }
 
 TEST_CASE("rootWorldYaw lives in body state and integrates from rootYawRate",
-          "[engine][kinematics][dynamics]") {
+          "[engine][kinematics][dynamics][part][gate1]") {
   const KinematicSkeleton skeleton = buildColinearChain(2, 1.0f);
   std::array<KinematicNodePose, 3> nodes = {{
       {1, 0.0f, 0.0f, 0.0f},
@@ -384,7 +384,7 @@ TEST_CASE("rootWorldYaw lives in body state and integrates from rootYawRate",
   REQUIRE(nodes[2].worldZ == Catch::Approx(2.0f).margin(0.08f));
 }
 
-TEST_CASE("engine forward kinematics uses height callback per node", "[engine][kinematics]") {
+TEST_CASE("engine forward kinematics uses height callback per node", "[engine][kinematics][part][gate1]") {
   std::array<KinematicNodePose, 2> nodes = {{
       {1, 0.0f, 0.0f, 0.0f},
       {2, 0.0f, 0.0f, 0.0f},
@@ -401,7 +401,7 @@ TEST_CASE("engine forward kinematics uses height callback per node", "[engine][k
 }
 
 TEST_CASE("bone distance constraints restore link lengths after root push on straight chain",
-          "[engine][kinematics][bone-constraint]") {
+          "[engine][kinematics][bone-constraint][part][gate1]") {
   constexpr int kLinkCount = 3;
   constexpr float kSegment = 1.0f;
   const KinematicSkeleton skeleton = buildColinearChain(kLinkCount, kSegment);
@@ -432,7 +432,7 @@ TEST_CASE("bone distance constraints restore link lengths after root push on str
 }
 
 TEST_CASE("bone distance constraints propagate tail push to nose on bent four-link chain",
-          "[engine][kinematics][bone-constraint]") {
+          "[engine][kinematics][bone-constraint][part][gate1]") {
   const std::vector<KinematicBone> bones = {
       {1, 2, 1.0f, 0.0f},
       {2, 3, 1.0f, 0.0f},
@@ -478,7 +478,7 @@ TEST_CASE("bone distance constraints propagate tail push to nose on bent four-li
 }
 
 TEST_CASE("per-node medium drag displaces nose more than mid chain on cross flow",
-          "[engine][kinematics][medium-drag]") {
+          "[engine][kinematics][medium-drag][part][gate1]") {
   constexpr int kLinkCount = 3;
   constexpr float kSegment = 1.0f;
   const KinematicSkeleton skeleton = buildColinearChain(kLinkCount, kSegment);
@@ -511,7 +511,7 @@ TEST_CASE("per-node medium drag displaces nose more than mid chain on cross flow
 }
 
 TEST_CASE("bone distance constraints work on minimal two-link chain",
-          "[engine][kinematics][bone-constraint]") {
+          "[engine][kinematics][bone-constraint][part][gate1]") {
   const KinematicSkeleton skeleton = buildColinearChain(1, 1.25f);
   std::array<KinematicNodePose, 2> nodes = {{
       {1, 0.0f, 0.0f, 0.0f},

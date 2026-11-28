@@ -74,6 +74,13 @@ inline constexpr int kBoneDistanceConstraintIterations = 16;
 // around the segment between its two cells (sim/CollisionRules.hpp). Approved by Paul
 // 2026-11-26 (collision-and-axon-bones-v1). Not used until bones collide (step 2 of that plan).
 inline constexpr float kBoneColliderRadius = 0.06f;
+// Contraction (D77, D60; approved by Paul 2026-11-28; sim/Contraction.hpp). Every axon is a
+// fibre: its drive is the bytes it carried in the push as a fraction of its bandwidth, and it
+// shortens its bone by kContractionMax x the sigmoid of that drive (centre, steepness),
+// normalised so zero flow gives zero and full bandwidth the maximum. World physics, not genes.
+inline constexpr float kContractionMax = 1.0f / 3.0f;
+inline constexpr float kContractionSigmoidCentre = 0.5f;
+inline constexpr float kContractionSigmoidSteepness = 10.0f;
 inline constexpr std::uint32_t kComputerHubStoreMaxBytes = kStemCellStorageMaxBytes;
 inline constexpr std::uint8_t kComputerSatiationConfidence = 6u;
 inline constexpr std::uint8_t kSignalTagReservedMin = 0xA0u;

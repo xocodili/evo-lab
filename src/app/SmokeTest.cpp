@@ -8,10 +8,14 @@
 #include "sim/DayCycle.hpp"
 #include "sim/Energon.hpp"
 #include "sim/EnergonRain.hpp"
+#include "sim/Genome.hpp"
+#include "sim/GenomeIO.hpp"
+#include "sim/OrganismParthenogenesis.hpp"
 #include "sim/SimConfig.hpp"
 #include "sim/WorldConstants.hpp"
 
 #include <algorithm>
+#include <filesystem>
 #include <iostream>
 
 namespace evolab {
@@ -19,7 +23,11 @@ namespace evolab {
 namespace {
 
 void seedPopulation(CellPopulation& cells, const SimConfig& config, const BarrenWorld& world,
-                    float cellSize, float heightScale) {
+                    float cellSize, float heightScale, const Genome* genome) {
+  if (genome != nullptr) {
+    cells.seedGenomes(world, cellSize, heightScale, config.camperCount, *genome);
+    return;
+  }
   switch (config.archetype) {
     case SeedArchetype::StemCell:
       cells.seedStemCells(world, cellSize, heightScale, config.camperCount, config.seed);
@@ -88,7 +96,19 @@ int runHeadlessDebugSession(const CliArgs& args) {
   EnergonField energon(config.seed, energonConfig);
   CellPopulation cells;
 
-  seedPopulation(cells, config, world, kWorldCellSize, kTerrainHeightScale);
+  Genome loaded;
+  const bool fromGenome = !args.genomePath.empty();
+  if (fromGenome) {
+    std::string error;
+    if (!loadGenomeFile(args.genomePath, loaded, &error)) {
+      std::cerr << "genome load failed: " << error << '\n';
+      return 1;
+    }
+    std::cout << "genome: " << args.genomePath << " (" << loaded.morphology.loci.size()
+              << " loci, " << loaded.axons.size() << " axons)\n";
+  }
+  seedPopulation(cells, config, world, kWorldCellSize, kTerrainHeightScale,
+                 fromGenome ? &loaded : nullptr);
   // Debug sessions always run one harness-fed camper so the log has a well-fed reference.
   harness::FeedbagHarness feedbag;
   const std::uint32_t fedId = feedbag.attachFirstCamper(cells);
@@ -123,6 +143,60 @@ int runHeadlessDebugSession(const CliArgs& args) {
     }
   }
 
+  if (!args.saveGenomesDir.empty()) {
+    std::error_code ec;
+    std::filesystem::create_directories(args.saveGenomesDir, ec);
+    int saved = 0;
+    for (const Organism& organism : cells.organisms()) {
+      if (!organism.alive) {
+        continue;
+      }
+      // The organism's own body: an attached bud's placenta and cells are not part of its plan.
+      const Genome genome = extractGenome(organism, budNodeIds(organism));
+      if (genome.morphology.loci.empty()) {
+        continue;
+      }
+      const std::string path = (std::filesystem::path(args.saveGenomesDir) /
+                                ("organism-" + std::to_string(organism.id) + ".json"))
+                                   .string();
+      std::string error;
+      const std::string note = "organism " + std::to_string(organism.id) + ", world seed " +
+                               std::to_string(config.seed) + ", tick " +
+                               std::to_string(world.tickCount());
+      if (!saveGenomeFile(path, genome, note, &error)) {
+        std::cerr << "genome save failed: " << error << '\n';
+        return 1;
+      }
+      ++saved;
+    }
+    std::cout << "genomes saved: " << saved << " to " << args.saveGenomesDir << '\n';
+  }
+
+  // The bug detector (sim/NonFiniteWatch.hpp): it wrote the first one to stderr when it found it.
+  const NonFiniteReport& nonFinite = cells.nonFiniteWatch().first();
+  if (nonFinite.found) {
+    std::cout << "non-finite cell positions: " << cells.nonFiniteWatch().eventCount()
+              << " (first: tick " << nonFinite.tick << ", organism " << nonFinite.organismId
+              << ", cell " << nonFinite.nodeId << ", after pass '" << nonFinite.pass << "')\n";
+  } else {
+    std::cout << "non-finite cell positions: none\n";
+  }
+  return 0;
+}
+
+int writeGen0Genome(const CliArgs& args) {
+  const Genome genome = gen0SpawnGenome(args.seed, kWorldCellSize);
+  const std::string note =
+      "The gen-0 kite (D79) as seedCamperAt spawns it with spawn seed " + std::to_string(args.seed) +
+      " (its seeds and spawn jitter drawn on that stream). Sockets, bone angles and cone "
+      "directions are in each cell's local frame (D98). Regenerate: evo-lab --save-gen0-genome "
+      "<path> --seed " + std::to_string(args.seed) + ".";
+  std::string error;
+  if (!saveGenomeFile(args.saveGen0GenomePath, genome, note, &error)) {
+    std::cerr << "genome save failed: " << error << '\n';
+    return 1;
+  }
+  std::cout << "gen-0 genome written: " << args.saveGen0GenomePath << '\n';
   return 0;
 }
 

@@ -1,6 +1,8 @@
 #include "sim/StemBinding.hpp"
 
 #include "sim/AxonBones.hpp"
+#include "sim/LocalFrames.hpp"
+#include "sim/AxonGrowth.hpp"
 
 #include "sim/CampLocomotionBody.hpp"
 #include "sim/CampTopology.hpp"
@@ -128,7 +130,7 @@ Genome gen0KiteGenome(float sideLength) {
       genes.dstLocusId = dst.nodeId;
       genes.srcSocket = srcSocket;
       genes.dstSocket = dstSocket;
-      // The bone runs along its source socket's direction.
+      // The bone runs along its source socket's direction (authored in the body frame).
       genes.boneAngle = normalizeAngle(hubSocketAngleRad(0.0f, srcSocket));
       genes.boneRestLength = diagonal ? diagonalLength : sideLength;
       genes.boneMuscle = true;  // every bone a muscle, diagonals included (D90, Paul 2026-11-27)
@@ -137,6 +139,21 @@ Genome gen0KiteGenome(float sideLength) {
   }
   genome.organism.handedness = Handedness::Right;
   genome.fruiting.buildOrder = {m, a, p, c};
+  // Local frames (D98): the table above is authored in the body frame's count (every cell's
+  // socket k at the body's forward + k x 45 degrees, hubSocketAngleRad: a positive-turn count
+  // from north, north -> east). The genome holds every cell in its own frame: socket 0 toward the
+  // cell it grows from (M, the first cell, toward where its placenta would be: north; A, P and C
+  // toward M), counted in the genome's hand (right: clockwise, north -> east). reanchorGenome
+  // rewrites the table in those frames, keeping the geometry: the same kite, every socket type
+  // and bond in the same physical direction. The authoring count is the hand that counts by
+  // positive turns (derived from countSign, so the table never encodes the sign convention).
+  const Handedness authoringHand =
+      countSign(Handedness::Right) > 0.0f ? Handedness::Right : Handedness::Left;
+  GenomeFrames authored;
+  for (const StemLocusSpec& locus : genome.morphology.loci) {
+    authored.push_back({locus.nodeId, 0u, SocketFrame{0.0f, authoringHand}});
+  }
+  reanchorGenome(genome, authored);
   return genome;
 }
 
@@ -187,8 +204,10 @@ Organism assembleOrganismFromGenome(const Genome& genome, std::uint32_t id, floa
   organism.linkFrameYaw = normalizeAngle(heading);
   organism.handedness = genome.organism.handedness;
   organism.fruiting = genome.fruiting;
+  const GenomeFrames frames = genomeFrames(genome);  // every cell's local frame (D98)
   for (const StemLocusSpec& locus : genome.morphology.loci) {
     SkeletonNode node = buildCell(genome, locus, locus.nodeId);
+    setCellSocketFrame(node, locusSocketFrame(genome, frames, locus.nodeId));
     node.worldX = wx;
     node.worldZ = wz;
     node.worldY = wy;
@@ -197,8 +216,34 @@ Organism assembleOrganismFromGenome(const Genome& genome, std::uint32_t id, floa
       organism.computerNodeId = locus.nodeId;
     }
   }
-  for (const AxonGenes& genes : genome.axons) {
-    organism.addNeuralAxon(buildAxon(genes, genes.srcLocusId, genes.dstLocusId));
+  // Every axon grows by ray cast at placement (D99, AxonGrowth.hpp), here at the planned
+  // geometry in build order (growGenomeAtPlan): a bond as planned is built from its genes as
+  // before (the gen-0 kite's every axon reaches its target unobstructed); a bond to another cell
+  // takes that cell and its facing junction (its bone from the plan's rest geometry below); a
+  // loose axon is open at a fresh id, its stick the length it grew.
+  std::vector<AxonGrowthResult> growth;
+  growGenomeAtPlan(genome, &growth);
+  for (std::size_t i = 0; i < genome.axons.size(); ++i) {
+    const AxonGenes& genes = genome.axons[i];
+    NeuralAxon axon = buildAxon(genes, genes.srcLocusId, genes.dstLocusId);
+    AxonGrowthResult r = i < growth.size() ? growth[i] : AxonGrowthResult{};
+    if (!r.grown) {
+      // Not laid out (no bone path to the first cell): an unended gene stays open at its reach,
+      // any other axon is built from its genes as before.
+      r.outcome = genes.dstLocusId == 0 ? AxonGrowthOutcome::Nothing : AxonGrowthOutcome::Target;
+      r.grownLength = genes.boneRestLength;
+    }
+    if (r.outcome == AxonGrowthOutcome::OtherCell) {
+      axon.dstNodeId = r.hitNodeId;
+      axon.dstSocket = r.hitSocket;
+      axon.boneRestLength = -1.0f;
+    } else if (r.loose()) {
+      axon.dstNodeId = organism.freshNodeId();
+      axon.uncappedNodeId = axon.dstNodeId;
+      axon.dstSocket = kNoSocket;
+      axon.boneRestLength = r.grownLength;
+    }
+    organism.addNeuralAxon(std::move(axon));
   }
   organism.stemAssembly = assemblyPlanFromGenome(genome);
   organism.rootNodeId = organism.computerNodeId;
@@ -210,6 +255,39 @@ Organism assembleOrganismFromGenome(const Genome& genome, std::uint32_t id, floa
   // straight rest geometry between its cells (for the kite that is the genome's own bone), sockets
   // by the gen-0 batch rule (for the kite, the genome's sockets; tested).
   seatAxonBonesFromAssembly(organism);
+  return organism;
+}
+
+Organism spawnOrganismFromGenome(const Genome& genome, std::uint32_t id, float wx, float wz,
+                                 float wy, std::size_t storageBytes, std::uint64_t createdAtTick,
+                                 float heading) {
+  Organism organism =
+      assembleOrganismFromGenome(genome, id, wx, wz, wy, 0, createdAtTick, heading);
+  // The factory re-derives every bone from its build-plan records (one mean bone per recorded
+  // pair, the other bones composed along them): for gen-0 that seats the spawn jitter, for a
+  // loaded genome it would replace each axon's own bone genes (and its seated sockets) with
+  // pair means and float re-compositions. Here the bones are genes, as on a born child (buildAxon):
+  // every axon that grew to its planned target carries its gene's bone and sockets again. A loose
+  // axon or a bond to another cell keeps what it grew (D99).
+  if (organism.neuralAxons.size() == genome.axons.size()) {
+    for (std::size_t i = 0; i < genome.axons.size(); ++i) {
+      const AxonGenes& genes = genome.axons[i];
+      NeuralAxon& axon = organism.neuralAxons[i];
+      if (axon.srcNodeId != genes.srcLocusId || axon.dstNodeId != genes.dstLocusId ||
+          axon.uncappedNodeId != 0) {
+        continue;
+      }
+      axon.boneRestLength = genes.boneRestLength;
+      axon.boneAngle = genes.boneAngle;
+      axon.boneMuscle = genes.boneMuscle;
+      axon.srcSocket = genes.srcSocket;
+      axon.dstSocket = genes.dstSocket;
+    }
+  }
+  applyOrganismGenes(organism, genome.organism);
+  // The store is water-filled by the capacities of the genome's own cap factors.
+  endowCampNodes(organism, storageBytes);
+  organism.endowGen0Structure();
   return organism;
 }
 

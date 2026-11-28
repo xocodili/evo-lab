@@ -1,0 +1,73 @@
+#pragma once
+
+// Genome save and load (D59, 2026-11-28): "plans can be saved at the end of a run and reloaded to
+// start the next."
+//
+// Format "evolab.genome/1": human-readable JSON, written by a small hand-written writer and read
+// by a strict reader (no third-party library). Every value of a Genome is written, and a load
+// gives back the same Genome bit for bit:
+//   - floats are written in the shortest decimal (%.1g .. %.9g) that reads back to the same bits
+//     (%.9g always does for a binary32); -0 stays -0; a non-finite value is refused;
+//   - ids and sockets are integers; id 0 ("no cell": an unended axon's target, D102) and an
+//     unseated socket (kNoSocket) are written as null;
+//   - enums are words (cell types, the hand) or letters (socket types: J junction, V vent,
+//     B bud site, F flagellum; one letter per socket, so the string's length is the cell's socket
+//     count, D92).
+// Every socket index, bone angle and cone direction is in its cell's local frame (D98), exactly as
+// the Genome holds it: there is nothing to convert.
+//
+// Layout (sections loci / axons / organism / fruiting; each locus and axon split into its
+// assembly, how the part is put together, and its component, what the part is):
+//   {
+//     "format": "evolab.genome/1",
+//     "note": "...",                          optional free text, ignored by the reader
+//     "loci": [ { "id", "type",
+//                 "assembly":  { "sockets" },
+//                 "component": { activationBias .. startingStore, "energyRegister": [
+//                                { "width", "expected": [own, s0..], "drive": [s0..] } ] } } ],
+//     "axons": [ { "src", "dst",
+//                  "assembly":  { srcSocket, dstSocket, boneRestLength, boneAngle, boneMuscle },
+//                  "component": { believeWeightGene .. upkeepGraceGene } } ],
+//     "organism": { peripheralStoreCapFactor .. forgetTicks, "handedness" },
+//     "fruiting": { "buildOrder": [..], "cord": { restLength, exitSocket, "axon" },
+//                   "placenta": { storeCapacity, "cell", "feedAxon" } },
+//     "assemblyRecords": { "binds": [..], "chains": [..] }   (the legacy plan records; a Genome
+//                                                              from a body holds none)
+//   }
+// Field names are the C++ field names. The loci array is morphology.loci and loci together
+// (same order, same ids); a Genome where they disagree is refused by the writer.
+//
+// The reader is strict: every key must be present, no unknown key, no duplicate key, every value
+// of its type and range; anything else is an error naming the path.
+//
+// Law 3 (the genome census) covers this file: the writer and the reader unpack every Genome struct
+// with a structured binding of its exact field count, so a field added to the Genome does not
+// compile here until it is written and read; `law 3d` (tests/unit/test_laws.cpp) round-trips
+// genomes with every field scrambled.
+
+#include "sim/Genome.hpp"
+
+#include <string>
+#include <string_view>
+
+namespace evolab {
+
+inline constexpr const char* kGenomeFormat = "evolab.genome/1";
+
+// The JSON text of a genome. Throws std::invalid_argument on a genome that cannot be written (a
+// non-finite value; loci and morphology loci that disagree).
+std::string genomeToJson(const Genome& genome, std::string_view note = {});
+
+// Parse a genome. False (and `error`, if given, names the path and the problem) on any deviation
+// from the format; `out` is then unchanged.
+bool genomeFromJson(std::string_view text, Genome& out, std::string* error = nullptr);
+
+// File helpers: write / read the whole file.
+bool saveGenomeFile(const std::string& path, const Genome& genome, std::string_view note = {},
+                    std::string* error = nullptr);
+bool loadGenomeFile(const std::string& path, Genome& out, std::string* error = nullptr);
+
+// The shortest decimal that reads back to the same float (exposed for tests).
+std::string geneFloatText(float value);
+
+}  // namespace evolab

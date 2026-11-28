@@ -45,7 +45,7 @@ bool findWetSample(const evolab::BarrenWorld& world, float cellSize, float heigh
 
 }  // namespace
 
-TEST_CASE("water band classification respects depth thresholds", "[water][column]") {
+TEST_CASE("water band classification respects depth thresholds", "[water][column][part][gate1]") {
   REQUIRE(evolab::classifyWaterBand(0.0f) == evolab::WaterBand::Dry);
   REQUIRE(evolab::classifyWaterBand(0.5f) == evolab::WaterBand::Benthic);
   REQUIRE(evolab::classifyWaterBand(evolab::kWaterBandBenthicMaxDepth) ==
@@ -58,7 +58,7 @@ TEST_CASE("water band classification respects depth thresholds", "[water][column
           evolab::WaterBand::OpenDeep);
 }
 
-TEST_CASE("surface campers ride the free surface not the seabed", "[water][column]") {
+TEST_CASE("surface campers ride the free surface not the seabed", "[water][column][part][gate1]") {
   const evolab::BarrenWorld world = makeWorld();
   const float cellSize = evolab::kWorldCellSize;
   const float heightScale = evolab::kTerrainHeightScale;
@@ -78,7 +78,7 @@ TEST_CASE("surface campers ride the free surface not the seabed", "[water][colum
   REQUIRE(y > column.terrainY + 0.05f);
 }
 
-TEST_CASE("benthic campers snap to seabed when wet", "[water][column]") {
+TEST_CASE("benthic campers snap to seabed when wet", "[water][column][part][gate1]") {
   const evolab::BarrenWorld world = makeWorld();
   const float cellSize = evolab::kWorldCellSize;
   const float heightScale = evolab::kTerrainHeightScale;
@@ -94,7 +94,7 @@ TEST_CASE("benthic campers snap to seabed when wet", "[water][column]") {
   REQUIRE(y < column.surfaceY);
 }
 
-TEST_CASE("surface placement tracks tide height", "[water][column]") {
+TEST_CASE("surface placement tracks tide height", "[water][column][part][gate1]") {
   evolab::BarrenWorld world = makeWorld();
   const float cellSize = evolab::kWorldCellSize;
   const float heightScale = evolab::kTerrainHeightScale;
@@ -121,7 +121,7 @@ TEST_CASE("surface placement tracks tide height", "[water][column]") {
   REQUIRE_THAT(yHigh - yLow, WithinAbs(high.surfaceY - low.surfaceY, 0.001f));
 }
 
-TEST_CASE("grounded wet energon uses surface clearance", "[water][column][energon]") {
+TEST_CASE("grounded wet energon uses surface clearance", "[water][column][energon][part][gate1]") {
   const evolab::BarrenWorld world = makeWorld();
   const float cellSize = evolab::kWorldCellSize;
   const float heightScale = evolab::kTerrainHeightScale;

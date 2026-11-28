@@ -16,6 +16,8 @@
 // half-angle, 4 at double the range, paid by the perceptor as upkeep, ledger balanced, drift 0
 // over a live run; (4) the three genes round-trip and copy with jitter.
 
+#include "sim/LocalFrames.hpp"
+#include "support/GenomeDerived.hpp"
 #include "sim/BarrenWorld.hpp"
 #include "sim/CampLocomotionBody.hpp"
 #include "sim/CampTopology.hpp"
@@ -150,19 +152,20 @@ constexpr float kPi = 3.14159265f;
 }  // namespace
 
 TEST_CASE("perceptor 1: the cone senses within its range and half-angle, fixed to the body",
-          "[perceptor]") {
+          "[perceptor][part][gate1]") {
   using namespace evolab;
   Room room;
   Organism& o = room.camper();
   SkeletonNode& p = room.perceptor();
-  // Explicit genes: an off-axis cone (direction 0.3 rad), pi/4 half-angle, the gen-0 range.
+  // Explicit genes: an off-axis cone (direction 0.3 rad in the perceptor's own frame, D98; its
+  // axis through that frame), pi/4 half-angle, the gen-0 range.
   p.senseConeDirection = 0.3f;
   p.senseConeHalfAngle = kPi / 4.0f;
   p.senseConeRangeFactor = senseConeRangeSeedFactor(kPi / 4.0f);
   const float h = p.senseConeHalfAngle;
   const float range = capacity::senseConeRange(p, kCell);
   REQUIRE(range == Catch::Approx(kCell * p.senseConeRangeFactor));
-  const float axis = campLocomotionBodyYaw(o) + p.senseConeDirection;
+  const float axis = campLocomotionBodyYaw(o) + senseConeLinkTurn(p);
 
   SECTION("inside is sensed; outside the half-angle, behind or beyond the range is not") {
     CHECK(senseOnce(o, *foodAt(room.world, p, axis, 0.0f, 0.9f * range)) > 0.0f);
@@ -207,7 +210,7 @@ TEST_CASE("perceptor 1: the cone senses within its range and half-angle, fixed t
     CHECK(senseOnce(o, *onAxis) > 0.0f);
     seedCampLocomotionBodyYaw(o, campLocomotionBodyYaw(o) + 2.0f * h);
     CHECK(senseOnce(o, *onAxis) == 0.0f);  // the food is now outside the cone
-    const float turnedAxis = campLocomotionBodyYaw(o) + p.senseConeDirection;
+    const float turnedAxis = campLocomotionBodyYaw(o) + senseConeLinkTurn(p);
     CHECK(senseOnce(o, *foodAt(room.world, p, turnedAxis, 0.0f, 0.5f * range)) > 0.0f);
   }
 
@@ -240,7 +243,7 @@ TEST_CASE("perceptor 1: the cone senses within its range and half-angle, fixed t
 }
 
 TEST_CASE("perceptor 2: the gen-0 seeds: a quarter disc at taste's price, toward the placenta",
-          "[perceptor]") {
+          "[perceptor][part][gate1]") {
   using namespace evolab;
   using engine::core::kinematics::normalizeAngle;
   const float r = kChaosJitterRate;
@@ -261,10 +264,14 @@ TEST_CASE("perceptor 2: the gen-0 seeds: a quarter disc at taste's price, toward
   const Genome kite = gen0KiteGenome();
   float expected = 0.0f;
   bool found = false;
+  const GenomeFrames kiteFrames = genomeFrames(kite);
   for (const AxonGenes& a : kite.axons) {
     if (a.srcLocusId == kCampMouthId && a.dstLocusId == kCampPerceptorId) {
-      const float px = std::sin(a.boneAngle) * a.boneRestLength;
-      const float pz = std::cos(a.boneAngle) * a.boneRestLength;
+      // The bone through the mouth's frame (D98).
+      const float turn =
+          localToLinkTurn(locusSocketFrame(kite, kiteFrames, kCampMouthId), a.boneAngle);
+      const float px = std::sin(turn) * a.boneRestLength;
+      const float pz = std::cos(turn) * a.boneRestLength;
       const float bond = nominalBoneLength(kCell);
       expected = std::atan2(0.0f - px, bond - pz);
       found = true;
@@ -277,10 +284,14 @@ TEST_CASE("perceptor 2: the gen-0 seeds: a quarter disc at taste's price, toward
   Organism& o = room.camper();
   const SkeletonNode& p = room.perceptor();
   // The seeded body: its own (jittered) bones give nearly the same bearing; the gene adds its
-  // additive jitter.
-  CHECK(gen0SenseConeDirection(o, p) == Catch::Approx(expected).margin(0.03));
-  CHECK(std::abs(normalizeAngle(p.senseConeDirection - expected)) <= 0.03f + r + 1e-5f);
-  CHECK(gen0SenseConeDirection(o, *o.findNode(kCampMouthId)) == 0.0f);
+  // additive jitter. Since D98 the seed and the gene are written in the perceptor's own frame
+  // (its socket 0 toward M, counted clockwise): read through that frame here.
+  const SocketFrame pf = cellSocketFrame(p);
+  CHECK(std::abs(normalizeAngle(localToLinkTurn(pf, gen0SenseConeDirection(o, p)) - expected)) <=
+        0.03f);
+  CHECK(std::abs(normalizeAngle(senseConeLinkTurn(p) - expected)) <= 0.03f + r + 1e-5f);
+  CHECK(localToLinkTurn(cellSocketFrame(*o.findNode(kCampMouthId)),
+                        gen0SenseConeDirection(o, *o.findNode(kCampMouthId))) == 0.0f);
   CHECK(p.senseConeHalfAngle >= kPerceptorFocusHalfAngle * (1.0f - r) - 1e-6f);
   CHECK(p.senseConeHalfAngle <= kPerceptorFocusHalfAngle * (1.0f + r) + 1e-6f);
   const float rangeSeed = senseConeRangeSeedFactor(kPerceptorFocusHalfAngle);
@@ -300,11 +311,11 @@ TEST_CASE("perceptor 2: the gen-0 seeds: a quarter disc at taste's price, toward
   const float placentaX = m.worldX + std::sin(yaw) * bond;
   const float placentaZ = m.worldZ + std::cos(yaw) * bond;
   const float toPlacenta = std::atan2(placentaX - p.worldX, placentaZ - p.worldZ);
-  CHECK(std::abs(normalizeAngle(toPlacenta - (yaw + p.senseConeDirection))) < 0.1f);
+  CHECK(std::abs(normalizeAngle(toPlacenta - (yaw + senseConeLinkTurn(p)))) < 0.1f);
 }
 
 TEST_CASE("perceptor 3: every sense pays the same price per area, as upkeep, ledger balanced",
-          "[perceptor]") {
+          "[perceptor][part][gate1]") {
   using namespace evolab;
   Room room;
   const float seedH = kPerceptorFocusHalfAngle;
@@ -425,7 +436,7 @@ TEST_CASE("perceptor 3: every sense pays the same price per area, as upkeep, led
     SkeletonNode& p = room.perceptor();
     const std::uint64_t before = p.tasteUpkeepPaidTotal;
     // Food in the perceptor's cone.
-    const float axis = campLocomotionBodyYaw(o) + p.senseConeDirection;
+    const float axis = campLocomotionBodyYaw(o) + senseConeLinkTurn(p);
     const float d = 0.6f * capacity::senseConeRange(p, kCell);
     room.energon.injectBlob(makeWetSunfallBlob(p.worldX + std::sin(axis) * d,
                                                p.worldZ + std::cos(axis) * d, kChompFieldBytes,
@@ -456,7 +467,7 @@ TEST_CASE("perceptor 3: every sense pays the same price per area, as upkeep, led
 }
 
 TEST_CASE("perceptor 4: the cone genes round-trip, exactly without entropy, jittered with it",
-          "[perceptor]") {
+          "[perceptor][part][gate1]") {
   using namespace evolab;
   Room room;
   Organism& parent = room.camper();
@@ -472,9 +483,16 @@ TEST_CASE("perceptor 4: the cone genes round-trip, exactly without entropy, jitt
   parent.findNode(kCampPerceptorId)->senseConeHalfAngle = kPi;
   const Genome germline = extractGenome(parent);
   REQUIRE(germline.loci.size() == 4);
+  // The direction is written in the cell's own frame (D98). The read genome may count P or C
+  // from A (the spawn's rest-length jitter decides which side they hang off), so it is compared
+  // as a direction of the body (it was compared to the bit).
+  const GenomeFrames germFrames = genomeFrames(germline);
   for (const LocusGenes& locus : germline.loci) {
     const SkeletonNode& n = *parent.findNode(locus.locusId);
-    CHECK(locus.senseConeDirection == n.senseConeDirection);
+    CHECK(std::abs(engine::core::kinematics::normalizeAngle(
+              localToLinkTurn(locusSocketFrame(germline, germFrames, locus.locusId),
+                              locus.senseConeDirection) -
+              senseConeLinkTurn(n))) <= 1.0e-5f);
     CHECK(locus.senseConeHalfAngle == n.senseConeHalfAngle);
     CHECK(locus.senseConeRangeFactor == n.senseConeRangeFactor);
   }
@@ -486,7 +504,11 @@ TEST_CASE("perceptor 4: the cone genes round-trip, exactly without entropy, jitt
     const Organism body = buildBodyFromGenome(copy);
     for (const SkeletonNode& n : body.nodes) {
       const SkeletonNode& q = *parent.findNode(n.id);
-      CHECK(n.senseConeDirection == q.senseConeDirection);
+      CHECK(n.senseConeDirection == genomeLocusGenes(copy, n.id)->senseConeDirection);
+      CHECK(genomeLocusGenes(copy, n.id)->senseConeDirection ==
+            genomeLocusGenes(germline, n.id)->senseConeDirection);
+      CHECK(std::abs(engine::core::kinematics::normalizeAngle(senseConeLinkTurn(n) -
+                                                              senseConeLinkTurn(q))) <= 1.0e-5f);
       CHECK(n.senseConeHalfAngle == q.senseConeHalfAngle);
       CHECK(n.senseConeRangeFactor == q.senseConeRangeFactor);
     }
@@ -498,7 +520,9 @@ TEST_CASE("perceptor 4: the cone genes round-trip, exactly without entropy, jitt
     int outOfBounds = 0;
     for (int i = 0; i < 200; ++i) {
       Rng rng(static_cast<std::uint64_t>(i) + 7);
-      const Genome c = copyGenomeWithEntropy(germline, rng, GenomeCopyRates{r, 0.0f});
+      // Read in the germline's frames (D98: a copy that re-hangs P or C re-counts it).
+      const Genome c = testsupport::inSourceFrames(
+          copyGenomeWithEntropy(germline, rng, GenomeCopyRates{r, 0.0f}), germline);
       REQUIRE(c.loci.size() == germline.loci.size());
       for (std::size_t k = 0; k < c.loci.size(); ++k) {
         const LocusGenes& q = c.loci[k];

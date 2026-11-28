@@ -73,7 +73,7 @@ struct SkeletonNode {
   float perceptIntensity = 0.0f;
   // Last emitted stem-state byte (telemetry / musculature).
   std::uint8_t perceptConfidence = 0;
-  // Ambient light sample (0-7).
+  // Ambient light sample (0..kSignalLevelMax, 0-63).
   std::uint8_t perceptDiurnalConfidence = 0;
   float perceptSunIntensity = 0.0f;
   // Actuator (A) receptor: resistance, r/(1+r) with r = actual / intended stroke displacement.
@@ -101,14 +101,16 @@ struct SkeletonNode {
   float senseConeRangeFactor = senseConeRangeSeedFactor(kPerceptorFocusHalfAngle);
   // Heritable: the type of each of the cell's sockets (D71, Genome.hpp: SocketType). It decides
   // what a drive on an empty socket does (stem::push). A cell nothing seeded has vents only.
-  SocketTypes socketTypes = kAllVents;
-  // The turn from the body's link frame to the frame this cell's sockets are written in (D88,
-  // 2026-11-27): 0 for a cell built in its own body's frame; a child's cell built in the parent's
-  // body grows in the child's frame (OrganismParthenogenesis.cpp: childFrameTurn) and carries
-  // that turn while it is in the parent's body (gestation, and a colony after a failed cut), so
-  // its socket k points at the link frame's k x 45 degrees plus this turn. 0 again at birth (the
-  // child's frame is then its own link frame). Not a gene: geometry of where the cell was built.
+  SocketTypes socketTypes = allVents();
+  // The cell's local frame (D98, 2026-11-28, LocalFrames.hpp; generalises D88): the turn from
+  // the body's link frame its socket 0 points along (toward the cell it grew from: its build
+  // attachment, the placenta for a first cell, the cord for a placenta, the graft bond for a
+  // grafted cell), and the hand it counts its sockets in (its genome's). Every socket index, bone
+  // turn and cone turn the cell holds is read in it. A child's cell in its parent's body carries
+  // the child's frame turned by the cord (gestation, and a colony after a failed cut); at birth it
+  // takes the genome's own frame. Not a gene: geometry of where the cell was built.
   float socketFrameTurn = 0.0f;
+  Handedness socketHand = Handedness::Right;
   // Heritable (D33 fruiting factory): the store the placenta gives this cell when it builds it
   // (LocusGenes::startingStore; negative = not seeded yet).
   float startingStoreGene = -1.0f;
@@ -119,9 +121,16 @@ struct SkeletonNode {
   // Telemetry: cumulative storage units this cell paid as register upkeep (inside ledgerSpent).
   std::uint64_t registerUpkeepPaidTotal = 0;
   // Telemetry (push v2): the template that won the last push (-1 = none, an empty register), and
-  // its match.
+  // its match. The last winner is also how the cell's valves are set (the price of change).
   int lastTemplate = -1;
   float lastMatch = 0.0f;
+  // Runtime, the price of change (D62/D69): this tick's bits flipped by the cell's signal level
+  // (emitSignals) and valves changed by its winning template (push); paid and cleared in
+  // payUpkeep.
+  std::uint8_t levelBitsFlipped = 0;
+  std::uint16_t valvesChanged = 0;
+  // Telemetry: cumulative storage units this cell paid as the price of change (inside ledgerSpent).
+  std::uint64_t changeCostPaidTotal = 0;
   // Telemetry: cumulative storage units this cell paid as sensing upkeep (inside ledgerSpent):
   // taste for a tasting cell, the perceptor's cone for the perceptor (D94, same price per area).
   std::uint64_t tasteUpkeepPaidTotal = 0;
@@ -220,8 +229,12 @@ struct BudState {
   // The placenta's planned feed socket (build plans, D71; GrowthPlacement.hpp:
   // plannedPlacentaSockets): the socket of the placenta its one feed axon, into the child's first
   // cell (D89, 2026-11-27), occupies, a junction from the moment the placenta is built (kNoSocket:
-  // not planned, seated where the axon lands).
+  // not planned, seated where the axon lands). The placenta counts from its cord (D98): socket 4.
   std::uint8_t placentaFeedSocket = kNoSocket;
+  // The copy this bud was made from could not seat a new cell (D67: no socket with room; the
+  // duplication fails and the bud dies, D99, Q24, Paul 2026-11-28). Such a bud is released unborn
+  // in the next reproduction pass. Bookkeeping, not a gene.
+  bool unseatedCell = false;
 };
 
 // A bud sac (push v2, D57, 2026-11-26): what a cell has pushed into one of its empty bud sites
@@ -374,6 +387,10 @@ public:
   std::uint32_t pendingImpulseNodeId = 0;
   float lastTideVelX = 0.0f;
   float lastTideVelZ = 0.0f;
+  // Each cell's own current this tick, by index into nodes (0 for a dry cell; D97), for the
+  // body step's per-cell drag. lastTideVelX/Z is their mean over every cell (the resultant).
+  std::vector<float> nodeTideVelX;
+  std::vector<float> nodeTideVelZ;
 
   // Reused by syncKinematicsPose when it immediately follows updateKinematics (one build/tick).
   engine::core::kinematics::KinematicSkeleton kinematicsSkeletonScratch_;
@@ -473,6 +490,11 @@ public:
 
   // Single spawn hook: developmental axon trust + skeleton jitter (once per parameter).
   void finalizeSpawn(Rng& rng);
+  // The gen-0 endowment of structure (D55): each live cell is given the structural mass a built
+  // cell holds (kParthenogenesisStepBasalCost), booked as endowment. The last step of
+  // finalizeSpawn, and the only one a body spawned from a loaded genome takes (its genes are the
+  // genome's; spawnOrganismFromGenome, StemBinding.hpp). No draws.
+  void endowGen0Structure();
 
   // Remove neural edges whose trust has degraded fully to zero (structural pruning).
   void pruneNeuralAxons();
@@ -524,6 +546,11 @@ bool organismLandAdjacent(const BarrenWorld& world, float wx, float wz, float ce
 // one tick: bodies that would cross are moved along their paths in sub-steps of at most half the
 // smallest mean radius (rA + rB) / 2 of a pair that would cross, excluded at each. A contact shoves the two
 // bodies as wholes (shared by cell count), so it never changes a body's shape.
+// Simultaneous (2026-11-28, like the push, D11): every response of a sweep is computed from the
+// same pose and they are applied together, so the result does not depend on the order of the
+// population, of a body's cells or bones, or of the contact list. The colliders are built in an
+// order derived from what they are (organism id, then node / axon ids), so the sums are the same
+// to the bit whatever the input order.
 struct PopulationStericScratch {
   // Start-of-tick positions, by organism (capturePopulationStartPose): every node, and the free
   // tip of every bone that has one.
@@ -552,7 +579,9 @@ struct PopulationStericScratch {
     float startZ = 0.0f;
     float endX = 0.0f;
     float endZ = 0.0f;
-    std::uint32_t body = 0;
+    float alongX = 0.0f;  // where its path puts it at the current sub-step (before any shove)
+    float alongZ = 0.0f;
+    std::uint32_t body = 0;  // the body's rank by organism id (bodyOrganism maps it back)
     SkeletonNode* node = nullptr;
     NeuralAxon* tip = nullptr;
   };
@@ -563,13 +592,30 @@ struct PopulationStericScratch {
   std::vector<engine::core::collision::Collider> colliders;  // each shape's path this tick
   std::vector<engine::core::collision::Collider> atPose;     // where the shapes are, a sub-step
   engine::core::collision::ContactScratch contacts;
+  // Bodies by rank (the live organisms sorted by id): body rank -> index into the population.
+  std::vector<std::uint32_t> bodyOrganism;
   std::vector<std::uint32_t> bodyPointBegin;  // by body: its points are contiguous
   std::vector<std::uint32_t> bodyPointEnd;
   std::vector<float> bodyCells;  // by body: its cell count (its mass in a shove)
   std::vector<bool> meets;  // by body: would cross another body this tick (sub-stepped)
   std::vector<float> shoveX;  // by body: rigid shove so far this tick
   std::vector<float> shoveZ;
+  std::vector<float> stepX;  // by body: this sweep's shove (all responses from one pose)
+  std::vector<float> stepZ;
   std::vector<bool> touched;
+  // One sweep's responses, one per pair of bodies in contact (its deepest contact).
+  struct PairResponse {
+    std::uint32_t bodyA = 0;  // bodyA < bodyB (ranks)
+    std::uint32_t bodyB = 0;
+    float normalX = 0.0f;  // from A to B
+    float normalZ = 0.0f;
+    float correction = 0.0f;
+  };
+  std::vector<PairResponse> responses;
+  // Output, by index into the population: the rigid shove the pass gave each organism this tick
+  // (0 for one it did not move).
+  std::vector<float> organismShoveX;
+  std::vector<float> organismShoveZ;
 };
 
 struct PopulationStericReport {

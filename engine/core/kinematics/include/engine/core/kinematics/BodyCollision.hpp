@@ -409,6 +409,79 @@ void restoreRestLengthsAlongTree(const KinematicSkeleton& skeleton,
   }
 }
 
+// Turn the skeleton's nodes back by the best-fit rotation from (fromX, fromZ) (each node's
+// position before a solve, indexed like `nodes`) to where they are now, about the pinned node
+// (or, without one, the centroid). The nodes keep their shape; their net turn is the given
+// pose's. Sums run in joint order (a stable order when the skeleton is built from stable ids).
+template <typename NodeLike, std::size_t Extent>
+void removeNetTurn(const KinematicSkeleton& skeleton, std::span<NodeLike, Extent> nodes,
+                   const NodeSpanIndex<NodeLike>& nodeIndex, const std::vector<float>& fromX,
+                   const std::vector<float>& fromZ, bool hasPinnedNode, std::uint32_t pinnedNodeId) {
+  const std::size_t pinned =
+      hasPinnedNode ? nodeIndex.indexOf(pinnedNodeId) : kInvalidNodeSpanIndex;
+  double nowCx = 0.0;
+  double nowCz = 0.0;
+  double fromCx = 0.0;
+  double fromCz = 0.0;
+  std::size_t count = 0;
+  for (std::size_t j = 0; j < skeleton.jointCount(); ++j) {
+    const std::size_t i = nodeIndex.indexOf(skeleton.joint(j).nodeId);
+    if (i == kInvalidNodeSpanIndex) {
+      continue;
+    }
+    nowCx += nodes[i].worldX;
+    nowCz += nodes[i].worldZ;
+    fromCx += fromX[i];
+    fromCz += fromZ[i];
+    ++count;
+  }
+  if (count < 2) {
+    return;
+  }
+  if (pinned != kInvalidNodeSpanIndex) {
+    nowCx = nodes[pinned].worldX;
+    nowCz = nodes[pinned].worldZ;
+    fromCx = fromX[pinned];
+    fromCz = fromZ[pinned];
+  } else {
+    nowCx /= static_cast<double>(count);
+    nowCz /= static_cast<double>(count);
+    fromCx /= static_cast<double>(count);
+    fromCz /= static_cast<double>(count);
+  }
+  // The turn that best carries the reached pose onto the given one (2D Kabsch).
+  double cross = 0.0;
+  double dot = 0.0;
+  for (std::size_t j = 0; j < skeleton.jointCount(); ++j) {
+    const std::size_t i = nodeIndex.indexOf(skeleton.joint(j).nodeId);
+    if (i == kInvalidNodeSpanIndex) {
+      continue;
+    }
+    const double qx = nodes[i].worldX - nowCx;
+    const double qz = nodes[i].worldZ - nowCz;
+    const double px = fromX[i] - fromCx;
+    const double pz = fromZ[i] - fromCz;
+    cross += qz * px - qx * pz;
+    dot += qx * px + qz * pz;
+  }
+  if (cross == 0.0) {
+    return;
+  }
+  const double turn = std::atan2(cross, dot);
+  const double c = std::cos(turn);
+  const double s = std::sin(turn);
+  for (std::size_t j = 0; j < skeleton.jointCount(); ++j) {
+    const std::size_t i = nodeIndex.indexOf(skeleton.joint(j).nodeId);
+    if (i == kInvalidNodeSpanIndex || i == pinned) {
+      continue;
+    }
+    const double qx = nodes[i].worldX - nowCx;
+    const double qz = nodes[i].worldZ - nowCz;
+    nodes[i].worldX = static_cast<float>(nowCx + qx * c + qz * s);
+    nodes[i].worldZ = static_cast<float>(nowCz + qz * c - qx * s);
+  }
+}
+
 // Rest lengths and excluded volume as one position-level solve over prepared colliders: each
 // iteration sweeps the bones, then the contacts and pairs, so neither undoes the other.
 // boneParams supplies the iteration count (and the pin, which the collision params should share).
@@ -436,6 +509,16 @@ bool solveBonesWithPreparedCollision(const KinematicSkeleton& skeleton,
   const bool solveCollision = !scratch.pairs.empty() || !scratch.contacts.empty();
   const int iterations = std::max(1, boneParams.iterationCount);
   int corrected = 0;
+  std::vector<float> givenX;
+  std::vector<float> givenZ;
+  if (boneParams.holdTurn) {
+    givenX.resize(nodes.size());
+    givenZ.resize(nodes.size());
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+      givenX[i] = nodes[i].worldX;
+      givenZ[i] = nodes[i].worldZ;
+    }
+  }
   for (int iteration = 0; iteration < iterations; ++iteration) {
     if (solveBones &&
         !bone_distance_detail::projectBoneDistanceSweep(skeleton, nodes, nodeIndex, boneParams)) {
@@ -456,6 +539,10 @@ bool solveBonesWithPreparedCollision(const KinematicSkeleton& skeleton,
     // One Gauss-Seidel bone sweep after an exclusion move leaves some error even when the
     // exclusion then rests: the bones get the exact last word either way.
     restoreRestLengthsAlongTree(skeleton, nodes, nodeIndex);
+  }
+  if (boneParams.holdTurn) {
+    removeNetTurn(skeleton, nodes, nodeIndex, givenX, givenZ, boneParams.hasPinnedNode,
+                  boneParams.pinnedNodeId);
   }
   return true;
 }

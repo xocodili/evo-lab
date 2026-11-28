@@ -1,0 +1,269 @@
+#pragma once
+
+// World state hashes for the law tests (test protocol D87, 2026-11-28): determinism (the same
+// seed twice gives the same world) and order-independence (reordering the organisms before a tick
+// gives the same result). Test infrastructure only: it reads the state, it changes nothing.
+//
+// The hash covers what a tick can change: every organism's cells (position, store bytes, ledger,
+// debt, activation, register telemetry), its axons (wiring, sockets, bones, learned weights,
+// short-term state, carried bytes), its body dynamics, buds and sacs; and every energon string of
+// the field (id, bytes, position, origin). Floats are hashed by their bit pattern, so two states
+// hash the same only if they are bit-identical.
+
+#include "sim/CellPopulation.hpp"
+#include "sim/Energon.hpp"
+#include "sim/NeuralAxon.hpp"
+#include "sim/Organism.hpp"
+
+#include <cstdint>
+#include <cstring>
+#include <map>
+#include <vector>
+
+namespace evolab::testsupport {
+
+class StateHasher {
+public:
+  void bytes(const void* data, std::size_t size) {
+    const auto* p = static_cast<const unsigned char*>(data);
+    for (std::size_t i = 0; i < size; ++i) {
+      h_ ^= p[i];
+      h_ *= 1099511628211ull;
+    }
+  }
+  template <typename T>
+  void value(const T& v) {
+    bytes(&v, sizeof(T));
+  }
+  void f(float v) {
+    std::uint32_t bits = 0;
+    std::memcpy(&bits, &v, sizeof bits);
+    value(bits);
+  }
+  template <typename T>
+  void vec(const std::vector<T>& v) {
+    value(v.size());
+    if (!v.empty()) {
+      bytes(v.data(), v.size() * sizeof(T));
+    }
+  }
+  std::uint64_t digest() const { return h_; }
+
+private:
+  std::uint64_t h_ = 1469598103934665603ull;
+};
+
+inline void hashRegister(StateHasher& h, const EnergyRegister& reg) {
+  h.value(reg.templates.size());
+  for (const RegisterTemplate& t : reg.templates) {
+    for (float e : t.expected) {
+      h.f(e);
+    }
+    h.f(t.width);
+    for (float d : t.drive) {
+      h.f(d);
+    }
+  }
+}
+
+inline void hashNode(StateHasher& h, const SkeletonNode& n) {
+  h.value(n.id);
+  h.value(n.neuron);
+  h.value(n.alive);
+  h.f(n.worldX);
+  h.f(n.worldY);
+  h.f(n.worldZ);
+  h.vec(n.store);
+  h.f(n.activation);
+  h.f(n.activationBias);
+  h.f(n.stemStateFuelWeight);
+  h.f(n.tasteRadiusFactor);
+  h.f(n.senseConeDirection);
+  h.f(n.senseConeHalfAngle);
+  h.f(n.senseConeRangeFactor);
+  h.f(n.socketFrameTurn);
+  h.f(n.startingStoreGene);
+  h.f(n.tasteSalience);
+  h.f(n.perceptIntensity);
+  h.f(n.actuatorResistance);
+  h.f(n.energyMean);
+  h.vec<SocketType>(n.socketTypes);
+  h.value(n.stemStoreCapacity);
+  h.value(n.debtBytes);
+  h.value(n.basalArrearsTicks);
+  h.value(n.lastEmittedByte);
+  h.value(n.lastTemplate);
+  h.f(n.lastMatch);
+  h.value(n.levelBitsFlipped);
+  h.value(n.valvesChanged);
+  h.value(n.pendingStrokeBytes);
+  h.value(n.ledgerIngested);
+  h.value(n.ledgerAxonIn);
+  h.value(n.ledgerAxonOut);
+  h.value(n.ledgerSpent);
+  h.value(n.ledgerReleased);
+  h.value(n.ledgerBirthIn);
+  h.value(n.ledgerBirthOut);
+  h.value(n.ledgerGraftIn);
+  h.value(n.ledgerGraftOut);
+  h.value(n.ledgerDiscarded);
+  h.value(n.ledgerBuiltOut);
+  h.value(n.structuralMass);
+  h.value(n.ledgerStructureIn);
+  h.value(n.ledgerStructureOut);
+  h.value(n.registerUpkeepPaidTotal);
+  h.value(n.tasteUpkeepPaidTotal);
+  h.value(n.changeCostPaidTotal);
+  hashRegister(h, n.energyRegister);
+}
+
+inline void hashAxon(StateHasher& h, const NeuralAxon& a) {
+  h.value(a.id);
+  h.value(a.srcNodeId);
+  h.value(a.dstNodeId);
+  h.value(a.srcSocket);
+  h.value(a.dstSocket);
+  h.value(a.uncappedNodeId);
+  h.value(a.cord);
+  h.f(a.boneRestLength);
+  h.f(a.boneAngle);
+  h.value(a.boneMuscle);
+  h.value(a.structuralMass);
+  h.f(a.believeWeight);
+  h.f(a.feedWeight);
+  h.f(a.eligibility);
+  h.f(a.preMean);
+  h.value(a.lastCarriedBytes);
+  h.value(a.lastDeliveredBytes);
+  h.value(a.lastBandwidthBytes);
+  h.f(a.lastDrive);
+  h.value(a.lastSentByte);
+  h.value(a.upkeepDebtBytes);
+  h.f(a.upkeepGraceGene);
+  h.f(a.stpResource);
+  h.f(a.stpFacilitation);
+  h.f(a.stpLastEfficacy);
+}
+
+// Everything a tick can change in one organism (its id included).
+inline std::uint64_t organismStateHash(const Organism& o) {
+  StateHasher h;
+  h.value(o.id);
+  h.value(o.alive);
+  h.value(o.rootNodeId);
+  h.value(o.computerNodeId);
+  h.f(o.heading);
+  h.f(o.linkFrameYaw);
+  h.value(o.handedness);
+  h.value(o.ledgerHeat);
+  h.value(o.ledgerReleasedToField);
+  h.value(o.ledgerEndowment);
+  h.value(o.ledgerFromField);
+  h.value(o.offspringSpawnedCount);
+  h.f(o.bodyDynamics.rootWorldYaw);
+  h.f(o.bodyDynamics.rootYawRate);
+  h.f(o.bodyDynamics.rootVelX);
+  h.f(o.bodyDynamics.rootVelZ);
+  h.value(o.bodyDynamics.jointYawDelta.size());
+  for (float d : o.bodyDynamics.jointYawDelta) {
+    h.f(d);
+  }
+  h.value(o.nodes.size());
+  for (const SkeletonNode& n : o.nodes) {
+    hashNode(h, n);
+  }
+  h.value(o.neuralAxons.size());
+  for (const NeuralAxon& a : o.neuralAxons) {
+    hashAxon(h, a);
+  }
+  h.value(o.buds.size());
+  for (const BudState& b : o.buds) {
+    h.value(b.hubNodeId);
+    h.value(b.placentaNodeId);
+    h.value(b.cordAxonId);
+    h.value(b.startTick);
+    h.vec(b.builtNodeIds);
+    h.value(b.nextStep);
+    h.value(b.unseatedCell);
+  }
+  h.value(o.sacs.size());
+  for (const BudSac& s : o.sacs) {
+    h.value(s.cellId);
+    h.value(s.socket);
+    h.vec(s.store);
+    h.value(s.lastFedTick);
+  }
+  return h.digest();
+}
+
+// Every energon string of the field, in the field's own order.
+inline std::uint64_t fieldStateHash(const EnergonField& field) {
+  StateHasher h;
+  h.value(field.blobs().size());
+  for (const EnergonBlob& b : field.blobs()) {
+    h.value(b.id);
+    h.value(b.remaining);
+    h.bytes(b.bytes, sizeof b.bytes);
+    h.value(b.origin);
+    h.f(b.x);
+    h.f(b.y);
+    h.f(b.z);
+    h.f(b.headX);
+    h.f(b.headZ);
+    h.f(b.tailX);
+    h.f(b.tailZ);
+    h.f(b.vy);
+    h.value(b.grounded);
+  }
+  return h.digest();
+}
+
+// The field's strings by id (insensitive to the order of the field's vector).
+inline std::map<std::uint32_t, std::uint64_t> fieldStringsById(const EnergonField& field) {
+  std::map<std::uint32_t, std::uint64_t> out;
+  for (const EnergonBlob& b : field.blobs()) {
+    StateHasher h;
+    h.value(b.remaining);
+    h.bytes(b.bytes, sizeof b.bytes);
+    h.value(b.origin);
+    h.f(b.x);
+    h.f(b.y);
+    h.f(b.z);
+    h.f(b.headX);
+    h.f(b.headZ);
+    h.f(b.tailX);
+    h.f(b.tailZ);
+    h.f(b.vy);
+    h.value(b.grounded);
+    out[b.id] = h.digest();
+  }
+  return out;
+}
+
+// The population's organisms by id (insensitive to the order of the population's vector).
+inline std::map<std::uint32_t, std::uint64_t> organismsById(const CellPopulation& population) {
+  std::map<std::uint32_t, std::uint64_t> out;
+  for (const Organism& o : population.organisms()) {
+    out[o.id] = organismStateHash(o);
+  }
+  return out;
+}
+
+// The whole population in its own order, plus the field.
+inline std::uint64_t worldStateHash(const CellPopulation& population, const EnergonField& field) {
+  StateHasher h;
+  h.value(population.organisms().size());
+  for (const Organism& o : population.organisms()) {
+    h.value(organismStateHash(o));
+  }
+  h.value(fieldStateHash(field));
+  const PopulationEnergyAudit audit = population.energyAudit();
+  h.value(audit.held);
+  h.value(audit.endowment);
+  h.value(audit.fromField);
+  h.value(audit.heat);
+  h.value(audit.toField);
+  return h.digest();
+}
+
+}  // namespace evolab::testsupport

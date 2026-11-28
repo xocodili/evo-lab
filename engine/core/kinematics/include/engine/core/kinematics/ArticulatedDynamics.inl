@@ -174,6 +174,22 @@ bool stepArticulatedBody(const KinematicSkeleton& skeleton, ArticulatedBodyState
                                        std::forward<HeightAtXZ>(heightAtXZ))) {
     return false;
   }
+  // The joint state re-poses the body at its bones' lengths for this step. When those changed
+  // (a bone contracting or relaxing) the re-pose is a change of shape, and like the bone solve it
+  // turns the body by nothing: its net turn from where the body started the step is taken out
+  // about the root, and the joint state is measured from that pose.
+  if (params.holdTurnInBoneSolve && state.collisionScratch.hasStart &&
+      state.collisionScratch.startX.size() == nodes.size()) {
+    bool sameNodes = true;
+    for (std::size_t i = 0; i < nodes.size() && sameNodes; ++i) {
+      sameNodes = state.collisionScratch.startId[i] == nodes[i].id;
+    }
+    if (sameNodes) {
+      removeNetTurn(skeleton, nodes, nodeIndex, state.collisionScratch.startX,
+                    state.collisionScratch.startZ, true, skeleton.rootNodeId());
+      syncJointYawDeltasFromWorld(skeleton, nodes, state);
+    }
+  }
 
   NodeLike& rootNode = nodes[rootNodeIndex];
 
@@ -197,8 +213,15 @@ bool stepArticulatedBody(const KinematicSkeleton& skeleton, ArticulatedBodyState
 
   bool worldPoseDeformed = false;
   if (params.nodeLinearDrag > 0.0f) {
-    applyPerNodeMediumDrag(skeleton, nodes, nodeIndex, params.mediumVelX, params.mediumVelZ,
-                           params.nodeLinearDrag, params.nodeDragDepthGain);
+    if (params.nodeMediumVelX.size() == nodes.size() &&
+        params.nodeMediumVelZ.size() == nodes.size()) {
+      applyPerNodeMediumDrag(skeleton, nodes, nodeIndex, params.nodeMediumVelX,
+                             params.nodeMediumVelZ, params.nodeLinearDrag,
+                             params.nodeDragDepthGain);
+    } else {
+      applyPerNodeMediumDrag(skeleton, nodes, nodeIndex, params.mediumVelX, params.mediumVelZ,
+                             params.nodeLinearDrag, params.nodeDragDepthGain);
+    }
     worldPoseDeformed = true;
   }
 
@@ -244,6 +267,7 @@ bool stepArticulatedBody(const KinematicSkeleton& skeleton, ArticulatedBodyState
     BoneDistanceConstraintParams boneParams;
     boneParams.iterationCount = std::max(1, params.boneConstraintIterations);
     boneParams.stiffness = std::clamp(params.boneConstraintStiffness, 0.0f, 1.0f);
+    boneParams.holdTurn = params.holdTurnInBoneSolve;
     BodyCollisionParams collisionParams;
     collisionParams.cellRadius = solveCollision ? params.cellColliderRadius : 0.0f;
     collisionParams.detection = params.continuousCollision

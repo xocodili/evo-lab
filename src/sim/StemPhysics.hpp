@@ -94,10 +94,14 @@ void beginTick(Organism& organism);
 // Activation = bias + sum(weight * deviation of the delivered byte from the axon's own recent
 // mean); sets capacity drives (e.g. stroke bytes).
 void computeActivations(Organism& organism, Rng& rng);
-// The byte a cell secretes: its own fill and receptor reading, mixed by a heritable weight.
+// The level a cell secretes (0..kSignalLevelMax, 64 levels, D60/D69): its own fill and receptor
+// reading, mixed by a heritable weight.
 std::uint8_t stemStateByte(const Organism& organism, const SkeletonNode& node);
-// Every live cell emits its stem state on every outbound axon (same phase for all).
-void emitSignals(Organism& organism, std::uint64_t simTick);
+// Every live cell emits its stem state on every outbound axon (same phase for all). Each
+// transmission arrives with the 3% signal loss (jitterSignalLevel, NeuronSignal.hpp), drawn on a
+// stream per axon keyed by its id. Records the bits the cell's level flipped (the price of change,
+// paid in payUpkeep).
+void emitSignals(Organism& organism, std::uint64_t simTick, Rng& rng);
 // Bytes an axon can carry this tick: its learned feed weight times the channel capacity, never
 // below one byte (an idle axon narrows but never closes).
 int axonFeedBandwidth(const NeuralAxon& axon);
@@ -111,13 +115,26 @@ void updateFeedWeight(NeuralAxon& axon, std::uint32_t carried, int bandwidth, fl
 // A cell's input pattern: slot kRegisterOwnSlot is its own state byte (what it emitted this tick),
 // slot 1 + s the state byte last received on socket s (with several axons into the socket, the
 // rounded mean of the latest deliveries); nullopt = nothing there (an empty socket, or one on
-// which nothing has been received). Absent slots are left out of the match.
-using RegisterInputs = std::array<std::optional<std::uint8_t>, kRegisterInputSlots>;
+// which nothing has been received). Absent slots are left out of the match. One slot per socket
+// of the cell, so its length is 1 + the cell's socket count (D92).
+using RegisterInputs = std::vector<std::optional<std::uint8_t>>;
 RegisterInputs registerInputs(const Organism& organism, const SkeletonNode& node);
 // match = exp(-mean over present slots of ((S - T) / sigma)^2); 0 if no slot is present.
 float templateMatch(const RegisterTemplate& t, const RegisterInputs& inputs);
 // The best-matching template (ties: the earlier one), or -1 for an empty register.
 int bestTemplate(const EnergyRegister& reg, const RegisterInputs& inputs, float* match = nullptr);
+// The price of change (D62/D69, 2026-11-28; strict CMOS, world physics): a cell pays kEntropyRate
+// per bit its 6-bit signal level flips (popcount(old XOR new), emitSignals) and per valve whose
+// setting changes when its winning template switches (valveChanges, push); a steady cell pays
+// nothing. Paid by the changing cell in payUpkeep, by stochastic rounding, as heat; unpaid, debt.
+//
+// Valves whose setting differs between template `fromTemplate` and `toTemplate` over the first
+// `sockets` sockets (a valve's setting is its drive clamped to [0, 1]; with no template, -1, every
+// valve is closed, 0).
+std::size_t valveChanges(const EnergyRegister& reg, int fromTemplate, int toTemplate,
+                         std::size_t sockets);
+// This tick's price of change for the cell: (bits flipped + valves changed) x kEntropyRate.
+float changeCostThisTick(const SkeletonNode& node);
 // Register upkeep slots: templates x wired sockets (sockets holding an outbound capped axon to a
 // live cell); each pays kRegisterSlotUpkeepPerTick per tick.
 std::size_t registerSlotCount(const Organism& organism, const SkeletonNode& node);
@@ -145,8 +162,8 @@ std::uint64_t organismSacStore(const Organism& organism);
 // entropy rate (as a shell does). Removes the sac. Returns the units released (before entropy).
 std::uint64_t releaseSac(Organism& organism, std::size_t sacIndex, EnergonField& field, Rng& rng);
 
-// Basal + socket rent (D93) + register (per template per wired socket) + inbound-axon rent
-// (length-scaled, D86), with debt. Kills cells / prunes axons past the grace amount.
+// Basal + socket rent (D93) + register (per template per wired socket) + sensing + the price of
+// change (D62/D69) + inbound-axon rent (length-scaled, D86), with debt. Kills cells / prunes axons past the grace amount.
 void payUpkeep(Organism& organism, EnergonField& field, Rng& rng);
 // Three-factor plasticity on every axon's believe weight; costs the receiving cell energy.
 void learn(Organism& organism, Rng& rng);

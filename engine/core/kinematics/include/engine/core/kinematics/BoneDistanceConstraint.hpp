@@ -30,6 +30,13 @@ struct BoneDistanceConstraintParams {
   // Bones closing loops over the tree, held in every sweep after the tree's edges. Empty = a
   // tree only (as before loop bones were held).
   std::span<const LoopBone> loops;
+  // The solve is the body's own (internal forces): it changes the body's shape, never its turn.
+  // When set, solveBonesWithPreparedCollision removes the net rotation the solve made, about the
+  // pinned node (else the nodes' centroid): the best-fit (least-squares) turn from the pose it
+  // was given to the pose it reached. Without it a sequential projection with a pinned node turns
+  // a body whose bones cannot all hold their lengths at once (an over-held frame with one bone
+  // contracted) by the same angle every step, a body spinning on its own strain.
+  bool holdTurn = false;
 };
 
 namespace bone_distance_detail {

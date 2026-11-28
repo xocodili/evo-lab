@@ -155,7 +155,7 @@ int freeSticks(const evolab::Organism& organism) {
 
 TEST_CASE("deletion 1: a dead cell recycles, its shell goes to the water, its node is freed, its "
           "axons dangle",
-          "[dead-cell][deletion][recycle]") {
+          "[dead-cell][deletion][recycle][part][gate1]") {
   evolab::BarrenWorld world(42, 128, evolab::makeTideFromConfig(evolab::SimConfig{}));
   evolab::EnergonField field(42, noSunfall());
   std::vector<evolab::Organism> population{restCamper(1, 0.0f, 0.0f, world)};
@@ -259,7 +259,7 @@ TEST_CASE("deletion 1: a dead cell recycles, its shell goes to the water, its no
 }
 
 TEST_CASE("deletion 2: structural mass goes to the water at its cost less the entropy rate",
-          "[dead-cell][deletion]") {
+          "[dead-cell][deletion][part][gate1]") {
   evolab::Organism body;
   body.id = 1;
   evolab::EnergonField field(3, noSunfall());
@@ -276,7 +276,7 @@ TEST_CASE("deletion 2: structural mass goes to the water at its cost less the en
 
 TEST_CASE("deletion 3: a chain-wired camper whose perceptor dies splits into M and C-A, where they "
           "were",
-          "[dead-cell][deletion][split][kinematics]") {
+          "[dead-cell][deletion][split][kinematics][part][gate1]") {
   evolab::BarrenWorld world(42, 128, evolab::makeTideFromConfig(evolab::SimConfig{}));
   evolab::EnergonField field(42, noSunfall());
   // Chain wiring only: with gen-0's all-to-all wiring M stays joined to C and A (deletion 1).
@@ -339,7 +339,7 @@ TEST_CASE("deletion 3: a chain-wired camper whose perceptor dies splits into M a
 }
 
 TEST_CASE("deletion 4: an axon with no live end left is deleted, with its structural mass",
-          "[dead-cell][deletion]") {
+          "[dead-cell][deletion][part][gate1]") {
   evolab::BarrenWorld world(42, 128, evolab::makeTideFromConfig(evolab::SimConfig{}));
   evolab::EnergonField field(42, noSunfall());
 
@@ -458,7 +458,7 @@ struct CorpseStick {
 }  // namespace
 
 TEST_CASE("deletion 5: a corpse's open stick can be grafted again",
-          "[dead-cell][deletion][hgt][graft]") {
+          "[dead-cell][deletion][hgt][graft][part][gate1]") {
   CorpseStick fixture;
   std::vector<evolab::Organism>& population = fixture.population;
   const evolab::Organism& donor = population[0];
@@ -529,7 +529,7 @@ TEST_CASE("deletion 5: a corpse's open stick can be grafted again",
 }
 
 TEST_CASE("deletion 6: a graft donor's placeholder is removed by the same rule",
-          "[dead-cell][deletion][hgt][graft]") {
+          "[dead-cell][deletion][hgt][graft][part][gate1]") {
   CorpseStick fixture;
   std::vector<evolab::Organism>& population = fixture.population;
   engine::core::random::WorldRandom random(9);
@@ -571,7 +571,7 @@ TEST_CASE("deletion 6: a graft donor's placeholder is removed by the same rule",
 }
 
 TEST_CASE("deletion 7: the deletion pass does not depend on the population's order",
-          "[dead-cell][deletion]") {
+          "[dead-cell][deletion][law][gate1]") {
   evolab::BarrenWorld world(42, 128, evolab::makeTideFromConfig(evolab::SimConfig{}));
   const auto run = [&](bool reversed) {
     evolab::EnergonField field(42, noSunfall());
@@ -600,7 +600,7 @@ TEST_CASE("deletion 7: the deletion pass does not depend on the population's ord
 
 TEST_CASE("deletion 8: gen-0 structure is endowment, and the world ledger holds over thousands "
           "of ticks",
-          "[dead-cell][deletion][invariant]") {
+          "[dead-cell][deletion][invariant][law][gate3]") {
   // A small headless world (seed 42, tides, sunfall scaled to the population, the debug run's
   // field settings) with 12 campers: deaths, deletions and splits happen, and every tick the
   // world ledger of the living balances to the unit.
@@ -670,9 +670,10 @@ TEST_CASE("deletion 8: gen-0 structure is endowment, and the world ledger holds 
 
 TEST_CASE("deletion 9: a dead cell's light goes out (D66): its outbound axons carry 0 from the "
           "death tick, and after it is deleted",
-          "[dead-cell][deletion][signal]") {
+          "[dead-cell][deletion][signal][part][gate1]") {
   evolab::BarrenWorld world(42, 128, evolab::makeTideFromConfig(evolab::SimConfig{}));
   evolab::EnergonField field(42, noSunfall());
+  evolab::Rng emitRng(11);  // the signal loss's draws (emitSignals)
   // Gen-0 all-to-all wiring: after P is deleted M stays joined to C and A, and P's outbound
   // axons P->M, P->C, P->A are left dangling as free sticks on their live receivers.
   std::vector<evolab::Organism> population{restCamper(1, 0.0f, 0.0f, world)};
@@ -688,12 +689,12 @@ TEST_CASE("deletion 9: a dead cell's light goes out (D66): its outbound axons ca
   // The living P lights its axons: at least one receiver reads a byte above 0.
   std::uint64_t tick = 1;
   for (; tick <= 5; ++tick) {
-    evolab::stem::emitSignals(population.front(), tick);
+    evolab::stem::emitSignals(population.front(), tick, emitRng);
   }
   const std::size_t outbound = outboundOfP(population.front()).size();
   REQUIRE(outbound == 3);
   // The death tick: P emits as usual, then dies (the upkeep phase comes after emitSignals).
-  evolab::stem::emitSignals(population.front(), tick);
+  evolab::stem::emitSignals(population.front(), tick, emitRng);
   int lit = 0;
   std::vector<std::pair<float, float>> stpBefore;
   for (const evolab::NeuralAxon* axon : outboundOfP(population.front())) {
@@ -730,7 +731,7 @@ TEST_CASE("deletion 9: a dead cell's light goes out (D66): its outbound axons ca
   }
   // Ticks after, while the dead cell is still a placeholder in the body.
   for (int k = 0; k < 3; ++k) {
-    evolab::stem::emitSignals(population.front(), ++tick);
+    evolab::stem::emitSignals(population.front(), ++tick, emitRng);
     CHECK(readsZero(population.front(), "dead, not yet deleted") == 3);
   }
   // Deleted: the axons dangle with no source cell, and keep reading 0 every tick after.
@@ -746,7 +747,7 @@ TEST_CASE("deletion 9: a dead cell's light goes out (D66): its outbound axons ca
   for (int k = 0; k < 20; ++k) {
     ++tick;
     for (evolab::Organism& organism : population) {
-      evolab::stem::emitSignals(organism, tick);
+      evolab::stem::emitSignals(organism, tick, emitRng);
     }
     for (const evolab::Organism& organism : population) {
       readsZero(organism, "after deletion");
@@ -756,7 +757,7 @@ TEST_CASE("deletion 9: a dead cell's light goes out (D66): its outbound axons ca
   SECTION("a cell marked dead directly (no killCells) is silenced by the deletion pass") {
     std::vector<evolab::Organism> marked{restCamper(2, 20.0f, 0.0f, world)};
     for (std::uint64_t t = 1; t <= 5; ++t) {
-      evolab::stem::emitSignals(marked.front(), t);
+      evolab::stem::emitSignals(marked.front(), t, emitRng);
     }
     marked.front().findNode(P)->alive = false;
     std::uint32_t id = 200;

@@ -134,7 +134,7 @@ std::vector<EnergonBlob> randomScatter(int count, std::uint32_t seed) {
 }  // namespace
 
 TEST_CASE("ligation 1: a head touching a tail joins, first string's bytes then the other's",
-          "[energon][ligation]") {
+          "[energon][ligation][part][gate1]") {
   EnergonField field(1);
   // A (id 5) tail at 0, head at 4 pitches; B (id 2) starts half a pitch beyond A's head.
   const EnergonBlob a = makeString(5, 0.0f, 0.0f, 1.0f, 0.0f, run(1, 4), 10.0f);
@@ -167,7 +167,7 @@ TEST_CASE("ligation 1: a head touching a tail joins, first string's bytes then t
 }
 
 TEST_CASE("ligation 2: strings that are not touching end to end do not join",
-          "[energon][ligation]") {
+          "[energon][ligation][part][gate1]") {
   SECTION("gap wider than one byte pitch") {
     EnergonField field(1);
     const EnergonBlob a = makeString(1, 0.0f, 0.0f, 1.0f, 0.0f, run(1, 4));
@@ -191,7 +191,7 @@ TEST_CASE("ligation 2: strings that are not touching end to end do not join",
 }
 
 TEST_CASE("ligation 3: a pair longer than kEnergonMaxBytesPerBlob together does not join",
-          "[energon][ligation]") {
+          "[energon][ligation][part][gate1]") {
   EnergonField field(1);
   const int max = evolab::kEnergonMaxBytesPerBlob;
   const EnergonBlob a = makeString(1, 0.0f, 0.0f, 1.0f, 0.0f, run(1, max / 2 + 1));
@@ -210,7 +210,7 @@ TEST_CASE("ligation 3: a pair longer than kEnergonMaxBytesPerBlob together does 
   }
 }
 
-TEST_CASE("ligation 4: a mouth-anchored string does not join", "[energon][ligation]") {
+TEST_CASE("ligation 4: a mouth-anchored string does not join", "[energon][ligation][part][gate1]") {
   EnergonField field(1);
   const EnergonBlob a = makeString(1, 0.0f, 0.0f, 1.0f, 0.0f, run(1, 4));
   field.injectBlob(a);
@@ -221,7 +221,7 @@ TEST_CASE("ligation 4: a mouth-anchored string does not join", "[energon][ligati
   CHECK(field.activeCount() == 2);
 }
 
-TEST_CASE("ligation 5: a falling string does not join until it lands", "[energon][ligation]") {
+TEST_CASE("ligation 5: a falling string does not join until it lands", "[energon][ligation][part][gate1]") {
   EnergonField field(1);
   const EnergonBlob a = makeString(1, 0.0f, 0.0f, 1.0f, 0.0f, run(1, 4));
   EnergonBlob falling = makeString(2, a.headX + 0.5f * kPitch, 0.0f, 1.0f, 0.0f, run(11, 4));
@@ -243,7 +243,7 @@ TEST_CASE("ligation 5: a falling string does not join until it lands", "[energon
   }
 }
 
-TEST_CASE("ligation 6: the field's byte value is conserved exactly", "[energon][ligation]") {
+TEST_CASE("ligation 6: the field's byte value is conserved exactly", "[energon][ligation][law][gate1]") {
   EnergonField field(1);
   for (const EnergonBlob& blob : randomScatter(400, 2026)) {
     field.injectBlob(blob);
@@ -273,7 +273,7 @@ TEST_CASE("ligation 6: the field's byte value is conserved exactly", "[energon][
 }
 
 TEST_CASE("ligation 7: the outcome does not depend on the order of the blob vector",
-          "[energon][ligation]") {
+          "[energon][ligation][law][gate1]") {
   const std::vector<EnergonBlob> scatter = randomScatter(300, 7);
   EnergonField forward(1);
   EnergonField reversed(1);
@@ -293,7 +293,7 @@ TEST_CASE("ligation 7: the outcome does not depend on the order of the blob vect
 }
 
 TEST_CASE("ligation 8: a line of fragments clumps into a few long strings over a few ticks",
-          "[energon][ligation]") {
+          "[energon][ligation][part][gate1]") {
   EnergonField field(1);
   constexpr int kFragments = 32;
   constexpr int kBytes = 4;
@@ -332,7 +332,7 @@ TEST_CASE("ligation 8: a line of fragments clumps into a few long strings over a
 }
 
 TEST_CASE("ligation 9: head to tail only, even when a head-head or tail-tail contact is closer",
-          "[energon][ligation][D75a]") {
+          "[energon][ligation][D75a][part][gate1]") {
   EnergonField field(1);
   // A runs +x. B points back at A: B's head is a tenth of a pitch from A's head. C's tail is
   // half a pitch from A's head (and under half a pitch from B's head, but A resolves first by
@@ -358,7 +358,7 @@ TEST_CASE("ligation 9: head to tail only, even when a head-head or tail-tail con
 }
 
 TEST_CASE("ligation 10: strings of any two origins join (energon is energon)",
-          "[energon][ligation][D75a]") {
+          "[energon][ligation][D75a][part][gate1]") {
   for (const EnergonOrigin tailOrigin : kOrigins) {
     for (const EnergonOrigin headOrigin : kOrigins) {
       EnergonField field(1);
@@ -373,7 +373,7 @@ TEST_CASE("ligation 10: strings of any two origins join (energon is energon)",
 }
 
 TEST_CASE("ligation 11: the joined string takes origin from the part with more bytes",
-          "[energon][ligation][D75a]") {
+          "[energon][ligation][D75a][part][gate1]") {
   // The two geometries x the two id assignments: the larger part is the tail or head part, and
   // the lower or higher id. The larger part's origin always wins; TTL is always the longer.
   struct Case {
@@ -452,7 +452,7 @@ TEST_CASE("ligation 11: the joined string takes origin from the part with more b
 }
 
 TEST_CASE("ligation 12: shuffled input order gives the same strings, origins included",
-          "[energon][ligation][D75a]") {
+          "[energon][ligation][D75a][law][gate1]") {
   const std::vector<EnergonBlob> scatter = randomScatter(300, 11);
   EnergonField reference(1);
   for (const EnergonBlob& blob : scatter) {

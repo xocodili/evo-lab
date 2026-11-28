@@ -56,7 +56,7 @@ float sampledToi(const col::Collider& a, const col::Collider& b, int samples = 2
 
 }  // namespace
 
-TEST_CASE("collision 1: circle-circle", "[collision][engine]") {
+TEST_CASE("collision 1: circle-circle", "[collision][engine][part][gate1]") {
   col::Contact c;
   SECTION("overlapping: depth, normal from a to b, point on a's surface") {
     REQUIRE(col::circleCircle({0.0f, 0.0f}, 0.6f, {1.0f, 0.0f}, 0.6f, c));
@@ -77,7 +77,7 @@ TEST_CASE("collision 1: circle-circle", "[collision][engine]") {
   }
 }
 
-TEST_CASE("collision 2: circle-capsule", "[collision][engine]") {
+TEST_CASE("collision 2: circle-capsule", "[collision][engine][part][gate1]") {
   col::Contact c;
   SECTION("against the side: normal perpendicular to the segment, parameter along it") {
     REQUIRE(col::circleCapsule({1.0f, 0.5f}, 0.6f, {0.0f, 0.0f}, {4.0f, 0.0f}, 0.06f, c));
@@ -97,7 +97,7 @@ TEST_CASE("collision 2: circle-capsule", "[collision][engine]") {
   }
 }
 
-TEST_CASE("collision 3: capsule-capsule", "[collision][engine]") {
+TEST_CASE("collision 3: capsule-capsule", "[collision][engine][part][gate1]") {
   col::Contact c;
   SECTION("parallel, overlapping by thickness") {
     REQUIRE(col::capsuleCapsule({0.0f, 0.0f}, {2.0f, 0.0f}, 0.06f, {0.5f, 0.1f}, {2.5f, 0.1f},
@@ -124,7 +124,7 @@ TEST_CASE("collision 3: capsule-capsule", "[collision][engine]") {
   }
 }
 
-TEST_CASE("collision 4: capsule geometry matches a sampled reference", "[collision][engine]") {
+TEST_CASE("collision 4: capsule geometry matches a sampled reference", "[collision][engine][part][gate1]") {
   std::mt19937 rng(11);
   std::uniform_real_distribution<float> pos(-3.0f, 3.0f);
   for (int trial = 0; trial < 500; ++trial) {
@@ -153,7 +153,7 @@ TEST_CASE("collision 4: capsule geometry matches a sampled reference", "[collisi
 }
 
 TEST_CASE("collision 5: the spatial-hash broad phase finds exactly the brute-force pairs",
-          "[collision][engine]") {
+          "[collision][engine][part][gate1]") {
   std::mt19937 rng(7);
   std::uniform_real_distribution<float> pos(-12.0f, 12.0f);
   std::uniform_real_distribution<float> move(-1.5f, 1.5f);
@@ -208,7 +208,7 @@ TEST_CASE("collision 5: the spatial-hash broad phase finds exactly the brute-for
 }
 
 TEST_CASE("collision 6: a fast cell that would tunnel through another in one tick is caught",
-          "[collision][engine]") {
+          "[collision][engine][part][gate1]") {
   // Cell b crosses a's whole disc within one step: 5 world units, centre line through a.
   const col::Collider a = col::Collider::circle({0.0f, 0.0f}, {0.0f, 0.0f}, 0.6f, 0, 1);
   const col::Collider b = col::Collider::circle({-2.5f, 0.1f}, {2.5f, 0.1f}, 0.6f, 1, 2);
@@ -243,7 +243,7 @@ TEST_CASE("collision 6: a fast cell that would tunnel through another in one tic
   }
 }
 
-TEST_CASE("collision 7: two circles swapping sides in one tick", "[collision][engine]") {
+TEST_CASE("collision 7: two circles swapping sides in one tick", "[collision][engine][part][gate1]") {
   const col::Collider a = col::Collider::circle({0.0f, 0.0f}, {2.0f, 0.0f}, 0.6f, 0, 1);
   const col::Collider b = col::Collider::circle({2.0f, 0.0f}, {0.0f, 0.0f}, 0.6f, 1, 2);
   col::Contact discrete;
@@ -261,7 +261,7 @@ TEST_CASE("collision 7: two circles swapping sides in one tick", "[collision][en
 }
 
 TEST_CASE("collision 8: continuous capsule pairs (conservative advancement)",
-          "[collision][engine]") {
+          "[collision][engine][part][gate1]") {
   SECTION("a cell crossing a static bone") {
     const col::Collider bone =
         col::Collider::capsule({0.0f, -1.0f}, {0.0f, 1.0f}, {0.0f, -1.0f}, {0.0f, 1.0f}, 0.06f, 0);
@@ -305,7 +305,7 @@ TEST_CASE("collision 8: continuous capsule pairs (conservative advancement)",
   }
 }
 
-TEST_CASE("collision 9: resolution helpers respect pins and weights", "[collision][engine]") {
+TEST_CASE("collision 9: resolution helpers respect pins and weights", "[collision][engine][part][gate1]") {
   SECTION("min distance: a pinned point does not move") {
     Point a{0.0f, 0.0f};
     Point b{0.5f, 0.0f};
@@ -361,7 +361,7 @@ TEST_CASE("collision 9: resolution helpers respect pins and weights", "[collisio
 }
 
 TEST_CASE("collision 10: two bodies driven through each other in one step, rigid response",
-          "[collision][engine]") {
+          "[collision][engine][part][gate1]") {
   // Body 0: a row of four cells along Z at x = 0. Body 1: the same at x = 3, driven to x = -3 in
   // one step (through body 0). Contacts move bodies as wholes.
   auto run = [](col::Detection detection, std::vector<Point>& points) {

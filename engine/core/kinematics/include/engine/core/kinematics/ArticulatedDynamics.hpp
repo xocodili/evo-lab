@@ -30,6 +30,12 @@ struct ArticulatedStepParams {
   // Non-root nodes: ambient medium coupling. 0 = rigid FK followers only.
   float nodeLinearDrag = 0.0f;
   float nodeDragDepthGain = 0.35f;
+  // Per-node medium velocity, indexed like the step's node span, for a medium that differs over
+  // the body (a current that varies cell by cell, or is absent where a node is out of it). Empty
+  // (or not one per node) = mediumVel at every node. Read by the non-root nodes' drag only; the
+  // floating base takes mediumVel, which the caller sets to the body's resultant.
+  std::span<const float> nodeMediumVelX;
+  std::span<const float> nodeMediumVelZ;
   float yawDamping = 0.15f;
   float invMass = 1.0f;
   float invInertia = 0.35f;
@@ -38,6 +44,9 @@ struct ArticulatedStepParams {
   float boneConstraintStiffness = 1.0f;
   // When false, bone solve can translate the whole chain (tail stroke propulsion).
   bool pinKinematicRootDuringBones = true;
+  // The bone and excluded-volume solve changes the body's shape, not its turn
+  // (BoneDistanceConstraintParams::holdTurn).
+  bool holdTurnInBoneSolve = false;
   // Excluded volume (engine::core::collision): every node is a circle of this radius (caller
   // geometry, e.g. half a node diameter), so no two responding nodes come closer than twice it,
   // centre to centre. Solved as hard projections interleaved with the bone constraint sweeps

@@ -4,9 +4,9 @@
 //
 // Every axon is both a wire and a structural bone between its two cells: the body is one graph.
 // There is no separate bone list. An axon's bone genes are its rest length, its direction (a
-// turn from the body's link frame) and whether its joint is a muscle (NeuralAxon::bone*,
+// turn in its source cell's local frame, D98) and whether its joint is a muscle (NeuralAxon::bone*,
 // AxonGenes::bone*). Each bone end sits in the socket of its cell nearest the bone's direction
-// at that end (8 sockets, D49, WorldBinding.hpp; boneEndSocket).
+// at that end (its cell's sockets: 8 at gen-0, heritable, D92; boneEndSocket).
 //
 // Kinematic graph (derived from the axons, cached on the organism: Organism::bonePairs and
 // Organism::skeletonLinks):
@@ -19,7 +19,7 @@
 //     by pi), so the mean of agreeing bones is exactly their value. The edge is a muscle if any
 //     bone on it is; a cord never is.
 //   - The articulated solver needs a tree: it is the minimum spanning tree of the edges by mean
-//     rest length (ties: the pair whose first axon comes first). Every other edge closes a loop
+//     rest length (ties: the pair whose first axon by id comes first; D105). Every other edge closes a loop
 //     (e.g. the gen-0 kite is wired every cell to every other: three of its four sides are the
 //     tree, its fourth side and both diagonals close loops). Every bone is held (D79,
 //     2026-11-27): a loop-closing edge is held at its rest length by the body's bone solve, in
@@ -53,28 +53,33 @@ enum class Handedness : std::uint8_t;  // Genome.hpp
 // tolerance for the float round trip of a reversed direction, not physics).
 inline constexpr float kBoneAngleSnapRad = 1.0e-5f;
 
-// The axon's bone direction leaving `fromNodeId` (one of its ends), as a turn from the link frame.
-float axonBoneDirectionFrom(const NeuralAxon& axon, std::uint32_t fromNodeId);
+// The axon's bone direction leaving `fromNodeId` (one of its ends), as a turn from the link frame:
+// its bone (a turn in its source cell's local frame, D98) through that cell's frame
+// (localToLinkTurn, LocalFrames.hpp), turned by pi from the destination. A source cell not in the
+// body is read at frame 0, right-handed.
+float axonBoneLinkTurn(const Organism& organism, const NeuralAxon& axon, std::uint32_t fromNodeId);
+// The inverse: the bone gene (source-local) of a direction src -> dst given as a link-frame turn.
+float axonBoneFromLinkTurn(const Organism& organism, const NeuralAxon& axon, float linkTurn);
 
-// The socket (0..kWorldHubSocketCount-1) nearest the bone's direction leaving `nodeId`, in the
-// link frame (geometry only; where the end actually sits is axonEndSocket).
-std::uint8_t boneEndSocket(const NeuralAxon& axon, std::uint32_t nodeId);
+// The socket (0..its socket count - 1, in `nodeId`'s own count) nearest the bone's direction
+// leaving `nodeId` (geometry only; where the end actually sits is axonEndSocket).
+std::uint8_t boneEndSocket(const Organism& organism, const NeuralAxon& axon, std::uint32_t nodeId);
 
 // --- Sockets (push v2, D57, 2026-11-26) --------------------------------------------------------
-// Every axon end sits in one of its cell's 8 sockets (NeuralAxon::srcSocket / dstSocket, genes in
-// AxonGenes). The register's input slots and routing vector are indexed by socket. Rule:
+// Every axon end sits in one of its cell's sockets (NeuralAxon::srcSocket / dstSocket, genes in
+// AxonGenes), numbered in that cell's own count (D98, LocalFrames.hpp: socket 0 toward the cell it
+// grew from, counted in its hand). The register's input slots and routing vector are indexed by
+// the same sockets. Rule:
 //   - an end whose cell already has an axon (either direction, any state) to the same neighbour
 //     takes that neighbour's socket: twins and reverse axons share it;
-//   - otherwise it takes the free socket nearest its bone direction at that cell (free: no other
-//     neighbour's axon end in it); between two equally near sockets, the organism's handedness
-//     decides (D67, 2026-11-27): right-handed takes the clockwise one (the negative turn, e.g. 7
-//     before 1 for a bone at 0: the old rule), left-handed the anticlockwise one (1 before 7);
-//     if all 8 are taken, the nearest (shared), ties the same way.
+//   - otherwise it takes the free socket nearest its bone direction in the cell's frame (free: no
+//     other neighbour's axon end in it); between two equally near sockets the one further along
+//     the cell's count (nearestFreeSocket, LocalFrames.hpp: D67's tie, right-handed clockwise);
+//     if all are taken, the nearest (shared), ties the same way.
 //   - a gen-0 body is seated in one batch (seatAxonSocketsFromAssembly): per cell, its neighbours
 //     in order of their bone's rest length (shortest first; ties by neighbour id), so the direct
 //     bone of a chain takes the socket on its line and a longer bone along the same line takes
-//     the next free one. Gen-0 torpedo (M-P-C-A, all bones on the body axis): M: P 4, C 3, A 5;
-//     P: M 0, C 4, A 3; C: P 0, M 7, A 4; A: C 0, P 7, M 1.
+//     the next free one.
 // The socket of the end of `axon` at `nodeId` (kNoSocket if not seated, or not an end).
 std::uint8_t axonEndSocket(const NeuralAxon& axon, std::uint32_t nodeId);
 // Seat every unseated end of `axon` (already in, or about to join, `organism`).
@@ -85,14 +90,8 @@ void reseatAxonEndSocket(const Organism& organism, NeuralAxon& axon, std::uint32
 void seatAxonSocketsFromAssembly(Organism& organism);
 // True if no axon end of the body sits in that socket of that cell.
 bool socketEmpty(const Organism& organism, std::uint32_t nodeId, std::uint8_t socket);
-// The pick shared by bodies and genomes: the free socket nearest `direction` (a turn from the
-// link frame), with `taken[s]` marking sockets other neighbours hold; ties by `hand` (above).
-std::uint8_t nearestFreeSocket(float direction, const bool* taken, Handedness hand);
-// One step around the clock in the hand's direction, in socket indices: right-handed -1
-// (clockwise, the negative turn), left-handed +1.
-int handSocketStep(Handedness hand);
 
-// Derived graph (see above). `pairs` is every edge in first-axon order with inTree set; `tree`
+// Derived graph (see above). `pairs` is every edge in first-axon order (axons by id, D105) with inTree set; `tree`
 // the tree's edges in the same order.
 void buildBoneGraph(const Organism& organism, std::vector<SkeletonLink>& pairs,
                     std::vector<SkeletonLink>& tree);
@@ -133,8 +132,8 @@ struct BoneSegment {
 void collectBoneSegments(const Organism& organism, std::vector<BoneSegment>& out);
 
 // Give an axon not yet seated (boneRestLength < 0) its bone: the mean of the bones already on
-// its pair, or where its cells are now (length, direction in the link frame; nominal length if
-// they are on one spot). Not a muscle.
+// its pair, or where its cells are now (length, and the direction written in its source cell's
+// local frame; nominal length if they are on one spot). Not a muscle.
 void seatAxonBone(const Organism& organism, NeuralAxon& axon);
 
 // Gen-0 assembly: every axon's bone from the body's assembly records (stemAssembly chains and

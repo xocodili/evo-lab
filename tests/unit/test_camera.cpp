@@ -31,7 +31,7 @@ bool matricesApproxEqual(const Mat4& a, const Mat4& b, float margin = 1e-4f) {
 
 }  // namespace
 
-TEST_CASE("mat4Multiply uses column-major order", "[camera]") {
+TEST_CASE("mat4Multiply uses column-major order", "[camera][part][gate1]") {
   const Mat4 a = makeScale(2.0f, 3.0f, 4.0f);
   const Mat4 b = makeScale(5.0f, 6.0f, 7.0f);
   const Mat4 result = mat4Multiply(a, b);
@@ -41,7 +41,7 @@ TEST_CASE("mat4Multiply uses column-major order", "[camera]") {
   REQUIRE(result.m[10] == Approx(28.0f));
 }
 
-TEST_CASE("mat4Multiply with identity preserves matrix", "[camera]") {
+TEST_CASE("mat4Multiply with identity preserves matrix", "[camera][part][gate1]") {
   const Mat4 a = makeScale(1.5f, 2.5f, 3.5f);
   const Mat4 identity = mat4Identity();
 
@@ -49,7 +49,7 @@ TEST_CASE("mat4Multiply with identity preserves matrix", "[camera]") {
   REQUIRE(matricesApproxEqual(mat4Multiply(a, identity), a));
 }
 
-TEST_CASE("orbit camera produces stable view matrix", "[camera]") {
+TEST_CASE("orbit camera produces stable view matrix", "[camera][part][gate1]") {
   engine::core::gfx::OrbitCamera camera;
   camera.pitch = 0.55f;
   camera.distance = 140.0f;

@@ -1,5 +1,6 @@
 #include "game/OrganismDrawer.hpp"
 
+#include "sim/LocalFrames.hpp"
 #include "sim/AxonBones.hpp"
 
 #include "engine/core/kinematics/Math.hpp"
@@ -720,7 +721,7 @@ OrganismDrawBatch buildOrganismDrawBatch(const std::vector<Organism>& organisms,
           const float senseR = perceptorDiagnosticSenseRadius(cellSize, organism, node);
           // The perceptor's cone, fixed in the body frame (D94). Brighter arc = more energon in
           // the cone.
-          const float arcHeading = campLocomotionBodyYaw(organism) + node.senseConeDirection;
+          const float arcHeading = campLocomotionBodyYaw(organism) + senseConeLinkTurn(node);
           const float arcAlpha = 0.38f + 0.24f * node.perceptIntensity;
           const float arcG = 0.72f + 0.26f * node.perceptIntensity;
           appendPerceptorFocusArc(batch.cellVerts, vx, vz, diagY + 0.01f, arcHeading,

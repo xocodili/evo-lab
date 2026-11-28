@@ -131,7 +131,7 @@ When checking progress, ask:
 
 ## Axonal bundle kinematic gaps (CAMP camper)
 
-**Current (phases 1–3 + E1/E2 dynamics):** `NeuronMusculature.cpp` drives bundle tension → muscle PD → integrated joint flex. Stroke queues **impulse at A** (actuator node); tide enters as root velocity; `stepArticulatedBody` integrates translation + bend. No full contact solver yet.
+**Current (2026-11-28 (i), D77/D60):** the joint-bending muscle (bundle tension → muscle PD → joint flex, ±0.38 rad) is retired; joints are free. Bones contract instead: each axon is a fibre whose drive is the energy it carried in the push over its bandwidth, and its pair's target length is rest × (1 − the bundle's mean contraction), floored at its cells' contact (`sim/Contraction.hpp`); the held bone solve pulls toward it and turns the body by nothing (`holdTurn`). Until then: `NeuronMusculature.cpp` drove bundle tension → muscle PD → integrated joint flex. Stroke queues **impulse at A** (actuator node); tide enters as root velocity; `stepArticulatedBody` integrates translation + bend. No full contact solver yet.
 
 | Gap | Today | Needed for keel / flagellum fidelity |
 |-----|--------|--------------------------------------|
@@ -144,7 +144,7 @@ When checking progress, ask:
 
 **Excluded volume (2026-11-26):** no two cells closer than one cell diameter (`cellSize`): each cell is a circle collider of radius half the cell size (`engine::core::collision`, rules in `sim/CollisionRules.hpp`). Within a body: `ArticulatedStepParams::cellColliderRadius` (+ `continuousCollision`, `collisionPairFilter`), solved inside the bone-constraint iterations (same pin). Between bodies: `resolvePopulationStericExclusion` once per tick after every body moved (contacts shove bodies as wholes; bodies that would cross are sub-stepped along their paths). Energon is not a body. See RESEARCH-LOG 2026-11-26 (c) and (f).
 
-**Implementation touchpoints:** `queueCampStrokeImpulse`, `buildMuscleCommands`, `stepArticulatedBody`, `OrganismKinematics.cpp`, `OrganismDetail::tickActuatorOrganism`. Phases **4–6** in the rollout table below are the planned closure for mouth reach, analog effectors, and swim rhythm.
+**Implementation touchpoints:** `queueCampStrokeImpulse`, `bondTargetLength` (was `buildMuscleCommands`), `stepArticulatedBody`, `OrganismKinematics.cpp`, `OrganismDetail::tickActuatorOrganism`. Phases **4–6** in the rollout table below are the planned closure for mouth reach, analog effectors, and swim rhythm.
 
 ---
 

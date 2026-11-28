@@ -31,6 +31,8 @@ namespace evolab {
 class BarrenWorld;
 class EnergonField;
 class Organism;
+class ShoreBoundary;
+class NonFiniteWatch;
 struct SkeletonNode;
 
 namespace capacity {
@@ -76,10 +78,13 @@ void runReceptors(Organism& organism, const EnergonField& energon, float cellSiz
 // no more than its own store can hold. Value is energy; mastication is heat.
 void runIngestion(Organism& organism, EnergonField& energon, float cellSize, Rng& rng);
 
-// Locomotion for one tick: actuator stroke (size from activation, paid from its own store),
-// heritable random tumble, tide drift, body kinematics, then the actuator's resistance reading.
+// Locomotion for one tick: actuator stroke (size from activation, paid from its own store;
+// only with the actuator's cell wet), heritable random tumble, the current on each wet cell,
+// body kinematics, the shore (D97: every cell's move stopped at the waterline; none when shore is
+// null), then the actuator's resistance reading.
 void runLocomotion(Organism& organism, const BarrenWorld& world, float cellSize,
-                   float heightScale, float halfExtent, Rng& rng);
+                   float heightScale, float halfExtent, Rng& rng,
+                   const ShoreBoundary* shore = nullptr, NonFiniteWatch* watch = nullptr);
 
 }  // namespace capacity
 }  // namespace evolab

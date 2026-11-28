@@ -36,7 +36,7 @@ float worldHalfExtent(const evolab::BarrenWorld& world, float cellSize) {
 
 }  // namespace
 
-TEST_CASE("water level delta is zero at high and low slack", "[tide][advection]") {
+TEST_CASE("water level delta is zero at high and low slack", "[tide][advection][part][gate1]") {
   evolab::Tide tide;
   const float period = tide.config().periodTicks;
   const std::uint64_t highSlack = static_cast<std::uint64_t>(period * 0.25f);
@@ -45,7 +45,7 @@ TEST_CASE("water level delta is zero at high and low slack", "[tide][advection]"
   REQUIRE(tide.waterLevelDelta(lowSlack) == Catch::Approx(0.0f).margin(1e-4f));
 }
 
-TEST_CASE("ebb advection moves wet cells toward deeper water", "[tide][advection]") {
+TEST_CASE("ebb advection moves wet cells toward deeper water", "[tide][advection][part][gate1]") {
   evolab::BarrenWorld world(123, 64);
   const float cellSize = evolab::kWorldCellSize;
   const float half = worldHalfExtent(world, cellSize);
@@ -89,7 +89,7 @@ TEST_CASE("ebb advection moves wet cells toward deeper water", "[tide][advection
   REQUIRE(found);
 }
 
-TEST_CASE("flood advection moves deep wet cells toward shallower water", "[tide][advection]") {
+TEST_CASE("flood advection moves deep wet cells toward shallower water", "[tide][advection][part][gate1]") {
   evolab::BarrenWorld world(456, 64);
   const float cellSize = evolab::kWorldCellSize;
   const float half = worldHalfExtent(world, cellSize);
@@ -130,7 +130,7 @@ TEST_CASE("flood advection moves deep wet cells toward shallower water", "[tide]
   REQUIRE(found);
 }
 
-TEST_CASE("ebb advection aligns with precomputed drainage direction", "[tide][advection]") {
+TEST_CASE("ebb advection aligns with precomputed drainage direction", "[tide][advection][part][gate1]") {
   evolab::BarrenWorld world(77, 64);
   const float cellSize = evolab::kWorldCellSize;
   const float half = worldHalfExtent(world, cellSize);
@@ -174,7 +174,7 @@ TEST_CASE("ebb advection aligns with precomputed drainage direction", "[tide][ad
   REQUIRE(found);
 }
 
-TEST_CASE("flood advection opposes drainage direction when connected", "[tide][advection]") {
+TEST_CASE("flood advection opposes drainage direction when connected", "[tide][advection][part][gate1]") {
   evolab::BarrenWorld world(88, 64);
   const float cellSize = evolab::kWorldCellSize;
   const float half = worldHalfExtent(world, cellSize);
@@ -218,7 +218,7 @@ TEST_CASE("flood advection opposes drainage direction when connected", "[tide][a
   REQUIRE(found);
 }
 
-TEST_CASE("applyShoreAdvection blocks velocity into map boundary", "[tide][advection]") {
+TEST_CASE("applyShoreAdvection blocks velocity into map boundary", "[tide][advection][part][gate1]") {
   const float half = 10.0f;
   const float margin = 0.3f;
   float x = -half + margin;

@@ -1,6 +1,7 @@
 #include "sim/AxonBones.hpp"
 
 #include "sim/Chaos.hpp"
+#include "sim/LocalFrames.hpp"
 #include "sim/NeuralAxon.hpp"
 #include "sim/Organism.hpp"
 #include "sim/WorldBinding.hpp"
@@ -79,54 +80,29 @@ struct Forest {
 
 }  // namespace
 
-float axonBoneDirectionFrom(const NeuralAxon& axon, std::uint32_t fromNodeId) {
-  return fromNodeId == axon.srcNodeId ? axon.boneAngle : normalizeAngle(axon.boneAngle + kPi);
+namespace {
+
+SocketFrame nodeFrame(const Organism& organism, std::uint32_t nodeId) {
+  const SkeletonNode* cell = organism.findNode(nodeId);
+  return cell != nullptr ? cellSocketFrame(*cell) : SocketFrame{};
 }
 
-std::uint8_t boneEndSocket(const NeuralAxon& axon, std::uint32_t nodeId) {
-  const float direction = axonBoneDirectionFrom(axon, nodeId);
-  float best = 1.0e9f;
-  std::uint8_t socket = 0;
-  for (std::uint8_t slot = 0; slot < kWorldHubSocketCount; ++slot) {
-    const float delta = std::fabs(normalizeAngle(direction - hubSocketAngleRad(0.0f, slot)));
-    if (delta < best) {
-      best = delta;
-      socket = slot;
-    }
-  }
-  return socket;
+}  // namespace
+
+float axonBoneLinkTurn(const Organism& organism, const NeuralAxon& axon, std::uint32_t fromNodeId) {
+  const float out = localToLinkTurn(nodeFrame(organism, axon.srcNodeId), axon.boneAngle);
+  return fromNodeId == axon.srcNodeId ? out : normalizeAngle(out + kPi);
 }
 
-int handSocketStep(Handedness hand) { return hand == Handedness::Left ? 1 : -1; }
+float axonBoneFromLinkTurn(const Organism& organism, const NeuralAxon& axon, float linkTurn) {
+  return linkToLocalTurn(nodeFrame(organism, axon.srcNodeId), linkTurn);
+}
 
-std::uint8_t nearestFreeSocket(float direction, const bool* taken, Handedness hand) {
-  constexpr float kTieRad = 1.0e-4f;  // engineering tolerance for float round trips of angles
-  const bool left = hand == Handedness::Left;
-  int best = -1;
-  float bestAbs = 0.0f;
-  float bestSigned = 0.0f;
-  bool anyFree = false;
-  for (std::uint8_t slot = 0; slot < kWorldHubSocketCount; ++slot) {
-    anyFree = anyFree || !taken[slot];
-  }
-  for (std::uint8_t slot = 0; slot < kWorldHubSocketCount; ++slot) {
-    if (anyFree && taken[slot]) {
-      continue;
-    }
-    const float delta = normalizeAngle(hubSocketAngleRad(0.0f, slot) - direction);
-    const float a = std::fabs(delta);
-    const bool nearer = best < 0 || a < bestAbs - kTieRad;
-    // Equally near: the organism's hand (D67). Right-handed: the clockwise one (the negative
-    // turn, the old rule); left-handed: the anticlockwise one (the positive turn).
-    const bool tie = best >= 0 && std::fabs(a - bestAbs) <= kTieRad;
-    const bool handWins = tie && (left ? delta > bestSigned : delta < bestSigned);
-    if (nearer || handWins) {
-      best = slot;
-      bestAbs = a;
-      bestSigned = delta;
-    }
-  }
-  return static_cast<std::uint8_t>(best < 0 ? 0 : best);
+std::uint8_t boneEndSocket(const Organism& organism, const NeuralAxon& axon,
+                           std::uint32_t nodeId) {
+  const SocketFrame frame = nodeFrame(organism, nodeId);
+  const float local = linkToLocalTurn(frame, axonBoneLinkTurn(organism, axon, nodeId));
+  return nearestFreeSocket(local, frame.count, nullptr);
 }
 
 std::uint8_t axonEndSocket(const NeuralAxon& axon, std::uint32_t nodeId) {
@@ -149,7 +125,8 @@ std::uint8_t& endSocketRef(NeuralAxon& axon, bool src) {
 void seatEnd(const Organism& organism, NeuralAxon& axon, bool src) {
   const std::uint32_t nodeId = src ? axon.srcNodeId : axon.dstNodeId;
   const std::uint32_t other = src ? axon.dstNodeId : axon.srcNodeId;
-  bool taken[kWorldHubSocketCount] = {};
+  const SocketFrame frame = nodeFrame(organism, nodeId);
+  SocketMask taken(frame.count, false);
   for (const NeuralAxon& a : organism.neuralAxons) {
     if (&a == &axon || (a.id != 0 && a.id == axon.id)) {
       continue;
@@ -158,7 +135,7 @@ void seatEnd(const Organism& organism, NeuralAxon& axon, bool src) {
       const std::uint32_t at = aSrc ? a.srcNodeId : a.dstNodeId;
       const std::uint32_t far = aSrc ? a.dstNodeId : a.srcNodeId;
       const std::uint8_t socket = aSrc ? a.srcSocket : a.dstSocket;
-      if (at != nodeId || socket == kNoSocket || socket >= kWorldHubSocketCount) {
+      if (at != nodeId || socket == kNoSocket || socket >= frame.count) {
         continue;
       }
       if (far == other) {
@@ -168,21 +145,23 @@ void seatEnd(const Organism& organism, NeuralAxon& axon, bool src) {
       taken[socket] = true;
     }
   }
-  // The bone's direction in the cell's own socket frame (D88: 0 but for a child's cell in its
-  // parent's body).
-  const SkeletonNode* cell = organism.findNode(nodeId);
-  const float frame = cell != nullptr ? cell->socketFrameTurn : 0.0f;
+  // The bone's direction in the cell's own frame (D98).
   endSocketRef(axon, src) = nearestFreeSocket(
-      normalizeAngle(axonBoneDirectionFrom(axon, nodeId) - frame), taken, organism.handedness);
+      linkToLocalTurn(frame, axonBoneLinkTurn(organism, axon, nodeId)), frame.count, &taken);
 }
 
 }  // namespace
 
 void seatAxonSockets(const Organism& organism, NeuralAxon& axon) {
-  if (axon.srcSocket == kNoSocket || axon.srcSocket >= kWorldHubSocketCount) {
+  // An open end has no cell to sit on (a loose axon's tip, D99; a stick of a deleted cell).
+  if ((axon.srcSocket == kNoSocket ||
+       axon.srcSocket >= nodeFrame(organism, axon.srcNodeId).count) &&
+      axon.uncappedNodeId != axon.srcNodeId) {
     seatEnd(organism, axon, true);
   }
-  if (axon.dstSocket == kNoSocket || axon.dstSocket >= kWorldHubSocketCount) {
+  if ((axon.dstSocket == kNoSocket ||
+       axon.dstSocket >= nodeFrame(organism, axon.dstNodeId).count) &&
+      axon.uncappedNodeId != axon.dstNodeId) {
     seatEnd(organism, axon, false);
   }
 }
@@ -223,7 +202,9 @@ void seatAxonSocketsFromAssembly(Organism& organism) {
                                    [&](const Neighbour& n) { return n.id == other; });
       const float length = axon.boneRestLength >= 0.0f ? axon.boneRestLength : 0.0f;
       if (it == neighbours.end()) {
-        neighbours.push_back({other, length, axonBoneDirectionFrom(axon, node.id)});
+        neighbours.push_back({other, length,
+                              linkToLocalTurn(cellSocketFrame(node),
+                                              axonBoneLinkTurn(organism, axon, node.id))});
       } else {
         it->length = std::min(it->length, length);
       }
@@ -232,9 +213,9 @@ void seatAxonSocketsFromAssembly(Organism& organism) {
                      [](const Neighbour& a, const Neighbour& b) {
                        return a.length != b.length ? a.length < b.length : a.id < b.id;
                      });
-    bool taken[kWorldHubSocketCount] = {};
+    SocketMask taken(socketCount(node), false);
     for (const Neighbour& n : neighbours) {
-      const std::uint8_t socket = nearestFreeSocket(n.direction, taken, organism.handedness);
+      const std::uint8_t socket = nearestFreeSocket(n.direction, taken.size(), &taken);
       taken[socket] = true;
       for (NeuralAxon& axon : organism.neuralAxons) {
         if (axon.srcNodeId == node.id && axon.dstNodeId == n.id) {
@@ -272,6 +253,11 @@ std::uint64_t boneGraphFingerprint(const Organism& organism) {
     f.add((static_cast<std::uint64_t>(floatBits(axon.boneRestLength)) << 32) |
           floatBits(axon.boneAngle));
   }
+  // The cells' frames: bones are read through them (D98).
+  for (const SkeletonNode& node : organism.nodes) {
+    f.add((static_cast<std::uint64_t>(floatBits(node.socketFrameTurn)) << 8) |
+          static_cast<std::uint64_t>(node.socketHand));
+  }
   f.add(floatBits(organism.linkFrameYaw));
   return f.h;
 }
@@ -280,14 +266,24 @@ void buildBoneGraph(const Organism& organism, std::vector<SkeletonLink>& pairs,
                     std::vector<SkeletonLink>& tree) {
   pairs.clear();
   tree.clear();
-  // Pairs in the order of their first axon; each with the indices of its axons.
+  // Pairs in the order of their first axon (by id); each with the indices of its axons.
   struct Pair {
     std::uint32_t lo = 0;
     std::uint32_t hi = 0;
     std::vector<std::size_t> axons;
   };
   std::vector<Pair> found;
-  for (std::size_t i = 0; i < organism.neuralAxons.size(); ++i) {
+  // Axons in id order, not list order (D105: a body's own order is covered by the
+  // order-independence law): the pairs come in the order of their first axon by id, and each
+  // pair's sums run over its axons by id, so the graph, the tree and every mean are the same to
+  // the bit whatever the order of the body's axon list. Ids are given in creation order, so for a
+  // list in id order (the usual case) this is the list order of before.
+  std::vector<std::size_t> byId(organism.neuralAxons.size());
+  std::iota(byId.begin(), byId.end(), std::size_t{0});
+  std::stable_sort(byId.begin(), byId.end(), [&](std::size_t a, std::size_t b) {
+    return organism.neuralAxons[a].id < organism.neuralAxons[b].id;
+  });
+  for (const std::size_t i : byId) {
     const NeuralAxon& axon = organism.neuralAxons[i];
     if (axon.srcNodeId == axon.dstNodeId || !present(organism, axon.srcNodeId) ||
         !present(organism, axon.dstNodeId)) {
@@ -323,26 +319,28 @@ void buildBoneGraph(const Organism& organism, std::vector<SkeletonLink>& pairs,
       link.parentNodeId = first.srcNodeId;
       link.childNodeId = first.dstNodeId;
       link.restLength = nominalBoneLength(kWorldCellSize);
-      link.jointAngle = normalizeAngle(organism.linkFrameYaw + first.boneAngle);
+      link.jointAngle =
+          normalizeAngle(organism.linkFrameYaw + axonBoneLinkTurn(organism, first, first.srcNodeId));
       pairs.push_back(link);
       continue;
     }
     // Orientation: the first bone pointing within a quarter turn of forward, else the first.
     const NeuralAxon* ref = bones.front();
     for (const NeuralAxon* bone : bones) {
-      if (std::fabs(normalizeAngle(bone->boneAngle)) <= 0.5f * kPi) {
+      if (std::fabs(axonBoneLinkTurn(organism, *bone, bone->srcNodeId)) <= 0.5f * kPi) {
         ref = bone;
         break;
       }
     }
     link.parentNodeId = ref->srcNodeId;
     link.childNodeId = ref->dstNodeId;
-    const float refAngle = ref->boneAngle;
+    const float refAngle = axonBoneLinkTurn(organism, *ref, ref->srcNodeId);
     const float refLength = ref->boneRestLength;
     float sumTurn = 0.0f;
     float sumLength = 0.0f;
     for (const NeuralAxon* bone : bones) {
-      float turn = normalizeAngle(axonBoneDirectionFrom(*bone, link.parentNodeId) - refAngle);
+      float turn =
+          normalizeAngle(axonBoneLinkTurn(organism, *bone, link.parentNodeId) - refAngle);
       if (std::fabs(turn) < kBoneAngleSnapRad) {
         turn = 0.0f;
       }
@@ -424,7 +422,7 @@ bool freeBoneTipPose(const Organism& organism, const NeuralAxon& axon, float& x,
   const SkeletonNode* live = organism.findNode(liveId);
   const float length =
       axon.boneRestLength >= 0.0f ? axon.boneRestLength : nominalBoneLength(kWorldCellSize);
-  const float direction = organism.linkFrameYaw + axonBoneDirectionFrom(axon, liveId) +
+  const float direction = organism.linkFrameYaw + axonBoneLinkTurn(organism, axon, liveId) +
                           cellLinkToWorldYaw(organism, liveId);
   x = live->worldX + std::sin(direction) * length;
   z = live->worldZ + std::cos(direction) * length;
@@ -510,7 +508,9 @@ void seatAxonBone(const Organism& organism, NeuralAxon& axon) {
     // A twin of the pair's bones: their mean.
     axon.boneRestLength = link.restLength;
     const float offset = normalizeAngle(link.jointAngle - organism.linkFrameYaw);
-    axon.boneAngle = link.parentNodeId == axon.srcNodeId ? offset : normalizeAngle(offset + kPi);
+    axon.boneAngle = axonBoneFromLinkTurn(
+        organism, axon,
+        link.parentNodeId == axon.srcNodeId ? offset : normalizeAngle(offset + kPi));
     return;
   }
   const SkeletonNode* src = organism.findNode(axon.srcNodeId);
@@ -527,8 +527,10 @@ void seatAxonBone(const Organism& organism, NeuralAxon& axon) {
     return;
   }
   axon.boneRestLength = distance;
-  axon.boneAngle = normalizeAngle(std::atan2(dx, dz) - organism.linkFrameYaw -
-                                  cellLinkToWorldYaw(organism, axon.srcNodeId));
+  axon.boneAngle = axonBoneFromLinkTurn(
+      organism, axon,
+      normalizeAngle(std::atan2(dx, dz) - organism.linkFrameYaw -
+                     cellLinkToWorldYaw(organism, axon.srcNodeId)));
 }
 
 void seatAxonBonesFromAssembly(Organism& organism) {
@@ -548,15 +550,19 @@ void seatAxonBonesFromAssembly(Organism& organism) {
   for (const StemBindRecord& r : organism.stemAssembly.binds) {
     bones.push_back({r.hubNodeId, r.peripheralNodeId,
                      r.restLength > 0.0f ? r.restLength : nominalBoneLength(kWorldCellSize),
-                     hubSocketAngleRad(0.0f, r.hubSlot), r.muscleBundle});
+                     hubSocketAngleRad(0.0f, r.hubSlot),  // legacy records: the body-frame count
+                     r.muscleBundle});
   }
   for (NeuralAxon& axon : organism.neuralAxons) {
+    if (axon.uncappedNodeId != 0) {
+      continue;  // a loose axon (D99) keeps the stick it grew
+    }
     bool seated = false;
     for (const Authored& bone : bones) {
       if (bone.a == axon.srcNodeId && bone.b == axon.dstNodeId) {
-        axon.boneAngle = bone.offset;
+        axon.boneAngle = axonBoneFromLinkTurn(organism, axon, bone.offset);
       } else if (bone.b == axon.srcNodeId && bone.a == axon.dstNodeId) {
-        axon.boneAngle = normalizeAngle(bone.offset + kPi);
+        axon.boneAngle = axonBoneFromLinkTurn(organism, axon, normalizeAngle(bone.offset + kPi));
       } else {
         continue;
       }
@@ -606,7 +612,7 @@ void seatAxonBonesFromAssembly(Organism& organism) {
     // Its muscle flag is its own (a fresh axon's is false; a genome-built one's is its gene).
     if (reached && rx * rx + rz * rz > 1.0e-10f) {
       axon.boneRestLength = std::hypot(rx, rz);
-      axon.boneAngle = std::atan2(rx, rz);
+      axon.boneAngle = axonBoneFromLinkTurn(organism, axon, std::atan2(rx, rz));
     } else {
       axon.boneRestLength = nominalBoneLength(kWorldCellSize);
       axon.boneAngle = 0.0f;

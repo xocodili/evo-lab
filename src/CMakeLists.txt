@@ -39,16 +39,21 @@ add_library(evolab_sim STATIC
   sim/NeuralAxon.cpp
   sim/AxonBones.cpp
   sim/GrowthPlacement.cpp
+  sim/AxonGrowth.cpp
+  sim/Contraction.cpp
+  sim/LocalFrames.cpp
   sim/Chaos.cpp
   sim/OrganismHgt.cpp
   sim/WorldBinding.cpp
   sim/StemBinding.cpp
   sim/OrganismParthenogenesis.cpp
   sim/Genome.cpp
+  sim/GenomeIO.cpp
   sim/CellPopulation.cpp
   sim/StemPhysics.cpp
   sim/Capacities.cpp
   sim/TideAdvection.cpp
+  sim/ShoreBoundary.cpp
   sim/Hydrology.cpp
   sim/WaterColumn.cpp
 )
@@ -60,6 +65,7 @@ target_link_libraries(evolab_sim PUBLIC engine::core::collision engine::core::ki
 # depends on it.
 add_library(evolab_harness STATIC
   harness/FeedbagHarness.cpp
+  harness/LifeObjectives.cpp
 )
 target_include_directories(evolab_harness PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(evolab_harness PUBLIC evolab_sim)

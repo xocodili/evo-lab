@@ -11,6 +11,7 @@
 //   - D59 (factory path): the body is built from its genome (gen0KiteGenome).
 
 #include "harness/FeedbagHarness.hpp"
+#include "sim/LocalFrames.hpp"
 #include "sim/AxonBones.hpp"
 #include "sim/BarrenWorld.hpp"
 #include "sim/CampTopology.hpp"
@@ -27,6 +28,7 @@
 #include "sim/Tide.hpp"
 #include "sim/WorldBinding.hpp"
 #include "sim/WorldConstants.hpp"
+#include "support/GenomeDerived.hpp"
 
 #include "engine/core/collision/NarrowPhase.hpp"
 #include "engine/core/kinematics/BodyCollision.hpp"
@@ -60,17 +62,54 @@ constexpr SocketType V = SocketType::Vent;
 constexpr SocketType B = SocketType::BudSite;
 constexpr SocketType F = SocketType::Flagellum;
 
-// cell -> {neighbour -> socket}, Paul's socket map.
-const std::map<std::uint32_t, std::map<std::uint32_t, int>> kSockets = {
+// cell -> {neighbour -> socket}, Paul's socket map, counted in the body frame (socket k at k x 45
+// degrees from the body's forward: the count it was drawn in).
+const std::map<std::uint32_t, std::map<std::uint32_t, int>> kBodyFrameSockets = {
     {M, {{C, 3}, {A, 4}, {P, 5}}},
     {A, {{M, 0}, {C, 1}, {P, 7}}},
     {P, {{M, 1}, {C, 2}, {A, 3}}},
     {C, {{A, 5}, {P, 6}, {M, 7}}}};
-const std::map<std::uint32_t, evolab::SocketTypes> kTypes = {
+const std::map<std::uint32_t, evolab::SocketTypes> kBodyFrameTypes = {
     {M, {V, V, V, J, J, J, V, V}},
     {A, {J, J, V, V, F, V, V, J}},
     {P, {V, J, J, J, V, V, V, V}},
     {C, {V, V, B, V, V, J, J, J}}};
+// The same map in each cell's own count (D98, 2026-11-28), derived, not pinned: socket 0 toward
+// the cell it grows from (M: its forward, where its placenta would be, body-frame socket 0; A, P
+// and C: M), counted clockwise (right-handed). Clockwise runs right (Paul, 2026-11-28): north ->
+// east, the same way the body frame counts, so a right-handed cell's socket k is the body frame's
+// socket (k + its socket 0's body-frame socket). For the kite: M: C 3, A 4, P 5; A: M 0, C 1,
+// flagellum 4, P 7; P: M 0, C 1, A 2; C: M 0, bud site 3, A 6, P 7 (the mirror of the table the
+// mirrored reading of clockwise gave until 2026-11-28).
+int bodyFrameSocketZero(std::uint32_t cell) {
+  return cell == M ? 0 : kBodyFrameSockets.at(cell).at(M);
+}
+int localSocketOf(std::uint32_t cell, int bodyFrameSocket) {
+  // The body frame counts by positive turns; a right-handed cell counts by countSign(Right).
+  const int sign = evolab::countSign(evolab::Handedness::Right) > 0.0f ? 1 : -1;
+  return ((sign * (bodyFrameSocket - bodyFrameSocketZero(cell))) % 8 + 8) % 8;
+}
+std::map<std::uint32_t, std::map<std::uint32_t, int>> deriveLocalSockets() {
+  std::map<std::uint32_t, std::map<std::uint32_t, int>> out;
+  for (const auto& [cell, neighbours] : kBodyFrameSockets) {
+    for (const auto& [nb, socket] : neighbours) {
+      out[cell][nb] = localSocketOf(cell, socket);
+    }
+  }
+  return out;
+}
+std::map<std::uint32_t, evolab::SocketTypes> deriveLocalTypes() {
+  std::map<std::uint32_t, evolab::SocketTypes> out;
+  for (const auto& [cell, types] : kBodyFrameTypes) {
+    out[cell] = evolab::allVents(types.size());
+    for (int k = 0; k < 8; ++k) {
+      out[cell][static_cast<std::size_t>(localSocketOf(cell, k))] = types[static_cast<std::size_t>(k)];
+    }
+  }
+  return out;
+}
+const std::map<std::uint32_t, std::map<std::uint32_t, int>> kSockets = deriveLocalSockets();
+const std::map<std::uint32_t, evolab::SocketTypes> kTypes = deriveLocalTypes();
 
 bool isDiagonal(std::uint32_t a, std::uint32_t b) {
   return (std::min(a, b) == std::min(M, A) && std::max(a, b) == std::max(M, A)) ||
@@ -147,7 +186,17 @@ struct Room {
     energon.tick(world, 1.0f, kCell, kHeight, 1);
     feedbag.supply(population, energon, kCell, world.tickCount());
     population.tick(world, energon, kCell, kHeight, 1.0f);
+    if (holdContraction) {
+      // Fixture (2026-11-28): the flows the push recorded are cleared, so no bone contracts
+      // (D77) in the next body step; the case measures the passive frame.
+      for (const evolab::Organism& o : population.organisms()) {
+        for (evolab::NeuralAxon& axon : population.findById(o.id)->neuralAxons) {
+          axon.lastCarriedBytes = 0;
+        }
+      }
+    }
   }
+  bool holdContraction = false;
 };
 
 // Every pair of the kite at its rest length (held), within the contact tolerance; the rest
@@ -174,7 +223,7 @@ float requireDiamond(const evolab::Organism& o) {
 }  // namespace
 
 TEST_CASE("kite 1: the gen-0 genome and body: four cells, 12 axons, Paul's socket map and types",
-          "[kite][genome][socket-types]") {
+          "[kite][genome][socket-types][part][gate1]") {
   const evolab::Genome genome = evolab::gen0KiteGenome();
   REQUIRE(genome.morphology.loci.size() == 4);
   CHECK(genome.morphology.loci[0].nodeId == M);
@@ -185,7 +234,32 @@ TEST_CASE("kite 1: the gen-0 genome and body: four cells, 12 axons, Paul's socke
   CHECK(genome.morphology.loci[2].type == evolab::NeuronType::Perceptor);
   CHECK(genome.morphology.loci[3].nodeId == C);
   CHECK(genome.morphology.loci[3].type == evolab::NeuronType::Computer);
-  CHECK(kTypes.at(C)[evolab::kComputerBudSiteSocketSeed] == B);
+  CHECK(kBodyFrameTypes.at(C)[evolab::kComputerBudSiteSocketSeed] == B);
+  // The two maps are one: each cell's socket points where the body-frame socket of the same
+  // neighbour or type points (the genome's frames, D98).
+  {
+    const evolab::Genome g = evolab::gen0KiteGenome();
+    const evolab::GenomeFrames frames = evolab::genomeFrames(g);
+    for (const auto& [cell, neighbours] : kSockets) {
+      const evolab::SocketFrame f = evolab::locusSocketFrame(g, frames, cell);
+      CHECK(f.hand == evolab::Handedness::Right);
+      for (const auto& [nb, socket] : neighbours) {
+        CHECK(std::fabs(kin::normalizeAngle(
+                  evolab::socketLinkTurn(f, static_cast<std::uint8_t>(socket)) -
+                  evolab::hubSocketAngleRad(
+                      0.0f, static_cast<std::uint8_t>(kBodyFrameSockets.at(cell).at(nb))))) <=
+              1.0e-5f);
+      }
+      for (std::uint8_t k = 0; k < 8; ++k) {
+        const std::uint8_t body = evolab::nearestFreeSocket(
+            evolab::linkToLocalTurn(
+                evolab::SocketFrame{0.0f, evolab::testsupport::bodyFrameCountHand()},
+                                    evolab::socketLinkTurn(f, k)), evolab::kRegisterSocketCount,
+            nullptr);
+        CHECK(kTypes.at(cell)[k] == kBodyFrameTypes.at(cell)[body]);
+      }
+    }
+  }
 
   // The genome as authored: one axon each way per pair (D81), each a bone along its source
   // socket, the sides nominal and muscles, the diagonals x sqrt 2 and passive.
@@ -196,8 +270,9 @@ TEST_CASE("kite 1: the gen-0 genome and body: four cells, 12 axons, Paul's socke
     ++perDirection[{a.srcLocusId, a.dstLocusId}];
     CHECK(static_cast<int>(a.srcSocket) == kSockets.at(a.srcLocusId).at(a.dstLocusId));
     CHECK(static_cast<int>(a.dstSocket) == kSockets.at(a.dstLocusId).at(a.srcLocusId));
-    CHECK(std::fabs(kin::normalizeAngle(a.boneAngle - evolab::hubSocketAngleRad(0.0f, a.srcSocket))) <=
-          1.0e-6f);
+    // Its bone along its source socket, in the source cell's own frame (D98).
+    CHECK(std::fabs(kin::normalizeAngle(a.boneAngle - evolab::socketLocalTurn(a.srcSocket, evolab::kRegisterSocketCount))) <=
+          1.0e-5f);
     const bool diag = isDiagonal(a.srcLocusId, a.dstLocusId);
     CHECK(a.boneRestLength == Catch::Approx(diag ? diagonal() : side()).margin(1.0e-6f));
     CHECK(a.boneMuscle);  // every bone a muscle, diagonals included (D90)
@@ -237,10 +312,16 @@ TEST_CASE("kite 1: the gen-0 genome and body: four cells, 12 axons, Paul's socke
     CHECK(t.drive[4] == 0.0f);
   }
   for (const evolab::RegisterTemplate& t : camper.findNode(C)->energyRegister.templates) {
-    CHECK(t.drive[evolab::kComputerBudSiteSocketSeed] == 0.0f);
+    CHECK(t.drive[evolab::testsupport::budSiteSocket(camper, C)] == 0.0f);
   }
-  // The genome read off the body has the same plan.
-  const evolab::Genome read = evolab::extractGenome(camper);
+  // C's bud site in its own count (derived from the body-frame map: body socket 2, east).
+  CHECK(static_cast<int>(evolab::testsupport::budSiteSocket(camper, C)) ==
+        localSocketOf(C, evolab::kComputerBudSiteSocketSeed));
+  // The genome read off the body has the same plan. (The spawn jitters the plan's rest lengths,
+  // which can make P or C hang off A, so the read genome may count them from A: read in the
+  // gen-0 genome's frames, D98.)
+  const evolab::Genome read =
+      evolab::testsupport::inSourceFrames(evolab::extractGenome(camper), genome);
   CHECK(read.fruiting.buildOrder == std::vector<std::uint32_t>{M, A, P, C});
   REQUIRE(read.axons.size() == 12);
   for (const evolab::LocusGenes& l : read.loci) {
@@ -249,7 +330,7 @@ TEST_CASE("kite 1: the gen-0 genome and body: four cells, 12 axons, Paul's socke
 }
 
 TEST_CASE("kite 2: the body is the diamond at spawn and stays it, every bone held",
-          "[kite][kinematics]") {
+          "[kite][kinematics][part][gate2]") {
   SECTION("exact (no spawn jitter): side 1.26, diagonal 1.78, the diamond's corners") {
     evolab::BarrenWorld world(42, 128, evolab::makeTideFromConfig(evolab::SimConfig{}));
     evolab::Organism o =
@@ -281,8 +362,13 @@ TEST_CASE("kite 2: the body is the diamond at spawn and stays it, every bone hel
     }
   }
 
-  SECTION("spawned and fed in the clean room for 3,000 ticks: still the diamond every tick") {
+  SECTION("spawned and fed in the clean room for 3,000 ticks, contraction held: still the "
+          "diamond every tick") {
+    // Fed, the kite's fibres carry energy and its bones contract (D77, 2026-11-28): the shape
+    // changes by design (tests/unit/test_contraction.cpp). Here the recorded flows are cleared
+    // each tick, so the passive frame is what is held.
     Room room;
+    room.holdContraction = true;
     requireDiamond(*room.camper());
     float worst = 0.0f;
     float startX = room.camper()->rootWorldX();
@@ -303,7 +389,7 @@ TEST_CASE("kite 2: the body is the diamond at spawn and stays it, every bone hel
 }
 
 TEST_CASE("kite 3: bones of one body never touch each other; they still collide with cells",
-          "[kite][collision][steric]") {
+          "[kite][collision][steric][part][gate1]") {
   Room room;
   for (int t = 0; t < 50; ++t) {
     room.step();
@@ -384,7 +470,7 @@ TEST_CASE("kite 3: bones of one body never touch each other; they still collide 
 
 TEST_CASE("kite 4: build order M, A, P, C; the plan places A off M by the diagonal, P off M at "
           "M 5 and C off M at M 3",
-          "[kite][budding][genome]") {
+          "[kite][budding][genome][part][gate1]") {
   const evolab::Genome genome = evolab::gen0KiteGenome();
   CHECK(genome.fruiting.buildOrder == std::vector<std::uint32_t>{M, A, P, C});
   CHECK(evolab::genomeLocus(genome, genome.fruiting.buildOrder.back())->type ==
@@ -453,7 +539,7 @@ TEST_CASE("kite 4: build order M, A, P, C; the plan places A off M by the diagon
 
 TEST_CASE("kite 5: the child grows back from its mouth (D88) and the placenta feeds only its "
           "mouth (D89); a born child is the kite",
-          "[kite][budding][fruiting][growth]") {
+          "[kite][budding][fruiting][growth][part][gate2]") {
   // Exact copy, forced start at the computer's bud site (socket 2, east), the placenta given every
   // step's store: the plan as the genome writes it, at rest.
   Room room;
@@ -466,14 +552,18 @@ TEST_CASE("kite 5: the child grows back from its mouth (D88) and the placenta fe
   const std::uint32_t placentaId = mother.buds.front().placentaNodeId;
   const evolab::NeuralAxon* cord = mother.findNeuralAxonById(mother.buds.front().cordAxonId);
   REQUIRE(cord != nullptr);
-  CHECK(cord->srcSocket == 2);
+  // The bud site and the placenta's plan, read off the genes (gen-0: socket 2; feed socket 2,
+  // junctions 2 and 6, the hungry drive on 2; were literals). kite 1 pins the gen-0 values.
+  const std::uint8_t site = evolab::testsupport::budSiteSocket(*room.camper(), C);
+  const evolab::PlacentaSockets plan = evolab::testsupport::plannedPlacenta(*room.camper());
+  CHECK(cord->srcSocket == site);
   // The placenta's plan sockets (D89): its cord's end and one feed socket, along the cord.
-  CHECK(mother.buds.front().placentaFeedSocket == 2);
+  CHECK(mother.buds.front().placentaFeedSocket == plan.feed);
   {
     const evolab::SkeletonNode& placenta = *mother.findNode(placentaId);
-    CHECK(placenta.socketTypes == evolab::SocketTypes{V, V, J, V, V, V, J, V});
+    CHECK(placenta.socketTypes == evolab::testsupport::plannedPlacentaTypes(plan));
     CHECK(placenta.energyRegister.templates.at(0).drive ==
-          std::array<float, 8>{0, 0, 1, 0, 0, 0, 0, 0});
+          evolab::testsupport::plannedPlacentaFeedDrive(plan));
   }
 
   const auto feedStore = [&] {
@@ -492,7 +582,7 @@ TEST_CASE("kite 5: the child grows back from its mouth (D88) and the placenta fe
     CHECK(dist(m, placenta) == Catch::Approx(side()).margin(1.0e-4f));
     const evolab::NeuralAxon* feed = mother.findNeuralAxon(placentaId, childM);
     REQUIRE(feed != nullptr);
-    CHECK(feed->srcSocket == 2);
+    CHECK(feed->srcSocket == plan.feed);
     CHECK(feed->dstSocket == 0);
     CHECK(mother.findNeuralAxon(childM, placentaId) == nullptr);  // no return axon (D89)
     const float socket0 = evolab::frameTurnToWorldDirection(
@@ -547,7 +637,8 @@ TEST_CASE("kite 5: the child grows back from its mouth (D88) and the placenta fe
   // may dangle (QA M7, 2026-11-27).
   const evolab::NeuralAxon* cordNow = mother.findNeuralAxonById(mother.buds.front().cordAxonId);
   REQUIRE(cordNow != nullptr);
-  const float cordWorld = evolab::frameTurnToWorldDirection(mother, C, cordNow->boneAngle);
+  const float cordWorld = evolab::frameTurnToWorldDirection(
+      mother, C, evolab::axonBoneLinkTurn(mother, *cordNow, C));  // its bone through C's frame
   CHECK(std::fabs(kin::normalizeAngle(std::atan2(nx, nz) - cordWorld - 3.14159265f)) <= 1.0e-3f);
   // The placenta has exactly one feed axon, into the first-built cell, and no axon from a child
   // cell: its axons are the cord and that feed.
@@ -589,14 +680,28 @@ TEST_CASE("kite 5: the child grows back from its mouth (D88) and the placenta fe
   REQUIRE(released);
   REQUIRE(born.nodes.size() == 4);
   CHECK(born.neuralAxons.size() == 12);
+  // The born child is the bud genome built (an exact copy of the genome read off the mother,
+  // which may count P or C from A when the spawn jitter made that side the shorter: D98), every
+  // cell at its genome frame (it was socket frame 0 for every cell before D98).
+  const evolab::GenomeFrames budFrames = evolab::genomeFrames(bud.genome);
+  const auto socketIn = [&](std::uint32_t cell, std::uint32_t other) {
+    for (const evolab::AxonGenes& g : bud.genome.axons) {
+      if (g.srcLocusId == cell && g.dstLocusId == other) {
+        return static_cast<int>(g.srcSocket);
+      }
+    }
+    return -1;
+  };
   for (const auto& [cell, neighbours] : kSockets) {
     INFO("cell " << cell);
     const evolab::SkeletonNode* node = born.findNode(cell);
     REQUIRE(node != nullptr);
-    CHECK(node->socketTypes == kTypes.at(cell));
-    CHECK(node->socketFrameTurn == 0.0f);
-    for (const auto& [other, socket] : neighbours) {
+    CHECK(node->socketTypes == evolab::genomeLocusGenes(bud.genome, cell)->socketTypes);
+    CHECK(node->socketFrameTurn == evolab::locusSocketFrame(bud.genome, budFrames, cell).turn);
+    for (const auto& [other, bodySocket] : neighbours) {
       INFO("neighbour " << other);
+      (void)bodySocket;
+      const int socket = socketIn(cell, other);
       const evolab::NeuralAxon* out = born.findNeuralAxon(cell, other);
       const evolab::NeuralAxon* in = born.findNeuralAxon(other, cell);
       REQUIRE(out != nullptr);
@@ -604,7 +709,7 @@ TEST_CASE("kite 5: the child grows back from its mouth (D88) and the placenta fe
       CHECK(static_cast<int>(out->srcSocket) == socket);
       CHECK(static_cast<int>(in->dstSocket) == socket);
       // Its bones are the genome's own turns again (in the child's frame).
-      CHECK(evolab::boneEndSocket(*out, cell) == socket);
+      CHECK(evolab::boneEndSocket(born, *out, cell) == socket);
     }
   }
   for (const evolab::NeuralAxon& a : born.neuralAxons) {

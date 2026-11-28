@@ -142,6 +142,21 @@ CliArgs parseCliArgs(int argc, char** argv) {
       args.debugIntervalMs = parseDebugIntervalMs(argv[++i]);
     } else if (arg == "--feedbag" || arg == "--feedbag-oracle") {
       args.feedbag = true;
+    } else if (arg == "--genome") {
+      if (i + 1 >= argc) {
+        throw std::runtime_error("Missing value for --genome");
+      }
+      args.genomePath = argv[++i];
+    } else if (arg == "--save-genomes") {
+      if (i + 1 >= argc) {
+        throw std::runtime_error("Missing value for --save-genomes");
+      }
+      args.saveGenomesDir = argv[++i];
+    } else if (arg == "--save-gen0-genome") {
+      if (i + 1 >= argc) {
+        throw std::runtime_error("Missing value for --save-gen0-genome");
+      }
+      args.saveGen0GenomePath = argv[++i];
     } else if (arg == "--render-debug") {
       args.renderDebug = true;
     } else {
@@ -170,6 +185,9 @@ void printHelp() {
             << "  --debug MS           Session debug log interval (evo-lab.session.log)\n"
             << "  --feedbag            Feedbag harness: keep food at the first camper's mouth\n"
             << "  --render-debug       Billboards-only campers; cap energon draw for clarity\n"
+            << "  --genome PATH        Headless: seed every organism from this genome file\n"
+            << "  --save-genomes DIR   Headless: at the end, save every live organism's genome\n"
+            << "  --save-gen0-genome P Write the gen-0 kite's genome (spawn seed --seed) and exit\n"
             << "  --exit               Exit after headless run (for smoke tests)\n"
             << "  --version            Print version and exit\n"
             << "  --help               Show this help\n\n"

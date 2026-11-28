@@ -160,7 +160,7 @@ void endowPlacenta(evolab::Organism& o, std::size_t units) {
 
 }  // namespace
 
-TEST_CASE("rent 1: prices derive from existing constants and the bone's length", "[rent][cost]") {
+TEST_CASE("rent 1: prices derive from existing constants and the bone's length", "[rent][cost][part][gate1]") {
   using namespace evolab;
   // D84: 8 for a nominal bone, 8 x sqrt 2 for the kite's diagonal; the cell stays 8.
   CHECK(stem::lengthBuildCost(side()) == static_cast<float>(kParthenogenesisStepBasalCost));
@@ -189,7 +189,7 @@ TEST_CASE("rent 1: prices derive from existing constants and the bone's length",
 
 TEST_CASE("rent 2: a build step pays 8 for its cell and 8 x length / 1.26 for each bone and axon; "
           "booked as structural mass and released whole at death",
-          "[rent][cost][budding]") {
+          "[rent][cost][budding][part][gate1]") {
   // The kite's bud (exact copy, forced start at the computer's bud site, as kite 4): step 1 hangs
   // M off the placenta (every bone nominal, 1.26), step 2 places A off M by the diagonal (1.78).
   Room room;
@@ -362,7 +362,7 @@ TEST_CASE("rent 2: a build step pays 8 for its cell and 8 x length / 1.26 for ea
 
 TEST_CASE("rent 3: an axon's rent is 1 x length / 1.26 a tick in the mean (1.41 on the diagonal), "
           "paid by its receiver, the ledger balanced",
-          "[rent][upkeep]") {
+          "[rent][upkeep][part][gate1]") {
   // Cell 2 receives one axon from cell 1; cell 1 receives none. Both pay basal and socket rent
   // alike, so what cell 2 pays more is the axon's rent.
   const auto measure = [](float dx, float dz, int ticks, std::uint64_t seed) {
@@ -418,7 +418,7 @@ TEST_CASE("rent 3: an axon's rent is 1 x length / 1.26 a tick in the mean (1.41 
 
 TEST_CASE("rent 4: the hop loss is 3% x length / 1.26 in the mean: 3% on a 1.26 axon, 4.24% on a "
           "1.78 one",
-          "[rent][push][heat]") {
+          "[rent][push][heat][part][gate1]") {
   const auto measure = [](float dx, float dz) {
     evolab::Organism o = body({plainCell(1, 0, 0, 200000), plainCell(2, dx, dz, 0)}, {{1, 2}});
     evolab::NeuralAxon& axon = o.neuralAxons.front();
@@ -426,7 +426,7 @@ TEST_CASE("rent 4: the hop loss is 3% x length / 1.26 in the mean: 3% on a 1.26 
     evolab::RegisterTemplate t;
     t.expected.fill(3.5f);
     t.width = 7.0f;
-    t.drive = {};
+    t.drive.fill(0.0f);
     t.drive[axon.srcSocket] = 1.0f;
     o.findNode(1)->energyRegister.templates = {t};
     std::uint64_t carried = 0;
@@ -464,7 +464,7 @@ TEST_CASE("rent 4: the hop loss is 3% x length / 1.26 in the mean: 3% on a 1.26 
 }
 
 TEST_CASE("rent 5: every socket pays 0.03 a tick, wired or sealed: 0.24 for 8 sockets",
-          "[rent][upkeep]") {
+          "[rent][upkeep][part][gate1]") {
   // A lone cell (no axon, no register, no taste): it pays basal 1 and its 8 sockets' rent.
   evolab::Organism o = body({plainCell(1, 0, 0, 200000)}, {});
   evolab::EnergonField field(42);
@@ -493,7 +493,7 @@ TEST_CASE("rent 5: every socket pays 0.03 a tick, wired or sealed: 0.24 for 8 so
 }
 
 TEST_CASE("rent 6: the gen-0 kite's rent by cell, and the world ledger drift 0 every tick",
-          "[rent][kite][ledger]") {
+          "[rent][kite][ledger][part][gate1]") {
   Room room;
   const evolab::Organism& kite = *room.camper();
   double bodyBefore = 0.0;
@@ -548,7 +548,7 @@ TEST_CASE("rent 6: the gen-0 kite's rent by cell, and the world ledger drift 0 e
 }
 
 TEST_CASE("rent 7: an axon's grace scales with its length and a heritable gene (D95)",
-          "[rent][upkeep][genome]") {
+          "[rent][upkeep][genome][part][gate1]") {
   using namespace evolab;
   // The debt an axon tolerates: 8 (the old threshold) x length / 1.26 x its grace gene.
   NeuralAxon nominal;
@@ -594,7 +594,7 @@ TEST_CASE("rent 7: an axon's grace scales with its length and a heritable gene (
 
 TEST_CASE("rent 8: the grace gene is seeded, built, extracted, copied with jitter and "
           "round-trips (D95)",
-          "[rent][genome]") {
+          "[rent][genome][part][gate1]") {
   using namespace evolab;
   // Gen-0: seed 1, jittered like the other positive axon genes.
   Room room;
@@ -661,7 +661,7 @@ TEST_CASE("rent 8: the grace gene is seeded, built, extracted, copied with jitte
 }
 
 TEST_CASE("rent 9: socket rent is basal (D96): debt, death and the one-tick reserve count it",
-          "[rent][upkeep]") {
+          "[rent][upkeep][part][gate1]") {
   using namespace evolab;
   SkeletonNode cell;
   CHECK(stem::cellBasalPerTick(cell) ==
@@ -686,7 +686,7 @@ TEST_CASE("rent 9: socket rent is basal (D96): debt, death and the one-tick rese
   RegisterTemplate t;
   t.expected.fill(3.5f);
   t.width = 7.0f;
-  t.drive = {};
+  t.drive.fill(0.0f);
   for (const NeuralAxon& a : o.neuralAxons) {
     t.drive[a.srcSocket] = 1.0f;
   }

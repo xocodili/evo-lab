@@ -3,7 +3,9 @@
 #include "sim/AxonBones.hpp"
 #include "sim/CellConstants.hpp"
 #include "sim/GrowthPlacement.hpp"
+#include "sim/LocalFrames.hpp"
 #include "sim/NeuralAxon.hpp"
+#include "sim/NeuronSignal.hpp"
 #include "sim/Organism.hpp"
 #include "sim/StemPhysics.hpp"
 #include "sim/StemPhysicsConstants.hpp"
@@ -35,7 +37,17 @@ float jitterSigned(float value, float rate, Rng& rng) {
 
 // --- Energy register genes (push v2, D57) ----------------------------------------------------
 
-constexpr float kByteScale = static_cast<float>(kNeuronConfidenceMax);
+// A template's pattern and width are on the signal-level scale, 0..kSignalLevelMax (64 levels,
+// D60/D69).
+constexpr float kByteScale = static_cast<float>(kSignalLevelMax);
+// The gen-0 register seeds in StemPhysicsConstants.hpp are written on the 8-level scale signals
+// had before D60/D69 (0..kNeuronConfidenceMax = 7). They are carried over mechanically, times
+// 63 / 7 = 9, so every old level b is the new level 9b and a gen-0 template matches the rescaled
+// pattern exactly as it matched the old one (D68 seeds, nothing re-chosen). Drives are not levels
+// and are not rescaled.
+constexpr float kLegacySeedLevelScale =
+    static_cast<float>(kSignalLevelMax) / static_cast<float>(kNeuronConfidenceMax);
+constexpr float levelSeed(float oldScaleValue) { return oldScaleValue * kLegacySeedLevelScale; }
 // Engineering guard on a template's width (a width of 0 would divide by zero).
 constexpr float kMinTemplateWidth = 1.0e-2f;
 
@@ -220,6 +232,32 @@ bool contains(const std::vector<std::uint32_t>& ids, std::uint32_t id) {
   return std::find(ids.begin(), ids.end(), id) != ids.end();
 }
 
+// A locus's socket count (D92; the base if the locus has no genes).
+std::size_t locusSocketCount(const Genome& genome, std::uint32_t locusId) {
+  const LocusGenes* genes = genomeLocusGenes(genome, locusId);
+  return genes != nullptr ? socketCount(*genes) : kRegisterSocketCount;
+}
+
+// Sockets of `cellId` held by an axon end of the genome (optionally leaving out the ends of the
+// axons between cellId and `except`).
+SocketMask genomeTakenSockets(const Genome& genome, std::uint32_t cellId,
+                              std::uint32_t except = 0) {
+  SocketMask taken(locusSocketCount(genome, cellId), false);
+  for (const AxonGenes& g : genome.axons) {
+    if (except != 0 && ((g.srcLocusId == cellId && g.dstLocusId == except) ||
+                        (g.dstLocusId == cellId && g.srcLocusId == except))) {
+      continue;
+    }
+    if (g.srcLocusId == cellId && g.srcSocket < taken.size()) {
+      taken[g.srcSocket] = true;
+    }
+    if (g.dstLocusId == cellId && g.dstSocket < taken.size()) {
+      taken[g.dstSocket] = true;
+    }
+  }
+  return taken;
+}
+
 std::uint32_t maxLocusId(const Genome& genome) {
   std::uint32_t maxId = 0;
   for (const StemLocusSpec& locus : genome.morphology.loci) {
@@ -250,6 +288,10 @@ constexpr float kDuplicateBoneAngleJitter = 0.35f;
 
 constexpr float kHalfTurn = 3.14159265358979323846f;
 
+bool axonJoins(const AxonGenes& a, std::uint32_t x, std::uint32_t y) {
+  return (a.srcLocusId == x && a.dstLocusId == y) || (a.srcLocusId == y && a.dstLocusId == x);
+}
+
 void deleteLocus(Genome& genome, std::uint32_t id) {
   auto& loci = genome.morphology.loci;
   loci.erase(std::remove_if(loci.begin(), loci.end(),
@@ -271,20 +313,26 @@ void deleteLocus(Genome& genome, std::uint32_t id) {
 // A duplicated or inserted locus is seated on its attach cell at the nearest socket that has room
 // in the planned layout of the child (GrowthPlacement.hpp: plannedLayout, the geometry the genome
 // describes, not any body's current pose). The search starts at the reference socket and runs
-// around the clock in the genome's hand: right-handed clockwise (socket - 1, - 2, ...),
-// left-handed anticlockwise. A socket has room when
+// around the clock along the attach cell's count (D98: socket + 1, + 2, ...; right-handed
+// clockwise, left-handed anticlockwise, as D67 had it). A socket has room when
 //   - it is empty in the layout (no axon end of the attach cell in it: socketEmpty), and
 //   - a cell one bone length out along it is clear of the planned body with the normal collision
 //     radii (growthSpotClear: the new cell and its bone against every cell and tree-bone capsule),
 //     and
-//   - with the new cell and all its bones in place (the layout re-built, since its bones can
-//     change the tree), the new cell and its bones overlap nothing (newCellClear, the test a
-//     fruiting build step makes).
+//   - with the new cell and its seat in place (its bones to the attach cell; the layout re-built,
+//     since they can change the tree), the new cell and those bones overlap nothing (newCellClear,
+//     the test a fruiting build step makes for the cell itself).
+// D67 stands for the cell itself (D99, 2026-11-28): its other axons do not decide its seat; each
+// grows by ray cast when it is placed (AxonGrowth.hpp), so one blocked by another cell (a
+// duplicate's by its original) ends wired into that cell or loose. Until 2026-11-28 every bone of
+// the new cell had to be clear here, and no duplicate of a gen-0 kite cell could be seated.
 // The new cell's bone to its attach cell runs along the socket at that bone's rest length; every
 // other bone of it takes the straight rest geometry between its two cells in the layout (as the
 // gen-0 long-range wires do), so the bones agree with each other and whichever of them the tree
-// takes puts the cell on the same spot. If no socket has room the locus is not inserted (the copy
-// error is lost). No draws.
+// takes puts the cell on the same spot. The new cell counts from its attach cell (D98): its
+// socket 0 faces it, and its bones are written in that frame. If no socket has room the locus is
+// not inserted and the copy reports it (GenomeCopyReport::lociUnseated): the duplication fails
+// and the bud dies (D67, D99, Q24). No draws.
 
 struct NewLocusSeat {
   std::uint8_t socket = kNoSocket;
@@ -292,7 +340,8 @@ struct NewLocusSeat {
   float z = 0.0f;
 };
 
-// The rest-geometry bone from (sx, sz) to (dx, dz): length and direction as a turn from the frame.
+// The rest-geometry bone from (sx, sz) to (dx, dz): length and direction as a turn from the
+// genome's frame (a link-frame turn; localiseNewLocusBones writes it in its source's frame).
 void straightBone(float sx, float sz, float dx, float dz, AxonGenes& a) {
   const float vx = dx - sx;
   const float vz = dz - sz;
@@ -300,16 +349,16 @@ void straightBone(float sx, float sz, float dx, float dz, AxonGenes& a) {
   a.boneAngle = normalizeAngle(std::atan2(vx, vz));
 }
 
-// Give `axons` (each with `newId` at one end) the bones of a cell at (x, z) on `layout`: along
-// `socketAngle` on the attach pair (each keeps its own rest length), straight to every other
-// neighbour.
+// Give `axons` (each with `newId` at one end) the bones of a cell at (x, z) on `layout`, as
+// link-frame turns: along `socketAngle` (link frame) on the attach pair (each keeps its own rest
+// length), straight to every other neighbour.
 void boneNewLocusAxons(const Organism& layout, std::uint32_t newId, std::uint32_t attachId,
                        float socketAngle, float x, float z, std::vector<AxonGenes>& axons) {
   for (AxonGenes& a : axons) {
     const bool out = a.srcLocusId == newId;
     const std::uint32_t other = out ? a.dstLocusId : a.srcLocusId;
-    if (other == newId) {
-      continue;  // a self-loop on the new cell: no bone to seat
+    if (other == newId || other == 0) {
+      continue;  // a self-loop on the new cell, or an unended gene (D102): no bone to seat
     }
     if (other == attachId) {
       // attach -> new runs along the socket; new -> attach the other way.
@@ -328,6 +377,25 @@ void boneNewLocusAxons(const Organism& layout, std::uint32_t newId, std::uint32_
   }
 }
 
+// The new cell's frame (D98): its socket 0 faces its attach cell, along the seat's socket.
+SocketFrame newLocusFrame(const Genome& genome, float socketAngle) {
+  return SocketFrame{normalizeAngle(socketAngle + kHalfTurn), genome.organism.handedness};
+}
+
+// Write the bones of `axons` (link-frame turns from boneNewLocusAxons) in their source cells'
+// frames: the new cell's (`newFrame`) or an existing cell's (`frames`).
+void localiseNewLocusBones(const Genome& genome, const GenomeFrames& frames, std::uint32_t newId,
+                           const SocketFrame& newFrame, std::vector<AxonGenes>& axons) {
+  for (AxonGenes& a : axons) {
+    if (a.dstLocusId == 0) {
+      continue;  // an unended gene (D102) keeps its turn in its source's count
+    }
+    const SocketFrame src =
+        a.srcLocusId == newId ? newFrame : locusSocketFrame(genome, frames, a.srcLocusId);
+    a.boneAngle = linkToLocalTurn(src, a.boneAngle);
+  }
+}
+
 // Find the seat (rule above). `axons` are the new locus's axons (src or dst = newId), bones
 // unset; `restLength` the attach bone's.
 bool findNewLocusSeat(const Genome& genome, std::uint32_t attachId, std::uint8_t startSocket,
@@ -342,14 +410,15 @@ bool findNewLocusSeat(const Genome& genome, std::uint32_t attachId, std::uint8_t
   if (attach == nullptr) {
     return false;
   }
-  const int step = handSocketStep(genome.organism.handedness);
-  const int n = static_cast<int>(kWorldHubSocketCount);
+  const GenomeFrames frames = genomeFrames(genome);
+  const std::size_t count = socketCount(*attach);
+  const int n = static_cast<int>(count);
   for (int k = 0; k < n; ++k) {
-    const auto socket = static_cast<std::uint8_t>(((static_cast<int>(startSocket) + k * step) % n + n) % n);
+    const std::uint8_t socket = socketAlongCount(startSocket, k, count);
     if (!socketEmpty(layout, attachId, socket)) {
       continue;
     }
-    const float angle = hubSocketAngleRad(0.0f, socket);
+    const float angle = socketLinkTurn(cellSocketFrame(*attach), socket);
     const float x = attach->worldX + std::sin(angle) * restLength;
     const float z = attach->worldZ + std::cos(angle) * restLength;
     if (!growthSpotClear(layout, attachId, x, z, kWorldCellSize)) {
@@ -363,12 +432,15 @@ bool findNewLocusSeat(const Genome& genome, std::uint32_t attachId, std::uint8_t
     cell.alive = true;
     cell.worldX = x;
     cell.worldZ = z;
+    setCellSocketFrame(cell, newLocusFrame(genome, angle));
     trial.nodes.push_back(cell);
     std::vector<AxonGenes> boned = axons;
     boneNewLocusAxons(layout, newId, attachId, angle, x, z, boned);
+    localiseNewLocusBones(genome, frames, newId, newLocusFrame(genome, angle), boned);
     for (const AxonGenes& a : boned) {
-      if (trial.findNode(a.srcLocusId) == nullptr || trial.findNode(a.dstLocusId) == nullptr) {
-        continue;
+      if (!axonJoins(a, newId, attachId) || trial.findNode(a.srcLocusId) == nullptr ||
+          trial.findNode(a.dstLocusId) == nullptr) {
+        continue;  // only the seat: the other axons grow by ray cast at placement (D99)
       }
       NeuralAxon axon = buildAxon(a, a.srcLocusId, a.dstLocusId);
       axon.srcSocket = 0;  // sockets play no part in the room test
@@ -389,28 +461,31 @@ bool findNewLocusSeat(const Genome& genome, std::uint32_t attachId, std::uint8_t
 
 // The socket at `cellId` of its axon end toward `other` in the genome (kNoSocket if none).
 std::uint8_t genomeEndSocket(const Genome& genome, std::uint32_t cellId, std::uint32_t other) {
+  const std::size_t count = locusSocketCount(genome, cellId);
   for (const AxonGenes& a : genome.axons) {
-    if (a.srcLocusId == cellId && a.dstLocusId == other && a.srcSocket < kWorldHubSocketCount) {
+    if (a.srcLocusId == cellId && a.dstLocusId == other && a.srcSocket < count) {
       return a.srcSocket;
     }
-    if (a.dstLocusId == cellId && a.srcLocusId == other && a.dstSocket < kWorldHubSocketCount) {
+    if (a.dstLocusId == cellId && a.srcLocusId == other && a.dstSocket < count) {
       return a.dstSocket;
     }
   }
   return kNoSocket;
 }
 
-// Seat the new locus's ends on its neighbours: at the attach cell the seat's socket; at every
-// other neighbour the free socket nearest the bone's direction there (ties by the hand). Its own
-// ends keep the sockets they carry (a duplicate: the source's, so its register still routes by
-// the same sockets; an inserted cell: set by the caller).
+// Seat the new locus's ends on its neighbours (`axons` with link-frame bones): at the attach cell
+// the seat's socket; at every other neighbour the free socket nearest the bone's direction in
+// that neighbour's frame (ties along its count). Its own ends keep the sockets they carry (a
+// duplicate: the source's, so its register still routes by the same sockets, in its own count;
+// an inserted cell: set by the caller).
 void seatNewLocusNeighbourEnds(const Genome& genome, std::uint32_t newId, std::uint32_t attachId,
                                std::uint8_t attachSocket, std::vector<AxonGenes>& axons) {
+  const GenomeFrames frames = genomeFrames(genome);
   std::vector<std::pair<std::uint32_t, std::uint8_t>> seated;  // neighbour -> socket there
   for (AxonGenes& a : axons) {
     const bool out = a.srcLocusId == newId;
     const std::uint32_t other = out ? a.dstLocusId : a.srcLocusId;
-    if (other == newId) {
+    if (other == newId || other == 0) {
       continue;
     }
     std::uint8_t& socket = out ? a.dstSocket : a.srcSocket;
@@ -423,24 +498,18 @@ void seatNewLocusNeighbourEnds(const Genome& genome, std::uint32_t newId, std::u
     if (other == attachId) {
       socket = attachSocket;
     } else {
-      bool taken[kWorldHubSocketCount] = {};
-      for (const AxonGenes& g : genome.axons) {
-        if (g.srcLocusId == other && g.srcSocket < kWorldHubSocketCount) {
-          taken[g.srcSocket] = true;
-        }
-        if (g.dstLocusId == other && g.dstSocket < kWorldHubSocketCount) {
-          taken[g.dstSocket] = true;
-        }
-      }
+      const SocketMask taken = genomeTakenSockets(genome, other);
       const float fromOther = out ? normalizeAngle(a.boneAngle + kHalfTurn) : a.boneAngle;
-      socket = nearestFreeSocket(fromOther, taken, genome.organism.handedness);
+      socket = nearestFreeSocket(
+          linkToLocalTurn(locusSocketFrame(genome, frames, other), fromOther), taken.size(),
+          &taken);
     }
     seated.emplace_back(other, socket);
   }
 }
 
 bool duplicateLocus(Genome& genome, std::uint32_t sourceId, Rng& rng,
-                    const PlacentaPlan& placenta) {
+                    const PlacentaPlan& placenta, bool* noRoom = nullptr) {
   const StemLocusSpec* source = genomeLocus(genome, sourceId);
   const LocusGenes* sourceGenes = genomeLocusGenes(genome, sourceId);
   if (source == nullptr || sourceGenes == nullptr ||
@@ -485,8 +554,8 @@ bool duplicateLocus(Genome& genome, std::uint32_t sourceId, Rng& rng,
   for (const AxonGenes& a : genome.axons) {
     const bool out = a.srcLocusId == sourceId;
     const bool in = a.dstLocusId == sourceId;
-    if (out == in) {
-      continue;
+    if (out == in || (out && a.dstLocusId == 0)) {
+      continue;  // a self-loop, or an unended gene (D102): no neighbour
     }
     const std::uint32_t other = out ? a.dstLocusId : a.srcLocusId;
     auto it = std::find_if(edges.begin(), edges.end(), [&](const Edge& e) { return e.other == other; });
@@ -510,26 +579,35 @@ bool duplicateLocus(Genome& genome, std::uint32_t sourceId, Rng& rng,
   const std::uint32_t attachId = attach->other;
   const float restLength = attach->sum / static_cast<float>(attach->count);
   std::uint8_t start = genomeEndSocket(genome, attachId, sourceId);
-  if (start >= kWorldHubSocketCount) {
+  if (start >= locusSocketCount(genome, attachId)) {
     start = 0;
   }
   NewLocusSeat seat;
   if (!findNewLocusSeat(genome, attachId, start, restLength, newId, source->type, axons, seat,
                         placenta)) {
-    return false;  // no socket has room: the duplication is lost (Paul, D67)
+    // No socket has room: the duplication fails (D67) and the bud dies (D99, Q24, Paul
+    // 2026-11-28): the copy reports it (GenomeCopyReport::lociUnseated); the genome is unchanged.
+    if (noRoom != nullptr) {
+      *noRoom = true;
+    }
+    return false;
   }
   Organism layout;
   plannedLayout(genome, attachId, layout, placenta);
-  boneNewLocusAxons(layout, newId, attachId, hubSocketAngleRad(0.0f, seat.socket), seat.x, seat.z,
-                    axons);
+  const SkeletonNode* attachCell = layout.findNode(attachId);
+  const float angle =
+      attachCell != nullptr ? socketLinkTurn(cellSocketFrame(*attachCell), seat.socket) : 0.0f;
+  boneNewLocusAxons(layout, newId, attachId, angle, seat.x, seat.z, axons);
   seatNewLocusNeighbourEnds(genome, newId, attachId, seat.socket, axons);
+  localiseNewLocusBones(genome, genomeFrames(genome), newId, newLocusFrame(genome, angle), axons);
   genome.axons.insert(genome.axons.end(), axons.begin(), axons.end());
   genome.morphology.loci.push_back(copySpec);
   genome.loci.push_back(copyGenes);
   return true;
 }
 
-bool insertLocus(Genome& genome, std::uint32_t sourceId, Rng& rng, const PlacentaPlan& placenta) {
+bool insertLocus(Genome& genome, std::uint32_t sourceId, Rng& rng, const PlacentaPlan& placenta,
+                 bool* noRoom = nullptr) {
   const LocusGenes* sourceGenes = genomeLocusGenes(genome, sourceId);
   if (sourceGenes == nullptr || genome.morphology.loci.size() >= kOrganismCellCeiling) {
     return false;
@@ -552,20 +630,24 @@ bool insertLocus(Genome& genome, std::uint32_t sourceId, Rng& rng, const Placent
   if (genome.axons.size() >= kOrganismAxonCeiling) {
     return false;  // a cell with no bone could not be seated: the insertion is lost
   }
-  const bool none[kWorldHubSocketCount] = {};
-  const std::uint8_t start = nearestFreeSocket(drawn, none, genome.organism.handedness);
+  // The drawn turn names the first socket in the source's own count (D98).
+  const std::size_t sourceCount = socketCount(*sourceGenes);
+  const std::uint8_t start = nearestFreeSocket(drawn, sourceCount, nullptr);
   std::vector<AxonGenes> axons{bone};
   NewLocusSeat seat;
   if (!findNewLocusSeat(genome, sourceId, start, bone.boneRestLength, newId, type, axons, seat,
                         placenta)) {
-    return false;  // no socket has room: the insertion is lost (Paul, D67)
+    // No socket has room: as a duplicate (D67, D99), the new cell fails and the bud dies.
+    if (noRoom != nullptr) {
+      *noRoom = true;
+    }
+    return false;
   }
-  const float angle = hubSocketAngleRad(0.0f, seat.socket);
-  axons.front().boneAngle = normalizeAngle(angle);
+  // Its bone runs along the seat's socket (in the source's count, exactly), and the new cell
+  // counts from its attach cell (D98): its end there is its socket 0.
+  axons.front().boneAngle = socketLocalTurn(seat.socket, sourceCount);
   axons.front().srcSocket = seat.socket;
-  // The new cell's end: the socket nearest the bone's direction back to its attach cell.
-  axons.front().dstSocket =
-      nearestFreeSocket(normalizeAngle(angle + kHalfTurn), none, genome.organism.handedness);
+  axons.front().dstSocket = nearestFreeSocket(0.0f, socketCount(genes), nullptr);
   genome.morphology.loci.push_back({newId, type});
   genome.loci.push_back(genes);
   genome.axons.push_back(axons.front());
@@ -583,8 +665,8 @@ void mutateAxon(Genome& genome, std::size_t index, StructuralOp op) {
       }
       return;
     case StructuralOp::Insertion: {
-      if (genome.axons.size() >= kOrganismAxonCeiling) {
-        return;
+      if (genome.axons.size() >= kOrganismAxonCeiling || genome.axons[index].dstLocusId == 0) {
+        return;  // (an unended gene, D102, has no other end to run back from: the error is lost)
       }
       // The reversed copy of an axon (B -> A from A -> B). If a B -> A already exists the copy
       // is its twin (D46, 2026-11-26: duplicate axons are a feature; duplicate a cord, reverse
@@ -592,15 +674,22 @@ void mutateAxon(Genome& genome, std::size_t index, StructuralOp op) {
       AxonGenes reversed = genome.axons[index];
       std::swap(reversed.srcLocusId, reversed.dstLocusId);
       std::swap(reversed.srcSocket, reversed.dstSocket);  // the same ends, the same sockets
-      // The same bone, run the other way.
-      reversed.boneAngle = normalizeAngle(reversed.boneAngle + kHalfTurn);
+      // The same bone, run the other way, written in its new source's frame (D98).
+      {
+        const GenomeFrames frames = genomeFrames(genome);
+        const float out = localToLinkTurn(locusSocketFrame(genome, frames, reversed.dstLocusId),
+                                          genome.axons[index].boneAngle);
+        reversed.boneAngle = linkToLocalTurn(locusSocketFrame(genome, frames, reversed.srcLocusId),
+                                             normalizeAngle(out + kHalfTurn));
+      }
       genome.axons.push_back(reversed);
       return;
     }
   }
 }
 
-void applyStructuralErrors(Genome& genome, float rate, Rng& rng, const PlacentaPlan& placenta) {
+void applyStructuralErrors(Genome& genome, float rate, Rng& rng, const PlacentaPlan& placenta,
+                           GenomeCopyReport* report) {
   if (rate <= 0.0f) {
     return;
   }
@@ -616,19 +705,30 @@ void applyStructuralErrors(Genome& genome, float rate, Rng& rng, const PlacentaP
     if (!rng.chance(rate) || genomeLocus(genome, id) == nullptr) {
       continue;
     }
-    switch (drawStructuralOp(rng)) {
+    // A cell whose attachment the error changes is re-expressed in its new frame (D98).
+    const GenomeFrames before = genomeFrames(genome);
+    const StructuralOp op = drawStructuralOp(rng);
+    switch (op) {
       case StructuralOp::Deletion:
         if (genome.morphology.loci.size() > 1) {
           deleteLocus(genome, id);
         }
         break;
       case StructuralOp::Duplication:
-        duplicateLocus(genome, id, rng, placenta);
+      case StructuralOp::Insertion: {
+        bool noRoom = false;
+        if (op == StructuralOp::Duplication) {
+          duplicateLocus(genome, id, rng, placenta, &noRoom);
+        } else {
+          insertLocus(genome, id, rng, placenta, &noRoom);
+        }
+        if (noRoom && report != nullptr) {
+          ++report->lociUnseated;
+        }
         break;
-      case StructuralOp::Insertion:
-        insertLocus(genome, id, rng, placenta);
-        break;
+      }
     }
+    reanchorGenome(genome, before);
   }
   const std::size_t axonCount = genome.axons.size();
   std::size_t index = 0;
@@ -638,7 +738,9 @@ void applyStructuralErrors(Genome& genome, float rate, Rng& rng, const PlacentaP
       continue;
     }
     const StructuralOp op = drawStructuralOp(rng);
+    const GenomeFrames before = genomeFrames(genome);
     mutateAxon(genome, index, op);
+    reanchorGenome(genome, before);
     if (op != StructuralOp::Deletion) {
       ++index;
     }
@@ -679,56 +781,55 @@ int copySocketTypes(SocketTypes& types, float rate, Rng& rng) {
   return flips;
 }
 
-bool axonJoins(const AxonGenes& a, std::uint32_t x, std::uint32_t y) {
-  return (a.srcLocusId == x && a.dstLocusId == y) || (a.srcLocusId == y && a.dstLocusId == x);
-}
-
 }  // namespace
 
 void normaliseSocketTypes(Genome& genome) {
   for (LocusGenes& locus : genome.loci) {
     for (const AxonGenes& a : genome.axons) {
-      if (a.srcLocusId == a.dstLocusId) {
-        continue;
+      if (a.srcLocusId == a.dstLocusId || a.dstLocusId == 0) {
+        continue;  // a self-loop, or an unended gene (D102): no planned bond
       }
-      if (a.srcLocusId == locus.locusId && a.srcSocket < kWorldHubSocketCount) {
+      if (a.srcLocusId == locus.locusId && a.srcSocket < locus.socketTypes.size()) {
         locus.socketTypes[a.srcSocket] = SocketType::Junction;
       }
-      if (a.dstLocusId == locus.locusId && a.dstSocket < kWorldHubSocketCount) {
+      if (a.dstLocusId == locus.locusId && a.dstSocket < locus.socketTypes.size()) {
         locus.socketTypes[a.dstSocket] = SocketType::Junction;
       }
     }
   }
 }
 
-// --- A mutated junction migrates (D72, D83; 2026-11-27 (g), corrected (h)) ------------------
+// --- A mutated junction migrates (D72, D83; 2026-11-27 (g), corrected (h); the limb swings,
+// 2026-11-28) ---------------------------------------------------------------------------------
 // A planned bond between cells X and Y (every axon between them, either way: twins and reverse
 // axons share one socket at each end) whose socket s at X is no longer a junction "wiggles about
-// and finds its way to the next junction" (Paul): its X end moves to the nearest socket of X with
-// room, of any type (bud site included), searched around the clock from s in the genome's hand
-// (the child's: the hand's flip is drawn before; right: s - 1, s - 2, ...; left: s + 1, ...); the
-// first socket with room is taken (D83). The types swap: that socket becomes a junction and s
-// takes its old type, so the mutation at s is discarded and X's multiset of socket types is
-// unchanged by the move. (Before (g) only an existing empty junction would do, and gen-0 cells
-// have none spare, so most such bonds failed; from (g) to (h) s kept its mutated type and the
-// cell's only bud site was passed over while another socket had room.) Room is judged by the
-// growth-placement check on the child's planned layout without the bond (plannedLayout, with the
-// factory's placenta when known), as the seating of a duplicated locus (D67) judges it:
-//   - the socket must be empty in that layout (socketEmpty);
-//   - if the bond is a bridge (Y's piece hangs off X by this bond alone), Y's piece moves: Y sits
-//     one bond length out along the new socket. The spot must be clear (growthSpotClear), and with
-//     the bond re-seated every cell of Y's piece must be clear of everything (newCellClear). The
-//     bond's bones then run along the socket (X -> Y at the socket's direction, Y -> X the other
-//     way), each keeping its rest length;
-//   - if the bond closes a loop (Y is laid out by other bones), no cell moves: the bond keeps its
-//     bones (the straight rest geometry between its cells) and its X end takes the socket.
-// With no socket with room the bond fails (no type changes): its axons are removed and the child
-// is built without them (a body left in pieces is split by the existing rules). Y's end keeps its socket. Ends are handled in genome order (cells, then their
-// neighbours in axon order) until none is left on a non-junction. No draws.
-void reseatMutatedJunctions(Genome& genome, const PlacentaPlan& placenta,
+// and finds its way to the next junction" (Paul): its X end moves to the first empty socket of X
+// (no other axon end of X in it), of any type (bud site included), searched around the clock from
+// s along X's count (D98: s + 1, s + 2, ...; right-handed clockwise, left-handed anticlockwise;
+// D83). The types swap: that socket becomes a junction and s takes its old type, so the mutation
+// at s is discarded and X's multiset of socket types is unchanged by the move. With no empty
+// socket the bond fails (no type changes): its axons are removed and the child is built without
+// them (a body left in pieces is split by the existing rules). What the move does to the plan
+// geometry depends on whether the bond is an attachment of the build tree (genomeBuildTree):
+//   - Y hangs off X (X is Y's attachment): Y's whole limb (Y and every cell downstream of it)
+//     swings about X by the socket step, as one rigid piece. X's bones on the pair turn by the
+//     step in X's count; Y's genes are untouched, and its frame, which faces X's socket holding
+//     the bond (D98), follows the bond, so everything downstream turns with it.
+//   - X hangs off Y (the bond is X's own attachment): the cell's 0 follows its attachment bond
+//     (Paul, 2026-11-28, the literal reading of D98): X's count turns with the bond, so X keeps
+//     the bond in socket s, facing Y, and X with everything downstream of it rotates by the step
+//     about X: X's per-socket genes, its axon ends and its outbound bones are re-counted by the
+//     step (reexpressGenome) and read in its unchanged frame.
+//   - neither (the bond closes a loop): no cell moves; the bond keeps its bones and its X end
+//     takes the socket.
+// Room for a swung limb is judged where every cell is judged, at placement: if the swung limb
+// has no room the build step waits, as any blocked step does (Paul, 2026-11-28). Until
+// 2026-11-28 the search took the first socket with room in the planned layout, a bridge's piece
+// was moved (not turned) to it, and a cell whose attachment socket moved was re-pointed keeping its
+// geometry (its bond could end up in socket +-1). Ends are handled in genome order (cells, then
+// their neighbours in axon order) until none is left on a non-junction. No draws.
+void reseatMutatedJunctions(Genome& genome, const PlacentaPlan& /*placenta*/,
                             GenomeCopyReport* report) {
-  const int step = handSocketStep(genome.organism.handedness);
-  const int n = static_cast<int>(kWorldHubSocketCount);
   for (bool changed = true; changed;) {
     changed = false;
     for (const StemLocusSpec& locus : genome.morphology.loci) {
@@ -737,10 +838,12 @@ void reseatMutatedJunctions(Genome& genome, const PlacentaPlan& placenta,
       if (xGenes == nullptr) {
         continue;
       }
-      // X's bonds: neighbour and X's socket for it, in first-axon order.
+      // X's bonds: neighbour and X's socket for it, in first-axon order (an untargeted axon,
+      // D102, is no bond).
       std::vector<std::pair<std::uint32_t, std::uint8_t>> bonds;
       for (const AxonGenes& a : genome.axons) {
-        if (a.srcLocusId == a.dstLocusId || (a.srcLocusId != x && a.dstLocusId != x)) {
+        if (a.srcLocusId == a.dstLocusId || a.dstLocusId == 0 ||
+            (a.srcLocusId != x && a.dstLocusId != x)) {
           continue;
         }
         const bool out = a.srcLocusId == x;
@@ -750,95 +853,78 @@ void reseatMutatedJunctions(Genome& genome, const PlacentaPlan& placenta,
           bonds.emplace_back(y, socket);
         }
       }
+      const std::size_t count = socketCount(*xGenes);
+      const int n = static_cast<int>(count);
       for (const auto& [y, s] : bonds) {
-        if (s >= kWorldHubSocketCount || xGenes->socketTypes[s] == SocketType::Junction) {
+        if (s >= count || xGenes->socketTypes[s] == SocketType::Junction) {
           continue;
         }
         const SocketTypes types = xGenes->socketTypes;
-        // The layout without the bond.
-        Genome without = genome;
-        without.axons.erase(std::remove_if(without.axons.begin(), without.axons.end(),
-                                           [&](const AxonGenes& a) { return axonJoins(a, x, y); }),
-                            without.axons.end());
-        Organism layout;
-        plannedLayout(without, x, layout, placenta);
-        const SkeletonNode* xCell = layout.findNode(x);
-        const bool bridge = layout.findNode(y) == nullptr;
-        float sum = 0.0f;
-        int count = 0;
-        for (const AxonGenes& a : genome.axons) {
-          if (axonJoins(a, x, y)) {
-            sum += a.boneRestLength;
-            ++count;
-          }
-        }
-        const float restLength = count > 0 ? sum / static_cast<float>(count)
-                                           : nominalBoneLength(kWorldCellSize);
-        // The bond re-seated at socket c (its X end in c; a bridge's bones along c).
-        const auto reseated = [&](std::uint8_t c) {
-          Genome g = genome;
-          const float angle = normalizeAngle(hubSocketAngleRad(0.0f, c));
-          for (AxonGenes& a : g.axons) {
-            if (!axonJoins(a, x, y)) {
-              continue;
-            }
-            const bool out = a.srcLocusId == x;
-            (out ? a.srcSocket : a.dstSocket) = c;
-            if (bridge) {
-              a.boneAngle = out ? angle : normalizeAngle(angle + kHalfTurn);
-            }
-          }
-          return g;
-        };
+        // X's sockets held by any other axon end (the bond's own ends left out).
+        const SocketMask taken = genomeTakenSockets(genome, x, y);
         int found = -1;
-        for (int k = 1; k < n && xCell != nullptr; ++k) {
-          const auto c = static_cast<std::uint8_t>(((static_cast<int>(s) + k * step) % n + n) % n);
-          if (!socketEmpty(layout, x, c)) {
-            continue;
+        for (int k = 1; k < n; ++k) {
+          const std::uint8_t c = socketAlongCount(s, k, count);
+          if (!taken[c]) {
+            found = c;
+            break;
           }
-          if (bridge) {
-            const float angle = hubSocketAngleRad(0.0f, c);
-            const float sx = xCell->worldX + std::sin(angle) * restLength;
-            const float sz = xCell->worldZ + std::cos(angle) * restLength;
-            if (!growthSpotClear(layout, x, sx, sz, kWorldCellSize)) {
-              continue;
-            }
-            Organism trial;
-            plannedLayout(reseated(c), x, trial, placenta);
-            bool clear = trial.findNode(y) != nullptr;
-            for (const SkeletonNode& cell : trial.nodes) {
-              if (clear && layout.findNode(cell.id) == nullptr) {
-                clear = newCellClear(trial, cell.id, kWorldCellSize);  // Y's piece
-              }
-            }
-            if (!clear) {
-              continue;
-            }
-          }
-          found = c;
-          break;
         }
-        if (found >= 0) {
-          genome = reseated(static_cast<std::uint8_t>(found));
-          // The types swap: the socket it took becomes a junction and s takes that socket's old
-          // type (the mutation at s is discarded; X's multiset of types is unchanged).
-          for (LocusGenes& l : genome.loci) {
-            if (l.locusId == x) {
-              l.socketTypes[s] = types[static_cast<std::size_t>(found)];
-              l.socketTypes[static_cast<std::size_t>(found)] = SocketType::Junction;
-            }
-          }
-          if (report != nullptr) {
-            ++report->bondsReseated;
-          }
-        } else {
+        const GenomeFrames frames = genomeFrames(genome);
+        if (found < 0) {
           const std::size_t before = genome.axons.size();
           genome.axons.erase(std::remove_if(genome.axons.begin(), genome.axons.end(),
                                             [&](const AxonGenes& a) { return axonJoins(a, x, y); }),
                              genome.axons.end());
+          reanchorGenome(genome, frames);
           if (report != nullptr) {
             ++report->bondsFailed;
             report->axonsRemoved += static_cast<int>(before - genome.axons.size());
+          }
+          changed = true;
+          break;  // the bonds changed: start again
+        }
+        const std::uint8_t c = static_cast<std::uint8_t>(found);
+        const LocusFrame* xFrame = findLocusFrame(frames, x);
+        const LocusFrame* yFrame = findLocusFrame(frames, y);
+        const bool yHangsOffX = yFrame != nullptr && yFrame->parentId == x;
+        const bool xHangsOffY = xFrame != nullptr && xFrame->parentId == y;
+        // The step of the move, as a turn in X's count.
+        const float step = normalizeAngle(socketLocalTurn(c, count) - socketLocalTurn(s, count));
+        for (AxonGenes& a : genome.axons) {
+          if (!axonJoins(a, x, y)) {
+            continue;
+          }
+          const bool out = a.srcLocusId == x;
+          (out ? a.srcSocket : a.dstSocket) = c;
+          if (out && (yHangsOffX || xHangsOffY)) {
+            // Y's limb swings about X; or (X's own attachment) the bone turns with the socket
+            // before X is re-counted by the step below, which turns it back: it stays on Y.
+            a.boneAngle = normalizeAngle(a.boneAngle + step);
+          }
+        }
+        for (LocusGenes& l : genome.loci) {
+          if (l.locusId == x) {
+            l.socketTypes[s] = types[c];
+            l.socketTypes[c] = SocketType::Junction;
+          }
+        }
+        if (xHangsOffY) {
+          // X's count follows its attachment bond: re-count X by the step (every socket and
+          // outbound bone of X keeps its place relative to the bond), then read in X's frame,
+          // which still faces Y: X and its limb have turned by the step.
+          const SocketFrame from = xFrame->frame;
+          SocketFrame to = from;
+          to.turn = normalizeAngle(socketLinkTurn(from, c) - socketLinkTurn(from, s) + from.turn);
+          reexpressGenome(genome, GenomeFrames{{x, y, from}}, GenomeFrames{{x, y, to}});
+        } else if (!yHangsOffX) {
+          reanchorGenome(genome, frames);  // a loop bond: no frame follows it
+        }
+        if (report != nullptr) {
+          ++report->bondsReseated;
+          report->limbsSwung += yHangsOffX || xHangsOffY ? 1 : 0;
+          if (xHangsOffY) {
+            report->lociRecounted.push_back(x);
           }
         }
         changed = true;
@@ -849,6 +935,322 @@ void reseatMutatedJunctions(Genome& genome, const PlacentaPlan& placenta,
       }
     }
   }
+}
+
+// --- Socket count (D92, D100, 2026-11-28, Paul) ----------------------------------------------
+// "Socket count is heritable: 8 per cell is the base, and a copy can duplicate, insert or delete a
+// socket at the entropy rate, like every other structural gene. An extra socket must be paid for;
+// bad geometry is left to selection." (D92; the price is D93/D96: every socket pays kEntropyRate
+// per tick as basal, stem::socketRentPerTick, which counts the cell's real sockets.)
+//
+// The records are the sockets: every socket of every cell (the genome's loci in genome order, then
+// the placenta's cell) has one chance at the structural rate, and when it fires the op is drawn
+// with the structural mix of loci and axons (drawStructuralOp: deletion, duplication, insertion).
+// Records added by an op are not drawn again. On socket k:
+//   - duplication: a copy of socket k is inserted next to it (at k + 1), with its type, its drive
+//     in every template and its expected value in every template. Axon ends stay on the original,
+//     so the copy is empty.
+//   - insertion: a fresh socket at k + 1. Its type is drawn with equal odds over the four types
+//     (one draw; the equal odds of a type flip, D71, with no old type to leave), its drive 0 in
+//     every template (a closed valve, the empty-socket seed), its expected value redrawn over the
+//     byte scale in every template (one draw each, as an inserted template's pattern is).
+//   - deletion: socket k is removed, unless it is socket 0 (the attachment: a cell must have it)
+//     or occupied (an axon end of the plan sits in it; on the placenta its planned cord and feed
+//     sockets). Then the op is lost (the draw is still made). A bond is never deleted with its
+//     socket: deletion would be a second structural event, a forced migration, folded into the
+//     first; a held socket is anchored by its bone (D101: a held junction is occupied), and an
+//     empty one is the free membrane that can be lost.
+// Socket 0 is never moved: an insertion or duplication lands at k + 1 >= 1.
+// No maximum constant: the only limit is the byte index (kNoSocket); a duplication or insertion
+// that would reach it is lost. The minimum, 1, is structural (socket 0 cannot be deleted).
+//
+// Geometry (D100): with n sockets, socket i sits at i x 360/n from socket 0, in the cell's hand
+// (socketLocalTurn). A count change renumbers the sockets after the op and moves every socket's
+// angle. Every axon end stays in its socket (the record; its index is renumbered), so a bond's
+// socket swings from its old angle to the new one by delta. The plan geometry follows as with a
+// migrating junction's limb swing (2026-11-28 (c)):
+//   - a cell Y hanging off X (X its build-tree attachment): X's bones to Y turn by delta in X's
+//     count, and Y's frame, which faces X's socket holding the bond (D98), follows the socket, so
+//     Y and everything downstream of it swing about X as one rigid piece;
+//   - a loop bond (neither hangs off the other) and X's own attachment bond: no cell moves, the
+//     bones are kept, and the end sits in its socket at the new angle (as a migrating loop bond's
+//     end does). X's attachment bond is in its socket 0 (D98's socket-to-socket rule), which no op
+//     moves.
+//   - an unended axon (D102) keeps its bone (it is no bond).
+// Room is judged where every cell is judged, at placement (growth needs room, D99): a swung limb
+// with no room waits at its build step. The 2D packing limit (D49: neighbours need about 57
+// degrees under steric exclusion) is not a rule here: a socket closer than that to a held one can
+// exist and be paid for, but a cell grown there overlaps its neighbour and the room test refuses
+// it, so selection, not a cap, decides how crowded a rim is worth keeping.
+
+namespace {
+
+// One socket of the rebuilt list: the old socket it continues (its axon ends follow it), a copy
+// of an old socket (no ends), or a fresh one.
+struct SocketRecord {
+  int from = -1;          // the old socket whose type and template entries it takes (-1: fresh)
+  bool keepsEnds = false;  // the old socket itself (its axon ends follow it)
+  SocketType freshType = SocketType::Vent;
+  std::vector<float> freshExpected;  // per template (fresh sockets only)
+};
+
+bool locusSocketOccupied(const Genome& genome, std::uint32_t locusId, std::uint8_t socket) {
+  for (const AxonGenes& a : genome.axons) {
+    if ((a.srcLocusId == locusId && a.srcSocket == socket) ||
+        (a.dstLocusId == locusId && a.dstSocket == socket && a.dstLocusId != 0)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool placentaSocketOccupied(const Genome& genome, std::uint8_t socket) {
+  PlacentaSockets planned;
+  if (!plannedPlacentaSockets(genome, planned)) {
+    return socket == 0;
+  }
+  return socket == planned.cord || socket == planned.feed;
+}
+
+// Apply a rebuilt socket list to one cell's genes (`locusId` 0: the placenta's cell, which holds
+// no axon end of the plan) and carry every axon end at the locus to its socket's new index, with
+// the plan geometry following the moved sockets (rule above). `parents`: each locus's build-tree
+// attachment before the change (the tree depends on lengths only, so the change cannot move it).
+void rebuildCellSockets(Genome& genome, LocusGenes& cell, std::uint32_t locusId,
+                        const std::vector<SocketRecord>& records, const GenomeFrames& parents,
+                        GenomeCopyReport* report) {
+  const std::size_t oldCount = cell.socketTypes.size();
+  const std::size_t newCount = records.size();
+  SocketTypes types(newCount, SocketType::Vent);
+  std::vector<int> newOf(oldCount, -1);
+  for (std::size_t i = 0; i < newCount; ++i) {
+    const SocketRecord& r = records[i];
+    types[i] = r.from >= 0 ? cell.socketTypes[static_cast<std::size_t>(r.from)] : r.freshType;
+    if (r.keepsEnds) {
+      newOf[static_cast<std::size_t>(r.from)] = static_cast<int>(i);
+    }
+  }
+  for (std::size_t t = 0; t < cell.energyRegister.templates.size(); ++t) {
+    RegisterTemplate& tpl = cell.energyRegister.templates[t];
+    SocketValues drive(newCount, 0.0f);
+    SocketValues expected(1 + newCount, 0.0f);
+    expected[kRegisterOwnSlot] = tpl.expected.empty() ? 0.0f : tpl.expected[kRegisterOwnSlot];
+    for (std::size_t i = 0; i < newCount; ++i) {
+      const SocketRecord& r = records[i];
+      if (r.from >= 0) {
+        const auto k = static_cast<std::size_t>(r.from);
+        drive[i] = k < tpl.drive.size() ? tpl.drive[k] : 0.0f;
+        expected[1 + i] = 1 + k < tpl.expected.size() ? tpl.expected[1 + k] : 0.0f;
+      } else {
+        drive[i] = kPushEmptySocketDriveSeed;  // a fresh socket's valve is closed
+        expected[1 + i] = t < r.freshExpected.size() ? r.freshExpected[t] : 0.0f;
+      }
+    }
+    tpl.drive = std::move(drive);
+    tpl.expected = std::move(expected);
+  }
+  cell.socketTypes = std::move(types);
+  if (locusId == 0) {
+    return;
+  }
+  // The axon ends at the locus follow their sockets; a bond to a cell hanging off this one turns
+  // its bones by the socket's move, so that limb swings with it (D100).
+  const auto deltaOf = [&](std::uint8_t oldSocket, int moved) {
+    return moved < 0 ? 0.0f
+                     : normalizeAngle(socketLocalTurn(static_cast<std::uint8_t>(moved), newCount) -
+                                      socketLocalTurn(oldSocket, oldCount));
+  };
+  const auto note = [](std::vector<std::uint32_t>& ids, std::uint32_t id) {
+    if (std::find(ids.begin(), ids.end(), id) == ids.end()) {
+      ids.push_back(id);
+    }
+  };
+  std::vector<std::uint32_t> turned;  // neighbours whose bond's socket here moved
+  std::vector<std::uint32_t> swung;   // of those, cells hanging off this one
+  for (AxonGenes& a : genome.axons) {
+    const bool selfLoop = a.srcLocusId == a.dstLocusId;
+    if (a.srcLocusId == locusId && a.srcSocket < oldCount) {
+      const int moved = newOf[a.srcSocket];
+      const float delta = deltaOf(a.srcSocket, moved);
+      a.srcSocket = static_cast<std::uint8_t>(moved >= 0 ? moved : kNoSocket);
+      if (delta != 0.0f && a.dstLocusId != 0 && !selfLoop) {
+        note(turned, a.dstLocusId);
+        const LocusFrame* dst = findLocusFrame(parents, a.dstLocusId);
+        if (dst != nullptr && dst->parentId == locusId) {
+          a.boneAngle = normalizeAngle(a.boneAngle + delta);  // the limb swings about this cell
+          note(swung, a.dstLocusId);
+        }
+      }
+    }
+    if (a.dstLocusId == locusId && a.dstSocket < oldCount) {
+      const int moved = newOf[a.dstSocket];
+      if (deltaOf(a.dstSocket, moved) != 0.0f && !selfLoop) {
+        note(turned, a.srcLocusId);
+      }
+      a.dstSocket = static_cast<std::uint8_t>(moved >= 0 ? moved : kNoSocket);
+    }
+  }
+  if (report != nullptr) {
+    report->bondsTurnedByCount += static_cast<int>(turned.size());
+    report->limbsSwungByCount += static_cast<int>(swung.size());
+  }
+}
+
+// The draws and ops of one cell (rule above).
+void copyCellSocketCount(Genome& genome, LocusGenes& cell, std::uint32_t locusId, float rate,
+                         Rng& rng, const GenomeFrames& parents, GenomeCopyReport* report) {
+  const std::size_t n = cell.socketTypes.size();
+  const std::size_t templates = cell.energyRegister.templates.size();
+  std::vector<SocketRecord> records;
+  records.reserve(n + 2);
+  bool changed = false;
+  for (std::size_t k = 0; k < n; ++k) {
+    SocketRecord self;
+    self.from = static_cast<int>(k);
+    self.keepsEnds = true;
+    if (!rng.chance(rate)) {
+      records.push_back(self);
+      continue;
+    }
+    const StructuralOp op = drawStructuralOp(rng);
+    // The count the list would have with this op (records so far, this socket, the rest).
+    const std::size_t after = records.size() + (n - k);
+    switch (op) {
+      case StructuralOp::Deletion: {
+        const auto socket = static_cast<std::uint8_t>(k);
+        const bool occupied = locusId != 0 ? locusSocketOccupied(genome, locusId, socket)
+                                           : placentaSocketOccupied(genome, socket);
+        if (k == 0 || occupied) {
+          records.push_back(self);  // the attachment, or a held socket: the deletion is lost
+          if (report != nullptr) {
+            ++report->socketDeletionsLost;
+          }
+        } else {
+          changed = true;
+          if (report != nullptr) {
+            ++report->socketsDeleted;
+          }
+        }
+        break;
+      }
+      case StructuralOp::Duplication: {
+        records.push_back(self);
+        if (after + 1 > kNoSocket) {
+          break;  // the byte index is full: lost
+        }
+        SocketRecord copy;
+        copy.from = static_cast<int>(k);
+        records.push_back(copy);
+        changed = true;
+        if (report != nullptr) {
+          ++report->socketsDuplicated;
+        }
+        break;
+      }
+      case StructuralOp::Insertion: {
+        records.push_back(self);
+        SocketRecord fresh;
+        fresh.freshType = static_cast<SocketType>(rng.range(0, static_cast<int>(kSocketTypeCount) - 1));
+        for (std::size_t t = 0; t < templates; ++t) {
+          fresh.freshExpected.push_back(rng.range(0.0f, kByteScale));
+        }
+        if (after + 1 > kNoSocket) {
+          break;  // the byte index is full: lost (its draws were made)
+        }
+        records.push_back(fresh);
+        changed = true;
+        if (report != nullptr) {
+          ++report->socketsInserted;
+        }
+        break;
+      }
+    }
+  }
+  if (changed) {
+    rebuildCellSockets(genome, cell, locusId, records, parents, report);
+    if (report != nullptr) {
+      report->socketListsChanged.push_back(locusId);
+    }
+  }
+}
+
+LocusGenes* mutableLocusGenes(Genome& genome, std::uint32_t locusId) {
+  for (LocusGenes& l : genome.loci) {
+    if (l.locusId == locusId) {
+      return &l;
+    }
+  }
+  return nullptr;
+}
+
+// The records of `cell` unchanged except for one op on socket k.
+std::vector<SocketRecord> identityRecords(const LocusGenes& cell) {
+  std::vector<SocketRecord> records;
+  for (std::size_t k = 0; k < cell.socketTypes.size(); ++k) {
+    SocketRecord r;
+    r.from = static_cast<int>(k);
+    r.keepsEnds = true;
+    records.push_back(r);
+  }
+  return records;
+}
+
+}  // namespace
+
+void applySocketCountErrors(Genome& genome, float rate, Rng& rng, GenomeCopyReport* report) {
+  if (rate <= 0.0f) {
+    return;
+  }
+  const GenomeFrames parents = genomeFrames(genome);
+  for (LocusGenes& locus : genome.loci) {
+    copyCellSocketCount(genome, locus, locus.locusId, rate, rng, parents, report);
+  }
+  copyCellSocketCount(genome, genome.fruiting.placenta.cell, 0, rate, rng, parents, report);
+}
+
+bool duplicateLocusSocket(Genome& genome, std::uint32_t locusId, std::uint8_t socket) {
+  LocusGenes* cell = mutableLocusGenes(genome, locusId);
+  if (cell == nullptr || socket >= cell->socketTypes.size() ||
+      cell->socketTypes.size() + 1 > kNoSocket) {
+    return false;
+  }
+  std::vector<SocketRecord> records = identityRecords(*cell);
+  SocketRecord copy;
+  copy.from = socket;
+  records.insert(records.begin() + socket + 1, copy);
+  rebuildCellSockets(genome, *cell, locusId, records, genomeFrames(genome), nullptr);
+  return true;
+}
+
+bool insertLocusSocket(Genome& genome, std::uint32_t locusId, std::uint8_t socket, Rng& rng) {
+  LocusGenes* cell = mutableLocusGenes(genome, locusId);
+  if (cell == nullptr || socket >= cell->socketTypes.size()) {
+    return false;
+  }
+  SocketRecord fresh;
+  fresh.freshType = static_cast<SocketType>(rng.range(0, static_cast<int>(kSocketTypeCount) - 1));
+  for (std::size_t t = 0; t < cell->energyRegister.templates.size(); ++t) {
+    fresh.freshExpected.push_back(rng.range(0.0f, kByteScale));
+  }
+  if (cell->socketTypes.size() + 1 > kNoSocket) {
+    return false;
+  }
+  std::vector<SocketRecord> records = identityRecords(*cell);
+  records.insert(records.begin() + socket + 1, fresh);
+  rebuildCellSockets(genome, *cell, locusId, records, genomeFrames(genome), nullptr);
+  return true;
+}
+
+bool deleteLocusSocket(Genome& genome, std::uint32_t locusId, std::uint8_t socket) {
+  LocusGenes* cell = mutableLocusGenes(genome, locusId);
+  if (cell == nullptr || socket == 0 || socket >= cell->socketTypes.size() ||
+      locusSocketOccupied(genome, locusId, socket)) {
+    return false;
+  }
+  std::vector<SocketRecord> records = identityRecords(*cell);
+  records.erase(records.begin() + socket);
+  rebuildCellSockets(genome, *cell, locusId, records, genomeFrames(genome), nullptr);
+  return true;
 }
 
 // --- Extract --------------------------------------------------------------------------------
@@ -881,13 +1283,19 @@ Genome extractGenome(const Organism& organism, const std::vector<std::uint32_t>&
   }
 
   for (const NeuralAxon& axon : organism.neuralAxons) {
-    if (axon.cord || axon.uncappedNodeId != 0 || ids.count(axon.srcNodeId) == 0 ||
-        ids.count(axon.dstNodeId) == 0) {
+    // Unended axons are heritable (D102, 2026-11-28): an open axon whose source is a cell read
+    // here and whose open end has no cell in the body (a free stick: a loose axon, D99, or a stick
+    // left by a deleted cell) is read as an axon gene with no target, its reach its rest length.
+    // An open axon whose source is gone has no socket to grow from and is not read (as before).
+    const bool unended = axon.uncappedNodeId != 0 && axon.uncappedNodeId == axon.dstNodeId &&
+                         ids.count(axon.srcNodeId) != 0 && axonHasFreeTip(organism, axon);
+    if (axon.cord || (axon.uncappedNodeId != 0 && !unended) || ids.count(axon.srcNodeId) == 0 ||
+        (!unended && ids.count(axon.dstNodeId) == 0)) {
       continue;
     }
     AxonGenes genes;
     genes.srcLocusId = axon.srcNodeId;
-    genes.dstLocusId = axon.dstNodeId;
+    genes.dstLocusId = unended ? 0u : axon.dstNodeId;
     genes.believeWeightGene = axon.believeWeightGene;
     genes.believeLearnRate = axon.believeLearnRate;
     genes.ruleA = axon.ruleA;
@@ -905,7 +1313,7 @@ Genome extractGenome(const Organism& organism, const std::vector<std::uint32_t>&
     genes.boneAngle = axon.boneAngle;
     genes.boneMuscle = axon.boneMuscle;
     genes.srcSocket = axon.srcSocket;
-    genes.dstSocket = axon.dstSocket;
+    genes.dstSocket = unended ? kNoSocket : axon.dstSocket;
     genome.axons.push_back(genes);
   }
 
@@ -923,6 +1331,27 @@ Genome extractGenome(const Organism& organism, const std::vector<std::uint32_t>&
   // The fruiting factory genes; the build order is read in this genome's locus ids.
   genome.fruiting = organism.fruiting;
   normaliseBuildOrder(genome);
+  // Local frames (D98): every value was copied in its cell's own frame. Where the body has
+  // changed since it was built (a dead cell gave a cell a new attachment, a graft, a re-rooted
+  // build order, a colony's other half), a cell's frame is not the one this genome's build tree
+  // gives it: it is re-expressed in that frame, keeping the body's geometry (relative to the
+  // first cell's socket 0). A body built from a genome and unchanged since reads back exactly.
+  if (!genome.fruiting.buildOrder.empty()) {
+    const SkeletonNode* root = organism.findNode(genome.fruiting.buildOrder.front());
+    const float rootTurn = root != nullptr ? root->socketFrameTurn : 0.0f;
+    GenomeFrames before;
+    for (const StemLocusSpec& locus : genome.morphology.loci) {
+      const SkeletonNode* node = organism.findNode(locus.nodeId);
+      LocusFrame f;
+      f.locusId = locus.nodeId;
+      f.frame.hand = node->socketHand;
+      f.frame.count = socketCount(*node);
+      f.frame.turn = rootTurn == 0.0f ? node->socketFrameTurn
+                                      : normalizeAngle(node->socketFrameTurn - rootTurn);
+      before.push_back(f);
+    }
+    reanchorGenome(genome, before);
+  }
   normaliseAxonSockets(genome);  // only a body whose axons were never seated
   normaliseSocketTypes(genome);  // build plans: every planned bond's socket is a junction
   seedStartingStores(genome);  // only loci never seeded (a body made without finalizeSpawn)
@@ -935,6 +1364,9 @@ Genome copyGenomeWithEntropy(const Genome& source, Rng& rng, const GenomeCopyRat
                              const PlacentaPlan& placenta, GenomeCopyReport* report) {
   Genome copy = source;
   const float r = rates.jitter;
+  // The build tree the source's genes are written on (D98): a copy error that changes a cell's
+  // attachment re-expresses that cell in its new frame (reanchorGenome).
+  const BuildTree sourceTree = genomeBuildTree(source);
 
   OrganismGenes& g = copy.organism;
   g.peripheralStoreCapFactor = clampWalletCapFactor(jitterScale(g.peripheralStoreCapFactor, r, rng));
@@ -959,21 +1391,29 @@ Genome copyGenomeWithEntropy(const Genome& source, Rng& rng, const GenomeCopyRat
     a.boneRestLength = jitterScale(a.boneRestLength, r, rng);
     a.boneAngle = r > 0.0f ? normalizeAngle(jitterSigned(a.boneAngle, r, rng)) : a.boneAngle;
   }
+  // A jittered rest length can change which built cell a cell hangs off (a tie of two sides).
+  reanchorGenome(copy, genomeFramesOnTree(copy, sourceTree));
 
   // Handedness (D67): a discrete gene, copied exactly unless its rare mutation event fires (one
   // chance per copy at the structural rate, kMisalignmentRate = kEntropyRate by default). Drawn
-  // here, before the structural errors (2026-11-27 (e); it was the last draw), so every seating in
-  // the copy uses the child's hand, not the parent's. The draw count is unchanged; every draw from
-  // the structural errors on comes one draw later in the stream than before.
+  // here, before the structural errors (2026-11-27 (e); it was the last draw). Every value is
+  // written in its cell's count (D98), so the flip alone makes the child the mirror image of the
+  // parent; the structural errors are then seated in the child's (mirrored) geometry, along its
+  // cells' counts, which gives the mirror of the seats the parent's hand would give.
   if (rates.structural > 0.0f && rng.chance(rates.structural)) {
     g.handedness = g.handedness == Handedness::Right ? Handedness::Left : Handedness::Right;
   }
   // Structural errors, seated in the child's hand, with the factory's placenta in the planned
   // layout when its position is known (natural births).
-  applyStructuralErrors(copy, rates.structural, rng, placenta);
+  applyStructuralErrors(copy, rates.structural, rng, placenta, report);
   normaliseAxonSockets(copy);  // ends the genome left unseated (no draws)
   normaliseSocketTypes(copy);  // build plans: every planned bond's socket is a junction (no draws)
-  copyFruitingGenes(copy, rates, rng);
+  {
+    // A build-order transposition can change attachments (D98).
+    const GenomeFrames before = genomeFrames(copy);
+    copyFruitingGenes(copy, rates, rng);
+    reanchorGenome(copy, before);
+  }
   // Socket types (D71): one draw per socket per cell at the structural rate, appended after every
   // other draw of the copy (the loci in genome order, then the placenta's cell), so no other
   // gene's draw moved when they were added. None at rate 0.
@@ -1002,6 +1442,11 @@ Genome copyGenomeWithEntropy(const Genome& source, Rng& rng, const GenomeCopyRat
       std::max(0.0f, jitterScale(copy.fruiting.cord.axon.upkeepGraceGene, r, rng));
   copy.fruiting.placenta.feedAxon.upkeepGraceGene =
       std::max(0.0f, jitterScale(copy.fruiting.placenta.feedAxon.upkeepGraceGene, r, rng));
+  // Socket count (D92, D100): one chance per socket per cell at the structural rate, appended
+  // after every other draw of the copy (the loci in genome order, then the placenta's cell), so
+  // no other gene's draw moved when they were added. None at rate 0. No re-anchoring: the build
+  // tree depends on lengths only, and a cell hanging off a moved socket follows it rigidly.
+  applySocketCountErrors(copy, rates.structural, rng, report);
   return copy;
 }
 
@@ -1017,15 +1462,12 @@ bool insertGenomeLocus(Genome& genome, std::uint32_t sourceId, Rng& rng,
 
 // --- Build ----------------------------------------------------------------------------------
 
-BuildAttach planBuildAttach(const Genome& genome, std::uint32_t locusId,
-                            const std::function<std::uint32_t(std::uint32_t)>& builtNode) {
+BuildAttachChoice chooseBuildAttach(const Genome& genome, std::uint32_t locusId,
+                                    const std::function<bool(std::uint32_t)>& built) {
   struct Edge {
-    std::uint32_t otherLocus = 0;
     std::uint32_t other = 0;
     float refLength = 0.0f;
-    float refTurn = 0.0f;  // other -> new, a turn from the frame
     float sumLength = 0.0f;
-    float sumTurn = 0.0f;
     int count = 0;
   };
   std::vector<Edge> edges;
@@ -1035,50 +1477,75 @@ BuildAttach planBuildAttach(const Genome& genome, std::uint32_t locusId,
     if (out == in) {
       continue;
     }
-    const std::uint32_t otherLocus = out ? genes.dstLocusId : genes.srcLocusId;
-    const std::uint32_t other = builtNode(otherLocus);
-    if (other == 0) {
+    const std::uint32_t other = out ? genes.dstLocusId : genes.srcLocusId;
+    if (!built(other)) {
       continue;
     }
-    // Direction other -> new: an inbound gene (other -> new) as written, an outbound one turned.
-    const float turn = in ? genes.boneAngle : normalizeAngle(genes.boneAngle + kHalfTurn);
     auto it = std::find_if(edges.begin(), edges.end(),
                            [&](const Edge& e) { return e.other == other; });
     if (it == edges.end()) {
-      edges.push_back({otherLocus, other, genes.boneRestLength, turn, 0.0f, 0.0f, 0});
+      edges.push_back({other, genes.boneRestLength, 0.0f, 0});
       it = edges.end() - 1;
     }
-    float d = normalizeAngle(turn - it->refTurn);
-    if (std::fabs(d) < kBoneAngleSnapRad) {
-      d = 0.0f;
-    }
-    it->sumTurn += d;
     it->sumLength += genes.boneRestLength - it->refLength;
     ++it->count;
   }
-  const Edge* chosen = nullptr;
-  float chosenLength = 0.0f;
+  BuildAttachChoice choice;
   for (const Edge& e : edges) {
     const float length = e.sumLength == 0.0f
                              ? e.refLength
                              : e.refLength + e.sumLength / static_cast<float>(e.count);
-    if (chosen == nullptr || length < chosenLength) {
-      chosen = &e;
-      chosenLength = length;
+    if (!choice.found || length < choice.restLength) {
+      choice.found = true;
+      choice.attachLocusId = e.other;
+      choice.restLength = length;
     }
   }
+  return choice;
+}
+
+BuildAttach planBuildAttach(const Genome& genome, std::uint32_t locusId,
+                            const std::function<std::uint32_t(std::uint32_t)>& builtNode) {
   BuildAttach attach;
-  if (chosen == nullptr) {
+  const BuildAttachChoice choice = chooseBuildAttach(
+      genome, locusId, [&](std::uint32_t other) { return builtNode(other) != 0; });
+  if (!choice.found) {
     return attach;
   }
   attach.found = true;
-  attach.attachLocusId = chosen->otherLocus;
-  attach.attachNodeId = chosen->other;
-  attach.restLength = chosenLength;
-  attach.turn = chosen->sumTurn == 0.0f
-                    ? chosen->refTurn
-                    : normalizeAngle(chosen->refTurn +
-                                     chosen->sumTurn / static_cast<float>(chosen->count));
+  attach.attachLocusId = choice.attachLocusId;
+  attach.attachNodeId = builtNode(choice.attachLocusId);
+  attach.restLength = choice.restLength;
+  // The edge's direction attach -> new (D52's mean of the pair's bones), each bone read in its
+  // source cell's frame (D98; the genome's frames, the first cell's socket 0 at turn 0).
+  const GenomeFrames frames = genomeFrames(genome);
+  const SocketFrame attachFrame = locusSocketFrame(genome, frames, choice.attachLocusId);
+  const SocketFrame newFrame = locusSocketFrame(genome, frames, locusId);
+  bool any = false;
+  float refTurn = 0.0f;
+  float sumTurn = 0.0f;
+  int count = 0;
+  for (const AxonGenes& genes : genome.axons) {
+    const bool in = genes.srcLocusId == choice.attachLocusId && genes.dstLocusId == locusId;
+    const bool out = genes.srcLocusId == locusId && genes.dstLocusId == choice.attachLocusId;
+    if (!in && !out) {
+      continue;
+    }
+    const float turn = in ? localToLinkTurn(attachFrame, genes.boneAngle)
+                          : normalizeAngle(localToLinkTurn(newFrame, genes.boneAngle) + kHalfTurn);
+    if (!any) {
+      any = true;
+      refTurn = turn;
+    }
+    float d = normalizeAngle(turn - refTurn);
+    if (std::fabs(d) < kBoneAngleSnapRad) {
+      d = 0.0f;
+    }
+    sumTurn += d;
+    ++count;
+  }
+  attach.turn = sumTurn == 0.0f ? refTurn
+                                : normalizeAngle(refTurn + sumTurn / static_cast<float>(count));
   return attach;
 }
 
@@ -1105,6 +1572,7 @@ SkeletonNode buildCell(const Genome& genome, const StemLocusSpec& locus, std::ui
   node.id = nodeId;
   node.neuron = locus.type;
   node.alive = true;
+  node.socketHand = genome.organism.handedness;  // its frame's turn is set where it is placed
   if (const LocusGenes* genes = genomeLocusGenes(genome, locus.nodeId)) {
     node.activationBias = genes->activationBias;
     node.stemStateFuelWeight = genes->stemStateFuelWeight;
@@ -1147,10 +1615,18 @@ NeuralAxon buildAxon(const AxonGenes& genes, std::uint32_t srcNodeId, std::uint3
 
 namespace {
 
-RegisterTemplate anyPatternTemplate(float drive) {
+// A template sized for a cell with `count` sockets (D92): [own, s0 .. s(n-1)] and n drives.
+RegisterTemplate sizedTemplate(std::size_t count) {
   RegisterTemplate t;
-  t.expected.fill(kPushAnyPatternExpectedSeed);
-  t.width = kPushAnyPatternWidthSeed;
+  t.expected.assign(1 + count, 0.0f);
+  t.drive.assign(count, 0.0f);
+  return t;
+}
+
+RegisterTemplate anyPatternTemplate(float drive, std::size_t count) {
+  RegisterTemplate t = sizedTemplate(count);
+  t.expected.fill(levelSeed(kPushAnyPatternExpectedSeed));
+  t.width = levelSeed(kPushAnyPatternWidthSeed);
   t.drive.fill(drive);
   return t;
 }
@@ -1213,9 +1689,10 @@ float gen0SenseConeDirection(const Organism& organism, const SkeletonNode& node)
     }
   }
   if (mouth == nullptr || mouth->id == node.id) {
-    return 0.0f;
+    return linkToLocalTurn(cellSocketFrame(node), 0.0f);  // forward
   }
-  const float forward = hubSocketAngleRad(0.0f, 0);
+  // The body's forward axis (link-frame turn 0); the result is written in the cell's own frame.
+  const float forward = 0.0f;
   const float bond = nominalBoneLength(kWorldCellSize);
   const float placentaX = std::sin(forward) * bond;
   const float placentaZ = std::cos(forward) * bond;
@@ -1224,22 +1701,25 @@ float gen0SenseConeDirection(const Organism& organism, const SkeletonNode& node)
         axon.boneRestLength <= 0.0f) {
       continue;
     }
-    const float cellX = std::sin(axon.boneAngle) * axon.boneRestLength;
-    const float cellZ = std::cos(axon.boneAngle) * axon.boneRestLength;
-    return normalizeAngle(std::atan2(placentaX - cellX, placentaZ - cellZ));
+    const float bone = axonBoneLinkTurn(organism, axon, mouth->id);
+    const float cellX = std::sin(bone) * axon.boneRestLength;
+    const float cellZ = std::cos(bone) * axon.boneRestLength;
+    return linkToLocalTurn(cellSocketFrame(node),
+                           normalizeAngle(std::atan2(placentaX - cellX, placentaZ - cellZ)));
   }
-  return 0.0f;
+  return linkToLocalTurn(cellSocketFrame(node), forward);
 }
 
 void seedGen0CellGenes(const Organism& organism, SkeletonNode& node, Rng& rng) {
   // Gen-0 seed only (authored starting values, D57); evolution moves every one of them from here.
   // The routing is written by socket: the seed reads which cell type each socket sends to.
   float fuelWeight = kStemStateFuelWeightSeed;
+  const std::size_t count = socketCount(node);
   std::vector<RegisterTemplate> seeds;
   const auto typedRouting = [&](auto driveForType) {
-    RegisterTemplate t = anyPatternTemplate(kPushEmptySocketDriveSeed);
-    for (std::uint8_t s = 0; s < kRegisterSocketCount; ++s) {
-      t.drive[s] = driveForType(outboundTypeAt(organism, node, s));
+    RegisterTemplate t = anyPatternTemplate(kPushEmptySocketDriveSeed, count);
+    for (std::size_t s = 0; s < count; ++s) {
+      t.drive[s] = driveForType(outboundTypeAt(organism, node, static_cast<std::uint8_t>(s)));
     }
     return t;
   };
@@ -1268,16 +1748,16 @@ void seedGen0CellGenes(const Organism& organism, SkeletonNode& node, Rng& rng) {
       }));
       break;
     case NeuronType::Computer: {
-      RegisterTemplate hungry;
-      RegisterTemplate full;
-      hungry.expected.fill(kPushComputerHungryExpectedSeed);
-      full.expected.fill(kPushComputerFullExpectedSeed);
-      hungry.expected[kRegisterOwnSlot] = kPushComputerOwnExpectedSeed;
-      full.expected[kRegisterOwnSlot] = kPushComputerOwnExpectedSeed;
-      hungry.width = kPushComputerWidthSeed;
-      full.width = kPushComputerWidthSeed;
-      for (std::uint8_t s = 0; s < kRegisterSocketCount; ++s) {
-        const bool wired = hasOutboundAt(organism, node, s);
+      RegisterTemplate hungry = sizedTemplate(count);
+      RegisterTemplate full = sizedTemplate(count);
+      hungry.expected.fill(levelSeed(kPushComputerHungryExpectedSeed));
+      full.expected.fill(levelSeed(kPushComputerFullExpectedSeed));
+      hungry.expected[kRegisterOwnSlot] = levelSeed(kPushComputerOwnExpectedSeed);
+      full.expected[kRegisterOwnSlot] = levelSeed(kPushComputerOwnExpectedSeed);
+      hungry.width = levelSeed(kPushComputerWidthSeed);
+      full.width = levelSeed(kPushComputerWidthSeed);
+      for (std::size_t s = 0; s < count; ++s) {
+        const bool wired = hasOutboundAt(organism, node, static_cast<std::uint8_t>(s));
         hungry.drive[s] = wired ? kPushComputerHungryDriveSeed : kPushEmptySocketDriveSeed;
         full.drive[s] = wired ? kPushComputerFullDriveSeed : kPushEmptySocketDriveSeed;
       }
@@ -1289,21 +1769,25 @@ void seedGen0CellGenes(const Organism& organism, SkeletonNode& node, Rng& rng) {
       break;
   }
   // Socket types (D71, gen-0 seed, no draws): a socket holding a bond (any axon end of the cell)
-  // is a junction; the computer's kComputerBudSiteSocketSeed is its bud site unless a bond holds
-  // it; every other socket keeps the type its factory built it with (since 2026-11-27 the gen-0
-  // kite's genome, which gives the actuator its flagellum on socket 4; all vents for a body made
-  // without a genome).
+  // is a junction; the computer's bud site is its socket facing the body frame's socket
+  // kComputerBudSiteSocketSeed (counted from the body's forward axis as the gen-0 plans are
+  // authored, hubSocketAngleRad: east), unless a bond holds it; every other socket keeps the type
+  // its factory built it with (since 2026-11-27 the gen-0 kite's genome, which already has that
+  // bud site and gives the actuator its flagellum; all vents for a body made without a genome).
   if (node.neuron == NeuronType::Computer && kComputerBudSiteSocketSeed < kRegisterSocketCount) {
-    node.socketTypes[kComputerBudSiteSocketSeed] = SocketType::BudSite;
+    const std::uint8_t budSite = nearestFreeSocket(
+        linkToLocalTurn(cellSocketFrame(node), hubSocketAngleRad(0.0f, kComputerBudSiteSocketSeed)),
+        count, nullptr);
+    node.socketTypes[budSite] = SocketType::BudSite;
   }
   for (const NeuralAxon& axon : organism.neuralAxons) {
     if (axon.srcNodeId == axon.dstNodeId) {
       continue;
     }
-    if (axon.srcNodeId == node.id && axon.srcSocket < kRegisterSocketCount) {
+    if (axon.srcNodeId == node.id && axon.srcSocket < node.socketTypes.size()) {
       node.socketTypes[axon.srcSocket] = SocketType::Junction;
     }
-    if (axon.dstNodeId == node.id && axon.dstSocket < kRegisterSocketCount) {
+    if (axon.dstNodeId == node.id && axon.dstSocket < node.socketTypes.size()) {
       node.socketTypes[axon.dstSocket] = SocketType::Junction;
     }
   }
@@ -1335,12 +1819,12 @@ LocusGenes placentaCellGenesAtSeed() {
   LocusGenes genes;
   RegisterTemplate hungry;
   RegisterTemplate full;
-  hungry.expected.fill(kPushComputerHungryExpectedSeed);
-  full.expected.fill(kPushComputerFullExpectedSeed);
-  hungry.expected[kRegisterOwnSlot] = kPushComputerOwnExpectedSeed;
-  full.expected[kRegisterOwnSlot] = kPushComputerOwnExpectedSeed;
-  hungry.width = kPushComputerWidthSeed;
-  full.width = kPushComputerWidthSeed;
+  hungry.expected.fill(levelSeed(kPushComputerHungryExpectedSeed));
+  full.expected.fill(levelSeed(kPushComputerFullExpectedSeed));
+  hungry.expected[kRegisterOwnSlot] = levelSeed(kPushComputerOwnExpectedSeed);
+  full.expected[kRegisterOwnSlot] = levelSeed(kPushComputerOwnExpectedSeed);
+  hungry.width = levelSeed(kPushComputerWidthSeed);
+  full.width = levelSeed(kPushComputerWidthSeed);
   hungry.drive.fill(kPushEmptySocketDriveSeed);
   full.drive.fill(kPushEmptySocketDriveSeed);
   genes.energyRegister.templates.push_back(hungry);
@@ -1349,10 +1833,12 @@ LocusGenes placentaCellGenesAtSeed() {
 }
 
 void normaliseAxonSockets(Genome& genome) {
+  const GenomeFrames frames = genomeFrames(genome);
   for (const StemLocusSpec& locus : genome.morphology.loci) {
     const std::uint32_t id = locus.nodeId;
     std::vector<std::pair<std::uint32_t, std::uint8_t>> held;  // neighbour -> socket
-    bool taken[kWorldHubSocketCount] = {};
+    const std::size_t count = locusSocketCount(genome, id);
+    SocketMask taken(count, false);
     for (AxonGenes& a : genome.axons) {
       if (a.srcLocusId == a.dstLocusId) {
         continue;
@@ -1363,16 +1849,32 @@ void normaliseAxonSockets(Genome& genome) {
         }
         const std::uint32_t other = src ? a.dstLocusId : a.srcLocusId;
         std::uint8_t& socket = src ? a.srcSocket : a.dstSocket;
+        if (other == 0) {
+          // An unended gene (D102): it has no neighbour to share a socket with; an unseated one
+          // takes the free socket nearest its bone.
+          if (socket >= count || taken[socket]) {
+            socket = nearestFreeSocket(a.boneAngle, count, &taken);
+          }
+          taken[socket] = true;
+          continue;
+        }
         const auto it = std::find_if(held.begin(), held.end(),
                                      [&](const auto& h) { return h.first == other; });
         if (it != held.end()) {
           socket = it->second;  // twins and reverse axons share the neighbour's socket
           continue;
         }
-        if (socket >= kWorldHubSocketCount || taken[socket]) {
+        if (socket >= count || taken[socket]) {
+          // The bone's direction at this end, in this cell's frame (D98).
           const float direction =
-              src ? a.boneAngle : normalizeAngle(a.boneAngle + kHalfTurn);
-          socket = nearestFreeSocket(direction, taken, genome.organism.handedness);
+              src ? a.boneAngle
+                  : linkToLocalTurn(
+                        locusSocketFrame(genome, frames, id),
+                        normalizeAngle(localToLinkTurn(
+                                           locusSocketFrame(genome, frames, a.srcLocusId),
+                                           a.boneAngle) +
+                                       kHalfTurn));
+          socket = nearestFreeSocket(direction, count, &taken);
         }
         taken[socket] = true;
         held.emplace_back(other, socket);
@@ -1460,8 +1962,9 @@ void seedGen0FruitingGenes(Organism& organism) {
     return;
   }
   int budSite = -1;
-  for (std::size_t k = 0; k < kRegisterSocketCount && budSite < 0; ++k) {
-    const std::size_t s = (organism.fruiting.cord.exitSocket + k) % kRegisterSocketCount;
+  const std::size_t hubCount = socketCount(*hub);
+  for (std::size_t k = 0; k < hubCount && budSite < 0; ++k) {
+    const std::size_t s = (organism.fruiting.cord.exitSocket + k) % hubCount;
     if (hub->socketTypes[s] == SocketType::BudSite) {
       budSite = static_cast<int>(s);
     }
@@ -1469,22 +1972,25 @@ void seedGen0FruitingGenes(Organism& organism) {
   if (budSite < 0) {
     return;
   }
+  // The placenta counts from its cord (D98), so its planned sockets do not depend on which bud
+  // site the cord leaves: a moved bud site keeps the feed (QA M1, 2026-11-27).
   PlacentaSockets planned;
-  if (!plannedPlacentaSockets(genome, static_cast<std::uint8_t>(budSite), planned)) {
+  if (!plannedPlacentaSockets(genome, planned)) {
     return;
   }
   LocusGenes& placenta = organism.fruiting.placenta.cell;
-  placenta.socketTypes = kAllVents;
-  if (planned.cord < kRegisterSocketCount) {
+  placenta.socketTypes.fill(SocketType::Vent);
+  if (planned.cord < placenta.socketTypes.size()) {
     placenta.socketTypes[planned.cord] = SocketType::Junction;
   }
   for (RegisterTemplate& t : placenta.energyRegister.templates) {
     t.drive.fill(kPushEmptySocketDriveSeed);
   }
   // The placenta feeds only the child's first cell (D89): one feed junction, driven.
-  if (planned.feed < kRegisterSocketCount) {
+  if (planned.feed < placenta.socketTypes.size()) {
     placenta.socketTypes[planned.feed] = SocketType::Junction;
-    if (!placenta.energyRegister.templates.empty()) {
+    if (!placenta.energyRegister.templates.empty() &&
+        planned.feed < placenta.energyRegister.templates.front().drive.size()) {
       placenta.energyRegister.templates.front().drive[planned.feed] = kPushComputerHungryDriveSeed;
     }
   }
@@ -1508,14 +2014,23 @@ Organism buildBodyFromGenome(const Genome& genome) {
   applyOrganismGenes(body, genome.organism);
   body.fruiting = genome.fruiting;
   body.stemAssembly.loci = genome.morphology.loci;  // bones are on the axons
+  const GenomeFrames frames = genomeFrames(genome);  // the genome's frame (D98)
   for (const StemLocusSpec& locus : genome.morphology.loci) {
     body.nodes.push_back(buildCell(genome, locus, locus.nodeId));
+    setCellSocketFrame(body.nodes.back(), locusSocketFrame(genome, frames, locus.nodeId));
     if (locus.type == NeuronType::Computer && body.computerNodeId == 0) {
       body.computerNodeId = locus.nodeId;
     }
   }
   for (const AxonGenes& genes : genome.axons) {
-    body.addNeuralAxon(buildAxon(genes, genes.srcLocusId, genes.dstLocusId));  // twins: one each
+    NeuralAxon axon = buildAxon(genes, genes.srcLocusId, genes.dstLocusId);  // twins: one each
+    if (genes.dstLocusId == 0) {
+      // An unended gene (D102): an open axon of its reach, its tip at an id no cell has.
+      axon.dstNodeId = body.freshNodeId();
+      axon.uncappedNodeId = axon.dstNodeId;
+      axon.dstSocket = kNoSocket;
+    }
+    body.addNeuralAxon(std::move(axon));
   }
   body.rootNodeId = body.computerNodeId;
   for (const SkeletonNode& node : body.nodes) {

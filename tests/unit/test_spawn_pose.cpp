@@ -138,7 +138,7 @@ std::vector<float> spawnHeadings() {
 }  // namespace
 
 TEST_CASE("spawn pose: a gen-0 camper is the kite at every spawn heading",
-          "[kinematics][birth][spawn-pose]") {
+          "[kinematics][birth][spawn-pose][part][gate1]") {
   evolab::BarrenWorld world(42, 128, evolab::makeTideFromConfig(evolab::SimConfig{}));
   const evolab::Organism reference = spawnCamper(world, 0.0f);
   requireKite(reference);
@@ -181,7 +181,7 @@ TEST_CASE("spawn pose: a gen-0 camper is the kite at every spawn heading",
 }
 
 TEST_CASE("spawn pose: a budded child is the kite whatever its parent's facing",
-          "[kinematics][birth][spawn-pose][budding]") {
+          "[kinematics][birth][spawn-pose][budding][part][gate1]") {
   evolab::BarrenWorld world(42, 128, evolab::makeTideFromConfig(evolab::SimConfig{}));
   evolab::EnergonConfig energonConfig;
   energonConfig.spawnRateMax = 0.0f;

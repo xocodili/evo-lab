@@ -268,6 +268,10 @@ void Organism::finalizeSpawn(Rng& rng) {
     Rng graceRng = rng.fork(axon.id);
     axon.upkeepGraceGene = chaosJitterFloat(axon.upkeepGraceGene, graceRng);
   }
+  endowGen0Structure();
+}
+
+void Organism::endowGen0Structure() {
   // Gen-0 endowment (D55, 2026-11-26). A gen-0 body is not built, so nothing paid for its cells:
   // each live cell is given the structural mass a built cell holds (the step cost of placing
   // one cell, kParthenogenesisStepBasalCost), on top of the store its factory placed (booked as

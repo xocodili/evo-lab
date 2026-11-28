@@ -11,6 +11,7 @@
 #include "sim/OrganismHgt.hpp"
 #include "sim/OrganismParthenogenesis.hpp"
 #include "sim/Organism.hpp"
+#include "sim/StemBinding.hpp"
 #include "sim/StemPhysics.hpp"
 #include "sim/Capacities.hpp"
 #include "sim/TideAdvection.hpp"
@@ -130,7 +131,7 @@ void CellPopulation::seedOnWetTerrain(
     const BarrenWorld& world, float cellSize, float heightScale, int count,
     std::uint64_t seedSalt, bool clearFirst, int maxAttemptsPerOrganism,
     const std::function<Organism(float, float, float, Rng&)>& build,
-    const std::function<void(Organism&, Rng&)>& afterFinalize) {
+    const std::function<void(Organism&, Rng&)>& afterFinalize, bool gen0Seeds) {
   if (clearFirst) {
     clear();
   }
@@ -159,7 +160,9 @@ void CellPopulation::seedOnWetTerrain(
     }
 
     Organism organism = build(wx, wz, wy, rng);
-    organism.finalizeSpawn(rng);
+    if (gen0Seeds) {
+      organism.finalizeSpawn(rng);
+    }
     if (afterFinalize) {
       afterFinalize(organism, rng);
     }
@@ -248,6 +251,28 @@ void CellPopulation::seedCampers(const BarrenWorld& world, float cellSize, float
       });
 }
 
+namespace {
+
+// The draws of one gen-0 spawn at a site, after the site: the height above the surface, the
+// heading, the store; then the gen-0 body and its seeds (finalizeSpawn).
+Organism spawnGen0Camper(Rng& rng, std::uint32_t id, float wx, float wz, float surfaceY,
+                         std::uint64_t tick, float cellSize) {
+  const float wy = surfaceY + chaosJitterFloat(kSpawnSurfaceYOffset, rng);
+  const float spawnYaw = chaosSpawnHeading(rng);
+  Organism organism = makeCamperOrganism(id, wx, wz, wy, chaosInitialStorage(rng), tick,
+                                         nominalBoneLength(cellSize), spawnYaw);
+  organism.finalizeSpawn(rng);
+  return organism;
+}
+
+}  // namespace
+
+Genome gen0SpawnGenome(std::uint64_t seed, float cellSize) {
+  Rng rng = chaosSpawnRng(seed, kChaosSaltCamper);
+  const Organism organism = spawnGen0Camper(rng, 1, 0.0f, 0.0f, 0.0f, 0, cellSize);
+  return extractGenome(organism);
+}
+
 bool CellPopulation::seedCamperAt(const BarrenWorld& world, float cellSize, float heightScale,
                                   float wx, float wz, std::uint64_t seed) {
   if (!world.isWetWorld(wx, wz, cellSize)) {
@@ -255,11 +280,8 @@ bool CellPopulation::seedCamperAt(const BarrenWorld& world, float cellSize, floa
   }
   Rng rng = chaosSpawnRng(seed, kChaosSaltCamper);
   const WaterColumn column = sampleWaterColumn(world, wx, wz, cellSize, heightScale);
-  const float wy = column.surfaceY + chaosJitterFloat(kSpawnSurfaceYOffset, rng);
-  const float spawnYaw = chaosSpawnHeading(rng);
-  Organism organism = makeCamperOrganism(nextId_++, wx, wz, wy, chaosInitialStorage(rng),
-                                         world.tickCount(), nominalBoneLength(cellSize), spawnYaw);
-  organism.finalizeSpawn(rng);
+  Organism organism =
+      spawnGen0Camper(rng, nextId_++, wx, wz, column.surfaceY, world.tickCount(), cellSize);
   initializeArticulatedSpawnPose(organism, world, cellSize, heightScale, organism.heading);
   organism.landAdjacent =
       organismLandAdjacent(world, organism.rootWorldX(), organism.rootWorldZ(), cellSize);
@@ -267,11 +289,63 @@ bool CellPopulation::seedCamperAt(const BarrenWorld& world, float cellSize, floa
   return true;
 }
 
+bool CellPopulation::seedGenomeAt(const BarrenWorld& world, float cellSize, float heightScale,
+                                  float wx, float wz, const Genome& genome, std::uint64_t seed) {
+  if (!world.isWetWorld(wx, wz, cellSize)) {
+    return false;
+  }
+  // The same spawn stream and draws as seedCamperAt (height, heading, store); the body is the
+  // genome's, unseeded and unjittered (spawnOrganismFromGenome).
+  Rng rng = chaosSpawnRng(seed, kChaosSaltCamper);
+  const WaterColumn column = sampleWaterColumn(world, wx, wz, cellSize, heightScale);
+  const float wy = column.surfaceY + chaosJitterFloat(kSpawnSurfaceYOffset, rng);
+  const float spawnYaw = chaosSpawnHeading(rng);
+  Organism organism = spawnOrganismFromGenome(genome, nextId_++, wx, wz, wy,
+                                              chaosInitialStorage(rng), world.tickCount(), spawnYaw);
+  initializeArticulatedSpawnPose(organism, world, cellSize, heightScale, organism.heading);
+  organism.landAdjacent =
+      organismLandAdjacent(world, organism.rootWorldX(), organism.rootWorldZ(), cellSize);
+  organisms_.push_back(std::move(organism));
+  return true;
+}
+
+void CellPopulation::seedGenomes(const BarrenWorld& world, float cellSize, float heightScale,
+                                 int count, const Genome& genome) {
+  // seedCampers' sites and draws, each body built from the genome instead of gen-0's seeds.
+  seedOnWetTerrain(
+      world, cellSize, heightScale, count, kChaosSaltCamper, true, 100,
+      [this, &world, &genome](float wx, float wz, float wy, Rng& rng) {
+        const float spawnYaw = chaosSpawnHeading(rng);
+        return spawnOrganismFromGenome(genome, nextId_++, wx, wz, wy, chaosInitialStorage(rng),
+                                       world.tickCount(), spawnYaw);
+      },
+      [&world, cellSize, heightScale](Organism& organism, Rng& rng) {
+        (void)rng;
+        initializeArticulatedSpawnPose(organism, world, cellSize, heightScale, organism.heading);
+        organism.landAdjacent =
+            organismLandAdjacent(world, organism.rootWorldX(), organism.rootWorldZ(), cellSize);
+      },
+      false);
+}
+
 void CellPopulation::tick(const BarrenWorld& world, EnergonField& energon, float cellSize,
                           float heightScale, float sunIntensity) {
   const float halfExtent = worldHalfExtent(world, cellSize);
   const std::uint64_t simTick = world.tickCount();
   energon.prepareSpatialQueries(cellSize, halfExtent, world);
+
+  // No pass may depend on where an organism sits in the vector (law 2: population order is a
+  // hidden global). The physics passes are simultaneous (the cross-body pass and the shore clip
+  // of its shoves). The passes that take the organisms one after another and share the world
+  // (bites on one string, mouth anchors, energy released to the field) take them in an order
+  // derived from what they are: by id, through this index; the vector itself is left as it is.
+  std::vector<std::size_t> byId(organisms_.size());
+  for (std::size_t i = 0; i < byId.size(); ++i) {
+    byId[i] = i;
+  }
+  std::stable_sort(byId.begin(), byId.end(), [&](std::size_t a, std::size_t b) {
+    return organisms_[a].id < organisms_[b].id;
+  });
 
   // One random stream per organism per tick, derived from the world's tick seed and the
   // organism's id: independent of iteration order and of every other organism's draws.
@@ -282,7 +356,7 @@ void CellPopulation::tick(const BarrenWorld& world, EnergonField& energon, float
   }
 
   // One pipeline for every organism: the generic stem-cell core plus each cell's capacities.
-  for (std::size_t i = 0; i < organisms_.size(); ++i) {
+  for (const std::size_t i : byId) {
     Organism& organism = organisms_[i];
     if (organism.alive) {
       stem::beginTick(organism);
@@ -290,28 +364,50 @@ void CellPopulation::tick(const BarrenWorld& world, EnergonField& energon, float
       capacity::runReceptors(organism, energon, cellSize, sunIntensity, streams[i]);
     }
   }
-  for (Organism& organism : organisms_) {
-    energon.applyMouthStickiness({organism}, cellSize);
+  for (const std::size_t i : byId) {
+    energon.applyMouthStickiness({organisms_[i]}, cellSize);
   }
   energon.syncMouthAttachments(organisms_, world, cellSize, heightScale);
+  nonFinite_.checkAll(organisms_, simTick, "start of tick");
   // Where every cell starts the tick's motion: the cross-body pass sweeps from here.
   capturePopulationStartPose(organisms_, stericScratch_);
-  for (std::size_t i = 0; i < organisms_.size(); ++i) {
+  // The shore for the water now (D97): rebuilt only when the wet mask changed.
+  shore_.update(world, cellSize);
+  for (const std::size_t i : byId) {
     Organism& organism = organisms_[i];
     if (organism.alive) {
       capacity::runIngestion(organism, energon, cellSize, streams[i]);
-      stem::emitSignals(organism, simTick);
-      capacity::runLocomotion(organism, world, cellSize, heightScale, halfExtent, streams[i]);
+      stem::emitSignals(organism, simTick, streams[i]);
+      capacity::runLocomotion(organism, world, cellSize, heightScale, halfExtent, streams[i],
+                              &shore_, &nonFinite_);
     }
   }
   // Excluded volume between bodies, once every body has moved (before anchored food follows
-  // its mouth, so the food follows the corrected mouth).
+  // its mouth, so the food follows the corrected mouth). A shove is motion too: the shore stops
+  // it like a body's own move (a rigid shove, clipped rigidly). Both are simultaneous: every
+  // body's shove comes from the same pose, and each body's clip is its own.
+  preShove_.resize(organisms_.size());
+  for (std::size_t i = 0; i < organisms_.size(); ++i) {
+    preShove_[i].capture(organisms_[i]);
+  }
   lastSteric_ =
       resolvePopulationStericExclusion(organisms_, world, cellSize, heightScale, stericScratch_);
+  nonFinite_.checkAll(organisms_, simTick, "cross-body exclusion");
+  if (lastSteric_.bodiesMoved > 0) {
+    for (std::size_t i = 0; i < organisms_.size(); ++i) {
+      if (organisms_[i].alive) {
+        const engine::core::collision::Vec2 shove{stericScratch_.organismShoveX[i],
+                                                  stericScratch_.organismShoveZ[i]};
+        clipRigidMoveAtShore(organisms_[i], shore_, preShove_[i], shove, world, cellSize,
+                             heightScale);
+      }
+    }
+  }
+  nonFinite_.checkAll(organisms_, simTick, "shore clip of shoves");
   energon.syncMouthAttachments(organisms_, world, cellSize, heightScale);
   energon.pruneMouthAnchors(organisms_, cellSize);
 
-  for (std::size_t i = 0; i < organisms_.size(); ++i) {
+  for (const std::size_t i : byId) {
     Organism& organism = organisms_[i];
     if (organism.alive) {
       stem::push(organism, simTick, streams[i]);  // register push v2 (D57)
@@ -321,12 +417,22 @@ void CellPopulation::tick(const BarrenWorld& world, EnergonField& energon, float
       stem::learn(organism, streams[i]);
     }
   }
+  // The passes below take the population as a whole and resolve it in vector order (buds and
+  // pieces given the next ids, docks and grafts, deletions releasing to the field), so the
+  // vector is put in id order first. Newborns and pieces get higher ids and are appended, so it
+  // stays in that order and this is one check a tick, except after a caller has reordered it.
+  const auto idLess = [](const Organism& a, const Organism& b) { return a.id < b.id; };
+  if (!std::is_sorted(organisms_.begin(), organisms_.end(), idLess)) {
+    std::stable_sort(organisms_.begin(), organisms_.end(), idLess);
+  }
   // Reproduction runs before the dock pass, so a placenta that died this tick is released (or
   // left attached by a failed cut) before any open end it leaves can dock.
   lastReproduction_ = tickParthenogenesisPass(organisms_, energon, world, cellSize, heightScale,
                                               simTick, nextId_, reproductionOptions_);
+  nonFinite_.checkAll(organisms_, simTick, "reproduction");
   energon.purgeDepletedBlobs();
   lastHgt_ = tickHgtDockPass(organisms_, energon, cellSize, world.random());
+  nonFinite_.checkAll(organisms_, simTick, "dock (HGT)");
   // Dead cells are deleted on the tick they die (D55, 2026-11-26), after every pass that can
   // kill a cell this tick (upkeep, bud release, a graft's placeholder): each recycled its store
   // when it died (D35), so the deletion moves no store, only structural mass to the water. Then
@@ -334,6 +440,7 @@ void CellPopulation::tick(const BarrenWorld& world, EnergonField& energon, float
   // graft, a dock or a pruned axon: every axon is a bone) is split by its bones.
   lastDisposal_ = disposeDeadTissuePass(organisms_, energon, world, cellSize, heightScale, simTick,
                                         nextId_);
+  nonFinite_.checkAll(organisms_, simTick, "dead-tissue disposal");
 
   for (Organism& organism : organisms_) {
     for (SkeletonNode& node : organism.nodes) {

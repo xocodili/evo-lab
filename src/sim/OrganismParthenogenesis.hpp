@@ -24,7 +24,10 @@
 //      along the feed axon, paying its hop loss). The child grows back from its mouth (D88,
 //      2026-11-27): its frame follows the cord, so its north (turn 0, its first cell's socket 0)
 //      points from its first cell to the placenta and its body grows away from the placenta and
-//      the parent; every step is placed in that turned frame. The first cell hangs off the
+//      the parent; every step is placed in that turned frame. Since D98 (local frames,
+//      LocalFrames.hpp) this is the general rule: the placenta counts from its cord (its socket 0
+//      faces the hub, the first cell hangs off its socket 4), the first cell from the placenta, and
+//      every later cell from the cell it is placed off; each cell carries its frame. The first cell hangs off the
 //      placenta along the cord on the placenta's one feed axon (its bone, seated in the cell's
 //      socket facing the placenta); every later cell is joined to the cells already built by its
 //      plan axons (each a bone) only. The placenta feeds only that first cell (D89): no feed or
@@ -88,6 +91,12 @@ struct BudReleaseResult {
   bool colony = false;  // viable, cut failed: the child stays bonded through the placenta
   std::uint32_t childId = 0;
 };
+
+// What a sac must hold before it builds a placenta on a cord of this length: the placenta's build
+// cost (a cell, plus the cord axon and its bone priced by length, D84) with the length-priced
+// fraction rounded up (the test in tryBuildPlacentaFromSac; exposed for the life tests' graded
+// reproductive progress, harness/LifeObjectives.hpp).
+std::uint32_t placentaBuildBytes(float cordLength);
 
 bool axonGraphLegal(const Organism& organism);
 bool campGenotypeValid(const Organism& organism);

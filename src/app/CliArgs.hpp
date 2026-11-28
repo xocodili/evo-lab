@@ -33,6 +33,15 @@ struct CliArgs {
 
   // Billboards-only organism draw; cap energon pillars for readability.
   bool renderDebug = false;
+
+  // Genome files (D59, headless only; sim/GenomeIO.hpp). --genome: every seeded organism is built
+  // from this genome instead of gen-0. --save-genomes: at the end of the run every live
+  // organism's genome is written to <dir>/organism-<id>.json. --save-gen0-genome: write the gen-0
+  // kite's genome as spawned with spawn seed --seed (data/genomes/gen0-kite.json is seed 42) and
+  // exit.
+  std::string genomePath;
+  std::string saveGenomesDir;
+  std::string saveGen0GenomePath;
 };
 
 SimConfig simConfigFromCli(const CliArgs& args);

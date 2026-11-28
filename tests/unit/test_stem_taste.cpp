@@ -17,6 +17,7 @@
 // cone genes instead of its inert taste gene (D94), booked in the ledger.
 
 #include "harness/FeedbagHarness.hpp"
+#include "sim/LocalFrames.hpp"
 #include "sim/BarrenWorld.hpp"
 #include "sim/CampLocomotionBody.hpp"
 #include "sim/CampTopology.hpp"
@@ -169,7 +170,7 @@ float distanceXZ(const evolab::SkeletonNode& a, float x, float z) {
 
 }  // namespace
 
-TEST_CASE("taste 1: a cell near food tastes it; cells far from it do not", "[taste]") {
+TEST_CASE("taste 1: a cell near food tastes it; cells far from it do not", "[taste][part][gate1]") {
   using namespace evolab;
   Room room;
   Organism& o = room.camper();
@@ -229,7 +230,7 @@ TEST_CASE("taste 1: a cell near food tastes it; cells far from it do not", "[tas
   }
 }
 
-TEST_CASE("taste 2: the perceptor senses by its own cone, not by passive taste", "[taste]") {
+TEST_CASE("taste 2: the perceptor senses by its own cone, not by passive taste", "[taste][part][gate1]") {
   using namespace evolab;
   // Since D94 the perceptor is a reshaped taste: a cone fixed to the cell (its direction a turn
   // from the body's forward axis), by its own cone genes. It does not taste: its tasteSalience
@@ -238,7 +239,7 @@ TEST_CASE("taste 2: the perceptor senses by its own cone, not by passive taste",
   Room room;
   Organism& o = room.camper();
   SkeletonNode& p = room.cell(kCampPerceptorId);
-  const float axis = campLocomotionBodyYaw(o) + p.senseConeDirection;
+  const float axis = campLocomotionBodyYaw(o) + senseConeLinkTurn(p);  // through its frame (D98)
   const float pRange = capacity::senseConeRange(p, kCell);
   REQUIRE(pRange > 1.5f * kTasteRadiusMax);
   REQUIRE(p.senseConeHalfAngle < 1.5707963f);
@@ -290,7 +291,7 @@ TEST_CASE("taste 2: the perceptor senses by its own cone, not by passive taste",
   CHECK(p.tasteSalience == 0.0f);
 }
 
-TEST_CASE("taste 3: the mouth still tastes, and biting does not depend on taste", "[taste]") {
+TEST_CASE("taste 3: the mouth still tastes, and biting does not depend on taste", "[taste][part][gate1]") {
   using namespace evolab;
 
   SECTION("food at the mouth raises its taste, which is its sense") {
@@ -353,7 +354,7 @@ TEST_CASE("taste 3: the mouth still tastes, and biting does not depend on taste"
   }
 }
 
-TEST_CASE("taste 4: a non-mouth cell touching food never ingests", "[taste]") {
+TEST_CASE("taste 4: a non-mouth cell touching food never ingests", "[taste][part][gate1]") {
   using namespace evolab;
 
   SECTION("receptors and ingestion with food on every cell but the mouth") {
@@ -430,7 +431,7 @@ TEST_CASE("taste 4: a non-mouth cell touching food never ingests", "[taste]") {
   }
 }
 
-TEST_CASE("taste 5: the radius is a per-cell gene seeded at 2/3 of a bone", "[taste]") {
+TEST_CASE("taste 5: the radius is a per-cell gene seeded at 2/3 of a bone", "[taste][part][gate1]") {
   using namespace evolab;
   // The seed: 2/3 of a nominal bone, so two adjacent cells' discs overlap by 1/3 of a bone.
   const float bone = nominalBoneLength(kCell);
@@ -469,7 +470,7 @@ TEST_CASE("taste 5: the radius is a per-cell gene seeded at 2/3 of a bone", "[ta
 }
 
 TEST_CASE("taste 6: the radius gene is inherited, exactly without entropy, jittered with it",
-          "[taste]") {
+          "[taste][part][gate1]") {
   using namespace evolab;
   Room room;
   Organism& parent = room.camper();
@@ -523,7 +524,7 @@ TEST_CASE("taste 6: the radius gene is inherited, exactly without entropy, jitte
 }
 
 TEST_CASE("taste 7: sensing is paid as upkeep, by tasting cells only, booked in the ledger",
-          "[taste]") {
+          "[taste][part][gate1]") {
   using namespace evolab;
   // The cost function: 1 unit per tick at the seed, by area (x4 at double the radius).
   CHECK(capacity::tasteCostPerTick(kStemTasteRadiusSeedFactor) == 1.0f);
