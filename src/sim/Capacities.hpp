@@ -17,8 +17,8 @@
 //                  paid with its upkeep at taste's price per area (supersedes passive taste)
 //   Mouth (M)      ingestion (bite); store sized to its outbound drain (symmorphosis: what it
 //                  can pass on is what it can take in). Tastes as a stem cell.
-//   Actuator (A)   stroke along the body axis; proprioceptive resistance receptor (supersedes
-//                  passive taste)
+//   Actuator (A)   proprioceptive resistance receptor (supersedes passive taste). It swims by
+//                  its flagellum socket (D74; physics in stem::push / releaseEmissions, not here)
 //   Computer (C)   large store (no effector); tastes as a stem cell
 
 #include "sim/Chaos.hpp"
@@ -29,6 +29,7 @@
 namespace evolab {
 
 class BarrenWorld;
+struct Genome;
 class EnergonField;
 class Organism;
 class ShoreBoundary;
@@ -63,6 +64,67 @@ float senseConeRange(const SkeletonNode& node, float cellSize);
 // by stochastic rounding): its taste disc for a tasting cell, its sense cone for the perceptor,
 // nothing for the actuator.
 float senseCostPerTick(const SkeletonNode& node);
+// The mouth's largest bite in whole bytes (Paul 2026-11-29): its bite gene
+// (SkeletonNode::biteBytesGene) rounded, kept on 1..kEnergonMaxBytesPerBlob.
+int biteBytes(const SkeletonNode& node);
+// The gape's price (D112, Paul 2026-11-29): priced like a bone (D84 build, D86 rent), the seed
+// kChompFieldBytes (32 bytes) its nominal as 1.26 is a bone's. Only a cell that bites pays it: the
+// mouth (this capacity layer is where a cell type decides what a cell does; the stem core asks it,
+// as it asks senseCostPerTick, and never names a type). Every other cell carries the gene inert,
+// free.
+//   rent:  kAxonTransitBasalCostPerTick x gape / kChompFieldBytes a tick, part of the cell's basal
+//          (stem::cellBasalPerTick, D96: debt, death and the one-tick reserve treat it as basal);
+//   build: kParthenogenesisStepBasalCost x gape / kChompFieldBytes on top of the cell's own step
+//          cost, held as the cell's structural mass (D55), paid by the placenta that builds it.
+// gape = biteBytes(node), the whole bytes the bite takes.
+float biteRentPerTick(const SkeletonNode& node);
+float biteBuildCost(const SkeletonNode& node);
+
+// --- The price of a capacity (D125, D126, Paul 2026-11-29) -------------------------------------
+// Every specialised capacity, and every socket, pays in proportion to its size, the unit being the
+// cell itself: a capacity of size S cell-equivalents costs kParthenogenesisStepBasalCost x S to
+// build (held as the cell's structural mass, D55: paid by the placenta that builds the cell,
+// endowed for gen-0, D117, released at death) and kAxonTransitBasalCostPerTick x S a tick, on top
+// of the cell's own step cost and basal. This layer alone decides which capacities a cell has.
+// Sizes, every one through existing constants:
+//   sockets      each socket: its D93 rent, kEntropyRate / kAxonTransitBasalCostPerTick (D126);
+//   gape         a cell that bites (the mouth): gape / kChompFieldBytes (D112);
+//   sense        every sense the same per area (D94): the taste disc of a tasting cell, the
+//                perceptor's cone: senseCostPerTick / kTasteBaseCostPerTick
+//                ((radius / seed)^2, times halfAngle / pi for the cone);
+//   resistance   the actuator's resistance receptor: the price of a seed sense (a seed taste disc,
+//                1); it reads one scalar of its own body (displacement against thrust);
+//   flagella     each flagellum socket: one bone at nominal length (1);
+//   registers    each register slot (template x wired socket):
+//                kRegisterSlotUpkeepPerTick / kAxonTransitBasalCostPerTick;
+//   vents        a pore: nothing beyond its socket.
+// Where each rent is charged (unchanged lines of stem::payUpkeep): sockets, gape, resistance and
+// flagella in the cell's basal (stem::cellBasalPerTick, D96: specialtyRentPerTick); the sense as
+// the sensing upkeep (senseCostPerTick); the registers as the register upkeep.
+struct SpecialtySize {
+  float sockets = 0.0f;
+  float gape = 0.0f;
+  float sense = 0.0f;
+  float resistance = 0.0f;
+  float flagella = 0.0f;
+  float registers = 0.0f;
+  float total() const { return sockets + gape + sense + resistance + flagella + registers; }
+  // The part charged in the cell's basal.
+  float basal() const { return sockets + gape + resistance + flagella; }
+};
+// The sizes of a cell's capacities with `registerSlots` register slots (a dead cell senses nothing;
+// it pays nothing either way: upkeep is charged to live cells).
+SpecialtySize specialtySize(const SkeletonNode& node, std::size_t registerSlots);
+// Its build price: kParthenogenesisStepBasalCost x total size (on top of the cell's own step cost).
+float specialtyBuildCost(const SkeletonNode& node, std::size_t registerSlots);
+// Its basal rent a tick: kAxonTransitBasalCostPerTick x basal size (sockets, gape, resistance,
+// flagella; part of stem::cellBasalPerTick).
+float specialtyRentPerTick(const SkeletonNode& node);
+// The register slots a cell's plan wires (build price): its templates x the sockets its plan's
+// bonds leave (outbound plan axons to another locus of `plan`), as stem::registerSlotCount counts
+// them on a built body. A cell is priced for the register its plan builds, when it is built.
+std::size_t plannedRegisterSlots(const Genome& plan, std::uint32_t locusId,
+                                 const SkeletonNode& node);
 
 // The cell's own receptor reading (0-1): P's sense, A's resistance, every other cell's taste.
 float senseDrive(const Organism& organism, const SkeletonNode& node);
@@ -75,12 +137,11 @@ void runReceptors(Organism& organism, const EnergonField& energon, float cellSiz
 
 // --- Effectors ------------------------------------------------------------------------------
 // Ingestion: every mouth in contact with food bites with probability equal to its activation,
-// no more than its own store can hold. Value is energy; mastication is heat.
+// no more than its own store can hold. Value is energy; mastication is entropy.
 void runIngestion(Organism& organism, EnergonField& energon, float cellSize, Rng& rng);
 
-// Locomotion for one tick: actuator stroke (size from activation, paid from its own store;
-// only with the actuator's cell wet), heritable random tumble, the current on each wet cell,
-// body kinematics, the shore (D97: every cell's move stopped at the waterline; none when shore is
+// Locomotion for one tick: the flagella's thrust queued by last tick's emission phase (D74), the
+// current on each wet cell, body kinematics, the shore (D97: every cell's move stopped at the waterline; none when shore is
 // null), then the actuator's resistance reading.
 void runLocomotion(Organism& organism, const BarrenWorld& world, float cellSize,
                    float heightScale, float halfExtent, Rng& rng,

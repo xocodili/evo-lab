@@ -180,7 +180,7 @@ NeuralAxon cloneAxonMotif(const NeuralAxon& stub, std::uint32_t newSrc, std::uin
 // A literal graft (horizontal transfer of a cell): the donor cell that holds the stub's live end
 // moves, whole, onto the recipient. It keeps its store, genes and debt; the stub becomes the axon
 // joining it to the recipient cell it touched. The recipient's touching cell pays the insertion,
-// and the move itself is a conversion, so the grafted store pays the world entropy rate as heat.
+// and the move itself is a conversion, so the grafted store pays the world entropy rate as entropy.
 struct GraftRequest {
   std::size_t donorIndex = 0;
   std::size_t recipientIndex = 0;
@@ -312,6 +312,7 @@ bool applyGraft(std::vector<Organism>& population, EnergonField& field,
   transitionAxonsOnNeuronDeath(donor, *donorCell);
   donorCell->alive = false;
   donorCell->neuron = NeuronType::None;
+  donorCell->uid = 0;  // the cell (and its world id, D129) went with the graft: only the slot stays
 
   // Attach: the stub becomes the joining axon, and its bone the grafted cell's bone (bones are
   // axons, 2026-11-26): its own rest length; the direction it is seated in (above); passive, as a
@@ -338,7 +339,7 @@ bool applyGraft(std::vector<Organism>& population, EnergonField& field,
   recipient.addNeuralAxon(joined);
   recipient.kinematicsSkeletonScratchValid_ = false;
 
-  // Entropy of the move: the world rate of the grafted store is lost as heat.
+  // Entropy of the move: the world rate of the grafted store is lost as entropy.
   SkeletonNode& placed = recipient.nodes.back();
   const auto loss = static_cast<std::uint32_t>(
       rng.roundStochastic(static_cast<float>(placed.store.size()) * kConversionLossRate));

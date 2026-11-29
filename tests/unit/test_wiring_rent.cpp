@@ -140,7 +140,7 @@ struct Room {
     population.findById(camperId)->disableTideAdvection = true;
     feedbag.attach(camperId);
   }
-  evolab::Organism* camper() { return population.findById(camperId); }
+  evolab::Organism* camper() { return population.findByLineage(camperId); }
   void step() {
     world.tick();
     energon.tick(world, 1.0f, kCell, kHeight, 1);
@@ -156,6 +156,20 @@ void endowPlacenta(evolab::Organism& o, std::size_t units) {
   placenta->store.insert(placenta->store.end(), units, evolab::kNeuronConfidenceNeutral);
   placenta->ledgerBirthIn += units;
   o.ledgerEndowment += units;
+}
+
+// A built cell's capacities' price (D125, D126): kParthenogenesisStepBasalCost x their size, with
+// the register its plan (its bud's genome) wires.
+float capacityPrice(const evolab::Organism& o, const evolab::SkeletonNode& cell) {
+  const evolab::BudState& bud = o.buds.front();
+  std::uint32_t locus = 0;
+  for (std::size_t i = 0; i < bud.builtNodeIds.size(); ++i) {
+    if (bud.builtNodeIds[i] == cell.id) {
+      locus = bud.genome.morphology.loci[i].nodeId;
+    }
+  }
+  return evolab::capacity::specialtyBuildCost(
+      cell, evolab::capacity::plannedRegisterSlots(bud.genome, locus, cell));
 }
 
 }  // namespace
@@ -201,13 +215,21 @@ TEST_CASE("rent 2: a build step pays 8 for its cell and 8 x length / 1.26 for ea
   REQUIRE(evolab::initiateBud(mother, C, kCell, 0, rng, options));
   const std::uint32_t placentaId = mother.buds.front().placentaNodeId;
   {
-    // The placenta and its cord (D84): the placenta cell 8; the cord axon and its bone each
-    // 8 x cord length / 1.26, in whole bytes.
+    // The placenta and its cord (D84): the placenta cell 8 and its capacities (D128: its sockets,
+    // taste disc and register, priced as every cell's, D125, D126); the cord axon and its bone
+    // each 8 x cord length / 1.26, in whole bytes.
     const evolab::SkeletonNode* placenta = mother.findNode(placentaId);
     const evolab::NeuralAxon* cord = mother.findNeuralAxonById(mother.buds.front().cordAxonId);
     REQUIRE(placenta != nullptr);
     REQUIRE(cord != nullptr);
-    CHECK(placenta->structuralMass == evolab::kParthenogenesisStepBasalCost);
+    const float capacities = evolab::capacity::specialtyBuildCost(
+        *placenta,
+        evolab::capacity::plannedRegisterSlots(mother.buds.front().genome, 0, *placenta));
+    CHECK(capacities > 0.0f);
+    CHECK(static_cast<float>(placenta->structuralMass) >=
+          static_cast<float>(evolab::kParthenogenesisStepBasalCost) + std::floor(capacities));
+    CHECK(static_cast<float>(placenta->structuralMass) <=
+          static_cast<float>(evolab::kParthenogenesisStepBasalCost) + std::ceil(capacities));
     const float cordCost = 2.0f * evolab::stem::lengthBuildCost(evolab::stem::axonBoneLength(*cord));
     CHECK(static_cast<float>(cord->structuralMass) >= std::floor(cordCost));
     CHECK(static_cast<float>(cord->structuralMass) <= std::ceil(cordCost));
@@ -229,7 +251,14 @@ TEST_CASE("rent 2: a build step pays 8 for its cell and 8 x length / 1.26 for ea
     REQUIRE(evolab::tryBuildStep(o, 0, r));
     paid = o.findNode(o.buds.front().placentaNodeId)->ledgerBuiltOut - builtOut;
     const evolab::SkeletonNode& cell = o.nodes.back();
-    CHECK(cell.structuralMass == evolab::kParthenogenesisStepBasalCost);  // the cell: flat
+    // The cell: flat, and its capacities on top (D125, D126, 2026-11-29: kParthenogenesisStepBasalCost
+    // x their size, whole bytes by stochastic rounding; D112 priced the mouth's gape only, and
+    // before it the cell was flat).
+    const float capacities = capacityPrice(o, cell);
+    CHECK(cell.structuralMass >= evolab::kParthenogenesisStepBasalCost +
+                                     static_cast<std::uint32_t>(std::floor(capacities)));
+    CHECK(cell.structuralMass <= evolab::kParthenogenesisStepBasalCost +
+                                     static_cast<std::uint32_t>(std::ceil(capacities)));
     placed.clear();
     std::uint64_t held = cell.structuralMass;
     for (std::size_t k = axonsBefore; k < o.neuralAxons.size(); ++k) {
@@ -248,9 +277,17 @@ TEST_CASE("rent 2: a build step pays 8 for its cell and 8 x length / 1.26 for ea
     for (const Placed& p : placed) {
       CHECK(p.length == side());
     }
-    // The feed axon carries the step's bone: 8 + 8; the cell 8.
+    // The feed axon carries the step's bone: 8 + 8; the cell 8, and its capacities (D125, D126:
+    // the mouth's sockets, gape, taste disc and register; D112 priced the gape alone, and before
+    // it the step was 24 in all).
     CHECK(placed[0].mass == 16u);
-    CHECK(paid == 24u);
+    const std::uint32_t capacityMass =
+        mother.nodes.back().structuralMass - evolab::kParthenogenesisStepBasalCost;
+    CHECK(paid == 24u + capacityMass);
+    CHECK(static_cast<float>(capacityMass) >=
+          std::floor(capacityPrice(mother, mother.nodes.back())));
+    CHECK(static_cast<float>(capacityMass) <=
+          std::ceil(capacityPrice(mother, mother.nodes.back())));
     CHECK(evolab::stem::ledgerImbalancedNodes(mother) == 0);
     CHECK(evolab::stem::organismLedgerDrift(mother) == driftBefore);
   }
@@ -287,6 +324,7 @@ TEST_CASE("rent 2: a build step pays 8 for its cell and 8 x length / 1.26 for ea
         costSum[j] += c;
         cost += c;
       }
+      cost += capacityPrice(o, o.nodes.back());  // the actuator's capacities (D125, D126)
       paidTotal += paid;
       costTotal += cost;
       if (run == 0) {
@@ -346,13 +384,13 @@ TEST_CASE("rent 2: a build step pays 8 for its cell and 8 x length / 1.26 for ea
     evolab::stem::killCells(mother, std::vector<std::uint32_t>(dying.begin(), dying.end()), field,
                             deathRng);
     CHECK(evolab::stem::organismStructuralMass(mother) == structureBefore);  // held until deletion
-    const std::uint64_t heatBefore = mother.ledgerHeat;
+    const std::uint64_t heatBefore = mother.ledgerEntropy;
     const std::uint64_t fieldBefore = mother.ledgerReleasedToField;
     const evolab::stem::DisposalReport report = evolab::stem::disposeDeadCells(mother, field, deathRng);
     CHECK(report.cellsRemoved == 3);
     CHECK(report.structureReleased == booked);
     CHECK(evolab::stem::organismStructuralMass(mother) == structureBefore - booked);
-    CHECK(mother.ledgerHeat - heatBefore + mother.ledgerReleasedToField - fieldBefore == booked);
+    CHECK(mother.ledgerEntropy - heatBefore + mother.ledgerReleasedToField - fieldBefore == booked);
     CHECK(evolab::stem::ledgerImbalancedNodes(mother) == 0);
     CHECK(evolab::stem::organismLedgerDrift(mother) == driftBefore);
     std::cout << "[rent 2] bud tissue booked " << booked << ", released " << report.structureReleased
@@ -427,7 +465,7 @@ TEST_CASE("rent 4: the hop loss is 3% x length / 1.26 in the mean: 3% on a 1.26 
     t.expected.fill(3.5f);
     t.width = 7.0f;
     t.drive.fill(0.0f);
-    t.drive[axon.srcSocket] = 1.0f;
+    t.drive[axon.srcSocket] = evolab::valveLevel(1.0f);
     o.findNode(1)->energyRegister.templates = {t};
     std::uint64_t carried = 0;
     std::uint64_t delivered = 0;
@@ -437,11 +475,11 @@ TEST_CASE("rent 4: the hop loss is 3% x length / 1.26 in the mean: 3% on a 1.26 
       evolab::Organism c = o;  // from the same stores every tick
       evolab::Rng r(static_cast<std::uint64_t>(tick) * 31u + 1u);
       const std::int64_t before = evolab::stem::organismEnergy(c);
-      const std::uint64_t heatBefore = c.ledgerHeat;
+      const std::uint64_t heatBefore = c.ledgerEntropy;
       evolab::stem::push(c, static_cast<std::uint64_t>(tick), r);
       const std::uint64_t sent = c.neuralAxons.front().lastCarriedBytes;
       const std::uint64_t got = c.findNode(2)->ledgerAxonIn;
-      CHECK(c.ledgerHeat - heatBefore == sent - got);  // the loss is heat
+      CHECK(c.ledgerEntropy - heatBefore == sent - got);  // the loss is heat
       bad += evolab::stem::ledgerImbalancedNodes(c);
       drift += std::abs(evolab::stem::organismEnergy(c) - before);
       carried += sent;
@@ -513,7 +551,9 @@ TEST_CASE("rent 6: the gen-0 kite's rent by cell, and the world ledger drift 0 e
     const double taste = evolab::capacity::senseCostPerTick(n);
     const double basal = evolab::kStemCellBasalCostPerTick;
     const double before = basal + reg + taste + inbound * 1.0;
-    const double after = basal + reg + taste + axonRent + evolab::stem::socketRentPerTick(n);
+    // The basal capacities' rent (D125, D126, 2026-11-29: sockets, the mouth's gape, D112, the
+    // actuator's resistance receptor and flagellum; was the sockets and the gape) is basal too.
+    const double after = basal + reg + taste + axonRent + evolab::capacity::specialtyRentPerTick(n);
     bodyBefore += before;
     bodyAfter += after;
     std::cout << "[rent 6] cell " << n.id << " (" << static_cast<int>(n.neuron) << "): basal "
@@ -688,7 +728,7 @@ TEST_CASE("rent 9: socket rent is basal (D96): debt, death and the one-tick rese
   t.width = 7.0f;
   t.drive.fill(0.0f);
   for (const NeuralAxon& a : o.neuralAxons) {
-    t.drive[a.srcSocket] = 1.0f;
+    t.drive[a.srcSocket] = evolab::valveLevel(1.0f);
   }
   o.findNode(1)->energyRegister.templates = {t};
   std::uint64_t sum = 0;

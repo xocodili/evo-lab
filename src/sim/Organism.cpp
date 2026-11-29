@@ -7,6 +7,7 @@
 
 #include "sim/BarrenWorld.hpp"
 #include "sim/CampTopology.hpp"
+#include "sim/Capacities.hpp"
 #include "sim/CellConstants.hpp"
 #include "sim/Chaos.hpp"
 #include "sim/NeuralAxon.hpp"
@@ -14,6 +15,7 @@
 #include "sim/StemPhysicsConstants.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <unordered_set>
 namespace evolab {
 
@@ -210,7 +212,10 @@ bool Organism::hasActuatorNeurons() const {
 }
 
 bool Organism::isCamper() const {
-  return organismHasCampTopology(*this);
+  // A camper is a body with all four cell types alive (integrator, 2026-11-29: until then it also
+  // required all 12 developmental axons and exactly four cells, organismHasCampTopology, so every
+  // body read 0 once bonds could shear).
+  return organismHasCampNeuronFloor(*this);
 }
 
 bool Organism::hasNeuralAxons() const {
@@ -268,20 +273,125 @@ void Organism::finalizeSpawn(Rng& rng) {
     Rng graceRng = rng.fork(axon.id);
     axon.upkeepGraceGene = chaosJitterFloat(axon.upkeepGraceGene, graceRng);
   }
+  // Its cells' plan (D53, D123): the genome its seeds made, read off the body as seeded, one
+  // shared copy in every cell. No draws.
+  const auto plan = std::make_shared<const Genome>(extractGenome(*this));
+  for (SkeletonNode& node : nodes) {
+    node.plan = plan;
+  }
   endowGen0Structure();
+  // D121: every real gene the spawn seeded and jittered, held to 6 decimals (no draws).
+  holdBodyGeneDecimals(*this);
+  // Spawned, not built: the body starts switched on (D120; no draws).
+  stem::switchOnAtSpawn(*this);
 }
 
 void Organism::endowGen0Structure() {
-  // Gen-0 endowment (D55, 2026-11-26). A gen-0 body is not built, so nothing paid for its cells:
-  // each live cell is given the structural mass a built cell holds (the step cost of placing
-  // one cell, kParthenogenesisStepBasalCost), on top of the store its factory placed (booked as
-  // endowment by the factory). Both are the energy the world gave the body when it was seeded.
-  // Gen-0 axons were not paid for and hold none. No draws.
-  for (SkeletonNode& node : nodes) {
-    if (node.alive) {
-      node.structuralMass += kParthenogenesisStepBasalCost;
-      node.ledgerStructureIn += kParthenogenesisStepBasalCost;
-      ledgerEndowment += kParthenogenesisStepBasalCost;
+  // Gen-0 endowment (D55, 2026-11-26; D117, Paul 2026-11-29: gen-0 is endowed as if it had been
+  // born). A gen-0 body is not built, so the world gives it, item by item, the structure a
+  // placenta books building the same body (tryBuildStep, OrganismParthenogenesis.cpp):
+  //   - each live cell: the flat step cost (kParthenogenesisStepBasalCost) and its capacities
+  //     (D125, D126: sockets, gape, sense, resistance, flagella, the register its plan wires;
+  //     capacity::specialtyBuildCost), held by the cell;
+  //   - each axon with a live source: its length price on the length it is seated with (D84,
+  //     stem::lengthBuildCost(stem::axonBoneLength)), held by the axon;
+  //   - each cell the build places off a built cell (every cell after the first of the build
+  //     order; the first hangs off the placenta, whose feed axon a child does not keep): its bone,
+  //     the length price of the plan's rest length (planBuildAttach, on the body's carried plan),
+  //     held by the first plan axon on that edge (the build's bone carrier).
+  // All of it is booked as endowment (the world gave it) and as each item's structure (a cell's
+  // structure-in), on top of the store its factory placed. Whole units: the build rounds each
+  // item stochastically on its pass's stream; here there is no stream (a body spawned from a
+  // genome takes no draws, and a gen-0 spawn's draws must not move), so each item takes the
+  // floor or ceiling of its price by cumulative rounding in a fixed order (cells, then axons, in
+  // body order): the body's total is its exact price rounded to the nearest unit, the build
+  // path's mean. No draws, no constants.
+  // The plan its cells carry (one at gen-0, D123): the bones of the build steps and the register
+  // each cell's plan wires.
+  const SkeletonNode* planned = nullptr;
+  for (const SkeletonNode& node : nodes) {
+    if (planned == nullptr && node.alive && node.plan != nullptr) {
+      planned = &node;
+    }
+  }
+  const Genome plan = planned != nullptr ? *planned->plan : extractGenome(*this);
+  std::vector<double> cellPrice(nodes.size(), 0.0);
+  std::vector<double> axonPrice(neuralAxons.size(), 0.0);
+  for (std::size_t i = 0; i < nodes.size(); ++i) {
+    if (nodes[i].alive) {
+      // Its step cost and its capacities (D125, D126), as a placenta prices them.
+      cellPrice[i] = static_cast<double>(kParthenogenesisStepBasalCost) +
+                     static_cast<double>(capacity::specialtyBuildCost(
+                         nodes[i], capacity::plannedRegisterSlots(plan, nodes[i].id, nodes[i])));
+    }
+  }
+  const auto liveSource = [&](const NeuralAxon& axon) {
+    const SkeletonNode* src = findNode(axon.srcNodeId);
+    return src != nullptr && src->alive;
+  };
+  for (std::size_t k = 0; k < neuralAxons.size(); ++k) {
+    if (liveSource(neuralAxons[k]) && !neuralAxons[k].cord) {
+      axonPrice[k] = static_cast<double>(stem::lengthBuildCost(stem::axonBoneLength(neuralAxons[k])));
+    }
+  }
+  // The bones of the build steps, on that plan.
+  std::unordered_set<std::uint32_t> built;
+  for (std::uint32_t id : plan.fruiting.buildOrder) {
+    const SkeletonNode* cell = findNode(id);
+    if (cell == nullptr || !cell->alive) {
+      continue;
+    }
+    const BuildAttach attach = planBuildAttach(plan, id, [&](std::uint32_t locusId) -> std::uint32_t {
+      return built.count(locusId) != 0 ? locusId : 0u;
+    });
+    built.insert(id);
+    if (!attach.found) {
+      continue;  // the first cell: its bone is the placenta's feed axon
+    }
+    const float rest =
+        attach.restLength > 0.0f ? attach.restLength : nominalBoneLength(kWorldCellSize);
+    // The build's bone carrier: the first plan axon on the edge (genome order), here the body's
+    // axon on that pair.
+    for (const AxonGenes& genes : plan.axons) {
+      const bool onEdge = genes.srcLocusId != genes.dstLocusId &&
+                          ((genes.srcLocusId == id && genes.dstLocusId == attach.attachLocusId) ||
+                           (genes.dstLocusId == id && genes.srcLocusId == attach.attachLocusId));
+      if (!onEdge) {
+        continue;
+      }
+      for (std::size_t k = 0; k < neuralAxons.size(); ++k) {
+        const NeuralAxon& axon = neuralAxons[k];
+        if (axon.uncappedNodeId == 0 && axon.srcNodeId == genes.srcLocusId &&
+            axon.dstNodeId == genes.dstLocusId) {
+          axonPrice[k] += static_cast<double>(stem::lengthBuildCost(rest));
+          break;
+        }
+      }
+      break;
+    }
+  }
+  double exact = 0.0;
+  std::uint64_t booked = 0;
+  const auto units = [&](double price) {
+    exact += price;
+    const auto total = static_cast<std::uint64_t>(std::llround(exact));
+    const std::uint64_t u = total - booked;
+    booked = total;
+    return static_cast<std::uint32_t>(u);
+  };
+  for (std::size_t i = 0; i < nodes.size(); ++i) {
+    if (cellPrice[i] > 0.0) {
+      const std::uint32_t u = units(cellPrice[i]);
+      nodes[i].structuralMass += u;
+      nodes[i].ledgerStructureIn += u;
+      ledgerEndowment += u;
+    }
+  }
+  for (std::size_t k = 0; k < neuralAxons.size(); ++k) {
+    if (axonPrice[k] > 0.0) {
+      const std::uint32_t u = units(axonPrice[k]);
+      neuralAxons[k].structuralMass += u;
+      ledgerEndowment += u;
     }
   }
 }

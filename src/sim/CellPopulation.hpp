@@ -1,6 +1,7 @@
 #pragma once
 
 #include "sim/Energon.hpp"
+#include "sim/Identity.hpp"
 #include "sim/Chaos.hpp"
 #include "sim/NonFiniteWatch.hpp"
 #include "sim/Organism.hpp"
@@ -11,6 +12,7 @@
 #include <cstdint>
 #include <functional>
 #include <random>
+#include <unordered_map>
 #include <vector>
 
 namespace evolab {
@@ -31,22 +33,31 @@ struct CellPopulationStats {
 };
 
 // The world ledger of the living (D55, 2026-11-26), in storage units, over every organism the
-// population has held (dead ones included): what bodies hold (stores + structural mass) plus
-// everything they turned to heat or returned to the field equals what they were endowed with at
+// population has held (dead ones included): what bodies hold (stores + structural mass + sacs +
+// emissions on their way to the water) plus everything they turned to entropy (D107: every cost
+// and every conversion's dial loss) or returned to the field equals what they were endowed with at
 // gen-0 plus what they took from the field. Births, splits and grafts move energy between bodies
 // and cancel in the sums. drift() must be zero.
 struct PopulationEnergyAudit {
   std::int64_t held = 0;
   std::uint64_t endowment = 0;
   std::uint64_t fromField = 0;
-  std::uint64_t heat = 0;
+  std::uint64_t entropy = 0;
   std::uint64_t toField = 0;
   std::int64_t drift() const {
-    return held + static_cast<std::int64_t>(heat) + static_cast<std::int64_t>(toField) -
+    return held + static_cast<std::int64_t>(entropy) + static_cast<std::int64_t>(toField) -
            static_cast<std::int64_t>(endowment) - static_cast<std::int64_t>(fromField);
   }
   void add(const Organism& organism);
   void add(const PopulationEnergyAudit& other);
+};
+
+// Shearing (D124): what the last tick's shear pass did (telemetry). Splits it causes are counted
+// by the dead-tissue pass (lastDisposalReport().piecesSplit), where the body is split.
+struct ShearPassReport {
+  int bonesBroken = 0;
+  int bodiesSheared = 0;                // bodies that lost at least one bone
+  std::uint64_t structureReleased = 0;  // units, before the entropy rate
 };
 
 class CellPopulation {
@@ -81,6 +92,12 @@ public:
 
   const Organism* findById(std::uint32_t id) const;
   Organism* findById(std::uint32_t id);
+  // Following a body through splits (D129: a split gives every piece a new id): the organism with
+  // `id`, else the organism now holding the root cell (by its world id) that `id` had when last
+  // seen; nullptr if neither exists. For harnesses, fixtures and viewers that follow one body;
+  // the simulation never uses it (no piece of a split is privileged).
+  const Organism* findByLineage(std::uint32_t id) const;
+  Organism* findByLineage(std::uint32_t id);
 
   // Reproduction: what the last tick's pass did, and test-only pass options.
   const ReproductionPassReport& lastReproductionReport() const { return lastReproduction_; }
@@ -90,6 +107,8 @@ public:
   const PopulationStericReport& lastStericReport() const { return lastSteric_; }
   // Dead-cell deletion (D55): what the last tick's pass did (telemetry).
   const TissueDisposalPassReport& lastDisposalReport() const { return lastDisposal_; }
+  // Shearing (D124): what the last tick's shear pass did (telemetry).
+  const ShearPassReport& lastShearReport() const { return lastShear_; }
   // The shore as a collision boundary (D97): the field for the last tick's water.
   const ShoreBoundary& shore() const { return shore_; }
   // Bug detector (NonFiniteWatch.hpp): the first non-finite cell position any pass left, if any.
@@ -110,10 +129,15 @@ private:
 
   std::vector<Organism> organisms_;
   std::uint32_t nextId_ = 1;
+  IdentityCounters identity_{};  // the world's cell, axon and plan ids (D129, Identity.hpp)
+  // Each organism id's root cell (its world id) when last seen (findByLineage).
+  std::unordered_map<std::uint32_t, std::uint64_t> rootCellOf_;
+  void stampAndRecord();
   ReproductionPassReport lastReproduction_{};
   PopulationStericReport lastSteric_{};
   HgtDockPassReport lastHgt_{};
   TissueDisposalPassReport lastDisposal_{};
+  ShearPassReport lastShear_{};
   PopulationEnergyAudit retired_{};
   PopulationStericScratch stericScratch_;
   ShoreBoundary shore_;

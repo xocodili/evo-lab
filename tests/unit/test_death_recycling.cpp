@@ -97,7 +97,7 @@ Snapshot snap(const evolab::Organism& organism) {
     s.axonOut[node.id] = node.ledgerAxonOut;
     s.store[node.id] = node.store.size();
   }
-  s.heat = organism.ledgerHeat;
+  s.heat = organism.ledgerEntropy;
   s.toField = organism.ledgerReleasedToField;
   return s;
 }
@@ -262,17 +262,18 @@ TEST_CASE("recycle b: a dying cell with no live neighbour (or no room) releases 
     const std::uint64_t outBefore = hub->ledgerAxonOut;
     const std::int64_t energyBefore = organismEnergy(camper);
     const std::uint64_t fieldBefore = camper.ledgerReleasedToField;
-    const std::uint64_t heatBefore = camper.ledgerHeat;
+    const std::uint64_t heatBefore = camper.ledgerEntropy;
     // The organism dies with its last cell: its structural mass goes to the water too (D55).
     const std::uint64_t structure = evolab::stem::organismStructuralMass(camper);
-    REQUIRE(structure == 4u * evolab::kParthenogenesisStepBasalCost);  // gen-0, one per cell
+    // At least the hub's own step cost (D117: gen-0 holds its build price, cells and axons).
+    REQUIRE(structure >= evolab::kParthenogenesisStepBasalCost);
     evolab::stem::killCell(camper, *hub, field, rng);
     std::cout << "[recycle b ghost] store=" << store
               << " toField=" << camper.ledgerReleasedToField - fieldBefore
-              << " heat=" << camper.ledgerHeat - heatBefore << '\n';
+              << " heat=" << camper.ledgerEntropy - heatBefore << '\n';
     CHECK(hub->ledgerAxonOut == outBefore);  // nothing passed
     CHECK(hub->ledgerReleased == store);     // everything released
-    CHECK(camper.ledgerReleasedToField - fieldBefore + camper.ledgerHeat - heatBefore ==
+    CHECK(camper.ledgerReleasedToField - fieldBefore + camper.ledgerEntropy - heatBefore ==
           store + structure);
     CHECK(evolab::stem::organismStructuralMass(camper) == 0u);
     CHECK_FALSE(camper.alive);

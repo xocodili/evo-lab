@@ -1,0 +1,653 @@
+#include "harness/GeneCatalog.hpp"
+
+#include "harness/MiniJson.hpp"
+#include "sim/CellConstants.hpp"
+#include "sim/Chaos.hpp"
+#include "sim/GenomeIO.hpp"
+#include "sim/NeuronSignal.hpp"
+#include "sim/StemPhysicsConstants.hpp"
+#include "sim/WorldConstants.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <fstream>
+#include <limits>
+#include <map>
+#include <set>
+#include <sstream>
+
+namespace evolab::harness {
+
+const char* geneKindName(GeneKind kind) {
+  switch (kind) {
+    case GeneKind::Float: return "float";
+    case GeneKind::Bool: return "bool";
+    case GeneKind::Index: return "index";
+    case GeneKind::Enum: return "enum";
+    case GeneKind::Structure: return "structure";
+  }
+  return "?";
+}
+
+const char* copyRuleName(CopyRule rule) {
+  switch (rule) {
+    case CopyRule::Exact: return "exact";
+    case CopyRule::Scale: return "scale";
+    case CopyRule::Signed: return "signed";
+    case CopyRule::Angle: return "angle";
+    case CopyRule::Level: return "level";
+    case CopyRule::Drive: return "drive";
+    case CopyRule::Structural: return "structural";
+  }
+  return "?";
+}
+
+namespace {
+
+constexpr float kInf = std::numeric_limits<float>::infinity();
+constexpr float kPi = 3.14159265358979323846f;
+
+// The draft range rule (GeneCatalog.hpp): search method, not world physics.
+constexpr float kScaleSpan = 4.0f;   // multiplicative genes: [seed / 4, seed x 4]
+constexpr float kSignedSpan = 1.0f;  // additive genes with no guard: [seed - 1, seed + 1]
+
+// Reasons (one line each).
+const char* const kWhyBudding =
+    "fruiting factory: budding is blocked in stage 1 (bud-off fixture, D106), so it is never "
+    "expressed and not selected on";
+const char* const kWhyStructure =
+    "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's "
+    "operators are continuous";
+const char* const kWhyBone =
+    "bone geometry: the kite's shape (D79) is the stage-1 body; Paul to decide whether stage 1 "
+    "may reshape it";
+const char* const kWhyStartingStore =
+    "read only by a placenta's build step (budding blocked in stage 1); gen-0's spawn store is "
+    "drawn by the spawn, not read from this gene";
+const char* const kWhyTumble =
+    "locomotion with no energy flow in the clean room (the feed bag follows the mouth); a "
+    "foraging (stage 3) gene";
+
+std::string letter(NeuronType t) {
+  switch (t) {
+    case NeuronType::Mouth: return "M";
+    case NeuronType::Perceptor: return "P";
+    case NeuronType::Computer: return "C";
+    case NeuronType::Actuator: return "A";
+    case NeuronType::None: break;
+  }
+  return "-";
+}
+
+std::string typesText(const SocketTypes& types) {
+  std::string out;
+  for (const SocketType t : types) {
+    out += t == SocketType::Junction ? 'J'
+         : t == SocketType::Vent     ? 'V'
+         : t == SocketType::BudSite  ? 'B'
+                                     : 'F';
+  }
+  return out;
+}
+
+struct CellContext {
+  NeuronType type = NeuronType::None;
+  bool placenta = false;            // the fruiting factory's placenta cell (never expressed)
+  std::set<std::size_t> inbound;    // sockets where a plan axon ends
+  std::set<std::size_t> outbound;   // sockets where a plan axon starts
+};
+
+struct Walker {
+  std::vector<GeneEntry> out;
+
+  GeneEntry& add(const std::string& path, GeneKind kind, CopyRule rule, std::string seedText,
+                 bool searchable, std::string reason) {
+    GeneEntry e;
+    e.path = path;
+    e.kind = kind;
+    e.rule = rule;
+    e.seedText = std::move(seedText);
+    e.searchable = searchable;
+    e.reason = std::move(reason);
+    out.push_back(std::move(e));
+    return out.back();
+  }
+
+  // A valve level (D116): an integer 0..kSignalLevelMax, searched as a number on that range and
+  // written back rounded to the nearest level.
+  void level(const std::string& path, std::uint8_t& v, const std::string& fixedReason,
+             const std::string& searchReason) {
+    GeneEntry& e = add(path, GeneKind::Float, CopyRule::Drive, std::to_string(v),
+                       fixedReason.empty(), fixedReason.empty() ? searchReason : fixedReason);
+    e.level = &v;
+    e.lo = 0.0f;
+    e.hi = static_cast<float>(kSignalLevelMax);
+    if (!e.searchable) {
+      e.lo = e.hi = static_cast<float>(v);
+    }
+  }
+
+  // A float gene with its rule and copy guard; `fixedReason` empty = searchable.
+  void real(const std::string& path, float& v, CopyRule rule, float guardLo, float guardHi,
+            const std::string& fixedReason, const std::string& searchReason) {
+    GeneEntry& e = add(path, GeneKind::Float, rule, geneFloatText(v), fixedReason.empty(),
+                       fixedReason.empty() ? searchReason : fixedReason);
+    e.value = &v;
+    switch (rule) {
+      case CopyRule::Scale:
+        if (std::isfinite(guardLo) && std::isfinite(guardHi)) {
+          e.lo = guardLo;
+          e.hi = guardHi;
+        } else if (v > 0.0f) {
+          e.lo = std::max(std::isfinite(guardLo) ? guardLo : 0.0f, v / kScaleSpan);
+          e.hi = std::min(guardHi, v * kScaleSpan);
+        } else {
+          e.lo = e.hi = v;
+          if (e.searchable) {
+            e.searchable = false;
+            e.reason = "seed 0 under a multiplicative copy (the world's copy cannot move it) and "
+                       "no guard to range it; Paul to give a range if it should be searched";
+          }
+        }
+        break;
+      case CopyRule::Signed:
+        if (std::isfinite(guardLo) && std::isfinite(guardHi)) {
+          e.lo = guardLo;
+          e.hi = guardHi;
+        } else {
+          e.lo = v - kSignedSpan;
+          e.hi = v + kSignedSpan;
+        }
+        break;
+      case CopyRule::Angle:
+        e.lo = -kPi;
+        e.hi = kPi;
+        break;
+      case CopyRule::Level:
+        // A level on the 0..63 scale; a gene guarded more narrowly takes its guard.
+        e.lo = std::isfinite(guardLo) ? std::max(0.0f, guardLo) : 0.0f;
+        e.hi = std::isfinite(guardHi) ? std::min(static_cast<float>(kSignalLevelMax), guardHi)
+                                      : static_cast<float>(kSignalLevelMax);
+        break;
+      case CopyRule::Drive:
+        e.lo = 0.0f;
+        e.hi = 1.0f;
+        break;
+      case CopyRule::Exact:
+      case CopyRule::Structural:
+        e.lo = e.hi = v;
+        break;
+    }
+    e.lo = std::min(e.lo, v);
+    e.hi = std::max(e.hi, v);
+  }
+
+  void walk(const std::string& p, RegisterTemplate& t, const CellContext& cell,
+            const SocketTypes& types, const std::string& cellFixed) {
+    auto& [expected, width, drive, emission] = t;
+    const std::size_t sockets = drive.size();
+    add(p + ".slots", GeneKind::Structure, CopyRule::Structural,
+        std::to_string(expected.size()) + " expected, " + std::to_string(sockets) + " drives",
+        false, "sized by the cell's socket count (D92, structural)");
+    for (std::size_t k = 0; k < expected.size(); ++k) {
+      const std::string slot = k == 0 ? "own" : "s" + std::to_string(k - 1);
+      std::string fixed = cellFixed;
+      if (fixed.empty() && k > 0 && cell.inbound.count(k - 1) == 0) {
+        fixed = "inert: no plan axon ends in this socket, so nothing is received there and the "
+                "slot is left out of the match";
+      }
+      real(p + ".expected[" + slot + "]", expected[k], CopyRule::Level, 0.0f,
+           static_cast<float>(kSignalLevelMax), fixed,
+           k == 0 ? "the template's expected own level (which pattern wins)"
+                  : "the template's expected level on a wired socket (which pattern wins)");
+    }
+    real(p + ".width", width, CopyRule::Scale, 1.0e-2f, kInf, cellFixed,
+         "the template's match width (how sharply it picks its pattern)");
+    for (std::size_t s = 0; s < sockets; ++s) {
+      std::string fixed = cellFixed;
+      if (fixed.empty()) {
+        const SocketType type = s < types.size() ? types[s] : SocketType::Vent;
+        if (type == SocketType::BudSite) {
+          fixed = "bud-site drive: forced to 0 by the bud-off fixture in stage 1 (D106): it "
+                  "copies and jitters in the world but is not selected on here";
+        } else if (cell.outbound.count(s) == 0 && type == SocketType::Junction) {
+          fixed = "inert: a junction with no outbound plan axon moves nothing";
+        }
+      }
+      level(p + ".drive[s" + std::to_string(s) + "]", drive[s], fixed,
+            "the valve level (0..63, D116) on this socket while the template wins (the energy "
+            "routing)");
+    }
+    for (std::size_t b = 0; b < emission.size(); ++b) {
+      // Additive on the field byte scale, guarded at 1..255 (Genome.cpp jitterTemplate): searched
+      // on its guard (D130 (4); QA 2026-11-29 M-2).
+      real(p + ".emission[" + std::to_string(b) + "]", emission[b], CopyRule::Signed, 1.0f,
+           255.0f,
+           cellFixed,
+           "the emission pattern's byte value (D73, D107): how bright its vented pellets are");
+    }
+  }
+
+  void walk(const std::string& p, LocusGenes& l, const CellContext& cell) {
+    auto& [id, bias, fuel, taste, coneDir, coneHalf, coneRange, reg, types, start, bite] = l;
+    const std::string cellFixed = cell.placenta ? kWhyBudding : "";
+    add(p + ".locusId", GeneKind::Index, CopyRule::Exact, std::to_string(id), false,
+        kWhyStructure);
+    real(p + ".activationBias", bias, CopyRule::Signed, 0.0f, 1.0f, cellFixed,
+         "resting activation: drives the cell's capacity (bite, scan, stroke)");
+    real(p + ".stemStateFuelWeight", fuel, CopyRule::Scale, 0.0f, 1.0f, cellFixed,
+         "weight of its own fill in its state byte (what it signals)");
+    const bool tastes = cell.type == NeuronType::Mouth || cell.type == NeuronType::Computer;
+    real(p + ".tasteRadiusFactor", taste, CopyRule::Scale, 0.0f, kInf,
+         !cellFixed.empty() ? cellFixed
+         : tastes           ? ""
+                            : "inert on this cell (its specialised receptor supersedes stem taste)",
+         "stem taste radius: its sense of food near it, paid per area");
+    const bool cone = cell.type == NeuronType::Perceptor;
+    const std::string coneFixed =
+        !cellFixed.empty() ? cellFixed
+        : cone             ? ""
+                           : "inert on this cell (only the perceptor's capacity reads the cone)";
+    real(p + ".senseConeDirection", coneDir, CopyRule::Angle, -kInf, kInf, coneFixed,
+         "the perceptor's cone direction");
+    real(p + ".senseConeHalfAngle", coneHalf, CopyRule::Scale, 0.0f, kPi, coneFixed,
+         "the perceptor's cone half-angle (sense and its cost per area)");
+    real(p + ".senseConeRangeFactor", coneRange, CopyRule::Scale, 0.0f, kInf, coneFixed,
+         "the perceptor's cone range (sense and its cost per area)");
+    auto& [templates] = reg;
+    add(p + ".register.templates", GeneKind::Structure, CopyRule::Structural,
+        std::to_string(templates.size()), false,
+        "template count: structural (D61 puts it in the search; not built: the operators here "
+        "are continuous)");
+    for (std::size_t t = 0; t < templates.size(); ++t) {
+      walk(p + ".register[" + std::to_string(t) + "]", templates[t], cell, types, cellFixed);
+    }
+    add(p + ".socketTypes", GeneKind::Structure, CopyRule::Structural, typesText(types), false,
+        kWhyStructure);
+    real(p + ".startingStore", start, CopyRule::Scale, 0.0f, kInf,
+         cell.placenta ? kWhyBudding : kWhyStartingStore, "");
+    real(p + ".biteBytes", bite, CopyRule::Scale, kBiteBytesMin, kBiteBytesMax,
+         !cellFixed.empty() ? cellFixed
+         : cell.type == NeuronType::Mouth
+             ? ""
+             : "inert on this cell (only a cell that bites uses its gape)",
+         "the mouth's largest bite (D111), priced like a bone (D112)");
+  }
+
+  void walk(const std::string& p, AxonGenes& a, bool planAxon) {
+    auto& [src, dst, believe, believeRate, ruleA, ruleB, ruleC, ruleD, feed, feedRate, stpUse,
+           stpRecovery, stpFacilitation, grace, boneLength, boneAngle, boneMuscle, srcSocket,
+           dstSocket] = a;
+    const std::string fixed = planAxon ? "" : kWhyBudding;
+    add(p + ".srcLocusId", GeneKind::Index, CopyRule::Exact, std::to_string(src), false,
+        kWhyStructure);
+    add(p + ".dstLocusId", GeneKind::Index, CopyRule::Exact, std::to_string(dst), false,
+        kWhyStructure);
+    real(p + ".believeWeightGene", believe, CopyRule::Signed, -1.0f, 1.0f, fixed,
+         "signal weight of the axon (believe channel)");
+    real(p + ".believeLearnRate", believeRate, CopyRule::Scale, 0.0f, kInf, fixed,
+         "learning rate of the signal weight");
+    real(p + ".ruleA", ruleA, CopyRule::Signed, -kInf, kInf, fixed, "plasticity rule term A");
+    real(p + ".ruleB", ruleB, CopyRule::Signed, -kInf, kInf, fixed, "plasticity rule term B");
+    real(p + ".ruleC", ruleC, CopyRule::Signed, -kInf, kInf, fixed, "plasticity rule term C");
+    real(p + ".ruleD", ruleD, CopyRule::Signed, -kInf, kInf, fixed, "plasticity rule term D");
+    real(p + ".feedWeightGene", feed, CopyRule::Scale, 0.01f, 1.0f, fixed,
+         "feed weight: the axon's share of its channel (bandwidth)");
+    real(p + ".feedLearnRate", feedRate, CopyRule::Scale, 0.0f, 1.0f, fixed,
+         "learning rate of the feed weight (use it or lose it)");
+    real(p + ".stpUse", stpUse, CopyRule::Scale, 1.0e-4f, 1.0f, fixed,
+         "short-term plasticity: use per spike");
+    real(p + ".stpRecoveryTicks", stpRecovery, CopyRule::Scale, 1.0e-2f, kInf, fixed,
+         "short-term plasticity: recovery time");
+    real(p + ".stpFacilitationTicks", stpFacilitation, CopyRule::Scale, 1.0e-2f, kInf, fixed,
+         "short-term plasticity: facilitation time");
+    real(p + ".upkeepGraceGene", grace, CopyRule::Scale, 0.0f, kInf, fixed,
+         "unpaid rent the axon tolerates before it is pruned (D95)");
+    real(p + ".boneRestLength", boneLength, planAxon ? CopyRule::Scale : CopyRule::Exact, 0.0f,
+         kInf, planAxon ? kWhyBone : kWhyBudding, "");
+    real(p + ".boneAngle", boneAngle, planAxon ? CopyRule::Angle : CopyRule::Exact, -kInf, kInf,
+         planAxon ? kWhyBone : kWhyBudding, "");
+    add(p + ".boneMuscle", GeneKind::Bool, CopyRule::Exact, boneMuscle ? "true" : "false", false,
+        planAxon ? kWhyBone : kWhyBudding);
+    add(p + ".srcSocket", GeneKind::Index, CopyRule::Exact, std::to_string(srcSocket), false,
+        kWhyStructure);
+    add(p + ".dstSocket", GeneKind::Index, CopyRule::Exact, std::to_string(dstSocket), false,
+        kWhyStructure);
+  }
+
+  void walk(OrganismGenes& o) {
+    auto& [peripheral, hub, tumbleRate, tumbleTurn, chirality, light, eligibility, forget,
+           hand] = o;
+    real("organism.peripheralStoreCapFactor", peripheral, CopyRule::Scale, kWalletCapFactorMin,
+         kWalletCapFactorMax, "", "store capacity of the peripheral cells (M, P, A)");
+    real("organism.hubStoreCapFactor", hub, CopyRule::Scale, kWalletCapFactorMin,
+         kWalletCapFactorMax, "", "store capacity of the hub (C)");
+    real("organism.tumbleRateFactor", tumbleRate, CopyRule::Scale, 0.0f, kInf, kWhyTumble, "");
+    real("organism.tumbleTurnFactor", tumbleTurn, CopyRule::Scale, 0.0f, kInf, kWhyTumble, "");
+    real("organism.tumbleChiralityBias", chirality, CopyRule::Signed, -kTumbleChiralityBiasMax,
+         kTumbleChiralityBiasMax, kWhyTumble, "");
+    real("organism.perceptorLightWeight", light, CopyRule::Scale, 0.0f, 1.0f, "",
+         "the perceptor's mix of light and food intensity in its signal");
+    real("organism.eligibilityTicks", eligibility, CopyRule::Scale, 1.0f, kInf, "",
+         "eligibility trace of learning (ticks)");
+    real("organism.forgetTicks", forget, CopyRule::Scale, 1.0f, kInf, "",
+         "forgetting time of the feed weights and sacs (ticks)");
+    add("organism.handedness", GeneKind::Enum, CopyRule::Structural,
+        hand == Handedness::Right ? "right" : "left", false,
+        "the body's hand (D67): flips the whole plan; structural");
+  }
+
+  void walk(FruitingGenes& f) {
+    auto& [cord, placenta, order] = f;
+    {
+      auto& [length, exit, axon] = cord;
+      real("fruiting.cord.restLength", length, CopyRule::Scale, 0.0f, kInf, kWhyBudding, "");
+      add("fruiting.cord.exitSocket", GeneKind::Index, CopyRule::Structural,
+          std::to_string(exit), false, kWhyBudding);
+      walk("fruiting.cord.axon", axon, false);
+    }
+    {
+      auto& [capacity, cell, feedAxon] = placenta;
+      real("fruiting.placenta.storeCapacity", capacity, CopyRule::Scale, 1.0f, kInf, kWhyBudding,
+           "");
+      CellContext ctx;
+      ctx.placenta = true;
+      walk("fruiting.placenta.cell", cell, ctx);
+      walk("fruiting.placenta.feedAxon", feedAxon, false);
+    }
+    std::string text;
+    for (std::size_t i = 0; i < order.size(); ++i) {
+      text += (i == 0 ? "" : " ") + std::to_string(order[i]);
+    }
+    add("fruiting.buildOrder", GeneKind::Structure, CopyRule::Structural, text, false,
+        kWhyBudding);
+  }
+};
+
+}  // namespace
+
+std::vector<GeneEntry> catalogGenes(Genome& genome) {
+  Walker w;
+  auto& [morphology, loci, axons, organism, fruiting, lineage] = genome;
+  (void)lineage;  // the plan's lineage (D129): not genes, so not in the catalog
+  {
+    auto& [specs, binds, chains] = morphology;
+    std::string text;
+    for (const StemLocusSpec& s : specs) {
+      text += (text.empty() ? "" : " ") + std::to_string(s.nodeId) + letter(s.type);
+    }
+    w.add("morphology.loci", GeneKind::Structure, CopyRule::Structural, text, false,
+          kWhyStructure);
+    w.add("morphology.assemblyRecords", GeneKind::Structure, CopyRule::Structural,
+          std::to_string(binds.size()) + " binds, " + std::to_string(chains.size()) + " chains",
+          false, "legacy assembly records (a genome from a body holds none)");
+  }
+  std::map<std::uint32_t, NeuronType> typeOf;
+  for (const StemLocusSpec& s : morphology.loci) {
+    typeOf[s.nodeId] = s.type;
+  }
+  const auto label = [&](std::uint32_t id) {
+    return std::to_string(id) + ":" + letter(typeOf.count(id) ? typeOf[id] : NeuronType::None);
+  };
+  for (std::size_t i = 0; i < loci.size(); ++i) {
+    CellContext ctx;
+    ctx.type = typeOf.count(loci[i].locusId) ? typeOf[loci[i].locusId] : NeuronType::None;
+    for (const AxonGenes& a : axons) {
+      if (a.srcLocusId == loci[i].locusId && a.srcSocket != kNoSocket) {
+        ctx.outbound.insert(a.srcSocket);
+      }
+      if (a.dstLocusId == loci[i].locusId && a.dstSocket != kNoSocket) {
+        ctx.inbound.insert(a.dstSocket);
+      }
+    }
+    w.walk("locus[" + label(loci[i].locusId) + "]", loci[i], ctx);
+  }
+  std::map<std::string, int> seen;
+  for (AxonGenes& a : axons) {
+    std::string name = "axon[" + label(a.srcLocusId) + ">" +
+                       (a.dstLocusId == 0 ? std::string("open") : label(a.dstLocusId)) + "]";
+    const int n = ++seen[name];
+    if (n > 1) {
+      name += "#" + std::to_string(n);
+    }
+    w.walk(name, a, true);
+  }
+  w.walk(organism);
+  w.walk(fruiting);
+  return std::move(w.out);
+}
+
+std::vector<WorldConstantEntry> stage1WorldConstants() {
+  const auto n = [](double v) {
+    std::ostringstream s;
+    s << v;
+    return s.str();
+  };
+  return {
+      {"kChompFieldBytes", n(kChompFieldBytes),
+       "the mouth's largest bite: a world constant in this tree; D111 makes it a heritable gene "
+       "(being built by another agent): list it as a gene once it is in the genome"},
+      {"kStemCellBasalCostPerTick", n(kStemCellBasalCostPerTick),
+       "basal rent per cell per tick: physics (what life costs), not a gene"},
+      {"kRegisterSlotUpkeepPerTick", n(kRegisterSlotUpkeepPerTick),
+       "register upkeep per slot: physics"},
+      {"kAxonTransitBasalCostPerTick", n(kAxonTransitBasalCostPerTick),
+       "axon rent: physics"},
+      {"kAxonChannelCapacity", n(kAxonChannelCapacity), "axon channel size: physics"},
+      {"kEnergonMaxBytesPerBlob", n(kEnergonMaxBytesPerBlob),
+       "the world's string cap: physics (D110 moves it to 64)"},
+      {"kNeuronStoreMaxBytes", n(kNeuronStoreMaxBytes),
+       "base peripheral store; the heritable part is organism.peripheralStoreCapFactor"},
+      {"kWalletCapFactorMin / kWalletCapFactorMax",
+       n(kWalletCapFactorMin) + " / " + n(kWalletCapFactorMax),
+       "the cap factors' guard: physics; the search range of both cap factors"},
+      {"kEntropyRate (kChaosJitterRate, kMisalignmentRate)", n(kEntropyRate),
+       "the world's copy entropy: physics; the search does not use it (its operators are its own)"},
+      {"kTicksPerDay", n(kTicksPerDay), "the day: physics; sets the life-2 feeding period"},
+      {"feed schedule (life 2)", "on kTicksPerDay/2, off kTicksPerDay/2",
+       "fixture (method), not physics or a gene: a harness parameter (Paul to confirm)"},
+      {"bud-off fixture", "on", "fixture (method, D106): the bud-site drive forced to 0 in the "
+                                "running body; the genome is untouched"},
+      {"spawn seed", "42", "the clean room's spawn stream: a run parameter, not a gene"},
+  };
+}
+
+std::string geneListToJson(const std::vector<GeneEntry>& genes, const std::string& seedGenomePath,
+                           const std::string& note) {
+  std::ostringstream out;
+  int searchable = 0;
+  for (const GeneEntry& g : genes) {
+    searchable += g.searchable ? 1 : 0;
+  }
+  out << "{\n  \"format\": \"evolab.search-genes/1\",\n";
+  out << "  \"note\": " << json::quote(note) << ",\n";
+  out << "  \"seedGenome\": " << json::quote(seedGenomePath) << ",\n";
+  out << "  \"rangeRule\": "
+      << json::quote("draft search ranges (method, not physics): a gene guarded on both sides "
+                     "takes its guard; an angle (-pi, pi]; a multiplicative gene with no upper "
+                     "guard [seed/4, seed*4] clipped to its guard; an additive gene with no guard "
+                     "[seed-1, seed+1]")
+      << ",\n";
+  out << "  \"counts\": {\"entries\": " << genes.size() << ", \"searchable\": " << searchable
+      << "},\n";
+  out << "  \"genes\": [\n";
+  for (std::size_t i = 0; i < genes.size(); ++i) {
+    const GeneEntry& g = genes[i];
+    out << "    {\"path\": " << json::quote(g.path) << ", \"kind\": \"" << geneKindName(g.kind)
+        << "\", \"copy\": \"" << copyRuleName(g.rule) << "\", \"seed\": ";
+    if (g.kind == GeneKind::Float) {
+      out << g.seedText << ", \"range\": [" << geneFloatText(geneDecimal(g.lo)) << ", " << geneFloatText(geneDecimal(g.hi))
+          << "]";
+    } else {
+      out << json::quote(g.seedText) << ", \"range\": null";
+    }
+    out << ", \"searchable\": " << (g.searchable ? "true" : "false")
+        << ", \"reason\": " << json::quote(g.reason) << "}" << (i + 1 < genes.size() ? "," : "")
+        << "\n";
+  }
+  out << "  ],\n  \"notGenes\": [\n";
+  const std::vector<WorldConstantEntry> constants = stage1WorldConstants();
+  for (std::size_t i = 0; i < constants.size(); ++i) {
+    out << "    {\"name\": " << json::quote(constants[i].name)
+        << ", \"value\": " << json::quote(constants[i].value)
+        << ", \"gene\": false, \"reason\": " << json::quote(constants[i].reason) << "}"
+        << (i + 1 < constants.size() ? "," : "") << "\n";
+  }
+  out << "  ]\n}\n";
+  return out.str();
+}
+
+bool searchSpaceFromJson(const std::string& text, const Genome& seed, SearchSpace& out,
+                         std::string* error) {
+  const auto fail = [&](const std::string& what) {
+    if (error != nullptr) {
+      *error = what;
+    }
+    return false;
+  };
+  json::Value root;
+  std::string parseError;
+  if (!json::parse(text, root, &parseError)) {
+    return fail("gene list: " + parseError);
+  }
+  const json::Value* format = root.find("format");
+  if (format == nullptr || format->text != "evolab.search-genes/1") {
+    return fail("gene list: format is not evolab.search-genes/1");
+  }
+  const json::Value* genes = root.find("genes");
+  if (genes == nullptr || genes->type != json::Value::Type::Array) {
+    return fail("gene list: no genes array");
+  }
+  Genome copy = seed;
+  const std::vector<GeneEntry> catalog = catalogGenes(copy);
+  std::map<std::string, const GeneEntry*> byPath;
+  for (const GeneEntry& g : catalog) {
+    byPath[g.path] = &g;
+  }
+  SearchSpace space;
+  std::set<std::string> listed;
+  for (const json::Value& g : genes->items) {
+    const json::Value* path = g.find("path");
+    const json::Value* searchable = g.find("searchable");
+    if (path == nullptr || path->type != json::Value::Type::String || searchable == nullptr ||
+        searchable->type != json::Value::Type::Bool) {
+      return fail("gene list: an entry without a path or a searchable flag");
+    }
+    ++space.listedGenes;
+    if (!listed.insert(path->text).second) {
+      return fail("gene list: " + path->text + " is listed twice");
+    }
+    const auto it = byPath.find(path->text);
+    if (it == byPath.end()) {
+      return fail("gene list: " + path->text + " is not a gene of the seed genome");
+    }
+    if (!searchable->boolean) {
+      continue;
+    }
+    const GeneEntry& entry = *it->second;
+    const json::Value* range = g.find("range");
+    if (entry.kind != GeneKind::Float || (entry.value == nullptr && entry.level == nullptr)) {
+      return fail("gene list: " + path->text + " is searchable but not a float gene");
+    }
+    if (range == nullptr || range->type != json::Value::Type::Array || range->items.size() != 2 ||
+        range->items[0].type != json::Value::Type::Number ||
+        range->items[1].type != json::Value::Type::Number) {
+      return fail("gene list: " + path->text + " has no [lo, hi] range");
+    }
+    SearchGene sg;
+    sg.path = path->text;
+    sg.seed = entry.value != nullptr ? *entry.value : static_cast<float>(*entry.level);
+    sg.lo = static_cast<float>(range->items[0].number);
+    sg.hi = static_cast<float>(range->items[1].number);
+    if (!std::isfinite(sg.lo) || !std::isfinite(sg.hi) || sg.lo > sg.hi) {
+      return fail("gene list: " + path->text + " has a bad range");
+    }
+    const json::Value* fileSeed = g.find("seed");
+    if (fileSeed == nullptr || fileSeed->type != json::Value::Type::Number ||
+        static_cast<float>(fileSeed->number) != sg.seed) {
+      ++space.seedMismatches;
+    }
+    if (sg.seed < sg.lo || sg.seed > sg.hi) {
+      return fail("gene list: the seed genome's " + path->text + " lies outside its range");
+    }
+    space.genes.push_back(sg);
+  }
+  for (const GeneEntry& g : catalog) {
+    if (listed.count(g.path) == 0) {
+      space.missingFromFile.push_back(g.path);
+    }
+  }
+  out = std::move(space);
+  return true;
+}
+
+bool loadSearchSpace(const std::string& path, const Genome& seed, SearchSpace& out,
+                     std::string* error) {
+  std::ifstream in(path, std::ios::binary);
+  if (!in) {
+    if (error != nullptr) {
+      *error = "cannot read " + path;
+    }
+    return false;
+  }
+  std::ostringstream text;
+  text << in.rdbuf();
+  return searchSpaceFromJson(text.str(), seed, out, error);
+}
+
+bool applyGenes(const Genome& seed, const SearchSpace& space, const std::vector<float>& values,
+                Genome& out, std::string* error) {
+  if (values.size() != space.genes.size()) {
+    if (error != nullptr) {
+      *error = "gene vector size differs from the search space";
+    }
+    return false;
+  }
+  out = seed;
+  const std::vector<GeneEntry> catalog = catalogGenes(out);
+  std::map<std::string, const GeneEntry*> byPath;
+  for (const GeneEntry& g : catalog) {
+    if (g.value != nullptr || g.level != nullptr) {
+      byPath[g.path] = &g;
+    }
+  }
+  for (std::size_t i = 0; i < values.size(); ++i) {
+    const auto it = byPath.find(space.genes[i].path);
+    if (it == byPath.end()) {
+      if (error != nullptr) {
+        *error = "the genome has no gene " + space.genes[i].path;
+      }
+      return false;
+    }
+    const float v = std::clamp(values[i], space.genes[i].lo, space.genes[i].hi);
+    if (it->second->value != nullptr) {
+      *it->second->value = v;
+    } else {
+      *it->second->level = static_cast<std::uint8_t>(std::clamp(
+          std::lround(v), 0L, static_cast<long>(kSignalLevelMax)));
+    }
+  }
+  holdGeneDecimals(out);  // D121: a searched genome is held to 6 decimals like any other
+  return true;
+}
+
+std::vector<float> readGenes(const Genome& genome, const SearchSpace& space) {
+  Genome copy = genome;
+  const std::vector<GeneEntry> catalog = catalogGenes(copy);
+  std::map<std::string, float> byPath;
+  for (const GeneEntry& g : catalog) {
+    if (g.value != nullptr) {
+      byPath[g.path] = *g.value;
+    } else if (g.level != nullptr) {
+      byPath[g.path] = static_cast<float>(*g.level);
+    }
+  }
+  std::vector<float> values;
+  for (const SearchGene& g : space.genes) {
+    const auto it = byPath.find(g.path);
+    values.push_back(it != byPath.end() ? it->second : g.seed);
+  }
+  return values;
+}
+
+}  // namespace evolab::harness

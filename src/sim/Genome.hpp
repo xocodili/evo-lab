@@ -19,6 +19,7 @@
 #include <cmath>
 #include <cstdint>
 #include <functional>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -73,7 +74,8 @@ struct StemAssemblyPlan {
 // state byte plus the state byte last received on each of its sockets (an empty socket, or one on
 // which nothing has been received, is left out). Each template of the cell's heritable stack
 // holds an expected pattern (one value per input slot, on the signal-level scale
-// 0..kSignalLevelMax, 64 levels since D60/D69) with one width, and a routing vector (a drive in [0, 1] per socket):
+// 0..kSignalLevelMax, 64 levels since D60/D69) with one width, and a routing vector (a valve per
+// socket: a 6-bit register, level 0..63, whose drive is level / 63; D116):
 //   match = exp(-mean over present slots of ((S - T) / sigma)^2)
 // The best-matching template wins the tick (ties: the earlier template) and its routing vector
 // is applied: every outbound axon in socket s carries drive[s] x its own bandwidth, and a drive
@@ -99,20 +101,64 @@ struct SocketValues : std::vector<float> {
   void fill(float v) { std::fill(begin(), end(), v); }
 };
 
+// Valves (D116, 2026-11-29, Paul; refines D64 and D69): a valve, a template's drive on one socket
+// (D57), is a 6-bit register like a signal level: an integer level 0..kSignalLevelMax (63). One
+// level per socket of the cell (D92).
+struct SocketLevels : std::vector<std::uint8_t> {
+  using std::vector<std::uint8_t>::vector;
+  void fill(std::uint8_t v) { std::fill(begin(), end(), v); }
+};
+// A valve's drive in the push: level / kSignalLevelMax, so 0 is closed and 63 is fully open.
+float valveDrive(std::uint8_t level);
+// The level nearest to a drive in [0, 1] (clamped there): how a gen-0 drive seed, written as a
+// drive in StemPhysicsConstants.hpp, becomes a valve at its seeding site (rounded once; D116).
+std::uint8_t valveLevel(float drive);
+
 struct RegisterTemplate {
   // Expected pattern T, per input slot (own level, then one per socket), on the 0..63 level scale.
   SocketValues expected = SocketValues(kRegisterInputSlots, 0.0f);
   float width = 1.0f;  // sigma (> 0), on the level scale
-  // Routing: the drive in [0, 1] applied to each socket while this template wins. A drive copies
-  // exactly unless a mutation event fires (probability = the copy's jitter rate per drive); then
-  // it moves by up to ±rate and reflects off 0 and 1 (2026-11-27).
-  SocketValues drive = SocketValues(kRegisterSocketCount, 0.0f);
+  // Routing: the valve on each socket while this template wins, a level 0..63 (D116); the push
+  // applies valveDrive(level) = level / 63. A valve copies exactly unless a mutation event fires
+  // (probability = the copy's jitter rate, kEntropyRate at the world's dial, per valve per copy);
+  // then it moves one level up or down with equal chance, reflecting at 0 and 63 (0 -> 1,
+  // 63 -> 62): the signal-level jitter (jitterSignalLevel, D60).
+  SocketLevels drive = SocketLevels(kRegisterSocketCount, 0);
+  // Emission pattern (D73, D107, 2026-11-29): a heritable 3-byte pattern (an RGB triplet) on the
+  // field byte scale, laid in a cycle while this template wins: the bytes a vent or an open axon
+  // emits carry these values in order, continuing where the cell's last emission left off
+  // (SkeletonNode::emissionPhase). The values are kept on 1..255, the bytes that exist (Paul: 0
+  // fails to exist, 1 is the step before, 255 is pure). Energy is the bytes' value
+  // (units x kStorageUnitFieldValue), so the pattern sets only how the energy is cut: a dim
+  // pattern lays many cold bytes, a bright one few hot ones. Gen-0 (1, 1, 1): the darkest grey
+  // that exists. Copy: like an expected byte, additively by up to the jitter rate of the field byte
+  // scale (255), kept on 1..255.
+  std::array<float, 3> emission{1.0f, 1.0f, 1.0f};
 };
+// The emission pattern's length (D73): an RGB triplet.
+inline constexpr std::size_t kEmissionPatternBytes = 3;
 
 // The template stack. An empty stack pushes nothing.
 struct EnergyRegister {
   std::vector<RegisterTemplate> templates;
 };
+
+// --- Gene precision (D121, 2026-11-29, Paul) ------------------------------------------------
+// Every real-valued heritable gene is held to at most kGeneDecimalPlaces decimal places: after
+// every operation that writes one (a copy's jitter and its mutations, the gen-0 spawn jitter and
+// seeds, a genome loaded) it is set to the float nearest round(x x 10^6) / 10^6, ties away from
+// zero, deterministically (no draw). Integer genes (valve and signal levels, sockets, ids) are not
+// real and are unaffected. One helper (geneDecimal) for every real gene, applied by the walkers
+// below over every real field of a Genome (holdGeneDecimals) and of a spawned body
+// (holdBodyGeneDecimals), each written by structured binding with the struct's exact field count
+// so a new field does not compile until it is walked. GenomeIO writes real genes as exactly this
+// text (geneDecimalText) and reads them back to the same float.
+inline constexpr int kGeneDecimalPlaces = 6;  // Paul's ruling (D121), not a tuned value
+// The text "[-]i.dddddd" of round(|x| x 10^6) (ties away from zero), the sign kept (-0 too);
+// for |x| >= 2^23 (a whole number already) its "%.6f" text. Finite x only.
+std::string geneDecimalText(float x);
+// The float nearest geneDecimalText(x) (x itself if not finite). Idempotent.
+float geneDecimal(float x);
 
 // --- Socket types (D71, D72, 2026-11-27, approved by Paul) ------------------------------------
 // Every socket of every cell carries one heritable type: the life form's building blocks. The
@@ -120,12 +166,16 @@ struct EnergyRegister {
 //   - Junction:  holds a bone and axon to a neighbour. With an axon there the drive pushes along
 //                it; with none (a planned neighbour not built yet, or a broken bond) it moves
 //                nothing and the energy stays with the sender.
-//   - Vent:      emits into the water. A closed vent (drive 0) is sealed. Venting is not built
-//                yet: for now the drive moves nothing (hook in stem::push).
+//   - Vent:      emits into the water (D71, D73, D107): drive x kAxonChannelCapacity units of the
+//                cell's store a tick; kEntropyRate of them is entropy, the rest leaves at the
+//                socket as a tape in the winning template's emission pattern, its value the
+//                units' value. A closed vent (drive 0) is sealed.
 //   - BudSite:   pushes collect in a sac, which builds a placenta (fruiting). The only type on
 //                which a sac can form; the cord leaves from it.
-//   - Flagellum: thrust. Semantics not decided yet (Paul): for now the drive moves nothing (hook
-//                in stem::push).
+//   - Flagellum: a vent that pushes (D74, D103, D107): drive x kAxonChannelCapacity units a tick
+//                are spent at the socket as work (entropy); kFlagellumThrustEfficiency of them is
+//                thrust away from the socket while the cell is wet, and the wake parcel behind the
+//                socket takes the equal and opposite impulse.
 // An axon already in a socket carries the drive whatever the type (the type rules what an empty
 // socket does). Gen-0 seed: every socket holding a bond is a junction, the computer's socket
 // kComputerBudSiteSocketSeed is its bud site, every other socket a vent. Copy: exact unless a rare
@@ -186,7 +236,19 @@ struct LocusGenes {
   // (kParthenogenesisChildEndowmentBytes) water-filled across the cells by capacity. Negative =
   // never seeded (a body made without finalizeSpawn); extractGenome then seeds it.
   float startingStore = -1.0f;
+  // The mouth's largest bite (Paul 2026-11-29): the most field bytes one bite takes, in bytes. Every
+  // cell carries it; only a mouth's bite reads it (capacity::biteBytes, rounded to whole bytes and
+  // kept on 1..kEnergonMaxBytesPerBlob). Seed kChompFieldBytes (32, the old fixed ceiling). Copy:
+  // multiplicative jitter at the dial, reflected at 1 and at kEnergonMaxBytesPerBlob (64), on a
+  // stream of its own per cell (forked from the copy's stream without advancing it, so no other
+  // gene's copy error moved). Stored as a real value (like startingStore, also in bytes), so a
+  // small dial still moves it; the bite takes the rounded value. Not priced yet (Paul is
+  // deciding: capacity::biteRentPerTick).
+  float biteBytes = static_cast<float>(kChompFieldBytes);
 };
+// The bite gene's range (bytes): one byte to the world's string cap.
+inline constexpr float kBiteBytesMin = 1.0f;
+inline constexpr float kBiteBytesMax = static_cast<float>(kEnergonMaxBytesPerBlob);
 
 // Per-axon genes (directed edge between two loci). Every axon is also a bone (2026-11-26,
 // AxonBones.hpp): its rest length, its direction and its muscle flag are genes here too.
@@ -269,7 +331,7 @@ AxonGenes axonGenesAtSeed();
 // A spawned gen-0 body seeds them from its own plan (seedGen0FruitingGenes, Question 12 revisited
 // with socket types, 2026-11-27): junctions on the placenta's sockets toward its cord and toward
 // the child's first cell, the only cell it feeds (D89; plannedPlacentaSockets), the hungry drive
-// 1.0 on the latter, 0 on every other drive; no bud site.
+// 1.0 (level 63) on the latter, 0 on every other drive; no bud site.
 LocusGenes placentaCellGenesAtSeed();
 
 struct CordGenes {
@@ -303,12 +365,25 @@ struct FruitingGenes {
   std::vector<std::uint32_t> buildOrder;
 };
 
+// Lineage (D129, Paul 2026-11-29): generations live on the plan (the zygote, D123). A gen-0 plan
+// is generation 0; a bud's plan is its budding cell's plan's generation + 1 (so every child of one
+// parent is one cohort), with that plan's id as its parent. The plan id is world-unique, given
+// when the plan first enters a world (0 until then: CellPopulation's identity pass, Identity.hpp);
+// a plan loaded with an id keeps it. Not genes: a copy keeps them (budGenome writes a bud's), a
+// split or a graft changes no plan. Saved and loaded with the genome (GenomeIO).
+struct PlanLineage {
+  std::uint32_t generation = 0;
+  std::uint64_t planId = 0;
+  std::uint64_t parentPlanId = 0;  // 0: none (gen-0)
+};
+
 struct Genome {
   StemAssemblyPlan morphology;
   std::vector<LocusGenes> loci;  // same order as morphology.loci
   std::vector<AxonGenes> axons;
   OrganismGenes organism;
   FruitingGenes fruiting;
+  PlanLineage lineage;
 };
 
 // Entropy of the copy. Defaults are the world's rates; tests may pass zero (no entropy).
@@ -331,6 +406,23 @@ void seedStartingStores(Genome& genome);
 // junction. No draws.
 void normaliseSocketTypes(Genome& genome);
 
+// D121: every real gene of the genome held to kGeneDecimalPlaces (geneDecimal). The genes it
+// touches: per cell (the loci and the placenta's cell) activationBias, stemStateFuelWeight,
+// tasteRadiusFactor, senseConeDirection, senseConeHalfAngle, senseConeRangeFactor, startingStore,
+// biteBytes, and per register template every expected value, its width and its three emission
+// bytes; per axon gene (the loci's, the cord's, the placenta's feed axon) believeWeightGene,
+// believeLearnRate, ruleA..ruleD, feedWeightGene, feedLearnRate, stpUse, stpRecoveryTicks,
+// stpFacilitationTicks, upkeepGraceGene, boneRestLength, boneAngle; the organism genes
+// peripheralStoreCapFactor, hubStoreCapFactor, tumbleRateFactor, tumbleTurnFactor,
+// tumbleChiralityBias, perceptorLightWeight, eligibilityTicks, forgetTicks; the fruiting genes
+// cord.restLength and placenta.storeCapacity; the legacy assembly records' restLength and
+// segmentAngleOffset. No draws.
+void holdGeneDecimals(Genome& genome);
+// D121 at a gen-0 spawn (Organism::finalizeSpawn): the same genes as the body carries them (each
+// cell's, each axon's, the organism's and its fruiting genes, the assembly records), then each
+// axon's learned weights restarted at their genes (as a built axon's start, buildAxon). No draws.
+void holdBodyGeneDecimals(Organism& organism);
+
 // --- Extract --------------------------------------------------------------------------------
 // Read the genome off a body: every live cell (except the ids in `exclude`, e.g. a bud still
 // attached), the capped axons among them (each with its bone), every open axon of one of them with
@@ -340,8 +432,8 @@ Genome extractGenome(const Organism& organism, const std::vector<std::uint32_t>&
 
 // --- Copy with entropy ----------------------------------------------------------------------
 // Where the factory's placenta will sit relative to the child's plan, when known (natural births:
-// the sac sits at a known bud-site socket of the hub). The placenta is one nominal bone from the
-// first-built cell, back along the cord. The child grows back from its mouth (D88, 2026-11-27):
+// the sac sits at a known bud-site socket of the hub). The placenta is one feed bone (its feed-axon
+// gene, D122) from the first-built cell, back along its feed. The child grows back from its mouth (D88, 2026-11-27):
 // its first cell counts from the placenta (D98), so in the genome's frame the placenta is due
 // north of the first-built cell whatever `hubSocket` is (the placenta counts from its cord, so
 // its own sockets do not depend on it either). The genome copy then

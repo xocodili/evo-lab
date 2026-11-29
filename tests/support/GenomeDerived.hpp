@@ -8,10 +8,13 @@
 #include "sim/GrowthPlacement.hpp"
 #include "sim/LocalFrames.hpp"
 #include "sim/Organism.hpp"
+#include "sim/StemBinding.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <memory>
+#include <vector>
 
 namespace evolab::testsupport {
 
@@ -51,11 +54,12 @@ inline SocketTypes plannedPlacentaTypes(const PlacentaSockets& planned) {
   return types;
 }
 
-// The placenta's hungry drive: 1.0 on its feed socket, 0 elsewhere (D89, Question 12).
-inline SocketValues plannedPlacentaFeedDrive(const PlacentaSockets& planned) {
-  SocketValues drive(kRegisterSocketCount, 0.0f);
+// The placenta's hungry drive: 1.0 (level 63, D116) on its feed socket, 0 elsewhere (D89,
+// Question 12).
+inline SocketLevels plannedPlacentaFeedDrive(const PlacentaSockets& planned) {
+  SocketLevels drive(kRegisterSocketCount, 0);
   if (planned.feed < drive.size()) {
-    drive[planned.feed] = 1.0f;
+    drive[planned.feed] = valveLevel(1.0f);
   }
   return drive;
 }
@@ -147,6 +151,49 @@ inline Genome inBodyFrames(Genome genome, const Organism& body) {
   }
   reexpressGenome(genome, mine, cells);
   return genome;
+}
+
+// The gen-0 emission seed valve (D74, D107; a level, D116) on `socket` of `locusId` in the cell's
+// own count, as gen0KiteGenome authors it (its body-frame table: the actuator's flagellum and two
+// waste vents); 0 on every other socket (every other vent sealed). The genome's frames are the
+// gen-0 body's.
+inline std::uint8_t gen0EmissionSeedDrive(std::uint32_t locusId, std::uint8_t socket) {
+  const Genome genome = gen0KiteGenome();
+  const LocusGenes* genes = genomeLocusGenes(genome, locusId);
+  if (genes == nullptr || genes->energyRegister.templates.empty()) {
+    return 0;
+  }
+  const SocketLevels& drive = genes->energyRegister.templates.front().drive;
+  return socket < drive.size() ? drive[socket] : std::uint8_t{0};
+}
+
+// A plan as its bud carries it (D129): the same genes, one generation on, the plan its parent and
+// its own world id not yet given (the world's identity pass gives it).
+inline Genome nextGeneration(Genome plan) {
+  plan.lineage = PlanLineage{plan.lineage.generation + 1, 0, plan.lineage.planId};
+  return plan;
+}
+
+// A test's hand edits to a body's genes, made as mutations of its plan (D53, D123, 2026-11-29):
+// a cell buds from the plan it carries (SkeletonNode::plan), not from its body, so a test that
+// edits genes on a body to give its children those genes writes the edited body into the plan of
+// every cell of the body (its buds' cells are not part of it).
+inline void writeBodyIntoPlan(Organism& organism) {
+  std::vector<std::uint32_t> buds;
+  for (const BudState& bud : organism.buds) {
+    buds.push_back(bud.placentaNodeId);
+    for (std::uint32_t id : bud.builtNodeIds) {
+      if (id != 0) {
+        buds.push_back(id);
+      }
+    }
+  }
+  const auto plan = std::make_shared<const Genome>(extractGenome(organism, buds));
+  for (SkeletonNode& node : organism.nodes) {
+    if (std::find(buds.begin(), buds.end(), node.id) == buds.end()) {
+      node.plan = plan;
+    }
+  }
 }
 
 }  // namespace evolab::testsupport

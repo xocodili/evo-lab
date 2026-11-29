@@ -229,6 +229,11 @@ Organism growGenomeAtPlan(const Genome& genome, std::vector<AxonGrowthResult>* o
     }
   }
   updateFreeBoneTips(body);
+  // Every cell carries the plan it was given (D53, D123): what growth did is somatic.
+  const auto plan = std::make_shared<const Genome>(genome);
+  for (SkeletonNode& node : body.nodes) {
+    node.plan = plan;
+  }
   return body;
 }
 

@@ -14,7 +14,8 @@
 // (4) a non-mouth cell touching food never ingests; (5) the seed radius and the per-cell radius;
 // (6) the radius gene is inherited (exact with entropy off, jittered with it on); (7) the taste
 // cost: 1 unit per tick at the seed, x4 at double the radius, none for A, P paying by its own
-// cone genes instead of its inert taste gene (D94), booked in the ledger.
+// cone genes instead of its inert taste gene (D94), booked in the ledger; (8) taste senses the
+// food's worth, not its byte count (D127): each byte counts value / kSunfallMeanByteValue.
 
 #include "harness/FeedbagHarness.hpp"
 #include "sim/LocalFrames.hpp"
@@ -30,6 +31,7 @@
 #include "sim/Genome.hpp"
 #include "sim/SimConfig.hpp"
 #include "sim/StemPhysics.hpp"
+#include "sim/StemPhysicsConstants.hpp"
 #include "sim/Tide.hpp"
 #include "sim/WorldConstants.hpp"
 
@@ -122,7 +124,7 @@ struct Room {
     camperId = population.organisms().front().id;
     camper().disableTideAdvection = true;
   }
-  evolab::Organism& camper() { return *population.findById(camperId); }
+  evolab::Organism& camper() { return *population.findByLineage(camperId); }
   evolab::SkeletonNode& cell(std::uint32_t id) { return *camper().findNode(id); }
 };
 
@@ -564,7 +566,7 @@ TEST_CASE("taste 7: sensing is paid as upkeep, by tasting cells only, booked in 
     regBefore[n.id] = n.registerUpkeepPaidTotal;
     tasteBefore[n.id] = n.tasteUpkeepPaidTotal;
   }
-  const std::uint64_t heatBefore = o.ledgerHeat;
+  const std::uint64_t heatBefore = o.ledgerEntropy;
   Rng rng(11);
   for (int t = 0; t < kTicks; ++t) {
     stem::payUpkeep(o, room.energon, rng);
@@ -597,7 +599,9 @@ TEST_CASE("taste 7: sensing is paid as upkeep, by tasting cells only, booked in 
         rentCeil += static_cast<std::uint64_t>(std::ceil(r));
       }
     }
-    const float socketRent = stem::socketRentPerTick(n);
+    // The basal capacities' rent (D125, D126: sockets, D93; the mouth's gape, D112; the
+    // actuator's resistance receptor and flagellum): all basal.
+    const float socketRent = capacity::specialtyRentPerTick(n);
     rentFloor += static_cast<std::uint64_t>(std::floor(socketRent));
     rentCeil += static_cast<std::uint64_t>(std::ceil(socketRent));
     const std::uint64_t spent = n.ledgerSpent - spentBefore[n.id];
@@ -610,7 +614,7 @@ TEST_CASE("taste 7: sensing is paid as upkeep, by tasting cells only, booked in 
     CHECK(static_cast<double>(rest) / kTicks ==
           Catch::Approx(kStemCellBasalCostPerTick + axonRent + socketRent).margin(0.06));
   }
-  CHECK(o.ledgerHeat - heatBefore == spentTotal);
+  CHECK(o.ledgerEntropy - heatBefore == spentTotal);
 
   SECTION("an unpaid taste cost becomes debt, like the other upkeep") {
     Organism poor = room.camper();
@@ -625,4 +629,60 @@ TEST_CASE("taste 7: sensing is paid as upkeep, by tasting cells only, booked in 
     CHECK(c.debtBytes >= kStemCellBasalCostPerTick + 4u);
     CHECK(stem::ledgerImbalancedNodes(poor) == 0);
   }
+}
+
+TEST_CASE("taste 8: taste senses the food's worth, not its byte count (D127)",
+          "[taste][part][gate1]") {
+  using namespace evolab;
+  Room room;
+  SkeletonNode& m = room.cell(kCampMouthId);
+  const float r = capacity::tasteRadius(m, kCell);
+  // Every string here is a point at the same spot inside the mouth's radius (same attenuation).
+  const float atX = m.worldX + 0.25f * r;
+  const float atZ = m.worldZ;
+  const float attenuation = 0.75f;
+  auto stringOf = [&](int count, auto byteAt) {
+    EnergonBlob blob = makeWetSunfallBlob(atX, atZ, count, 1);
+    for (int i = 0; i < count; ++i) {
+      blob.bytes[i] = static_cast<std::uint8_t>(byteAt(i));
+    }
+    return blob;
+  };
+  auto reading = [&](const EnergonBlob& blob) {
+    auto field = std::make_unique<EnergonField>(42, noSunfall());
+    field->injectBlob(blob);
+    field->prepareSpatialQueries(kCell, halfExtentOf(room.world), room.world);
+    const float taste =
+        energonReceptorIntensity(*field, m.worldX, m.worldZ, r, 0.0f, 3.14159265f, true);
+    // The mouth's own taste and the perceptor's cone call the same reading.
+    tasteOnce(room.camper(), *field);
+    CHECK(m.tasteSalience == taste);
+    return taste;
+  };
+  // The weighted sum behind a reading: intensity = 1 - exp(-sum / chomp).
+  auto sumOf = [](float intensity) {
+    return -std::log(1.0 - static_cast<double>(intensity)) * static_cast<double>(kChompFieldBytes);
+  };
+
+  // An average sunfall string (bytes 127 and 128, mean kSunfallMeanByteValue) reads as a byte
+  // count did before: each byte counts 1.
+  const float average = reading(stringOf(kChompFieldBytes, [](int i) { return 127 + (i % 2); }));
+  CHECK(sumOf(average) == Catch::Approx(kChompFieldBytes * attenuation).epsilon(1e-4));
+  // A value-1 waste pellet of the same length reads about 1/127 of it.
+  const float pellet = reading(stringOf(kChompFieldBytes, [](int) { return 1; }));
+  CHECK(pellet > 0.0f);
+  CHECK(sumOf(pellet) / sumOf(average) == Catch::Approx(1.0 / kSunfallMeanByteValue).epsilon(1e-3));
+  // Byte count alone no longer changes the reading: the same worth in 64, 32 or 1 bytes reads the
+  // same, and 64 value-1 bytes read far below 32 average bytes.
+  const float pellet64 = reading(stringOf(kEnergonMaxBytesPerBlob, [](int) { return 1; }));
+  const float twos32 = reading(stringOf(32, [](int) { return 2; }));
+  const float one64 = reading(stringOf(1, [](int) { return 64; }));
+  CHECK(pellet64 == Catch::Approx(twos32).epsilon(1e-5));
+  CHECK(pellet64 == Catch::Approx(one64).epsilon(1e-5));
+  CHECK(sumOf(pellet64) == Catch::Approx(2.0 * sumOf(pellet)).epsilon(1e-3));
+  CHECK(sumOf(pellet64) / sumOf(average) ==
+        Catch::Approx(2.0 / kSunfallMeanByteValue).epsilon(1e-3));  // twice the bytes, not 64x
+  CHECK(pellet64 < average);
+  // Rich bytes read more than average ones of the same count.
+  CHECK(reading(stringOf(kChompFieldBytes, [](int) { return 255; })) > average);
 }

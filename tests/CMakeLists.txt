@@ -37,6 +37,8 @@ add_executable(evo-lab-tests
   unit/test_water_column.cpp
   unit/test_axon_short_term.cpp
   unit/test_push_rule.cpp
+  unit/test_emission.cpp
+  unit/test_bite_gene.cpp
   unit/test_growth_placement.cpp
   unit/test_stem_taste.cpp
   unit/test_dead_cell_deletion.cpp
@@ -51,9 +53,14 @@ add_executable(evo-lab-tests
   unit/test_perceptor_cone.cpp
   unit/test_laws.cpp
   unit/test_axon_growth.cpp
+  unit/test_germline.cpp
+  unit/test_capacity_price.cpp
+  unit/test_identity.cpp
   unit/test_genome_io.cpp
   unit/test_life.cpp
+  unit/test_stage1.cpp
   unit/test_signal_levels.cpp
+  unit/test_shearing.cpp
 )
 
 target_include_directories(evo-lab-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})

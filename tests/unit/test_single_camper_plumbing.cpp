@@ -173,7 +173,7 @@ RunResult runSingleCamper(const std::optional<evolab::harness::FoodSchedule>& fe
       axonColumns.emplace_back(axon.srcNodeId, axon.dstNodeId);
       log << ',' << cellName(axon.srcNodeId) << '>' << cellName(axon.dstNodeId) << "_carried";
     }
-    log << ",heat_cum,ate,attached,mouth_x,mouth_z,heading,displacement,stroke_paid,"
+    log << ",entropy_cum,ate,attached,mouth_x,mouth_z,heading,displacement,stroke_paid,"
            "tumbled,in_water,tide_delta,scan_paid\n";
   }
 
@@ -226,7 +226,7 @@ RunResult runSingleCamper(const std::optional<evolab::harness::FoodSchedule>& fe
     for (const evolab::EnergonMouthAnchor& anchor : energon.mouthAnchors()) {
       attached = attached || anchor.organismId == camperId;
     }
-    log << ',' << camper->ledgerHeat << ',' << (ate ? 1 : 0) << ',' << (attached ? 1 : 0) << ','
+    log << ',' << camper->ledgerEntropy << ',' << (ate ? 1 : 0) << ',' << (attached ? 1 : 0) << ','
         << (mouth != nullptr ? mouth->worldX : 0.0f) << ','
         << (mouth != nullptr ? mouth->worldZ : 0.0f) << ',' << camper->heading << ','
         << camper->lastDisplacement << ',' << camper->lastStrokeBytesPaid << ','

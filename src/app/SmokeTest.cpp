@@ -151,8 +151,8 @@ int runHeadlessDebugSession(const CliArgs& args) {
       if (!organism.alive) {
         continue;
       }
-      // The organism's own body: an attached bud's placenta and cells are not part of its plan.
-      const Genome genome = extractGenome(organism, budNodeIds(organism));
+      // The plan the organism carries (D53, QA B-1): not its body as grown.
+      const Genome genome = carriedGenome(organism);
       if (genome.morphology.loci.empty()) {
         continue;
       }

@@ -14,6 +14,7 @@
 #include "sim/CellPopulation.hpp"
 #include "sim/Energon.hpp"
 #include "sim/Genome.hpp"
+#include "sim/GenomeIO.hpp"
 #include "sim/GrowthPlacement.hpp"
 #include "sim/NeuronStem.hpp"
 #include "sim/OrganismHgt.hpp"
@@ -35,6 +36,7 @@
 #include <cstdint>
 #include <iostream>
 #include <map>
+#include <memory>
 #include <optional>
 #include <tuple>
 #include <vector>
@@ -138,7 +140,7 @@ struct CleanRoom {
     return total;
   }
 
-  const evolab::Organism* camper() const { return population.findById(camperId); }
+  const evolab::Organism* camper() const { return population.findByLineage(camperId); }
 
   void step() {
     world.tick();
@@ -426,7 +428,7 @@ void driveHubSocket(evolab::Organism& organism, std::uint8_t socket, float drive
   evolab::SkeletonNode* hub = organism.findNode(organism.computerNodeId);
   REQUIRE(hub != nullptr);
   for (evolab::RegisterTemplate& t : hub->energyRegister.templates) {
-    t.drive[socket] = drive;
+    t.drive[socket] = evolab::valveLevel(drive);  // its level (D116)
   }
 }
 
@@ -696,9 +698,10 @@ TEST_CASE("budding 0: genome round trip, with and without entropy", "[budding][p
       INFO("socket " << s);
       const bool feed = s == 4;
       CHECK(f.placenta.cell.energyRegister.templates[0].drive[s] ==
-            (feed ? evolab::kPushComputerHungryDriveSeed : evolab::kPushEmptySocketDriveSeed));
+            evolab::valveLevel(feed ? evolab::kPushComputerHungryDriveSeed
+                                    : evolab::kPushEmptySocketDriveSeed));
       CHECK(f.placenta.cell.energyRegister.templates[1].drive[s] ==
-            evolab::kPushEmptySocketDriveSeed);
+            evolab::valveLevel(evolab::kPushEmptySocketDriveSeed));
     }
     CHECK(axonGenesEqual(f.placenta.feedAxon, evolab::axonGenesAtSeed()));
     CHECK(f.buildOrder == nodeOrder(parent));
@@ -766,6 +769,7 @@ TEST_CASE("budding 0: genome round trip, with and without entropy", "[budding][p
     for (evolab::SkeletonNode& node : mother.nodes) {
       node.startingStoreGene += static_cast<float>(node.id) * 3.0f;
     }
+    evolab::testsupport::writeBodyIntoPlan(mother);  // the edits are the plan's (D53)
     const evolab::Genome before = evolab::extractGenome(mother);
     evolab::ParthenogenesisPassOptions options;
     options.copyRates = evolab::GenomeCopyRates{0.0f, 0.0f};
@@ -891,6 +895,7 @@ TEST_CASE("budding 0: genome round trip, with and without entropy", "[budding][p
       node.startingStoreGene = 100.0f + 1000.0f * static_cast<float>(node.id);  // not the split
       share[node.id] = static_cast<std::uint32_t>(node.startingStoreGene);
     }
+    evolab::testsupport::writeBodyIntoPlan(mother);  // the edits are the plan's (D53)
     evolab::ParthenogenesisPassOptions exact;
     exact.copyRates = evolab::GenomeCopyRates{0.0f, 0.0f};
     exact.forceBudStart = true;
@@ -953,6 +958,7 @@ TEST_CASE("budding 0: genome round trip, with and without entropy", "[budding][p
     // The mouth kept first (D88; see "entropy off" above): M, P, C, A. Was A, P, C, M.
     std::rotate(order.begin() + 1, order.begin() + 2, order.end());
     mother.fruiting.buildOrder = order;
+    evolab::testsupport::writeBodyIntoPlan(mother);  // the edits are the plan's (D53)
     evolab::ParthenogenesisPassOptions exact;
     exact.copyRates = evolab::GenomeCopyRates{0.0f, 0.0f};
     exact.forceBudStart = true;
@@ -1547,6 +1553,7 @@ TEST_CASE("budding 5: twin axons pass through fruiting as two wires", "[budding]
   evolab::NeuralAxon twin = *parent.findNeuralAxon(C, M);
   twin.feedWeightGene = 0.61f;
   parent.addNeuralAxon(twin);
+  evolab::testsupport::writeBodyIntoPlan(parent);  // the twin is a gene of the plan (D53)
   const evolab::Genome germline = evolab::extractGenome(parent);
   const auto countEdge = [](const evolab::Genome& g, std::uint32_t s, std::uint32_t d) {
     return std::count_if(g.axons.begin(), g.axons.end(), [&](const evolab::AxonGenes& a) {
@@ -1679,6 +1686,30 @@ evolab::Organism makeColony(CleanRoom& room, ColonyIds& ids) {
 
 }  // namespace
 
+// Ready a colony's computer for a second bud (fixture). Socket types (D71): the parent hub's
+// only bud site holds the colony's cord, so a mutant second bud site goes on its first other
+// socket with room; the kite's computer has no other socket with room for a placenta one nominal
+// cord out while its first placenta sits there (0 and 4 are 0.96 from M and A; 1 and 3 are 0.96
+// from that placenta), so its cord gene is lengthened too (mutant value, 2 x nominal), on its body
+// and in the plan its cells carry (D123). The child's computer has its own inherited bud site free.
+void prepareColonyBud(evolab::Organism& colony, const ColonyIds& ids, std::uint32_t computer) {
+  if (computer != ids.hub) {
+    return;
+  }
+  colony.fruiting.cord.restLength = 2.0f * evolab::nominalBoneLength(kCell);
+  const evolab::SkeletonNode* hub = colony.findNode(ids.hub);
+  REQUIRE(hub->plan != nullptr);
+  const std::shared_ptr<const evolab::Genome> was = hub->plan;
+  auto edited = std::make_shared<evolab::Genome>(*was);
+  edited->fruiting.cord.restLength = colony.fruiting.cord.restLength;
+  for (evolab::SkeletonNode& node : colony.nodes) {
+    if (node.plan == was) {
+      node.plan = edited;
+    }
+  }
+  REQUIRE(giveBudSite(colony, computer) >= 0);
+}
+
 TEST_CASE("budding 6: a failed cut makes a colony", "[budding][colony][part][gate2]") {
   CleanRoom room;
   ColonyIds ids;
@@ -1708,61 +1739,18 @@ TEST_CASE("budding 6: a failed cut makes a colony", "[budding][colony][part][gat
 
     evolab::ParthenogenesisPassOptions options;
     options.forceBudStart = true;
-    // The world's copy rates (both dials at kEntropyRate). Until 2026-11-28 the structural dial
-    // was set to 0 here, because a deletion drawn by the copy changed the locus count the case
-    // compared with 8. The claim is which cells the genome is read off, so it is now asserted on
-    // the loci's ids, which a copy error cannot fake: every locus of the new bud's genome is a
-    // cell of the colony (or a new locus the copy added, with an id above every colony cell's),
-    // both CAMP sets are among them, and the placenta never is.
+    // Either computer can fruit again: no bud bookkeeping is left to block it. Which plan each
+    // one buds (its own half's, D123) is law 7.
     for (std::uint32_t computer : {ids.hub, ids.childComputer}) {
       INFO("computer " << computer);
       evolab::Organism again = colony;
-      // Socket types (D71): the parent hub's only bud site holds the colony's cord, so it has no
-      // bud site free; a mutant second bud site (fixture) on its first other socket with room.
-      // The child's computer has its own inherited bud site free. The check is that no bud
-      // bookkeeping is left to block either computer.
-      if (computer == ids.hub) {
-        // The kite's computer has no other socket with room for a placenta one nominal cord out
-        // while its first placenta sits on socket 2 (0 and 4 are 0.96 from M and A; 1 and 3 are
-        // 0.96 from that placenta), so the fixture also lengthens the body's cord gene (mutant
-        // value, 2 x nominal) for this second bud. Was: the bud site alone (torpedo).
-        again.fruiting.cord.restLength = 2.0f * evolab::nominalBoneLength(kCell);
-        REQUIRE(giveBudSite(again, computer) >= 0);
-      }
+      prepareColonyBud(again, ids, computer);
       REQUIRE(evolab::budInitiationEligible(again, *again.findNode(computer), room.world, kCell,
                                             tick(room), options));
       evolab::Rng rng(computer);
       REQUIRE(evolab::initiateBud(again, computer, kCell, tick(room), rng, options));
       CHECK(again.buds.size() == 1);
       CHECK(again.buds.front().hubNodeId == computer);
-      // The new bud's genome is read off the whole colony (both CAMP sets), not the placenta.
-      std::uint32_t colonyMax = 0;
-      for (const evolab::SkeletonNode& node : colony.nodes) {
-        colonyMax = std::max(colonyMax, node.id);
-      }
-      int fromParentSet = 0;
-      int fromChildSet = 0;
-      int notInColony = 0;
-      int placentaLoci = 0;
-      for (const evolab::StemLocusSpec& locus : again.buds.front().genome.morphology.loci) {
-        if (locus.nodeId > colonyMax) {
-          continue;  // added by the copy
-        }
-        const evolab::SkeletonNode* cell = colony.findNode(locus.nodeId);
-        notInColony += cell == nullptr ? 1 : 0;
-        placentaLoci += locus.nodeId == ids.placenta ? 1 : 0;
-        fromParentSet += locus.nodeId < ids.placenta ? 1 : 0;  // the bud's cells got newer ids
-        fromChildSet += locus.nodeId > ids.placenta ? 1 : 0;
-      }
-      INFO("loci " << again.buds.front().genome.morphology.loci.size() << " from parent set "
-                   << fromParentSet << " from child set " << fromChildSet);
-      CHECK(notInColony == 0);
-      CHECK(placentaLoci == 0);
-      CHECK(fromParentSet >= 1);
-      CHECK(fromChildSet >= 1);
-      // A copy deletes a locus with probability 3% x one half: of the 8, at most 2 deleted (3 or
-      // more has a chance under 1e-3), so at least 6 of the colony's 8 cells are read.
-      CHECK(fromParentSet + fromChildSet >= 6);
       CHECK(evolab::stem::ledgerImbalancedNodes(again) == 0);
     }
   }
@@ -1773,7 +1761,7 @@ TEST_CASE("budding 6: a failed cut makes a colony", "[budding][colony][part][gat
     constexpr float kCordDrive = 0.5f;
     const std::uint8_t cordSocket = driven.findNeuralAxonById(ids.cord)->srcSocket;
     for (evolab::RegisterTemplate& t : driven.findNode(ids.hub)->energyRegister.templates) {
-      t.drive[cordSocket] = kCordDrive;
+      t.drive[cordSocket] = evolab::valveLevel(kCordDrive);  // level 32 (D116)
     }
     *room.population.findById(room.camperId) = driven;
     room.energyTotal = room.recomputeEnergy();
@@ -1803,7 +1791,7 @@ TEST_CASE("budding 6: a failed cut makes a colony", "[budding][colony][part][gat
       // The cord never carries more than the hub's drive x its bandwidth (rounded up): the push
       // rule, nothing else. (The bandwidth is read after the push's feed-weight update.)
       const int bandwidth = evolab::stem::axonFeedBandwidth(*cord);
-      bad += cord->lastDrive == kCordDrive &&
+      bad += cord->lastDrive == evolab::valveDrive(evolab::valveLevel(kCordDrive)) &&
                      cord->lastCarriedBytes <=
                          static_cast<std::uint32_t>(std::ceil(effort * (bandwidth + 1))) + 1
                  ? 0
@@ -1900,6 +1888,56 @@ TEST_CASE("budding 6: a failed cut makes a colony", "[budding][colony][part][gat
 
 // D46 (2026-11-26, Paul): duplicate axons are a feature. The genome copy's reversed-axon
 // insertion (B -> A from A -> B) used to be skipped when a B -> A existed; now it adds a twin.
+
+TEST_CASE("law 7: plans live in cells (D123): in a colony each half's computer buds its own "
+          "half's plan, copied once with entropy; nothing is read off the body",
+          "[law][gate1][genome][inheritance][colony]") {
+  CleanRoom room;
+  ColonyIds ids;
+  const evolab::Organism colony = makeColony(room, ids);
+  const evolab::SkeletonNode* parentHub = colony.findNode(ids.hub);
+  const evolab::SkeletonNode* childHub = colony.findNode(ids.childComputer);
+  REQUIRE(parentHub != nullptr);
+  REQUIRE(childHub != nullptr);
+  REQUIRE(parentHub->plan != nullptr);
+  REQUIRE(childHub->plan != nullptr);
+  // The halves carry different plans: the parent's, and the bud's it built the child from.
+  CHECK(parentHub->plan != childHub->plan);
+  for (const evolab::SkeletonNode& node : colony.nodes) {
+    INFO("cell " << node.id);
+    REQUIRE(node.plan != nullptr);
+    const bool childHalf = node.id > ids.placenta;
+    const bool placenta = node.id == ids.placenta;
+    // The placenta was built from the bud's plan too (D123: a cell built from a plan carries it).
+    CHECK(node.plan == (childHalf || placenta ? childHub->plan : parentHub->plan));
+  }
+  evolab::ParthenogenesisPassOptions options;
+  options.forceBudStart = true;  // the world's copy rates
+  for (std::uint32_t computer : {ids.hub, ids.childComputer}) {
+    INFO("computer " << computer);
+    evolab::Organism again = colony;
+    prepareColonyBud(again, ids, computer);
+    const std::shared_ptr<const evolab::Genome> own = again.findNode(computer)->plan;
+    evolab::Rng rng(computer);
+    REQUIRE(evolab::initiateBud(again, computer, kCell, tick(room), rng, options));
+    const evolab::BudState& bud = again.buds.front();
+    const evolab::NeuralAxon* cord = again.findNeuralAxonById(bud.cordAxonId);
+    REQUIRE(cord != nullptr);
+    // The bud's genome is that computer's own plan copied on the start's stream, exactly.
+    evolab::Rng same(computer);
+    // One generation on from that plan (D129), that plan its parent.
+    evolab::Genome expected = evolab::testsupport::nextGeneration(evolab::copyGenomeWithEntropy(
+        *own, same, options.copyRates, evolab::PlacentaPlan{true, cord->srcSocket}));
+    evolab::normaliseBuildOrder(expected);
+    CHECK(evolab::genomeToJson(bud.genome) == evolab::genomeToJson(expected));
+    // Its placenta carries the bud's plan (the zygote), and no cell's plan was touched.
+    REQUIRE(bud.plan != nullptr);
+    CHECK(evolab::genomeToJson(*bud.plan) == evolab::genomeToJson(bud.genome));
+    CHECK(again.findNode(bud.placentaNodeId)->plan == bud.plan);
+    CHECK(again.findNode(computer)->plan == own);
+    CHECK(evolab::stem::organismLedgerDrift(again) == evolab::stem::organismLedgerDrift(colony));
+  }
+}
 TEST_CASE("budding 7: a reversed-axon insertion can create a twin, a wire of its own",
           "[budding][twins][part][gate1]") {
   CleanRoom room;
@@ -1933,8 +1971,9 @@ TEST_CASE("budding 7: a reversed-axon insertion can create a twin, a wire of its
     evolab::AxonGenes reversed;
     if (reverseSource != nullptr) {
       reversed = *reverseSource;
-      reversed.boneAngle = engine::core::kinematics::normalizeAngle(
-          reversed.boneAngle + engine::core::kinematics::kPi);
+      // Held to 6 decimals, as the copy holds every real gene (D121).
+      reversed.boneAngle = evolab::geneDecimal(engine::core::kinematics::normalizeAngle(
+          reversed.boneAngle + engine::core::kinematics::kPi));
     }
     if (reverseSource != nullptr && axonGenesEqual(reversed, extra) &&
         edgeCount(c, extra.srcLocusId, extra.dstLocusId) == 2) {
@@ -1969,7 +2008,7 @@ TEST_CASE("budding 7: a reversed-axon insertion can create a twin, a wire of its
   const std::uint8_t socket = body.findNeuralAxonById(twinIds[0])->srcSocket;
   CHECK(body.findNeuralAxonById(twinIds[1])->srcSocket == socket);
   for (evolab::RegisterTemplate& t : body.findNode(s)->energyRegister.templates) {
-    t.drive[socket] = 1.0f;
+    t.drive[socket] = evolab::valveLevel(1.0f);
   }
   evolab::Rng rng(3);
   evolab::stem::push(body, 1, rng);

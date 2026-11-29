@@ -105,6 +105,51 @@ int energonEvictionScore(const EnergonBlob& blob) {
          static_cast<int>(blob.ttl * 1'000.0f);
 }
 
+namespace {
+
+// A string's summed byte value (its energy in field value).
+std::uint64_t blobValue(const EnergonBlob& blob) {
+  std::uint64_t v = 0;
+  for (int i = 0; i < blob.remaining && i < kEnergonMaxBytesPerBlob; ++i) {
+    v += blob.bytes[i];
+  }
+  return v;
+}
+
+}  // namespace
+
+std::uint64_t EnergonField::freeValue() const {
+  std::uint64_t v = 0;
+  for (const EnergonBlob& blob : blobs_) {
+    if (!blob.cornucopia) {
+      v += blobValue(blob);
+    }
+  }
+  return v;
+}
+
+int EnergonField::carryFreeEnergonBehind(float x, float z, float dirX, float dirZ, float radius,
+                                         float distance) {
+  int moved = 0;
+  if (distance == 0.0f) {
+    return 0;
+  }
+  const float r2 = radius * radius;
+  for (EnergonBlob& blob : blobs_) {
+    if (blob.cornucopia || !blob.grounded || blob.remaining == 0 || blobHasMouthAnchor(blob.id)) {
+      continue;
+    }
+    const float dx = blob.x - x;
+    const float dz = blob.z - z;
+    if (dx * dx + dz * dz > r2 || dx * dirX + dz * dirZ < 0.0f) {
+      continue;
+    }
+    energonTranslateBlob(blob, dirX * distance, dirZ * distance);
+    ++moved;
+  }
+  return moved;
+}
+
 bool EnergonField::evictOneBlob() {
   if (blobs_.empty()) {
     return false;
@@ -131,6 +176,10 @@ bool EnergonField::evictOneBlob() {
   }
 
   releaseAnchorsForBlob(blobs_[evictIndex].id);
+  // Eviction at the cap is decay (the string leaves the world).
+  const std::uint64_t lost = blobValue(blobs_[evictIndex]);
+  valueLedger_.decayedOut += lost;
+  valueLedger_.evictedOut += lost;
   blobs_.erase(blobs_.begin() + static_cast<std::ptrdiff_t>(evictIndex));
   return true;
 }
@@ -159,6 +208,8 @@ void EnergonField::clear() {
   nextId_ = 1;
   lastLigations_ = 0;
   cumulativeLigations_ = 0;
+  valueLedger_ = {};
+  peakBlobs_ = 0;
   resetSunfallTelemetry();
 }
 
@@ -408,6 +459,16 @@ void EnergonField::injectBlob(EnergonBlob blob) {
 }
 
 std::uint32_t EnergonField::injectBlobReturnId(EnergonBlob blob) {
+  const bool counted = !blob.cornucopia;
+  const std::uint64_t value = blobValue(blob);
+  const std::uint32_t id = insertBlob(std::move(blob));
+  if (id != 0 && counted) {
+    valueLedger_.injectedIn += value;
+  }
+  return id;
+}
+
+std::uint32_t EnergonField::insertBlob(EnergonBlob blob) {
   while (static_cast<int>(blobs_.size()) >= config_.maxBlobs) {
     if (!evictOneBlob()) {
       return 0;
@@ -433,8 +494,8 @@ void EnergonField::splitSegmentAt(EnergonBlob& blob, int index, std::uint8_t eat
   splitChompRange(blob, index, 1, splitTailT, splitHeadT);
 }
 
-void EnergonField::splitChompRange(EnergonBlob& blob, int startIndex, int chompCount, float splitTailT,
-                                   float splitHeadT) {
+std::uint32_t EnergonField::splitChompRange(EnergonBlob& blob, int startIndex, int chompCount,
+                                            float splitTailT, float splitHeadT) {
   const int tailCount = startIndex;
   const int headCount = static_cast<int>(blob.remaining) - startIndex - chompCount;
 
@@ -473,10 +534,12 @@ void EnergonField::splitChompRange(EnergonBlob& blob, int startIndex, int chompC
     blob.remaining = 0;
   }
 
+  std::uint32_t headBlobId = 0;
   if (headCount > 0) {
-    const std::uint32_t headBlobId = injectBlobReturnId(headPart);
+    headBlobId = insertBlob(headPart);  // its bytes were already in the field
     remapAnchorsOnSnip(tailBlobId, headBlobId, splitHeadT);
   }
+  return headBlobId;
 }
 
 namespace {
@@ -488,7 +551,8 @@ void chompSpan(const EnergonBlob& blob, float mouthX, float mouthZ, int maxBytes
   energonPointSegmentDistanceSq(mouthX, mouthZ, blob, t);
   const int remaining = static_cast<int>(blob.remaining);
   const int index = energonByteIndexAtProjection(blob, t);
-  chompCount = std::min({static_cast<int>(kChompFieldBytes), remaining, std::max(0, maxBytes)});
+  // The caller's bite (a mouth's bite gene, capacity::biteBytes), at most the string cap.
+  chompCount = std::min({kEnergonMaxBytesPerBlob, remaining, std::max(0, maxBytes)});
   startIndex = index;
   if (startIndex + chompCount > remaining) {
     startIndex = remaining - chompCount;
@@ -539,6 +603,9 @@ EnergonBiteResult EnergonField::biteAt(std::uint32_t blobId, float mouthX, float
 
     if (blob.cornucopia) {
       return result;
+    }
+    for (int i = 0; i < chompCount; ++i) {
+      valueLedger_.bittenOut += result.bytes[i];
     }
 
     const int tailCount = startIndex;
@@ -656,6 +723,7 @@ void EnergonField::spawnIndifferentSunfall(const BarrenWorld& world, float sunIn
     blob.ttl = kEnergonAirborneTtlSeconds;
     blob.grounded = false;
     blob.onWet = false;
+    valueLedger_.sunfallIn += blobValue(blob);
     blobs_.push_back(blob);
   }
   lastSunfallStats_.spawnedBlobs = spawnCount;
@@ -747,6 +815,7 @@ void EnergonField::spawnSunfall(const BarrenWorld& world, float sunIntensity,
     blob.ttl = kEnergonAirborneTtlSeconds;
     blob.grounded = false;
     blob.onWet = false;
+    valueLedger_.sunfallIn += blobValue(blob);
     blobs_.push_back(blob);
   }
   lastSunfallStats_.spawnedBlobs = spawnCount;
@@ -801,20 +870,22 @@ void EnergonField::updateBlob(EnergonBlob& blob, const BarrenWorld& world, float
     if (blob.cornucopia) {
       blob.ttl = energonWetTtlSeconds(blob, config_);
     } else {
-      const float originScale = energonWetTtlScaleForBlob(blob);
-      int entropySteps = std::max(1, static_cast<int>(std::lround(1.0f / originScale)));
+      // One decay rate (D108, 2026-11-29): every free string cools one step every
+      // kSunfallEntropyPeriodTicks in water, whatever made it (sunfall, waste, death, emission);
+      // the string's id staggers the step. On land the dry multiplier's steps every tick (Q25
+      // open). A byte that reaches 0 is gone: splitAtDeadBytes splits the string there.
+      int entropySteps = 1;
       if (!column.wet) {
-        entropySteps = std::max(
-            1, static_cast<int>(std::lround(static_cast<float>(entropySteps) *
-                                            kEnergonDryDecayMultiplier)));
-      }
-      if (blob.origin == EnergonOrigin::Sunfall && column.wet &&
-          (world.tickCount() + blob.id) % static_cast<std::uint32_t>(kSunfallEntropyPeriodTicks) !=
-              0) {
+        entropySteps = std::max(1, static_cast<int>(std::lround(kEnergonDryDecayMultiplier)));
+      } else if ((world.tickCount() + blob.id) %
+                     static_cast<std::uint32_t>(kSunfallEntropyPeriodTicks) !=
+                 0) {
         entropySteps = 0;
       }
       if (entropySteps > 0) {
+        const std::uint64_t before = blobValue(blob);
         energonEntropyDecayBlob(blob, entropySteps);
+        valueLedger_.decayedOut += before - blobValue(blob);
       }
       if (decayPerTick > 0.0f) {
         blob.ttl -= 1.0f / decayPerTick;
@@ -1065,15 +1136,103 @@ void EnergonField::tick(const BarrenWorld& world, float sunIntensity, float cell
                        if (blob.cornucopia) {
                          return blob.remaining == 0;
                        }
+                       if (blob.ttl <= 0.0f && blob.remaining > 0) {
+                         // Its time ran out (the TTL clock): it leaves the world, as decay.
+                         const std::uint64_t lost = blobValue(blob);
+                         valueLedger_.decayedOut += lost;
+                         valueLedger_.ttlOut += lost;
+                       }
                        return blob.ttl <= 0.0f || blob.remaining == 0;
                      }),
       blobs_.end());
+  splitAtDeadBytes();
   trimToCap();
 
   ligateTouchingStrings(cellSize);
 
   spawnSunfall(world, sunIntensity, cellSize, liveOrganismCount);
   trimToCap();
+  peakBlobs_ = std::max(peakBlobs_, static_cast<int>(blobs_.size()));
+}
+
+void EnergonField::splitAtDeadBytes() {
+  std::vector<std::uint32_t> ids;
+  for (const EnergonBlob& blob : blobs_) {
+    if (blob.cornucopia || blob.remaining == 0) {
+      continue;
+    }
+    for (int i = 0; i < blob.remaining; ++i) {
+      if (blob.bytes[i] == 0) {
+        ids.push_back(blob.id);
+        break;
+      }
+    }
+  }
+  bool emptied = false;
+  for (std::uint32_t id : ids) {
+    // Each piece in turn (a split leaves no dead byte on the tail side; the head side is the next
+    // piece). Looked up by id every time: an insert may move or evict strings.
+    while (id != 0) {
+      EnergonBlob* blob = findBlob(id);
+      if (blob == nullptr || blob->remaining == 0) {
+        break;
+      }
+      const int n = static_cast<int>(blob->remaining);
+      int lead = 0;
+      while (lead < n && blob->bytes[lead] == 0) {
+        ++lead;
+      }
+      if (lead == n) {
+        blob->remaining = 0;  // nothing left that exists
+        emptied = true;
+        break;
+      }
+      if (lead > 0) {
+        std::memmove(blob->bytes, blob->bytes + lead, static_cast<std::size_t>(n - lead));
+        blob->remaining = static_cast<std::uint16_t>(n - lead);
+        for (int i = 0; i < lead; ++i) {
+          energonShrinkTailGeometry(*blob);
+        }
+        continue;
+      }
+      int trail = 0;
+      while (blob->bytes[n - 1 - trail] == 0) {
+        ++trail;
+      }
+      if (trail > 0) {
+        blob->remaining = static_cast<std::uint16_t>(n - trail);
+        for (int i = 0; i < trail; ++i) {
+          energonShrinkHeadGeometry(*blob);
+        }
+        continue;
+      }
+      int first = 0;
+      while (first < n && blob->bytes[first] != 0) {
+        ++first;
+      }
+      if (first == n) {
+        break;  // no dead byte left
+      }
+      int run = 0;
+      while (first + run < n && blob->bytes[first + run] == 0) {
+        ++run;
+      }
+      // The live bytes either side of the dead run become strings of their own, where they lie
+      // (a bite's snip, splitChompRange); the head keeps the string's origin.
+      const EnergonOrigin origin = blob->origin;
+      const float last = static_cast<float>(std::max(1, n - 1));
+      const std::uint32_t head =
+          splitChompRange(*blob, first, run, static_cast<float>(first) / last,
+                          static_cast<float>(first + run) / last);
+      if (EnergonBlob* piece = head != 0 ? findBlob(head) : nullptr) {
+        piece->origin = origin;
+      }
+      id = head;
+    }
+  }
+  if (emptied) {
+    purgeDepletedBlobs();
+  }
 }
 
 }  // namespace evolab

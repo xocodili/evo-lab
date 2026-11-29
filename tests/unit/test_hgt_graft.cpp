@@ -13,6 +13,8 @@
 #include "sim/Chaos.hpp"
 #include "sim/Energon.hpp"
 #include "sim/Genome.hpp"
+#include "sim/GenomeIO.hpp"
+#include "sim/Identity.hpp"
 #include "sim/NeuralAxon.hpp"
 #include "sim/NeuronStem.hpp"
 #include "sim/Organism.hpp"
@@ -26,11 +28,15 @@
 #include "sim/WorldConstants.hpp"
 
 #include <catch2/catch_approx.hpp>
+#include "support/GenomeDerived.hpp"
+
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <memory>
+#include <set>
 #include <vector>
 
 namespace {
@@ -135,7 +141,7 @@ std::uint64_t totalStructure(const std::vector<evolab::Organism>& population) {
 std::uint64_t totalHeat(const std::vector<evolab::Organism>& population) {
   std::uint64_t total = 0;
   for (const evolab::Organism& organism : population) {
-    total += organism.ledgerHeat;
+    total += organism.ledgerEntropy;
   }
   return total;
 }
@@ -205,7 +211,7 @@ std::uint32_t pushOnce(evolab::Organism& organism, const evolab::NeuralAxon& axo
   REQUIRE(live != nullptr);
   REQUIRE(seatedInSocket(*live));
   for (evolab::RegisterTemplate& t : organism.findNode(src)->energyRegister.templates) {
-    t.drive[live->srcSocket] = drive;
+    t.drive[live->srcSocket] = evolab::valveLevel(drive);  // its level (D116)
   }
   evolab::SkeletonNode* receiver = organism.findNode(dst);
   REQUIRE(receiver != nullptr);
@@ -592,7 +598,7 @@ TEST_CASE("HGT graft: an internal re-dock can create a twin, which carries energ
   for (std::uint32_t id : twinIds) {
     const std::uint8_t socket = docked.findNeuralAxonById(id)->srcSocket;
     for (evolab::RegisterTemplate& t : docked.findNode(P)->energyRegister.templates) {
-      t.drive[socket] = 1.0f;
+      t.drive[socket] = evolab::valveLevel(1.0f);
     }
   }
   evolab::SkeletonNode* mouth = docked.findNode(M);
@@ -684,6 +690,106 @@ TEST_CASE("HGT graft: happens at the world dock rate (rare)", "[hgt][graft][part
 }
 
 // Added after adversarial review: a graft must leave a body that moves and can still reproduce.
+TEST_CASE("law 7b: a grafted computer keeps its donor's plan and buds it (D123, D22: graft a "
+          "green apple onto a red tree and it bears green apples)",
+          "[law][gate1][hgt][graft][genome][inheritance]") {
+  evolab::Organism ghost = makeGhost(1);
+  evolab::Organism recipient = makeToucherAtOrigin(2, kEndowment);
+  // Each body its own plan in every cell: the recipient's its body, the donor's a whole kite
+  // marked by mutant factory genes (no cell of the recipient carries them).
+  const auto recipientPlan =
+      std::make_shared<const evolab::Genome>(evolab::extractGenome(recipient));
+  evolab::Genome marked = evolab::extractGenome(makeToucherAtOrigin(9, kEndowment));
+  marked.fruiting.placenta.storeCapacity = 300001.0f;
+  marked.organism.tumbleRateFactor *= 1.5f;
+  const auto donorPlan = std::make_shared<const evolab::Genome>(marked);
+  for (evolab::SkeletonNode& node : ghost.nodes) {
+    node.plan = donorPlan;
+  }
+  for (evolab::SkeletonNode& node : recipient.nodes) {
+    node.plan = recipientPlan;
+  }
+  std::vector<evolab::Organism> population{ghost, recipient};
+  evolab::EnergonField field(42);
+  REQUIRE(runPass(population, field, 1.0f, 42));
+  evolab::Organism& host = population[1];
+  REQUIRE(host.nodes.size() == recipient.nodes.size() + 1);
+  const evolab::SkeletonNode& grafted = host.nodes.back();
+  REQUIRE(grafted.neuron == NeuronType::Computer);
+  // The grafted cell keeps its donor's plan; the host's own cells keep theirs.
+  CHECK(grafted.plan == donorPlan);
+  for (std::size_t i = 0; i + 1 < host.nodes.size(); ++i) {
+    CHECK(host.nodes[i].plan == recipientPlan);
+  }
+  // Each computer buds its own plan (copied exactly with the entropy off).
+  evolab::ParthenogenesisPassOptions exact;
+  exact.copyRates = evolab::GenomeCopyRates{0.0f, 0.0f};
+  int budded = 0;
+  for (const std::uint32_t computer : {host.computerNodeId, grafted.id}) {
+    INFO("computer " << computer);
+    evolab::Organism parent = host;
+    const std::shared_ptr<const evolab::Genome> own = parent.findNode(computer)->plan;
+    evolab::Rng rng(5);
+    if (!evolab::initiateBud(parent, computer, evolab::kWorldCellSize, 0, rng, exact)) {
+      continue;  // no bud site with room on this cell in this pose
+    }
+    ++budded;
+    const evolab::NeuralAxon* cord = parent.findNeuralAxonById(parent.buds.front().cordAxonId);
+    REQUIRE(cord != nullptr);
+    evolab::Rng same(5);
+    // One generation on from that plan (D129), that plan its parent.
+    evolab::Genome expected = evolab::testsupport::nextGeneration(evolab::copyGenomeWithEntropy(
+        *own, same, exact.copyRates, evolab::PlacentaPlan{true, cord->srcSocket}));
+    evolab::normaliseBuildOrder(expected);
+    CHECK(evolab::genomeToJson(parent.buds.front().genome) == evolab::genomeToJson(expected));
+    CHECK((parent.buds.front().genome.fruiting.placenta.storeCapacity == 300001.0f) ==
+          (computer == grafted.id));
+  }
+  INFO("computers that could start a bud: " << budded);
+  CHECK(budded == 2);
+}
+
+TEST_CASE("identity 4: a graft keeps the grafted cell's and the joining axon's world ids, and the "
+          "grafted cell its plan, generation included (D129)",
+          "[identity][law][gate1][hgt][graft]") {
+  std::vector<evolab::Organism> population{makeGhost(1), makeToucherAtOrigin(2, kEndowment)};
+  for (evolab::Organism& o : population) {
+    const auto plan = std::make_shared<const evolab::Genome>(evolab::extractGenome(o));
+    for (evolab::SkeletonNode& n : o.nodes) {
+      n.plan = plan;
+    }
+  }
+  evolab::IdentityCounters counters;
+  evolab::stampIdentities(population, counters);
+  const evolab::SkeletonNode& ghostHub = *population[0].findNode(evolab::kCampComputerId);
+  const std::uint64_t hubUid = ghostHub.uid;
+  const std::shared_ptr<const evolab::Genome> donorPlan = ghostHub.plan;
+  std::set<std::uint64_t> donorAxons;
+  for (const evolab::NeuralAxon& a : population[0].neuralAxons) {
+    donorAxons.insert(a.uid);
+  }
+  std::set<std::uint64_t> hostAxons;
+  for (const evolab::NeuralAxon& a : population[1].neuralAxons) {
+    hostAxons.insert(a.uid);
+  }
+  REQUIRE(hubUid != 0);
+  evolab::EnergonField field(42);
+  REQUIRE(runPass(population, field, 1.0f, 42));
+  const evolab::Organism& host = population[1];
+  const evolab::SkeletonNode& grafted = host.nodes.back();
+  CHECK(grafted.uid == hubUid);        // the same cell
+  CHECK(grafted.plan == donorPlan);    // with its donor's plan, generation and all
+  CHECK(population[0].findNode(evolab::kCampComputerId)->uid == 0);  // only the slot stayed
+  int joining = 0;
+  for (const evolab::NeuralAxon& a : host.neuralAxons) {
+    if (hostAxons.count(a.uid) == 0) {
+      ++joining;
+      CHECK(donorAxons.count(a.uid) == 1);  // the joining axon is the donor's stub, moved
+    }
+  }
+  CHECK(joining == 1);
+}
+
 TEST_CASE("HGT graft: the grafted body still moves and can still reproduce", "[hgt][graft][part][gate1]") {
   evolab::SimConfig config;
   evolab::BarrenWorld world(config.seed, config.resolution, evolab::makeTideFromConfig(config));

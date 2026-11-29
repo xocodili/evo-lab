@@ -11,10 +11,13 @@
 #include "sim/StemPhysicsConstants.hpp"
 #include "sim/AxonBones.hpp"
 #include "sim/GrowthPlacement.hpp"
+#include "sim/BarrenWorld.hpp"
+#include "sim/CollisionRules.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <vector>
 
 namespace evolab::stem {
@@ -55,7 +58,9 @@ float socketRentPerTick(const SkeletonNode& node) {
 }
 
 float cellBasalPerTick(const SkeletonNode& node) {
-  return static_cast<float>(kStemCellBasalCostPerTick) + socketRentPerTick(node);
+  // With the rent of its capacities that are basal (D125, D126: its sockets, gape, resistance
+  // receptor, flagella; capacity::specialtyRentPerTick, which alone decides what a cell has).
+  return static_cast<float>(kStemCellBasalCostPerTick) + capacity::specialtyRentPerTick(node);
 }
 
 namespace {
@@ -136,7 +141,7 @@ void releaseUnitsToFieldAt(Organism& organism, float x, float y, float z, Energo
     return;
   }
   // Value is energy: units carry kStorageUnitFieldValue each. Pack into hot bytes (255) with
-  // one partial byte; the rounding remainder is heat.
+  // one partial byte; the rounding remainder is entropy.
   const double totalValue = static_cast<double>(units) * kStorageUnitFieldValue;
   std::vector<std::uint8_t> bytes;
   double remaining = totalValue;
@@ -175,7 +180,7 @@ void releaseUnitsToFieldAt(Organism& organism, float x, float y, float z, Energo
   }
   const auto releasedUnits = std::min<std::uint64_t>(
       units, static_cast<std::uint64_t>(std::floor(releasedValue / kStorageUnitFieldValue)));
-  organism.ledgerHeat += units - releasedUnits;
+  organism.ledgerEntropy += units - releasedUnits;
   organism.ledgerReleasedToField += releasedUnits;
 }
 
@@ -212,7 +217,7 @@ void axonReleasePoint(const Organism& organism, const NeuralAxon& axon, float& x
 // share is a progressive fill from the same start-of-phase stores: every axon's flow rises in
 // proportion to its bandwidth until its own bandwidth, its sender's store or its receiver's
 // room runs out, and the others keep rising; so no neighbour gets first claim and only what
-// truly cannot be passed is left for the field. Each passed byte pays the hop loss as heat.
+// truly cannot be passed is left for the field. Each passed byte pays the hop loss as entropy.
 void recycleDyingStores(Organism& organism, const std::vector<SkeletonNode*>& dying, Rng& rng) {
   const auto isDying = [&](const SkeletonNode* node) {
     return std::find(dying.begin(), dying.end(), node) != dying.end();
@@ -399,7 +404,7 @@ void recycleDyingStores(Organism& organism, const std::vector<SkeletonNode*>& dy
     const float eta = 1.0f - hopLossRate(axonBoneLength(organism.neuralAxons[k]));
     const std::uint32_t delivered = std::min<std::uint32_t>(
         carried, rng.roundStochastic(static_cast<float>(carried) * eta));
-    organism.ledgerHeat += carried - delivered;
+    organism.ledgerEntropy += carried - delivered;
     for (std::uint32_t i = 0; i < delivered; ++i) {
       to.store.push_back(energonHopCoolByte(payloads[k][i], eta));
     }
@@ -450,7 +455,7 @@ std::uint64_t endowOrganism(Organism& organism, std::uint64_t units) {
     }
   }
   if (cells.empty() || totalCap == 0) {
-    organism.ledgerHeat += units;
+    organism.ledgerEntropy += units;
     return 0;
   }
   const double fill = std::min(1.0, static_cast<double>(units) / static_cast<double>(totalCap));
@@ -466,7 +471,7 @@ std::uint64_t endowOrganism(Organism& organism, std::uint64_t units) {
       placed += add;
     }
   }
-  organism.ledgerHeat += units > placed ? units - placed : 0;
+  organism.ledgerEntropy += units > placed ? units - placed : 0;
   return placed;
 }
 
@@ -481,7 +486,7 @@ std::uint32_t spendFromCell(Organism& organism, SkeletonNode& node, std::uint32_
   if (spent > 0) {
     node.store.erase(node.store.end() - static_cast<std::ptrdiff_t>(spent), node.store.end());
     node.ledgerSpent += spent;
-    organism.ledgerHeat += spent;
+    organism.ledgerEntropy += spent;
   }
   return spent;
 }
@@ -503,7 +508,7 @@ std::uint32_t creditIngested(Organism& organism, SkeletonNode& node, std::uint8_
   node.ledgerIngested += units;
   if (units > stored) {
     node.ledgerDiscarded += units - stored;
-    organism.ledgerHeat += units - stored;
+    organism.ledgerEntropy += units - stored;
   }
   return stored;
 }
@@ -527,7 +532,6 @@ std::uint32_t maxUnitsFromFieldByte(std::uint8_t value) {
 
 void beginTick(Organism& organism) {
   for (SkeletonNode& node : organism.nodes) {
-    node.pendingStrokeBytes = 0;
     node.ateThisTick = false;
   }
 }
@@ -547,11 +551,10 @@ void computeActivations(Organism& organism, Rng& rng) {
       drive += axon.believeWeight * signalDeviation(axon);
     }
     node.activation = clamp01f(drive);
-    // Capacity: actuator stroke size follows activation.
-    if (node.neuron == NeuronType::Actuator) {
-      node.pendingStrokeBytes = rng.roundStochastic(node.activation * static_cast<float>(kActuatorStrokeCostPerTick));
-    }
   }
+  // (The actuator's stroke size, the one typed capacity line here, was retired with the
+  // hand-built stroke, D74: the actuator swims by its flagellum socket, which its templates drive.)
+  (void)rng;
 }
 
 std::uint8_t stemStateByte(const Organism& organism, const SkeletonNode& node) {
@@ -689,27 +692,60 @@ int bestTemplate(const EnergyRegister& reg, const RegisterInputs& inputs, float*
   return best;
 }
 
-std::size_t valveChanges(const EnergyRegister& reg, int fromTemplate, int toTemplate,
-                         std::size_t sockets) {
-  // A valve's setting while template t wins: its drive, as push applies it (clamped to [0, 1]);
-  // closed (0) with no winner (an empty register, or a cell that has not routed yet).
-  const auto setting = [&](int t, std::size_t s) {
+std::size_t valveBitsFlipped(const EnergyRegister& reg, int fromTemplate, int toTemplate,
+                             std::size_t sockets) {
+  // A valve's level while template t wins (D116); closed (0) with no winner (an empty register,
+  // or a cell that has not routed yet).
+  const auto level = [&](int t, std::size_t s) -> std::uint8_t {
     if (t < 0 || static_cast<std::size_t>(t) >= reg.templates.size()) {
-      return 0.0f;
+      return 0;
     }
-    const SocketValues& drive = reg.templates[static_cast<std::size_t>(t)].drive;
-    return s < drive.size() ? clamp01f(drive[s]) : 0.0f;
+    const SocketLevels& drive = reg.templates[static_cast<std::size_t>(t)].drive;
+    return s < drive.size() ? drive[s] : std::uint8_t{0};
   };
-  std::size_t changed = 0;
+  std::size_t flipped = 0;
   for (std::size_t s = 0; s < sockets; ++s) {
-    changed += setting(fromTemplate, s) != setting(toTemplate, s) ? 1 : 0;
+    // The rule of a signal level's change: popcount(old XOR new), plain binary.
+    flipped += static_cast<std::size_t>(
+        signalBitsFlipped(level(fromTemplate, s), level(toTemplate, s)));
   }
-  return changed;
+  return flipped;
+}
+
+void switchOnAtSpawn(Organism& organism) {
+  // The body as its first tick will read itself: every cell lit at the level it secretes now,
+  // each level delivered along its axons (exactly, as writeAxonConfidence sends: no loss, so no
+  // draw). Only the cells' last level and last winner are kept; the axons of the body itself are
+  // untouched (its first emitSignals writes them).
+  Organism lit = organism;
+  for (std::size_t i = 0; i < organism.nodes.size(); ++i) {
+    SkeletonNode& node = organism.nodes[i];
+    if (!isCell(node)) {
+      continue;
+    }
+    node.lastEmittedByte = stemStateByte(organism, node);
+    lit.nodes[i].lastEmittedByte = node.lastEmittedByte;
+  }
+  for (NeuralAxon& axon : lit.neuralAxons) {
+    SkeletonNode* src = nullptr;
+    SkeletonNode* dst = nullptr;
+    if (axonConnected(lit, axon, src, dst) && isCell(*src)) {
+      writeAxonConfidence(axon, src->lastEmittedByte, organism.createdAtTick);
+    }
+  }
+  for (std::size_t i = 0; i < organism.nodes.size(); ++i) {
+    SkeletonNode& node = organism.nodes[i];
+    if (!isCell(node)) {
+      continue;
+    }
+    node.lastTemplate =
+        bestTemplate(node.energyRegister, registerInputs(lit, lit.nodes[i]), &node.lastMatch);
+  }
 }
 
 float changeCostThisTick(const SkeletonNode& node) {
   return static_cast<float>(static_cast<unsigned>(node.levelBitsFlipped) +
-                            static_cast<unsigned>(node.valvesChanged)) *
+                            static_cast<unsigned>(node.valveBitsFlipped)) *
          kEntropyRate;
 }
 
@@ -774,6 +810,68 @@ std::uint64_t releaseSac(Organism& organism, std::size_t sacIndex, EnergonField&
   return releaseStructureAt(organism, x, y, z, units, field, rng);
 }
 
+// --- Emission (D70, D71, D73, D74, D101-D103, D107; 2026-11-29) ------------------------------
+
+float socketWorldYaw(const Organism& organism, const SkeletonNode& node, std::uint8_t socket) {
+  // The socket's turn in the link frame (in the cell's own count, D98, D100), turned to the world
+  // at the cell (the link frame plus the cell's measured link-to-world rotation).
+  return frameTurnToWorldDirection(organism, node.id,
+                                   socketLinkTurn(cellSocketFrame(node), socket));
+}
+
+void socketPoint(const SkeletonNode& node, float yaw, float& x, float& z) {
+  const float r = cellColliderRadius(kWorldCellSize);
+  x = node.worldX + std::sin(yaw) * r;
+  z = node.worldZ + std::cos(yaw) * r;
+}
+
+const RegisterTemplate* winningTemplate(const SkeletonNode& node) {
+  if (node.lastTemplate < 0 ||
+      static_cast<std::size_t>(node.lastTemplate) >= node.energyRegister.templates.size()) {
+    return nullptr;
+  }
+  return &node.energyRegister.templates[static_cast<std::size_t>(node.lastTemplate)];
+}
+
+std::uint8_t emissionPatternByte(const RegisterTemplate* t, std::size_t i) {
+  // The darkest byte that exists when there is no pattern (a cell with no winner drives nothing).
+  if (t == nullptr) {
+    return 1;
+  }
+  return static_cast<std::uint8_t>(
+      std::lround(std::clamp(t->emission[i % kEmissionPatternBytes], 1.0f, 255.0f)));
+}
+
+std::vector<std::uint8_t> layTape(SkeletonNode& node, const RegisterTemplate* t,
+                                  std::uint64_t units, Rng& rng) {
+  // The units' value, a whole number of field value by stochastic rounding (as at ingestion), laid
+  // as the pattern's bytes from where the cell's cycle stands; the last byte holds what is left of
+  // the value (at most its pattern byte), so the bytes carry the value exactly.
+  std::vector<std::uint8_t> tape;
+  if (units == 0) {
+    return tape;
+  }
+  std::uint64_t value = rng.roundStochastic(
+      static_cast<float>(static_cast<double>(units) * kStorageUnitFieldValue));
+  while (value > 0) {
+    const std::uint8_t p = emissionPatternByte(t, node.emissionPhase);
+    const auto b = static_cast<std::uint8_t>(std::min<std::uint64_t>(p, value));
+    tape.push_back(b);
+    value -= b;
+    node.emissionPhase =
+        static_cast<std::uint8_t>((node.emissionPhase + 1) % kEmissionPatternBytes);
+  }
+  return tape;
+}
+
+std::uint64_t organismEmissionUnits(const Organism& organism) {
+  std::uint64_t total = 0;
+  for (const EmissionParcel& parcel : organism.emissions) {
+    total += parcel.units;
+  }
+  return total;
+}
+
 void push(Organism& organism, std::uint64_t simTick, Rng& rng) {
   const std::size_t nodeCount = organism.nodes.size();
   const auto indexOf = [&](const SkeletonNode* node) {
@@ -789,7 +887,7 @@ void push(Organism& organism, std::uint64_t simTick, Rng& rng) {
     const int previous = node.lastTemplate;  // last tick's winner: the valves as they are set
     node.lastTemplate = -1;
     node.lastMatch = 0.0f;
-    node.valvesChanged = 0;
+    node.valveBitsFlipped = 0;
     if (!isCell(node)) {
       continue;
     }
@@ -797,36 +895,45 @@ void push(Organism& organism, std::uint64_t simTick, Rng& rng) {
     const int best = bestTemplate(node.energyRegister, registerInputs(organism, node), &match);
     node.lastTemplate = best;
     node.lastMatch = match;
-    // The price of change (D62/D69): every valve whose setting this winner changes (none while
-    // the same template keeps winning). Paid in payUpkeep.
-    node.valvesChanged = static_cast<std::uint16_t>(
-        std::min<std::size_t>(valveChanges(node.energyRegister, previous, best, routing[i].size()),
-                              0xFFFFu));
+    // The price of change (D62/D116): every valve bit this winner flips (none while the same
+    // template keeps winning). Paid in payUpkeep.
+    node.valveBitsFlipped = static_cast<std::uint16_t>(std::min<std::size_t>(
+        valveBitsFlipped(node.energyRegister, previous, best, routing[i].size()), 0xFFFFu));
     if (best >= 0) {
       const RegisterTemplate& t = node.energyRegister.templates[static_cast<std::size_t>(best)];
       for (std::size_t s = 0; s < routing[i].size() && s < t.drive.size(); ++s) {
-        routing[i][s] = clamp01f(t.drive[s]);
+        routing[i][s] = valveDrive(t.drive[s]);  // level / 63 (D116)
       }
     }
   }
 
-  // 2. Every flow: on an axon, drive x its bandwidth; into a sac, drive x the sac bandwidth. The
-  //    fill gradient plays no part.
+  // 2. Every flow: on an axon, drive x its bandwidth; into a sac, drive x the sac bandwidth; out
+  //    of a vent or into a flagellum, drive x kAxonChannelCapacity units; into an open axon,
+  //    drive x its bandwidth. The fill gradient plays no part.
+  enum class FlowKind : std::uint8_t { Axon, Sac, Vent, Flagellum, Bleed };
   struct Flow {
     SkeletonNode* from = nullptr;
-    SkeletonNode* to = nullptr;  // nullptr: a sac
+    SkeletonNode* to = nullptr;  // nullptr: a sac, a vent, a flagellum or an open axon
     std::size_t axon = static_cast<std::size_t>(-1);
-    std::uint8_t socket = 0;  // a sac's socket
+    std::uint8_t socket = 0;  // a sac's, vent's or flagellum's socket (an open axon's own)
     int bandwidth = 1;
     double want = 0.0;
     std::uint32_t carried = 0;
-    // This flow's own random stream, keyed by what it is (the axon's id, or the sac's cell and
-    // socket), so no draw depends on where the flow sits in a list (D11).
+    // This flow's own random stream, keyed by what it is (the axon's id, or the sac's, vent's or
+    // flagellum's cell and socket), so no draw depends on where the flow sits in a list (D11).
     std::uint64_t key = 0;
+    FlowKind kind = FlowKind::Axon;
   };
   std::vector<Flow> flows;
   const std::size_t axonCount = organism.neuralAxons.size();
   std::vector<int> bandwidthOf(axonCount, 1);
+  // Which sockets of each cell hold an outbound axon (capped or open), in the cell's own count
+  // (D92, D98): a vent or a flagellum acts only with none there (an axon in a socket carries the
+  // drive whatever the type, D71).
+  std::vector<std::vector<bool>> outboundAt(nodeCount);
+  for (std::size_t i = 0; i < nodeCount; ++i) {
+    outboundAt[i].assign(socketCount(organism.nodes[i]), false);
+  }
   for (std::size_t k = 0; k < axonCount; ++k) {
     NeuralAxon& axon = organism.neuralAxons[k];
     axon.lastCarriedBytes = 0;
@@ -834,33 +941,57 @@ void push(Organism& organism, std::uint64_t simTick, Rng& rng) {
     axon.lastDrive = 0.0f;
     bandwidthOf[k] = axonFeedBandwidth(axon);
     axon.lastBandwidthBytes = static_cast<std::uint32_t>(bandwidthOf[k]);
+    if (SkeletonNode* owner = organism.findNode(axon.srcNodeId);
+        owner != nullptr && axon.srcSocket < outboundAt[indexOf(owner)].size()) {
+      outboundAt[indexOf(owner)][axon.srcSocket] = true;
+    }
     SkeletonNode* src = nullptr;
     SkeletonNode* dst = nullptr;
-    if (!axonConnected(organism, axon, src, dst) ||
-        axon.srcSocket >= routing[indexOf(src)].size()) {
+    if (axonConnected(organism, axon, src, dst)) {
+      if (axon.srcSocket >= routing[indexOf(src)].size()) {
+        continue;
+      }
+      const float drive = routing[indexOf(src)][axon.srcSocket];
+      axon.lastDrive = drive;
+      if (drive > 0.0f) {
+        flows.push_back({src, dst, k, axon.srcSocket, bandwidthOf[k],
+                         static_cast<double>(drive) * static_cast<double>(bandwidthOf[k]), 0,
+                         axon.id, FlowKind::Axon});
+      }
+      continue;
+    }
+    // A loose axon is an open pipe (D101, D102): an outbound axon of a live cell, open at its far
+    // end, carries the drive on its socket x its bandwidth and bleeds it into the water at its tip.
+    src = organism.findNode(axon.srcNodeId);
+    if (src == nullptr || !isCell(*src) || axon.uncappedNodeId == 0 ||
+        axon.uncappedNodeId != axon.dstNodeId || axon.srcSocket >= routing[indexOf(src)].size()) {
       continue;
     }
     const float drive = routing[indexOf(src)][axon.srcSocket];
     axon.lastDrive = drive;
     if (drive > 0.0f) {
-      flows.push_back({src, dst, k, 0, bandwidthOf[k],
+      flows.push_back({src, nullptr, k, axon.srcSocket, bandwidthOf[k],
                        static_cast<double>(drive) * static_cast<double>(bandwidthOf[k]), 0,
-                       axon.id});
+                       axon.id, FlowKind::Bleed});
     }
   }
   const int sacBandwidth = sacFeedBandwidth(organism);
   // A drive on an empty socket fills a sac only where a placenta would fit (GrowthPlacement.hpp,
   // 2026-11-27): an empty socket with no room is not somewhere a cell can grow, so the drive
-  // there delivers nothing and the energy stays with the sender. A sac already there is then
-  // unfed and decays by the sac rule (forgetTicks). Every live cell may fruit (D65, 2026-11-27:
-  // placentas and cells of a bud in gestation included; valves copy exactly, so whether they
-  // do is left to physics and selection).
+  // there delivers nothing and the energy stays with the sender. A sac already there then leaks
+  // away (D70). Every live cell may fruit (D65, 2026-11-27: placentas and cells of a bud in
+  // gestation included; valves copy exactly, so whether they do is left to physics and selection).
   //
-  // Socket types (D71, 2026-11-27): what a drive on a socket with no outbound axon does depends
-  // on the socket's type. Only a bud site fills a sac. A junction with no axon (a planned
-  // neighbour not built yet, a broken bond), a vent and a flagellum move nothing for now: the
+  // Socket types (D71): what a drive on a socket with no outbound axon does depends on the
+  // socket's type. A bud site fills a sac; a vent emits the cell's store into the water as the
+  // winning template's tape (D73, D107); a flagellum spends it as work, thrust if wet (D74). A
+  // junction with no axon (a planned neighbour not built yet, a broken bond) moves nothing: the
   // energy stays with the sender. (An axon in a socket carries the drive whatever the type, above.)
+  // A vent or flagellum has no wire: its bandwidth is one axon channel's, kAxonChannelCapacity.
   const float placentaBone = placentaBoneLength(organism);
+  const auto socketKey = [](const SkeletonNode& node, std::uint8_t s) {
+    return (1ULL << 63) | (static_cast<std::uint64_t>(node.id) << 8) | s;
+  };
   for (std::size_t i = 0; i < nodeCount; ++i) {
     SkeletonNode& node = organism.nodes[i];
     if (!isCell(node)) {
@@ -877,28 +1008,25 @@ void push(Organism& organism, std::uint64_t simTick, Rng& rng) {
           if (socketAvailableForGrowth(organism, node.id, s, placentaBone, kWorldCellSize)) {
             flows.push_back({&node, nullptr, static_cast<std::size_t>(-1), s, sacBandwidth,
                              static_cast<double>(drive) * static_cast<double>(sacBandwidth), 0,
-                             (1ULL << 63) | (static_cast<std::uint64_t>(node.id) << 8) | s});
+                             socketKey(node, s), FlowKind::Sac});
           }
           break;
         case SocketType::Junction:
           // No axon here (or only inbound ones): nothing to push along. Moves nothing.
           break;
         case SocketType::Vent:
-          // HOOK (venting, next agent): a vent emits into the water: a leaky sac, coloured bytes
-          // into the field at the cell. Not built: for now the drive moves nothing.
-          break;
         case SocketType::Flagellum:
-          // HOOK (flagellum, semantics pending Paul): thrust. Not built: for now the drive moves
-          // nothing.
+          if (!outboundAt[i][s]) {
+            flows.push_back({&node, nullptr, static_cast<std::size_t>(-1), s,
+                             static_cast<int>(kAxonChannelCapacity),
+                             static_cast<double>(drive) * static_cast<double>(kAxonChannelCapacity),
+                             0, socketKey(node, s),
+                             node.socketTypes[s] == SocketType::Vent ? FlowKind::Vent
+                                                                     : FlowKind::Flagellum});
+          }
           break;
       }
     }
-  }
-  if (flows.empty()) {
-    for (std::size_t k = 0; k < axonCount; ++k) {
-      updateFeedWeight(organism.neuralAxons[k], 0, bandwidthOf[k], organism.forgetTicks);
-    }
-    return;
   }
   const auto findSac = [&](const SkeletonNode* cell, std::uint8_t socket) -> BudSac* {
     for (BudSac& sac : organism.sacs) {
@@ -911,7 +1039,7 @@ void push(Organism& organism, std::uint64_t simTick, Rng& rng) {
 
   // 3. Limits from start-of-phase stores: each sender's flows scale to its spendable store (held
   //    less its own one-tick upkeep), each receiver's to its room; proportionally, so no flow
-  //    has first claim.
+  //    has first claim. The water has no room limit.
   const double sacCapacity =
       std::max(1.0, static_cast<double>(std::lround(organism.fruiting.placenta.storeCapacity)));
   const auto scale = [&](auto sameEnd, auto limitOf) {
@@ -943,12 +1071,16 @@ void push(Organism& organism, std::uint64_t simTick, Rng& rng) {
           return held - reserve;
         });
   scale([](const Flow& a, const Flow& b) {
-          return a.to == b.to && (a.to != nullptr || (a.from == b.from && a.socket == b.socket));
+          return a.kind == b.kind && a.to == b.to &&
+                 (a.to != nullptr || (a.from == b.from && a.socket == b.socket && a.key == b.key));
         },
         [&](const Flow& f) {
-          if (f.to == nullptr) {
+          if (f.kind == FlowKind::Sac) {
             const BudSac* sac = findSac(f.from, f.socket);
             return sacCapacity - static_cast<double>(sac != nullptr ? sac->store.size() : 0);
+          }
+          if (f.to == nullptr) {
+            return std::numeric_limits<double>::max();  // the water has no room limit
           }
           const double cap = static_cast<double>(cellCapacity(organism, *f.to));
           return cap - static_cast<double>(f.to->store.size());
@@ -1021,7 +1153,7 @@ void push(Organism& organism, std::uint64_t simTick, Rng& rng) {
        });
 
   // 5. Take every payload first (from start-of-phase stores), then deliver. Each hop pays its
-  //    wire's hop loss as heat (the world entropy rate per nominal bone of length, D86); the
+  //    wire's hop loss as entropy (the world entropy rate per nominal bone of length, D86); the
   //    sender paid for the bytes that left it.
   std::vector<std::vector<std::uint8_t>> payloads(flows.size());
   for (std::size_t f = 0; f < flows.size(); ++f) {
@@ -1039,10 +1171,16 @@ void push(Organism& organism, std::uint64_t simTick, Rng& rng) {
       organism.neuralAxons[flow.axon].lastCarriedBytes = carried;
     }
   }
+  std::vector<std::size_t> emitting;  // vents, flagella and open axons, delivered below
   for (std::size_t f = 0; f < flows.size(); ++f) {
     const Flow& flow = flows[f];
     const auto carried = static_cast<std::uint32_t>(payloads[f].size());
     if (carried == 0) {
+      continue;
+    }
+    if (flow.kind == FlowKind::Vent || flow.kind == FlowKind::Flagellum ||
+        flow.kind == FlowKind::Bleed) {
+      emitting.push_back(f);
       continue;
     }
     // The hop loss of the wire's length (D86): the axon's bone, or into a sac the cord length the
@@ -1052,7 +1190,7 @@ void push(Organism& organism, std::uint64_t simTick, Rng& rng) {
                                              : placentaBone);
     const std::uint32_t delivered = std::min<std::uint32_t>(
         carried, flowRng[f].roundStochastic(static_cast<float>(carried) * eta));
-    organism.ledgerHeat += carried - delivered;
+    organism.ledgerEntropy += carried - delivered;
     if (flow.axon < axonCount) {
       organism.neuralAxons[flow.axon].lastDeliveredBytes = delivered;
     }
@@ -1079,7 +1217,113 @@ void push(Organism& organism, std::uint64_t simTick, Rng& rng) {
     }
   }
 
-  // 6. Feed-weight learning (D7): every axon's bandwidth follows what it carried.
+  // 6. Out into the water (D71, D73, D74, D101, D102, D107), each cell's in its own count (its
+  //    sockets in order, then by key), so its tape's cycle does not depend on the flow list. A
+  //    vent: no wire, no hop; the dial's share (kEntropyRate) is entropy and the rest leaves at
+  //    the socket as tape. An open axon: its length's hop loss is entropy, then the dial's share
+  //    of what reaches the tip, and the rest leaves there as tape (no pump, no thrust). A
+  //    flagellum: every unit is work, entropy; the emission phase gives the stroke its thrust.
+  std::sort(emitting.begin(), emitting.end(), [&](std::size_t a, std::size_t b) {
+    if (flows[a].from->id != flows[b].from->id) {
+      return flows[a].from->id < flows[b].from->id;
+    }
+    if (flows[a].socket != flows[b].socket) {
+      return flows[a].socket < flows[b].socket;
+    }
+    return flows[a].key < flows[b].key;
+  });
+  for (const std::size_t f : emitting) {
+    const Flow& flow = flows[f];
+    SkeletonNode& from = *flow.from;
+    const auto carried = static_cast<std::uint32_t>(payloads[f].size());
+    EmissionParcel parcel;
+    parcel.nodeId = from.id;
+    parcel.socket = flow.socket;
+    parcel.y = from.worldY;
+    if (flow.kind == FlowKind::Flagellum) {
+      organism.ledgerEntropy += carried;
+      parcel.kind = EmissionKind::Flagellum;
+      parcel.work = carried;
+      parcel.yaw = socketWorldYaw(organism, from, flow.socket);
+      socketPoint(from, parcel.yaw, parcel.x, parcel.z);
+      organism.emissions.push_back(std::move(parcel));
+      continue;
+    }
+    std::uint32_t arrived = carried;
+    if (flow.kind == FlowKind::Bleed) {
+      const NeuralAxon& axon = organism.neuralAxons[flow.axon];
+      const float eta = 1.0f - hopLossRate(axonBoneLength(axon));
+      arrived = std::min<std::uint32_t>(
+          carried, flowRng[f].roundStochastic(static_cast<float>(carried) * eta));
+      organism.ledgerEntropy += carried - arrived;
+      organism.neuralAxons[flow.axon].lastDeliveredBytes = arrived;
+      parcel.kind = EmissionKind::Bleed;
+      float tipX = axon.uncappedWorldX;
+      float tipZ = axon.uncappedWorldZ;
+      if (const SkeletonNode* end = organism.findNode(axon.dstNodeId); end != nullptr) {
+        tipX = end->worldX;  // the open end still at its dead cell (the tick it died)
+        tipZ = end->worldZ;
+      } else {
+        freeBoneTipPose(organism, axon, tipX, tipZ);
+      }
+      parcel.x = tipX;
+      parcel.z = tipZ;
+      const float dx = tipX - from.worldX;
+      const float dz = tipZ - from.worldZ;
+      parcel.yaw = dx * dx + dz * dz > 1.0e-12f ? std::atan2(dx, dz)
+                                                : socketWorldYaw(organism, from, flow.socket);
+    } else {
+      parcel.kind = EmissionKind::Tape;
+      parcel.yaw = socketWorldYaw(organism, from, flow.socket);
+      socketPoint(from, parcel.yaw, parcel.x, parcel.z);
+    }
+    // The emission's own entropy (D107: every operation, emission included).
+    const std::uint32_t dial = std::min<std::uint32_t>(
+        arrived, flowRng[f].roundStochastic(static_cast<float>(arrived) * kEntropyRate));
+    organism.ledgerEntropy += dial;
+    parcel.units = arrived - dial;
+    parcel.tape = layTape(from, winningTemplate(from), parcel.units, flowRng[f]);
+    if (parcel.units > 0) {
+      organism.emissions.push_back(std::move(parcel));
+    }
+  }
+
+  // 7. The leaky sac (D70): a sac has no wall and loses kEntropyRate of its contents per tick into
+  //    the water at its socket (stochastic rounding on the sac's own keyed stream). A trickle
+  //    settles where the leak matches it; an empty sac is gone.
+  organism.lastSacLeakUnits = 0;
+  for (std::size_t i = organism.sacs.size(); i-- > 0;) {
+    BudSac& sac = organism.sacs[i];
+    const SkeletonNode* cell = organism.findNode(sac.cellId);
+    if (cell == nullptr) {
+      continue;  // dissolved by the reproduction pass (settleBudSacs)
+    }
+    if (!sac.store.empty()) {
+      Rng leakRng = base.fork((1ULL << 62) | (static_cast<std::uint64_t>(sac.cellId) << 8) |
+                              sac.socket);
+      const std::uint32_t leak = std::min<std::uint32_t>(
+          static_cast<std::uint32_t>(sac.store.size()),
+          leakRng.roundStochastic(static_cast<float>(sac.store.size()) * kEntropyRate));
+      if (leak > 0) {
+        sac.store.erase(sac.store.end() - static_cast<std::ptrdiff_t>(leak), sac.store.end());
+        EmissionParcel parcel;
+        parcel.kind = EmissionKind::SacLeak;
+        parcel.nodeId = cell->id;
+        parcel.socket = sac.socket;
+        parcel.yaw = socketWorldYaw(organism, *cell, sac.socket);
+        socketPoint(*cell, parcel.yaw, parcel.x, parcel.z);
+        parcel.y = cell->worldY;
+        parcel.units = leak;
+        organism.emissions.push_back(std::move(parcel));
+        organism.lastSacLeakUnits += leak;
+      }
+    }
+    if (sac.store.empty()) {
+      organism.sacs.erase(organism.sacs.begin() + static_cast<std::ptrdiff_t>(i));
+    }
+  }
+
+  // 8. Feed-weight learning (D7): every axon's bandwidth follows what it carried.
   for (std::size_t k = 0; k < axonCount; ++k) {
     NeuralAxon& axon = organism.neuralAxons[k];
     updateFeedWeight(axon, axon.lastCarriedBytes, bandwidthOf[k], organism.forgetTicks);
@@ -1139,8 +1383,8 @@ void payUpkeep(Organism& organism, EnergonField& field, Rng& rng) {
   // are charged by stochastic rounding on the organism's tick stream.
   //
   // The price of change (D62/D69, strict CMOS): kEntropyRate per bit the cell's 6-bit level
-  // flipped this tick and per valve its winning template changed (changeCostThisTick), paid by
-  // the changing cell after its other upkeep, as heat; unpaid, it is debt like any other. Each
+  // flipped this tick and per valve bit its winning template flipped (changeCostThisTick), paid by
+  // the changing cell after its other upkeep, as entropy; unpaid, it is debt like any other. Each
   // cell's whole bytes are drawn on its own stream keyed by its id (a seed taken off the tick
   // stream only on a tick with a change), so a steady body draws nothing extra.
   std::vector<std::uint32_t> changeDue(organism.nodes.size(), 0);
@@ -1162,7 +1406,7 @@ void payUpkeep(Organism& organism, EnergonField& field, Rng& rng) {
   for (std::size_t i = 0; i < organism.nodes.size(); ++i) {
     SkeletonNode& node = organism.nodes[i];
     node.levelBitsFlipped = 0;
-    node.valvesChanged = 0;
+    node.valveBitsFlipped = 0;
     if (!isCell(node)) {
       continue;
     }
@@ -1390,10 +1634,10 @@ std::uint64_t releaseStructureAt(Organism& organism, float x, float y, float z,
     return 0;
   }
   // The shell goes into the water as raw energon at its build cost, less the world entropy
-  // rate (heat). The field conversion then rounds as every release does (releaseUnitsToField).
+  // rate (entropy). The field conversion then rounds as every release does (releaseUnitsToField).
   const std::uint64_t entropy = std::min<std::uint64_t>(
       units, rng.roundStochastic(static_cast<float>(units) * kEntropyRate));
-  organism.ledgerHeat += entropy;
+  organism.ledgerEntropy += entropy;
   releaseUnitsToFieldAt(organism, x, y, z, field, units - entropy, rng);
   return units;
 }
@@ -1432,10 +1676,11 @@ std::uint64_t organismStructuralMass(const Organism& organism) {
 }
 
 std::int64_t organismEnergy(const Organism& organism) {
-  std::int64_t total = static_cast<std::int64_t>(organism.ledgerHeat) +
+  std::int64_t total = static_cast<std::int64_t>(organism.ledgerEntropy) +
                        static_cast<std::int64_t>(organism.ledgerReleasedToField) +
                        static_cast<std::int64_t>(organismStructuralMass(organism)) +
-                       static_cast<std::int64_t>(organismSacStore(organism));
+                       static_cast<std::int64_t>(organismSacStore(organism)) +
+                       static_cast<std::int64_t>(organismEmissionUnits(organism));
   for (const SkeletonNode& node : organism.nodes) {
     total += static_cast<std::int64_t>(node.store.size());
   }
@@ -1554,6 +1799,284 @@ DisposalReport disposeDeadCells(Organism& organism, EnergonField& field, Rng& rn
   organism.kinematicsSkeletonScratchValid_ = false;
   organism.kinematicStateStale_ = true;
   updateFreeBoneTips(organism);
+  return report;
+}
+
+// --- The emission phase (D70, D73, D74, D101-D103, D107; 2026-11-29) --------------------------
+
+namespace {
+
+// A tape's bytes (D73) as strings into the water at (x, z), along `yaw` (out of the cell), in
+// tape order, kEnergonMaxBytesPerBlob at most to a string. Every byte exists (1..255): a tape holds
+// no zero.
+//   compact (pellets, Paul 2026-11-29: a vent's tape, an open axon's bleed at its tip, a sac's
+//     leak at its socket): each string is a pellet one byte pitch long
+//     (cellSize x kEnergonSegmentUnitFactor) whatever its byte count, its tail at the socket
+//     point; each further pellet of the tick one pitch further out (its tail at the last one's
+//     head). Its bytes sit along its own length like any string's.
+//   laid out (unused since every emission pellets; kept for the shape's definition): each string
+//     as energonBlobLayoutSegment lays it (n pitches), each further one from the last one's head.
+// Ligation (D75) may knit touching ends afterwards.
+void injectTapeAt(float x, float y, float z, float yaw, EnergonField& field,
+                  const std::vector<std::uint8_t>& tape, bool compact) {
+  const float dirX = std::sin(yaw);
+  const float dirZ = std::cos(yaw);
+  const float pitch = kWorldCellSize * kEnergonSegmentUnitFactor;
+  float atX = x;
+  float atZ = z;
+  std::size_t offset = 0;
+  while (offset < tape.size()) {
+    const int chunk =
+        static_cast<int>(std::min<std::size_t>(tape.size() - offset, kEnergonMaxBytesPerBlob));
+    EnergonBlob blob;
+    energonBlobAssignBytes(blob, tape.data() + offset, chunk);
+    blob.initialBytes = static_cast<std::uint8_t>(chunk);
+    blob.origin = EnergonOrigin::Fragment;
+    blob.y = y;
+    blob.grounded = true;
+    blob.onWet = true;
+    energonAssignGroundedTtl(blob, field.config(), true, 1.0f);
+    float length = 0.0f;
+    if (compact) {
+      length = pitch;
+      blob.tailX = atX;
+      blob.tailZ = atZ;
+      blob.headX = atX + dirX * length;
+      blob.headZ = atZ + dirZ * length;
+      energonBlobSyncCenter(blob);
+    } else {
+      // As energonBlobLayoutSegment lays a string of this many bytes.
+      length = chunk > 1 ? std::max(kWorldCellSize * 0.18f, static_cast<float>(chunk) * pitch)
+                         : 0.0f;
+      blob.x = atX + dirX * length * 0.5f;
+      blob.z = atZ + dirZ * length * 0.5f;
+      if (chunk > 1) {
+        energonBlobLayoutSegment(blob, kWorldCellSize, std::atan2(dirZ, dirX));
+      } else {
+        energonBlobInitPoint(blob);
+      }
+    }
+    field.injectBlob(blob);
+    // The next string starts at this one's head.
+    atX += dirX * length;
+    atZ += dirZ * length;
+    offset += static_cast<std::size_t>(chunk);
+  }
+}
+
+// `units` as the bytes every release packs (hot bytes, 255, and one partial byte; the rounding
+// remainder is entropy, as releaseUnitsToFieldAt books it), laid as compact pellets from (x, z)
+// along `yaw` (injectTapeAt). A sac's leak (D70, D118) and a broken bone's holdings (D124).
+void releaseUnitsAsPelletsAt(Organism& organism, float x, float y, float z, float yaw,
+                             EnergonField& field, std::uint64_t units) {
+  if (units == 0) {
+    return;
+  }
+  const double totalValue = static_cast<double>(units) * kStorageUnitFieldValue;
+  std::vector<std::uint8_t> bytes;
+  double remaining = totalValue;
+  while (remaining >= 255.0) {
+    bytes.push_back(255);
+    remaining -= 255.0;
+  }
+  if (remaining >= 1.0) {
+    bytes.push_back(static_cast<std::uint8_t>(std::floor(remaining)));
+  }
+  injectTapeAt(x, y, z, yaw, field, bytes, true);
+  double releasedValue = 0.0;
+  for (std::uint8_t b : bytes) {
+    releasedValue += b;
+  }
+  const auto releasedUnits = std::min<std::uint64_t>(
+      units, static_cast<std::uint64_t>(std::floor(releasedValue / kStorageUnitFieldValue)));
+  organism.ledgerEntropy += units - releasedUnits;
+  organism.ledgerReleasedToField += releasedUnits;
+}
+
+// The body's wet share (D97): the share of its cells in water.
+float bodyWetShare(const Organism& organism, const BarrenWorld& world) {
+  if (organism.nodes.empty()) {
+    return 0.0f;
+  }
+  int wet = 0;
+  for (const SkeletonNode& node : organism.nodes) {
+    wet += world.isWetWorld(node.worldX, node.worldZ, kWorldCellSize) ? 1 : 0;
+  }
+  return static_cast<float>(wet) / static_cast<float>(organism.nodes.size());
+}
+
+}  // namespace
+
+void releaseEmissions(Organism& organism, const BarrenWorld& world, EnergonField& field,
+                      Rng& rng) {
+  organism.lastFlagellumUnits = 0;
+  organism.lastThrustImpulse = 0.0f;
+  organism.lastVentedUnits = 0;
+  organism.lastBledUnits = 0;
+  organism.lastWakeParcelStrings = 0;
+  organism.lastStrokePaid = false;
+  organism.lastStrokeBytesPaid = 0;
+  organism.lastIntendedThrust = 0.0f;
+  organism.lastMechanicalThrust = 0.0f;
+  organism.lastTranslationEntropyLoss = 0.0f;
+  if (organism.emissions.empty()) {
+    return;
+  }
+  const std::vector<EmissionParcel> parcels = std::move(organism.emissions);
+  organism.emissions.clear();
+  const float radius = cellColliderRadius(kWorldCellSize);
+  float wetShare = -1.0f;  // computed on first use
+  for (const EmissionParcel& parcel : parcels) {
+    switch (parcel.kind) {
+      case EmissionKind::SacLeak: {
+        // The bytes every release packs (hot bytes, 255, and one partial byte; the rounding
+        // remainder is entropy, as releaseUnitsToFieldAt books it), laid as pellets from the
+        // socket outward (Paul 2026-11-29: the shape only; the values and rates are unchanged).
+        releaseUnitsAsPelletsAt(organism, parcel.x, parcel.y, parcel.z, parcel.yaw, field,
+                                parcel.units);
+        break;
+      }
+      case EmissionKind::Tape:
+      case EmissionKind::Bleed:
+        // The tape carries the units' value exactly (layTape).
+        // A vent's tape and an open axon's bleed leave as compact pellets (Paul 2026-11-29).
+        injectTapeAt(parcel.x, parcel.y, parcel.z, parcel.yaw, field, parcel.tape, true);
+        organism.ledgerReleasedToField += parcel.units;
+        (parcel.kind == EmissionKind::Tape ? organism.lastVentedUnits : organism.lastBledUnits) +=
+            parcel.units;
+        break;
+      case EmissionKind::Flagellum: {
+        // The stroke (D74): its units were spent as work (entropy, at the push). While its cell is
+        // wet, kFlagellumThrustEfficiency of them is thrust away from the socket, glided by the
+        // body's wet share (D97), queued for the next body step. Equal and opposite (D103): the
+        // water takes the same impulse in a wake parcel, one cell of water just behind the socket,
+        // which under neutral buoyancy weighs one cell, so a body of n cells that moves d sends
+        // the parcel n d backwards, and the free energon within one cell radius behind the socket
+        // goes with it. Dry, or with the harness's locomotion off: no thrust, no parcel.
+        organism.lastFlagellumUnits += parcel.work;
+        organism.lastStrokeBytesPaid += static_cast<std::uint32_t>(parcel.work);
+        const float dirX = std::sin(parcel.yaw);
+        const float dirZ = std::cos(parcel.yaw);
+        const SkeletonNode* cell = organism.findNode(parcel.nodeId);
+        const bool wet = cell != nullptr && world.isWetWorld(cell->worldX, cell->worldZ, kWorldCellSize);
+        if (!wet || organism.disableNurseryLocomotion || parcel.work == 0) {
+          break;
+        }
+        if (wetShare < 0.0f) {
+          wetShare = bodyWetShare(organism, world);
+        }
+        const float gross = static_cast<float>(parcel.work) * kActuatorThrustPerStrokeByte;
+        const float impulse = gross * kFlagellumThrustEfficiency * wetShare;
+        organism.queuedImpulses.push_back({parcel.nodeId, -dirX * impulse, -dirZ * impulse});
+        const float bodyMove = impulse * kBodyInvMass;
+        const float parcelMove = static_cast<float>(organism.nodes.size()) * bodyMove;
+        organism.lastWakeParcelStrings +=
+            field.carryFreeEnergonBehind(parcel.x, parcel.z, dirX, dirZ, radius, parcelMove);
+        organism.lastThrustImpulse += impulse;
+        organism.lastStrokePaid = true;
+        organism.lastIntendedThrust += gross;
+        organism.lastMechanicalThrust += gross * kFlagellumThrustEfficiency;
+        organism.lastTranslationEntropyLoss +=
+            static_cast<float>(parcel.work) * (1.0f - kFlagellumThrustEfficiency);
+        break;
+      }
+    }
+  }
+}
+
+// --- Shearing (D124, 2026-11-29) --------------------------------------------------------------
+
+float axonBoneStrain(const Organism& organism, const NeuralAxon& axon) {
+  const float rest = axon.boneRestLength;
+  if (!(rest > 0.0f)) {
+    return 0.0f;  // not seated: no bone yet
+  }
+  // A free stick has no cell at its tip: its length is its rest by construction (AxonBones.hpp).
+  const SkeletonNode* src = organism.findNode(axon.srcNodeId);
+  const SkeletonNode* dst = organism.findNode(axon.dstNodeId);
+  if (src == nullptr || dst == nullptr || src == dst) {
+    return 0.0f;
+  }
+  const float length = std::hypot(dst->worldX - src->worldX, dst->worldZ - src->worldZ);
+  return std::max(0.0f, length - rest) / rest;
+}
+
+std::uint64_t releaseBrokenAxon(Organism& organism, NeuralAxon& axon, EnergonField& field,
+                                Rng& rng) {
+  // Its content: none (see StemPhysics.hpp). Its structure: as every release of structure, less
+  // the world entropy rate (releaseStructureAt), laid as pellets where the bone was.
+  const std::uint64_t units = axon.structuralMass;
+  axon.structuralMass = 0;
+  axon.upkeepDebtBytes = 0;
+  if (units == 0) {
+    return 0;
+  }
+  const SkeletonNode* src = organism.findNode(axon.srcNodeId);
+  const SkeletonNode* dst = organism.findNode(axon.dstNodeId);
+  float x = 0.0f;
+  float y = 0.0f;
+  float z = 0.0f;
+  float yaw = 0.0f;
+  if (src != nullptr && dst != nullptr) {
+    yaw = std::atan2(dst->worldX - src->worldX, dst->worldZ - src->worldZ);
+    socketPoint(*src, yaw, x, z);
+    y = src->worldY;
+  } else {
+    axonReleasePoint(organism, axon, x, y, z);
+  }
+  const std::uint64_t entropy = std::min<std::uint64_t>(
+      units, rng.roundStochastic(static_cast<float>(units) * kEntropyRate));
+  organism.ledgerEntropy += entropy;
+  releaseUnitsAsPelletsAt(organism, x, y, z, yaw, field, units - entropy);
+  return units;
+}
+
+ShearReport shearBones(Organism& organism, EnergonField& field, const Rng& base) {
+  ShearReport report;
+  const std::size_t count = organism.neuralAxons.size();
+  if (count == 0) {
+    return report;
+  }
+  // Every strain from the same pose, then each axon's own draw (no draw depends on list order).
+  std::vector<bool> broken(count, false);
+  std::vector<Rng> streams;
+  streams.reserve(count);
+  bool any = false;
+  for (std::size_t k = 0; k < count; ++k) {
+    const NeuralAxon& axon = organism.neuralAxons[k];
+    streams.push_back(base.fork(axon.id));
+    const float strain = axonBoneStrain(organism, axon);
+    if (strain > 0.0f && streams.back().chance(kEntropyRate * strain)) {
+      broken[k] = true;
+      any = true;
+    }
+  }
+  if (!any) {
+    return report;
+  }
+  // Release in axon-id order (the field's injection order is then the body's own, D105).
+  std::vector<std::size_t> byId;
+  for (std::size_t k = 0; k < count; ++k) {
+    if (broken[k]) {
+      byId.push_back(k);
+    }
+  }
+  std::sort(byId.begin(), byId.end(), [&](std::size_t a, std::size_t b) {
+    return organism.neuralAxons[a].id < organism.neuralAxons[b].id;
+  });
+  for (const std::size_t k : byId) {
+    report.structureReleased +=
+        releaseBrokenAxon(organism, organism.neuralAxons[k], field, streams[k]);
+    ++report.bonesBroken;
+  }
+  std::size_t k = 0;
+  organism.neuralAxons.erase(std::remove_if(organism.neuralAxons.begin(),
+                                            organism.neuralAxons.end(),
+                                            [&](const NeuralAxon&) { return broken[k++]; }),
+                             organism.neuralAxons.end());
+  // The bone graph changed: the next body step takes its joint state from where the cells are.
+  organism.kinematicsSkeletonScratchValid_ = false;
+  organism.kinematicStateStale_ = true;
   return report;
 }
 

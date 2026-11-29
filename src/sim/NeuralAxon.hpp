@@ -29,6 +29,10 @@ struct NeuralAxon {
   // Organism::addNeuralAxon, or by Organism::ensureUniqueAxonIds for axons placed directly. Not a
   // gene: a body built from a genome gives its axons fresh ids.
   std::uint32_t id = 0;
+  // Its world-unique id for its whole life (D129, Paul 2026-11-29): kept through splits and
+  // grafts (the axon itself moves), given by the world's identity pass (Identity.hpp; 0 until
+  // then). Not a gene. The per-body `id` stays the body's own reference (D46).
+  std::uint64_t uid = 0;
   std::uint32_t srcNodeId = 0;
   std::uint32_t dstNodeId = 0;
   SignalPacket pendingSend;

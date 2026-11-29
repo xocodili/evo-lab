@@ -671,28 +671,52 @@ TEST_CASE("continuity 5: a dead cell's bones do not contract",
   // Every live cell drives every socket at full: whatever can flow, flows.
   for (evolab::SkeletonNode& node : camper.nodes) {
     for (evolab::RegisterTemplate& t : node.energyRegister.templates) {
-      std::fill(t.drive.begin(), t.drive.end(), 1.0f);
+      std::fill(t.drive.begin(), t.drive.end(), evolab::valveLevel(1.0f));
     }
   }
   evolab::stem::push(camper, 1, rng);
+  // Since D101/D102 (venting, 2026-11-29) an axon of a live cell whose far end died is an open
+  // pipe: what its cell pushes into it bleeds at its tip (here the dead cell, still in the body
+  // until the tick's disposal), so its fibre carries and contracts like any fibre with flow. The
+  // dead cell's own fibres carry nothing and do not contract; a bone pair whose only fibres are
+  // the dead cell's holds its rest length. (Until 2026-11-29 no axon touching the dead cell
+  // carried, and every bone pair on it held its rest length.)
   bool liveFlow = false;
+  bool bled = false;
   for (const evolab::NeuralAxon& axon : camper.neuralAxons) {
-    const bool touchesDead = axon.srcNodeId == evolab::kCampPerceptorId ||
-                             axon.dstNodeId == evolab::kCampPerceptorId;
-    if (touchesDead) {
+    if (axon.srcNodeId == evolab::kCampPerceptorId) {
       CHECK(axon.lastCarriedBytes == 0);
       CHECK(evolab::fibreContraction(axon) == 0.0f);
+    } else if (axon.dstNodeId == evolab::kCampPerceptorId) {
+      bled = bled || axon.lastCarriedBytes > 0;
     } else {
       liveFlow = liveFlow || axon.lastCarriedBytes > 0;
     }
   }
   CHECK(liveFlow);  // the live cells' bones do carry (and contract)
+  CHECK(bled);      // and the pipes into the dead cell bleed there
+  bool bleedAtDeadCell = false;
+  for (const evolab::EmissionParcel& p : camper.emissions) {
+    bleedAtDeadCell = bleedAtDeadCell || (p.kind == evolab::EmissionKind::Bleed &&
+                                          p.x == camper.findNode(evolab::kCampPerceptorId)->worldX);
+  }
+  CHECK(bleedAtDeadCell);
   for (const evolab::SkeletonLink& link : camper.bonePairs()) {
-    if (link.parentNodeId == evolab::kCampPerceptorId ||
-        link.childNodeId == evolab::kCampPerceptorId) {
+    if (link.parentNodeId != evolab::kCampPerceptorId &&
+        link.childNodeId != evolab::kCampPerceptorId) {
+      continue;
+    }
+    bool liveFibreFlows = false;
+    for (const evolab::NeuralAxon& axon : camper.neuralAxons) {
+      const bool onPair = (axon.srcNodeId == link.parentNodeId && axon.dstNodeId == link.childNodeId) ||
+                          (axon.srcNodeId == link.childNodeId && axon.dstNodeId == link.parentNodeId);
+      liveFibreFlows = liveFibreFlows || (onPair && evolab::fibreContraction(axon) > 0.0f);
+    }
+    if (!liveFibreFlows) {
       CHECK(evolab::bondTargetLength(camper, link.parentNodeId, link.childNodeId,
                                      link.restLength) == link.restLength);
     }
   }
 }
+
 

@@ -282,7 +282,8 @@ TEST_CASE("hand 2: a duplicated or inserted locus is seated at the nearest socke
       CHECK(sameAngleTol(evolab::socketLinkTurn(frame, socketAt(germ, P, nb)),
                          std::atan2(n.worldX - p.worldX, n.worldZ - p.worldZ), 0.05f));
     }
-    const evolab::LocusFrame* f = evolab::findLocusFrame(evolab::genomeFrames(germ), P);
+    const evolab::GenomeFrames frames = evolab::genomeFrames(germ);  // outlives f (QA M-7)
+    const evolab::LocusFrame* f = evolab::findLocusFrame(frames, P);
     REQUIRE(f != nullptr);
     CHECK(socketAt(germ, P, f->parentId) == 0);
   }
@@ -658,7 +659,8 @@ TEST_CASE("hand 5: 2,000 gen-0 bud copies: every added locus has room in the chi
       // are left out of the room test (until 2026-11-28 every bone of the cell was in it).
       Genome seatOnly = g;
       {
-        const evolab::LocusFrame* f = evolab::findLocusFrame(evolab::genomeFrames(g), l.nodeId);
+        const evolab::GenomeFrames frames = evolab::genomeFrames(g);  // outlives f (QA M-7)
+        const evolab::LocusFrame* f = evolab::findLocusFrame(frames, l.nodeId);
         const std::uint32_t attach = f != nullptr ? f->parentId : 0u;
         std::erase_if(seatOnly.axons, [&](const evolab::AxonGenes& a) {
           const bool mine = a.srcLocusId == l.nodeId || a.dstLocusId == l.nodeId;
@@ -721,18 +723,19 @@ TEST_CASE("hand 5: 2,000 gen-0 bud copies: every added locus has room in the chi
     }
     blockedUnexplained += failedBond || removedAfter ? 0 : 1;
     const float length = best.restLength;
-    // In the child's frame (D88, 2026-11-27): the parent's turned by the cord's direction + pi,
-    // so the child's north points back to the placenta (was the parent's frame).
-    const evolab::NeuralAxon* cordAxon = m.findNeuralAxonById(bud.cordAxonId);
-    REQUIRE(cordAxon != nullptr);
-    const float childFrame = normalizeAngle(
-        evolab::axonBoneLinkTurn(m, *cordAxon, cordAxon->srcNodeId) + 3.14159265f);
-    const float turn = normalizeAngle(best.turn + childFrame);
-    const float dir = evolab::frameTurnToWorldDirection(m, best.attachNodeId, turn);
+    // In the child's frame (D88, 2026-11-27): the parent's turned by the direction of the
+    // placenta's planned feed socket + pi (D122, 2026-11-29; was the cord's direction, the same
+    // for the seeded feed socket), so the child's north points back to the placenta.
     const evolab::SkeletonNode* attach = m.findNode(best.attachNodeId);
     const evolab::SkeletonNode* placenta = m.findNode(placentaId);
     REQUIRE(attach != nullptr);
     REQUIRE(placenta != nullptr);
+    REQUIRE(bud.placentaFeedSocket < evolab::socketCount(*placenta));
+    const float childFrame = normalizeAngle(
+        evolab::socketLinkTurn(evolab::cellSocketFrame(*placenta), bud.placentaFeedSocket) +
+        3.14159265f);
+    const float turn = normalizeAngle(best.turn + childFrame);
+    const float dir = evolab::frameTurnToWorldDirection(m, best.attachNodeId, turn);
     const float x = attach->worldX + std::sin(dir) * length;
     const float z = attach->worldZ + std::cos(dir) * length;
     blockedOnPlacenta += std::hypot(placenta->worldX - x, placenta->worldZ - z) < kDiameter ? 1 : 0;

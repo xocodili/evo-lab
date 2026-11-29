@@ -252,11 +252,12 @@ bool plannedLayout(const Genome& genome, std::uint32_t anchorId, Organism& out,
   out.rootNodeId = anchorId;
   out.kinematicsSkeletonScratchValid_ = false;
   // The factory's placenta, where it is known (natural births): the child grows back from its
-  // mouth (D88): its frame follows the cord, its north toward the placenta. So in the genome's
-  // frame the placenta is one nominal bone due north (turn 0) of the first-built cell, whatever
-  // hub socket the cord leaves, joined to it by its feed axon (a build step places the first cell
-  // one nominal bone out from the placenta along the cord, OrganismParthenogenesis.cpp).
-  if (placenta.known) {
+  // mouth (D88): its north points to the placenta. So in the genome's frame the placenta is one
+  // feed bone due north (turn 0) of the first-built cell, whatever hub socket the cord leaves,
+  // joined to it by its feed axon out of its planned feed socket (a build step places the first
+  // cell one feed bone out from the placenta along that socket, OrganismParthenogenesis.cpp).
+  PlacentaSockets sockets;
+  if (placenta.known && plannedPlacentaSockets(genome, sockets) && sockets.feed != kNoSocket) {
     std::uint32_t first = 0;
     for (std::uint32_t id : genome.fruiting.buildOrder) {
       if (genomeLocus(genome, id) != nullptr) {
@@ -268,7 +269,7 @@ bool plannedLayout(const Genome& genome, std::uint32_t anchorId, Organism& out,
                                                                            : nullptr;
     if (firstCell != nullptr) {
       const float north = 0.0f;  // the child frame's turn from the first cell to the placenta
-      const float bone = nominalBoneLength(kWorldCellSize);
+      const float bone = placentaFeedLength(genome);
       SkeletonNode cell;
       cell.id = kPlannedPlacentaId;
       cell.neuron = NeuronType::None;
@@ -276,15 +277,20 @@ bool plannedLayout(const Genome& genome, std::uint32_t anchorId, Organism& out,
       cell.worldX = firstCell->worldX + std::sin(north) * bone;
       cell.worldZ = firstCell->worldZ + std::cos(north) * bone;
       cell.socketTypes = genome.fruiting.placenta.cell.socketTypes;
-      // The placenta counts from its cord (D98): its socket 0 faces the hub, beyond it (north),
-      // and the first cell hangs off its socket 4.
-      setCellSocketFrame(cell, SocketFrame{north, genome.organism.handedness});
+      // The placenta counts from its cord (D98) and the first cell hangs off its feed socket:
+      // its frame is turned so that socket points south, from the placenta to the first cell.
+      const std::size_t count = socketCount(cell);
+      const float feedTurn = socketLocalTurn(sockets.feed, count);
+      const SocketFrame unturned{0.0f, genome.organism.handedness, count};
+      setCellSocketFrame(cell, SocketFrame{engine::core::kinematics::normalizeAngle(3.14159265358979323846f -
+                                                          localToLinkTurn(unturned, feedTurn)),
+                                           genome.organism.handedness, count});
       out.nodes.push_back(cell);
       NeuralAxon feed = buildAxon(genome.fruiting.placenta.feedAxon, kPlannedPlacentaId, first);
       feed.boneRestLength = bone;
-      feed.boneAngle = 3.14159265358979323846f;  // opposite its cord, in its own frame
+      feed.boneAngle = feedTurn;  // along its feed socket, in its own frame
       feed.boneMuscle = false;
-      feed.srcSocket = kNoSocket;
+      feed.srcSocket = sockets.feed;
       feed.dstSocket = kNoSocket;
       out.addNeuralAxon(std::move(feed));  // seats its ends: at the first cell, the free socket
                                            // nearest the placenta (ties by the genome's hand)
@@ -300,17 +306,41 @@ bool plannedPlacentaSockets(const Genome& genome, PlacentaSockets& out) {
   if (genome.morphology.loci.empty()) {
     return false;
   }
-  // The placenta counts from its cord (D98): the cord ends in its socket 0, which faces the hub,
-  // and the first cell hangs off it straight along the cord, the free socket nearest the turn
-  // opposite (socket 4 of 8), whatever bud site the cord leaves and whichever hand. With another
-  // socket count (D92) the feed is the socket nearest the half-turn (D100's even spacing; an odd
-  // count has none exactly opposite: the tie goes along the count).
-  const std::size_t count = socketCount(genome.fruiting.placenta.cell);
-  SocketMask taken(count, false);
-  out.cord = nearestFreeSocket(0.0f, count, &taken);
-  taken[out.cord] = true;
-  out.feed = nearestFreeSocket(3.14159265358979323846f, count, &taken);
+  out = placentaSocketsOf(genome.fruiting);
   return true;
+}
+
+PlacentaSockets placentaSocketsOf(const FruitingGenes& factory) {
+  // The placenta counts from its cord (D98): the cord ends in its socket 0, its attachment. The
+  // feed leaves the socket its plan gives (D122): its feed-axon gene's srcSocket.
+  PlacentaSockets out;
+  const std::size_t count = socketCount(factory.placenta.cell);
+  out.cord = 0;
+  const std::uint8_t feed = factory.placenta.feedAxon.srcSocket;
+  out.feed = feed < count && feed != out.cord ? feed : kNoSocket;
+  return out;
+}
+
+std::uint8_t placentaFeedSeedSocket(std::size_t count) {
+  // Today's geometry as the seed (D122): the first cell straight along the cord, the free socket
+  // nearest the half-turn (socket 4 of 8; an odd count has none exactly opposite: the tie goes
+  // along the count).
+  SocketMask taken(std::max<std::size_t>(1, count), false);
+  taken[0] = true;  // the cord's
+  return nearestFreeSocket(3.14159265358979323846f, count, &taken);
+}
+
+void seatPlacentaFeed(Genome& genome) {
+  const std::size_t count = socketCount(genome.fruiting.placenta.cell);
+  std::uint8_t& feed = genome.fruiting.placenta.feedAxon.srcSocket;
+  if (feed >= count || feed == 0) {
+    feed = placentaFeedSeedSocket(count);
+  }
+}
+
+float placentaFeedLength(const Genome& genome) {
+  const float length = genome.fruiting.placenta.feedAxon.boneRestLength;
+  return length > 0.0f ? length : nominalBoneLength(kWorldCellSize);
 }
 
 }  // namespace evolab

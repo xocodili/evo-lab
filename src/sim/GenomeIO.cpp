@@ -1,5 +1,7 @@
 #include "sim/GenomeIO.hpp"
 
+#include "sim/NeuronSignal.hpp"
+
 #include <cerrno>
 #include <cmath>
 #include <cstdio>
@@ -85,6 +87,15 @@ std::string floatList(const std::vector<float>& values) {
   return out + "]";
 }
 
+// Valve levels (D116): integers 0..63.
+std::string levelList(const std::vector<std::uint8_t>& values) {
+  std::string out = "[";
+  for (std::size_t i = 0; i < values.size(); ++i) {
+    out += (i == 0 ? "" : ", ") + std::to_string(static_cast<unsigned>(values[i]));
+  }
+  return out + "]";
+}
+
 // A JSON object written member by member, one per line, at an indent.
 class Obj {
 public:
@@ -129,17 +140,18 @@ void objArray(std::string& out, int indent, const std::vector<T>& items, Fn each
 }
 
 void writeTemplate(std::string& out, int indent, const RegisterTemplate& t) {
-  const auto& [expected, width, drive] = t;  // exact field count (law 3)
+  const auto& [expected, width, drive, emission] = t;  // exact field count (law 3)
   (void)indent;
   out += "{\"width\": " + geneFloatText(width) + ", \"expected\": " + floatList(expected) +
-         ", \"drive\": " + floatList(drive) + "}";
+         ", \"drive\": " + levelList(drive) + ", \"emission\": " +
+         floatList(std::vector<float>(emission.begin(), emission.end())) + "}";
 }
 
 // A cell's genes; `type` is written for a morphology locus (the placenta's cell has none).
 void writeLocus(std::string& out, int indent, const LocusGenes& genes, const NeuronType* type) {
   const auto& [locusId, activationBias, stemStateFuelWeight, tasteRadiusFactor, senseConeDirection,
                senseConeHalfAngle, senseConeRangeFactor, energyRegister, socketTypes,
-               startingStore] = genes;  // exact field count (law 3)
+               startingStore, biteBytes] = genes;  // exact field count (law 3)
   const auto& [templates] = energyRegister;
   Obj o(out, indent);
   o.raw("id", idText(locusId));
@@ -166,6 +178,7 @@ void writeLocus(std::string& out, int indent, const LocusGenes& genes, const Neu
     c.f("senseConeHalfAngle", senseConeHalfAngle);
     c.f("senseConeRangeFactor", senseConeRangeFactor);
     c.f("startingStore", startingStore);
+    c.f("biteBytes", biteBytes);
     c.key("energyRegister");
     objArray(out, c.inner(), templates, writeTemplate);
     c.close();
@@ -629,6 +642,18 @@ const Json& arrayAt(In& in, const char* key) {
   return v;
 }
 
+// Valve levels (D116): integers 0..kSignalLevelMax; anything else (a fraction, a value past 63) is
+// refused.
+std::vector<std::uint8_t> readLevelList(In& in, const char* key) {
+  const Json& v = arrayAt(in, key);
+  std::vector<std::uint8_t> out;
+  for (std::size_t i = 0; i < v.items.size(); ++i) {
+    out.push_back(static_cast<std::uint8_t>(In::readUnsigned(
+        v.items[i], in.path(key) + "[" + std::to_string(i) + "]", kSignalLevelMax)));
+  }
+  return out;
+}
+
 std::vector<float> readFloatList(In& in, const char* key) {
   const Json& v = arrayAt(in, key);
   std::vector<float> out;
@@ -649,12 +674,19 @@ NeuronType readType(const std::string& s, const std::string& path) {
 RegisterTemplate readTemplate(const Json& v, const std::string& path) {
   In in(v, path);
   RegisterTemplate t;
-  auto& [expected, width, drive] = t;  // exact field count (law 3)
+  auto& [expected, width, drive, emission] = t;  // exact field count (law 3)
   width = in.f("width");
   const std::vector<float> e = readFloatList(in, "expected");
-  const std::vector<float> d = readFloatList(in, "drive");
+  const std::vector<std::uint8_t> d = readLevelList(in, "drive");
   expected.assign(e.begin(), e.end());
   drive.assign(d.begin(), d.end());
+  // The emission pattern (D73): exactly kEmissionPatternBytes values.
+  const std::vector<float> p = readFloatList(in, "emission");
+  if (p.size() != emission.size()) {
+    throw ReadError(in.path("emission") + ": expected " + std::to_string(emission.size()) +
+                    " values");
+  }
+  std::copy(p.begin(), p.end(), emission.begin());
   in.done();
   return t;
 }
@@ -663,8 +695,8 @@ LocusGenes readLocus(const Json& v, const std::string& path, NeuronType* type) {
   In in(v, path);
   LocusGenes genes;
   auto& [locusId, activationBias, stemStateFuelWeight, tasteRadiusFactor, senseConeDirection,
-         senseConeHalfAngle, senseConeRangeFactor, energyRegister, socketTypes, startingStore] =
-      genes;  // exact field count (law 3)
+         senseConeHalfAngle, senseConeRangeFactor, energyRegister, socketTypes, startingStore,
+         biteBytes] = genes;  // exact field count (law 3)
   auto& [templates] = energyRegister;
   locusId = in.id("id");
   if (type != nullptr) {
@@ -697,6 +729,7 @@ LocusGenes readLocus(const Json& v, const std::string& path, NeuronType* type) {
     senseConeHalfAngle = c.f("senseConeHalfAngle");
     senseConeRangeFactor = c.f("senseConeRangeFactor");
     startingStore = c.f("startingStore");
+    biteBytes = c.f("biteBytes");
     const Json& list = arrayAt(c, "energyRegister");
     templates.clear();
     for (std::size_t i = 0; i < list.items.size(); ++i) {
@@ -850,27 +883,19 @@ std::string geneFloatText(float value) {
   if (!std::isfinite(value)) {
     throw std::invalid_argument("genome: a non-finite value cannot be written");
   }
-  char buf[40];
-  // A whole number reads best without an exponent (30, not 3e+01).
-  if (std::trunc(value) == value && std::fabs(value) < 1.0e9f) {
-    std::snprintf(buf, sizeof buf, "%.0f", static_cast<double>(value));
-    if (sameBits(std::strtof(buf, nullptr), value)) {
-      return buf;
-    }
+  // D121: a real gene is held to 6 decimals and written as exactly that text, which reads back
+  // to the same float. A value not held to 6 decimals is not a gene of a genome made by the
+  // copy, the spawn, extractGenome or the reader, and is refused rather than rounded on save.
+  const std::string text = geneDecimalText(value);
+  if (!sameBits(std::strtof(text.c_str(), nullptr), value)) {
+    throw std::invalid_argument("genome: a real gene not held to 6 decimals cannot be written: " +
+                                text);
   }
-  for (int digits = 1; digits <= 9; ++digits) {
-    std::snprintf(buf, sizeof buf, "%.*g", digits, static_cast<double>(value));
-    if (sameBits(std::strtof(buf, nullptr), value)) {
-      break;
-    }
-  }
-  // %.9g always reads back (a binary32 needs at most 9 significant digits), so buf holds a
-  // round-tripping text here.
-  return buf;
+  return text;
 }
 
 std::string genomeToJson(const Genome& genome, std::string_view note) {
-  const auto& [morphology, loci, axons, organism, fruiting] = genome;  // exact field count (law 3)
+  const auto& [morphology, loci, axons, organism, fruiting, lineage] = genome;  // exact field count (law 3)
   if (morphology.loci.size() != loci.size()) {
     throw std::invalid_argument("genome: loci and morphology loci differ in number");
   }
@@ -904,6 +929,15 @@ std::string genomeToJson(const Genome& genome, std::string_view note) {
   writeFruiting(out, top.inner(), fruiting);
   top.key("assemblyRecords");
   writeRecords(out, top.inner(), morphology);
+  top.key("lineage");  // D129
+  {
+    const auto& [generation, planId, parentPlanId] = lineage;  // exact field count (law 3)
+    Obj l(out, top.inner());
+    l.raw("generation", std::to_string(generation));
+    l.raw("planId", std::to_string(planId));
+    l.raw("parentPlanId", std::to_string(parentPlanId));
+    l.close();
+  }
   top.close();
   out += "\n";
   return out;
@@ -921,7 +955,7 @@ bool genomeFromJson(std::string_view text, Genome& out, std::string* error) {
       (void)top.s("note");
     }
     Genome genome;
-    auto& [morphology, loci, axons, organism, fruiting] = genome;  // exact field count (law 3)
+    auto& [morphology, loci, axons, organism, fruiting, lineage] = genome;  // exact field count (law 3)
     {
       const Json& list = arrayAt(top, "loci");
       for (std::size_t i = 0; i < list.items.size(); ++i) {
@@ -944,7 +978,19 @@ bool genomeFromJson(std::string_view text, Genome& out, std::string* error) {
     organism = readOrganism(top.at("organism"), "genome.organism");
     fruiting = readFruiting(top.at("fruiting"), "genome.fruiting");
     readRecords(top.at("assemblyRecords"), "genome.assemblyRecords", morphology);
+    {
+      In l(top.at("lineage"), "genome.lineage");  // D129
+      auto& [generation, planId, parentPlanId] = lineage;  // exact field count (law 3)
+      generation = static_cast<std::uint32_t>(
+          l.u("generation", std::numeric_limits<std::uint32_t>::max()));
+      planId = l.u("planId", std::numeric_limits<std::uint64_t>::max());
+      parentPlanId = l.u("parentPlanId", std::numeric_limits<std::uint64_t>::max());
+      l.done();
+    }
     top.done();
+    // D121: a genome loaded has its real genes held to 6 decimals (a file this writer wrote
+    // already holds them: then this changes nothing).
+    holdGeneDecimals(genome);
     out = std::move(genome);
     return true;
   } catch (const ReadError& e) {

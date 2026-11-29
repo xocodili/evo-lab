@@ -117,7 +117,7 @@ struct Room {
     camperId = population.organisms().front().id;
     camper().disableTideAdvection = true;
   }
-  evolab::Organism& camper() { return *population.findById(camperId); }
+  evolab::Organism& camper() { return *population.findByLineage(camperId); }
   evolab::SkeletonNode& perceptor() { return *camper().findNode(evolab::kCampPerceptorId); }
 };
 
@@ -396,7 +396,7 @@ TEST_CASE("perceptor 3: every sense pays the same price per area, as upkeep, led
         sensePaid[n.id] = n.tasteUpkeepPaidTotal;
         spent[n.id] = n.ledgerSpent;
       }
-      const std::uint64_t heat = o.ledgerHeat;
+      const std::uint64_t heat = o.ledgerEntropy;
       Rng rng(11);
       for (int t = 0; t < kTicks; ++t) {
         stem::payUpkeep(o, room.energon, rng);
@@ -413,7 +413,7 @@ TEST_CASE("perceptor 3: every sense pays the same price per area, as upkeep, led
       for (const SkeletonNode& n : o.nodes) {
         spentTotal += n.ledgerSpent - spent[n.id];
       }
-      CHECK(o.ledgerHeat - heat == spentTotal);  // every unit paid is heat
+      CHECK(o.ledgerEntropy - heat == spentTotal);  // every unit paid is heat
     }
   }
 
@@ -473,14 +473,15 @@ TEST_CASE("perceptor 4: the cone genes round-trip, exactly without entropy, jitt
   Organism& parent = room.camper();
   // Distinct values per cell, so a mix-up of loci shows; the perceptor at a full disc (the
   // half-angle's upper guard).
+  // Real genes held to 6 decimals, as every gene is (D121; were the raw values).
   float v = 0.1f;
   for (SkeletonNode& n : parent.nodes) {
-    n.senseConeDirection = v - 0.25f;
-    n.senseConeHalfAngle = 0.3f + v;
-    n.senseConeRangeFactor = 1.0f + v;
+    n.senseConeDirection = geneDecimal(v - 0.25f);
+    n.senseConeHalfAngle = geneDecimal(0.3f + v);
+    n.senseConeRangeFactor = geneDecimal(1.0f + v);
     v += 0.2f;
   }
-  parent.findNode(kCampPerceptorId)->senseConeHalfAngle = kPi;
+  parent.findNode(kCampPerceptorId)->senseConeHalfAngle = geneDecimal(kPi);
   const Genome germline = extractGenome(parent);
   REQUIRE(germline.loci.size() == 4);
   // The direction is written in the cell's own frame (D98). The read genome may count P or C

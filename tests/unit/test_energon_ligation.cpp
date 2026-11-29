@@ -309,12 +309,17 @@ TEST_CASE("ligation 8: a line of fragments clumps into a few long strings over a
   }
   const std::uint64_t value0 = fieldValue(field);
 
-  // Each string joins at most once per tick, so pairs double: 32 -> 16 -> 8 -> 4 (32 B each).
-  CHECK(field.ligateTouchingStrings(kCell) == 16);
-  CHECK(field.activeCount() == 16);
-  CHECK(field.ligateTouchingStrings(kCell) == 8);
-  CHECK(field.ligateTouchingStrings(kCell) == 4);
-  CHECK(field.activeCount() == 4);
+  // Each string joins at most once per tick, so pairs double until every string is at the cap:
+  // 32 -> 16 -> 8 -> 4 -> 2 at kEnergonMaxBytesPerBlob 64 (was 32 -> 16 -> 8 -> 4 at 32; the cap
+  // rose to the axon channel's 64 on 2026-11-29, so the fixture's 128 bytes end as 128 / cap
+  // strings, derived from the cap).
+  int count = kFragments;
+  while (count * evolab::kEnergonMaxBytesPerBlob > kFragments * kBytes) {
+    CHECK(field.ligateTouchingStrings(kCell) == count / 2);
+    count /= 2;
+    CHECK(field.activeCount() == count);
+  }
+  CHECK(count == kFragments * kBytes / evolab::kEnergonMaxBytesPerBlob);
   CHECK(field.ligateTouchingStrings(kCell) == 0);  // all at kEnergonMaxBytesPerBlob
 
   std::vector<EnergonBlob> strings(field.blobs().begin(), field.blobs().end());
@@ -408,9 +413,8 @@ TEST_CASE("ligation 11: the joined string takes origin from the part with more b
     CHECK(joined.id == 3);
     CHECK(joined.remaining == 8);
     CHECK(joined.origin == EnergonOrigin::Waste);  // the 6-byte part
-    // Decay rate follows origin: the joined string decays at the larger part's rate.
-    CHECK(evolab::energonWetTtlScaleForBlob(joined) ==
-          evolab::energonWetTtlScaleForBlob(c.largerFirst ? firstPart : secondPart));
+    // (Until 2026-11-29 the decay rate followed origin, checked here; since D108 every string
+    // decays at one rate, so there is no rate to inherit.)
     CHECK(joined.ttl == 40.0f);  // the longer TTL, here the smaller part's
   }
 

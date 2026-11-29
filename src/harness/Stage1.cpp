@@ -1,0 +1,157 @@
+#include "harness/Stage1.hpp"
+
+#include <algorithm>
+#include <chrono>
+
+namespace evolab::harness {
+
+FoodSchedule defaultIntermittentSchedule() {
+  FoodSchedule schedule;
+  schedule.onTicks = static_cast<int>(kTicksPerDay / 2);
+  schedule.offTicks = static_cast<int>(kTicksPerDay - kTicksPerDay / 2);
+  schedule.offset = 0;
+  return schedule;
+}
+
+std::vector<std::uint64_t> defaultRoomSeeds(int count, std::uint64_t first) {
+  std::vector<std::uint64_t> seeds;
+  for (int k = 0; k < std::max(1, count); ++k) {
+    seeds.push_back(first + static_cast<std::uint64_t>(k));
+  }
+  return seeds;
+}
+
+TickWindow life1Window(std::uint64_t lastTick, std::uint64_t horizon) {
+  TickWindow w;
+  w.last = lastTick;
+  w.first = lastTick - horizon / 2 + 1;
+  return w;
+}
+
+TickWindow life2Window(std::uint64_t lastTick, std::uint64_t horizon,
+                       const FoodSchedule& schedule) {
+  if (schedule.offTicks <= 0) {
+    return life1Window(lastTick, horizon);
+  }
+  const std::uint64_t period =
+      static_cast<std::uint64_t>(schedule.onTicks) + static_cast<std::uint64_t>(schedule.offTicks);
+  std::uint64_t length = (horizon / 2) / period * period;
+  if (length == 0) {
+    length = std::min(period, horizon);
+  }
+  TickWindow w;
+  w.last = lastTick;
+  w.first = lastTick - length + 1;
+  return w;
+}
+
+RegulationScore life1Score(const LifeRun& run, std::uint64_t horizon) {
+  const TickWindow w = life1Window(run.lastTick, horizon);
+  return rung1Regulation(run.cells.ticks(), w.first, w.last);
+}
+
+RegulationScore life2Score(const LifeRun& run, std::uint64_t horizon,
+                           const FoodSchedule& schedule) {
+  const TickWindow w = life2Window(run.lastTick, horizon, schedule);
+  return rung1Regulation(run.cells.ticks(), w.first, w.last);
+}
+
+LifeRun runLife1(const Genome& genome, const Stage1Params& params, std::uint64_t roomSeed,
+                 bool fed) {
+  LifeConfig config;
+  config.horizonTicks = params.life1Ticks;
+  config.fed = fed;
+  config.blockBudding = params.blockBudding;
+  config.roomSeed = roomSeed;
+  config.terrainSeed = params.terrainFor(roomSeed);
+  return runLife(genome, config);
+}
+
+LifeRun runLife2(const Genome& genome, const Stage1Params& params, std::uint64_t roomSeed) {
+  LifeConfig config;
+  config.horizonTicks = params.life2Ticks;
+  config.fed = true;
+  config.schedule = params.life2Schedule;
+  config.blockBudding = params.blockBudding;
+  config.roomSeed = roomSeed;
+  config.terrainSeed = params.terrainFor(roomSeed);
+  return runLife(genome, config);
+}
+
+namespace {
+
+void addLaws(Stage1Room& room, const LifeRun& run) {
+  room.auditBadTicks += run.auditBadTicks;
+  room.ledgerBadCellTicks += run.ledgerBadCellTicks;
+  room.sacByteTicks += run.sacByteTicks;
+  room.ticks += run.ticks;
+}
+
+}  // namespace
+
+Stage1Room evaluateStage1Room(const Genome& genome, const Stage1Params& params,
+                              std::uint64_t roomSeed, const std::string& life1Csv,
+                              const std::string& life2Csv) {
+  Stage1Room room;
+  room.roomSeed = roomSeed;
+  {
+    const LifeRun run = runLife1(genome, params, roomSeed);
+    room.life1 = life1Score(run, params.life1Ticks);
+    addLaws(room, run);
+    if (!life1Csv.empty()) {
+      run.cells.writeCsv(life1Csv);
+    }
+  }
+  {
+    const LifeRun run = runLife2(genome, params, roomSeed);
+    room.life2 = life2Score(run, params.life2Ticks, params.life2Schedule);
+    addLaws(room, run);
+    if (!life2Csv.empty()) {
+      run.cells.writeCsv(life2Csv);
+    }
+  }
+  return room;
+}
+
+void finishStage1(Stage1Evaluation& e) {
+  e.life1 = 0.0;
+  e.life2 = 0.0;
+  e.life1WorstRoom = 0;
+  e.life2WorstRoom = 0;
+  e.auditBadTicks = e.ledgerBadCellTicks = e.sacByteTicks = e.ticks = 0;
+  for (std::size_t k = 0; k < e.rooms.size(); ++k) {
+    const Stage1Room& r = e.rooms[k];
+    if (k == 0 || r.life1.score < e.life1) {
+      e.life1 = r.life1.score;
+      e.life1WorstRoom = k;
+    }
+    if (k == 0 || r.life2.score < e.life2) {
+      e.life2 = r.life2.score;
+      e.life2WorstRoom = k;
+    }
+    e.auditBadTicks += r.auditBadTicks;
+    e.ledgerBadCellTicks += r.ledgerBadCellTicks;
+    e.sacByteTicks += r.sacByteTicks;
+    e.ticks += r.ticks;
+  }
+}
+
+Stage1Evaluation evaluateStage1(const Genome& genome, const Stage1Params& params,
+                                const std::string& csvPrefix) {
+  const auto start = std::chrono::steady_clock::now();
+  Stage1Evaluation e;
+  for (const std::uint64_t seed : params.roomSeeds) {
+    const std::string stem =
+        csvPrefix.empty() ? std::string() : csvPrefix + "_room" + std::to_string(seed);
+    e.rooms.push_back(evaluateStage1Room(genome, params, seed,
+                                         stem.empty() ? stem : stem + "_life1.csv",
+                                         stem.empty() ? stem : stem + "_life2.csv"));
+  }
+  finishStage1(e);
+  e.milliseconds = std::chrono::duration<double, std::milli>(
+                       std::chrono::steady_clock::now() - start)
+                       .count();
+  return e;
+}
+
+}  // namespace evolab::harness

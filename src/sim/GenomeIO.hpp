@@ -3,11 +3,15 @@
 // Genome save and load (D59, 2026-11-28): "plans can be saved at the end of a run and reloaded to
 // start the next."
 //
-// Format "evolab.genome/1": human-readable JSON, written by a small hand-written writer and read
+// Format "evolab.genome/2": human-readable JSON, written by a small hand-written writer and read
 // by a strict reader (no third-party library). Every value of a Genome is written, and a load
 // gives back the same Genome bit for bit:
-//   - floats are written in the shortest decimal (%.1g .. %.9g) that reads back to the same bits
-//     (%.9g always does for a binary32); -0 stays -0; a non-finite value is refused;
+//   - real genes are held to 6 decimals (D121, holdGeneDecimals) and written with exactly 6
+//     decimals (geneDecimalText, e.g. 0.330000), which read back to the same float; -0 stays -0;
+//     a non-finite value, or one not held to 6 decimals, is refused; the reader holds what it
+//     reads to 6 decimals (a file the writer wrote is unchanged by it);
+//   - valves (a template's "drive", D116) are levels, integers 0..63 (format 2; format 1 wrote
+//     them as drives in [0, 1] and is refused, as any other format is);
 //   - ids and sockets are integers; id 0 ("no cell": an unended axon's target, D102) and an
 //     unseated socket (kNoSocket) are written as null;
 //   - enums are words (cell types, the hand) or letters (socket types: J junction, V vent,
@@ -19,7 +23,7 @@
 // Layout (sections loci / axons / organism / fruiting; each locus and axon split into its
 // assembly, how the part is put together, and its component, what the part is):
 //   {
-//     "format": "evolab.genome/1",
+//     "format": "evolab.genome/2",
 //     "note": "...",                          optional free text, ignored by the reader
 //     "loci": [ { "id", "type",
 //                 "assembly":  { "sockets" },
@@ -52,7 +56,7 @@
 
 namespace evolab {
 
-inline constexpr const char* kGenomeFormat = "evolab.genome/1";
+inline constexpr const char* kGenomeFormat = "evolab.genome/2";
 
 // The JSON text of a genome. Throws std::invalid_argument on a genome that cannot be written (a
 // non-finite value; loci and morphology loci that disagree).

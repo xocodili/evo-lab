@@ -13,7 +13,7 @@ namespace evolab {
 // different entropy (e.g. 0.01 or 0.20) and see what it does to the organisms.
 inline constexpr float kEntropyRate = 0.03f;
 
-// Energy: fraction of energy lost as heat in each passive conversion (an axon hop).
+// Energy: fraction of energy lost as entropy in each passive conversion (an axon hop).
 inline constexpr float kConversionLossRate = kEntropyRate;
 
 // Chaos (DESIGN-NOTES §4.4). Jitter is ±kChaosJitterRate multiplicative.

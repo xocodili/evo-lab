@@ -15,6 +15,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <unordered_set>
 
 namespace evolab {
@@ -40,42 +42,223 @@ float jitterSigned(float value, float rate, Rng& rng) {
 // A template's pattern and width are on the signal-level scale, 0..kSignalLevelMax (64 levels,
 // D60/D69).
 constexpr float kByteScale = static_cast<float>(kSignalLevelMax);
+// The field's byte scale (an energon byte's value, up to 255): the emission pattern's (D73).
+constexpr float kFieldByteScale = 255.0f;
 // The gen-0 register seeds in StemPhysicsConstants.hpp are written on the 8-level scale signals
 // had before D60/D69 (0..kNeuronConfidenceMax = 7). They are carried over mechanically, times
 // 63 / 7 = 9, so every old level b is the new level 9b and a gen-0 template matches the rescaled
-// pattern exactly as it matched the old one (D68 seeds, nothing re-chosen). Drives are not levels
-// and are not rescaled.
+// pattern exactly as it matched the old one (D68 seeds, nothing re-chosen). Drive seeds are written
+// as drives in [0, 1] and become valve levels by rounding once where they are seeded (valveLevel,
+// D116), not by this rescale.
 constexpr float kLegacySeedLevelScale =
     static_cast<float>(kSignalLevelMax) / static_cast<float>(kNeuronConfidenceMax);
 constexpr float levelSeed(float oldScaleValue) { return oldScaleValue * kLegacySeedLevelScale; }
 // Engineering guard on a template's width (a width of 0 would divide by zero).
 constexpr float kMinTemplateWidth = 1.0e-2f;
 
-// Fold a value back into [0, 1] by reflection at both ends (below 0, -x becomes +x; above 1,
-// 1 + x becomes 1 - x). Never a clamp: a clamp piles values on the bound and biases a gene that
-// sits near it.
-float reflectUnit(float x) {
-  x = std::fmod(std::fabs(x), 2.0f);
-  return x > 1.0f ? 2.0f - x : x;
+}  // namespace
+
+float valveDrive(std::uint8_t level) {
+  return static_cast<float>(level) / static_cast<float>(kSignalLevelMax);
 }
 
-// Copy of one drive (a valve; Paul, 2026-11-27): a closed socket is part of the inherited
-// geometry, so a drive copies exactly unless a mutation event fires, with probability `rate` per
-// drive per copy (the rare-event model of the structural genes). Then it moves additively by a
-// uniform amount in [-rate, rate) and reflects off 0 and 1. One draw per drive, as the additive
-// jitter it replaces made, so no other gene's draw moves: the event fires when u < rate, and given
-// that, u / rate is uniform on [0, 1), so the step 2u - rate is uniform on [-rate, rate).
-float copyDrive(float d, float rate, Rng& rng) {
-  const float u = rng.unit();
-  if (u >= rate) {
-    return d;
+std::uint8_t valveLevel(float drive) {
+  return static_cast<std::uint8_t>(
+      std::lround(clamp01f(drive) * static_cast<float>(kSignalLevelMax)));
+}
+
+// --- Gene precision (D121) -------------------------------------------------------------------
+
+std::string geneDecimalText(float x) {
+  char buf[64];
+  const double a = std::fabs(static_cast<double>(x));
+  // From 2^23 up a float is a whole number, so it is held to 6 decimals already.
+  if (a >= 8388608.0) {
+    std::snprintf(buf, sizeof buf, "%.6f", static_cast<double>(x));
+    return buf;
   }
-  return reflectUnit(d + (2.0f * u - rate));
+  // |x| x 10^6 < 2^43 is exact in a double, so the rounding (ties away from zero) is exact.
+  double scale = 1.0;
+  for (int i = 0; i < kGeneDecimalPlaces; ++i) {
+    scale *= 10.0;
+  }
+  const auto q = static_cast<unsigned long long>(std::round(a * scale));
+  const auto unit = static_cast<unsigned long long>(scale);
+  std::snprintf(buf, sizeof buf, "%s%llu.%0*llu", std::signbit(x) ? "-" : "", q / unit,
+                kGeneDecimalPlaces, q % unit);
+  return buf;
+}
+
+float geneDecimal(float x) {
+  if (!std::isfinite(x)) {
+    return x;
+  }
+  // strtof rounds the decimal to the nearest float, as the genome reader does.
+  return std::strtof(geneDecimalText(x).c_str(), nullptr);
+}
+
+namespace {
+
+void hold(float& x) { x = geneDecimal(x); }
+
+void holdTemplate(RegisterTemplate& t) {
+  auto& [expected, width, drive, emission] = t;  // exact field count
+  (void)drive;                                    // levels: integer genes (D116)
+  for (float& e : expected) {
+    hold(e);
+  }
+  hold(width);
+  for (float& e : emission) {
+    hold(e);
+  }
+}
+
+void holdRegister(EnergyRegister& reg) {
+  auto& [templates] = reg;  // exact field count
+  for (RegisterTemplate& t : templates) {
+    holdTemplate(t);
+  }
+}
+
+void holdLocus(LocusGenes& l) {
+  auto& [locusId, activationBias, stemStateFuelWeight, tasteRadiusFactor, senseConeDirection,
+         senseConeHalfAngle, senseConeRangeFactor, energyRegister, socketTypes, startingStore,
+         biteBytes] = l;  // exact field count
+  (void)locusId;
+  (void)socketTypes;
+  for (float* x : {&activationBias, &stemStateFuelWeight, &tasteRadiusFactor, &senseConeDirection,
+                   &senseConeHalfAngle, &senseConeRangeFactor, &startingStore, &biteBytes}) {
+    hold(*x);
+  }
+  holdRegister(energyRegister);
+}
+
+void holdAxon(AxonGenes& a) {
+  auto& [src, dst, believeWeightGene, believeLearnRate, ruleA, ruleB, ruleC, ruleD,
+         feedWeightGene, feedLearnRate, stpUse, stpRecoveryTicks, stpFacilitationTicks,
+         upkeepGraceGene, boneRestLength, boneAngle, boneMuscle, srcSocket, dstSocket] =
+      a;  // exact field count
+  (void)src;
+  (void)dst;
+  (void)boneMuscle;
+  (void)srcSocket;
+  (void)dstSocket;
+  for (float* x : {&believeWeightGene, &believeLearnRate, &ruleA, &ruleB, &ruleC, &ruleD,
+                   &feedWeightGene, &feedLearnRate, &stpUse, &stpRecoveryTicks,
+                   &stpFacilitationTicks, &upkeepGraceGene, &boneRestLength, &boneAngle}) {
+    hold(*x);
+  }
+}
+
+void holdOrganism(OrganismGenes& g) {
+  auto& [peripheralStoreCapFactor, hubStoreCapFactor, tumbleRateFactor, tumbleTurnFactor,
+         tumbleChiralityBias, perceptorLightWeight, eligibilityTicks, forgetTicks, handedness] =
+      g;  // exact field count
+  (void)handedness;
+  for (float* x : {&peripheralStoreCapFactor, &hubStoreCapFactor, &tumbleRateFactor,
+                   &tumbleTurnFactor, &tumbleChiralityBias, &perceptorLightWeight,
+                   &eligibilityTicks, &forgetTicks}) {
+    hold(*x);
+  }
+}
+
+void holdFruiting(FruitingGenes& f) {
+  auto& [cord, placenta, buildOrder] = f;  // exact field counts
+  auto& [cordLength, exitSocket, cordAxon] = cord;
+  auto& [storeCapacity, cell, feedAxon] = placenta;
+  (void)buildOrder;
+  (void)exitSocket;
+  hold(cordLength);
+  holdAxon(cordAxon);
+  hold(storeCapacity);
+  holdLocus(cell);
+  holdAxon(feedAxon);
+}
+
+void holdRecords(StemAssemblyPlan& plan) {
+  auto& [loci, binds, chains] = plan;  // exact field count
+  (void)loci;
+  for (StemBindRecord& r : binds) {
+    auto& [hub, peripheral, hubSlot, face, restLength, muscle] = r;  // exact field count
+    (void)hub;
+    (void)peripheral;
+    (void)hubSlot;
+    (void)face;
+    (void)muscle;
+    hold(restLength);
+  }
+  for (StemChainRecord& r : chains) {
+    auto& [parent, child, angle, restLength, muscle] = r;  // exact field count
+    (void)parent;
+    (void)child;
+    (void)muscle;
+    hold(angle);
+    hold(restLength);
+  }
+}
+
+}  // namespace
+
+void holdGeneDecimals(Genome& genome) {
+  auto& [morphology, loci, axons, organism, fruiting, lineage] = genome;  // exact field count
+  (void)lineage;  // integers, not real genes (D129)
+  holdRecords(morphology);
+  for (LocusGenes& l : loci) {
+    holdLocus(l);
+  }
+  for (AxonGenes& a : axons) {
+    holdAxon(a);
+  }
+  holdOrganism(organism);
+  holdFruiting(fruiting);
+}
+
+void holdBodyGeneDecimals(Organism& organism) {
+  // The body's genes are the fields extractGenome reads (and buildBodyFromGenome writes).
+  for (SkeletonNode& n : organism.nodes) {
+    for (float* x : {&n.activationBias, &n.stemStateFuelWeight, &n.tasteRadiusFactor,
+                     &n.senseConeDirection, &n.senseConeHalfAngle, &n.senseConeRangeFactor,
+                     &n.startingStoreGene, &n.biteBytesGene}) {
+      hold(*x);
+    }
+    holdRegister(n.energyRegister);
+  }
+  for (NeuralAxon& a : organism.neuralAxons) {
+    for (float* x : {&a.believeWeightGene, &a.believeLearnRate, &a.ruleA, &a.ruleB, &a.ruleC,
+                     &a.ruleD, &a.feedWeightGene, &a.feedLearnRate, &a.stpUse, &a.stpRecoveryTicks,
+                     &a.stpFacilitationTicks, &a.upkeepGraceGene, &a.boneRestLength,
+                     &a.boneAngle}) {
+      hold(*x);
+    }
+    // A spawned axon's learned weights start at its genes, as a built axon's do (buildAxon).
+    a.believeWeight = a.believeWeightGene;
+    a.feedWeight = a.feedWeightGene;
+  }
+  for (float* x : {&organism.peripheralStoreCapFactor, &organism.hubStoreCapFactor,
+                   &organism.tumbleRateFactor, &organism.tumbleTurnFactor,
+                   &organism.tumbleChiralityBias, &organism.perceptorLightWeight,
+                   &organism.eligibilityTicks, &organism.forgetTicks}) {
+    hold(*x);
+  }
+  holdFruiting(organism.fruiting);
+  holdRecords(organism.stemAssembly);
+}
+
+namespace {
+
+// Copy of one valve (D116, 2026-11-29, Paul; refines D64): a valve is a 6-bit register, so it
+// copies exactly unless a mutation event fires, with probability `rate` per valve per copy
+// (kEntropyRate at the world's dial); then it moves one level up or down with equal chance,
+// reflecting at 0 and 63 (0 -> 1, 63 -> 62). This is the signal-level jitter itself (jitterLevel,
+// NeuronSignal.hpp, D60), one draw per valve as before, so no other gene's draw moves.
+std::uint8_t copyDrive(std::uint8_t level, float rate, Rng& rng) {
+  return jitterLevel(level, rate, rng);
 }
 
 // Copy error of one template: every expected value moves additively by up to the rate of the
-// byte scale (kept on the scale), the width multiplicatively, and every drive by a rare event
-// (copyDrive): a drive of 0 stays exactly 0 unless its event fires, and then it opens a little.
+// byte scale (kept on the scale), the width multiplicatively, and every valve by a rare event
+// (copyDrive): a closed valve (level 0) stays closed unless its event fires, and then it opens one
+// level.
 void jitterTemplate(RegisterTemplate& t, float rate, Rng& rng) {
   if (rate <= 0.0f) {
     return;
@@ -84,8 +267,13 @@ void jitterTemplate(RegisterTemplate& t, float rate, Rng& rng) {
     e = std::clamp(e + rng.range(-rate, rate) * kByteScale, 0.0f, kByteScale);
   }
   t.width = std::max(kMinTemplateWidth, jitterScale(t.width, rate, rng));
-  for (float& d : t.drive) {
+  for (std::uint8_t& d : t.drive) {
     d = copyDrive(d, rate, rng);
+  }
+  // The emission pattern (D73): like an expected byte, on the field byte scale, kept on the bytes
+  // that exist (1..255; a 0 does not exist).
+  for (float& e : t.emission) {
+    e = std::clamp(e + rng.range(-rate, rate) * kFieldByteScale, 1.0f, kFieldByteScale);
   }
 }
 
@@ -166,6 +354,28 @@ void applyRegisterStructuralErrors(EnergyRegister& reg, float rate, Rng& rng) {
 }
 
 // Copy error of one cell's genes (the per-locus genes; the placenta's per-cell genes too).
+// Fold a value back into [lo, hi] by reflection at both ends.
+float reflectInto(float x, float lo, float hi) {
+  const float span = hi - lo;
+  if (span <= 0.0f) {
+    return lo;
+  }
+  float t = std::fmod(x - lo, 2.0f * span);
+  if (t < 0.0f) {
+    t += 2.0f * span;
+  }
+  return lo + (t <= span ? t : 2.0f * span - t);
+}
+
+// The bite gene's copy error (Paul 2026-11-29): multiplicative at the dial, reflected at 1 and at
+// the world's string cap.
+float copyBiteBytes(float bytes, float r, Rng& rng) {
+  return reflectInto(jitterScale(bytes, r, rng), kBiteBytesMin, kBiteBytesMax);
+}
+
+// The bite gene's own stream for one cell (a stream key, not a tunable; D11).
+constexpr std::uint64_t kSaltBiteBytes = 0xB17EB17EULL;
+
 void jitterLocusGenes(LocusGenes& locus, float r, Rng& rng) {
   locus.activationBias = clamp01f(jitterSigned(locus.activationBias, r, rng));
   locus.stemStateFuelWeight = clamp01f(jitterScale(locus.stemStateFuelWeight, r, rng));
@@ -935,6 +1145,7 @@ void reseatMutatedJunctions(Genome& genome, const PlacentaPlan& /*placenta*/,
       }
     }
   }
+  holdGeneDecimals(genome);  // D121: a re-seated bond's bone turns held to 6 decimals
 }
 
 // --- Socket count (D92, D100, 2026-11-28, Paul) ----------------------------------------------
@@ -1001,20 +1212,14 @@ bool locusSocketOccupied(const Genome& genome, std::uint32_t locusId, std::uint8
       return true;
     }
   }
-  return false;
+  // The placenta's feed bond (D122): its feed-axon gene leaves locus 0 at its planned socket.
+  const AxonGenes& feed = genome.fruiting.placenta.feedAxon;
+  return feed.srcLocusId == locusId && feed.srcSocket == socket;
 }
 
-bool placentaSocketOccupied(const Genome& genome, std::uint8_t socket) {
-  PlacentaSockets planned;
-  if (!plannedPlacentaSockets(genome, planned)) {
-    return socket == 0;
-  }
-  return socket == planned.cord || socket == planned.feed;
-}
-
-// Apply a rebuilt socket list to one cell's genes (`locusId` 0: the placenta's cell, which holds
-// no axon end of the plan) and carry every axon end at the locus to its socket's new index, with
-// the plan geometry following the moved sockets (rule above). `parents`: each locus's build-tree
+// Apply a rebuilt socket list to one cell's genes (`locusId` 0: the placenta's cell, whose one
+// planned bond end is its feed-axon gene's source, D122) and carry every axon end at the locus to
+// its socket's new index, with the plan geometry following the moved sockets (rule above). `parents`: each locus's build-tree
 // attachment before the change (the tree depends on lengths only, so the change cannot move it).
 void rebuildCellSockets(Genome& genome, LocusGenes& cell, std::uint32_t locusId,
                         const std::vector<SocketRecord>& records, const GenomeFrames& parents,
@@ -1032,17 +1237,17 @@ void rebuildCellSockets(Genome& genome, LocusGenes& cell, std::uint32_t locusId,
   }
   for (std::size_t t = 0; t < cell.energyRegister.templates.size(); ++t) {
     RegisterTemplate& tpl = cell.energyRegister.templates[t];
-    SocketValues drive(newCount, 0.0f);
+    SocketLevels drive(newCount, 0);
     SocketValues expected(1 + newCount, 0.0f);
     expected[kRegisterOwnSlot] = tpl.expected.empty() ? 0.0f : tpl.expected[kRegisterOwnSlot];
     for (std::size_t i = 0; i < newCount; ++i) {
       const SocketRecord& r = records[i];
       if (r.from >= 0) {
         const auto k = static_cast<std::size_t>(r.from);
-        drive[i] = k < tpl.drive.size() ? tpl.drive[k] : 0.0f;
+        drive[i] = k < tpl.drive.size() ? tpl.drive[k] : std::uint8_t{0};
         expected[1 + i] = 1 + k < tpl.expected.size() ? tpl.expected[1 + k] : 0.0f;
       } else {
-        drive[i] = kPushEmptySocketDriveSeed;  // a fresh socket's valve is closed
+        drive[i] = valveLevel(kPushEmptySocketDriveSeed);  // a fresh socket's valve is closed
         expected[1 + i] = t < r.freshExpected.size() ? r.freshExpected[t] : 0.0f;
       }
     }
@@ -1050,9 +1255,6 @@ void rebuildCellSockets(Genome& genome, LocusGenes& cell, std::uint32_t locusId,
     tpl.expected = std::move(expected);
   }
   cell.socketTypes = std::move(types);
-  if (locusId == 0) {
-    return;
-  }
   // The axon ends at the locus follow their sockets; a bond to a cell hanging off this one turns
   // its bones by the socket's move, so that limb swings with it (D100).
   const auto deltaOf = [&](std::uint8_t oldSocket, int moved) {
@@ -1090,6 +1292,17 @@ void rebuildCellSockets(Genome& genome, LocusGenes& cell, std::uint32_t locusId,
       a.dstSocket = static_cast<std::uint8_t>(moved >= 0 ? moved : kNoSocket);
     }
   }
+  // The placenta's feed bond follows its socket too (D122): the child's first cell hangs off it,
+  // so the child swings with it like any limb (its own frame faces the feed, so no gene turns).
+  AxonGenes& feed = genome.fruiting.placenta.feedAxon;
+  if (feed.srcLocusId == locusId && feed.srcSocket < oldCount) {
+    const int moved = newOf[feed.srcSocket];
+    if (deltaOf(feed.srcSocket, moved) != 0.0f && report != nullptr) {
+      ++report->bondsTurnedByCount;
+      ++report->limbsSwungByCount;
+    }
+    feed.srcSocket = static_cast<std::uint8_t>(moved >= 0 ? moved : kNoSocket);
+  }
   if (report != nullptr) {
     report->bondsTurnedByCount += static_cast<int>(turned.size());
     report->limbsSwungByCount += static_cast<int>(swung.size());
@@ -1118,8 +1331,7 @@ void copyCellSocketCount(Genome& genome, LocusGenes& cell, std::uint32_t locusId
     switch (op) {
       case StructuralOp::Deletion: {
         const auto socket = static_cast<std::uint8_t>(k);
-        const bool occupied = locusId != 0 ? locusSocketOccupied(genome, locusId, socket)
-                                           : placentaSocketOccupied(genome, socket);
+        const bool occupied = locusSocketOccupied(genome, locusId, socket);
         if (k == 0 || occupied) {
           records.push_back(self);  // the attachment, or a held socket: the deletion is lost
           if (report != nullptr) {
@@ -1206,6 +1418,7 @@ void applySocketCountErrors(Genome& genome, float rate, Rng& rng, GenomeCopyRepo
     copyCellSocketCount(genome, locus, locus.locusId, rate, rng, parents, report);
   }
   copyCellSocketCount(genome, genome.fruiting.placenta.cell, 0, rate, rng, parents, report);
+  holdGeneDecimals(genome);  // D121
 }
 
 bool duplicateLocusSocket(Genome& genome, std::uint32_t locusId, std::uint8_t socket) {
@@ -1219,6 +1432,7 @@ bool duplicateLocusSocket(Genome& genome, std::uint32_t locusId, std::uint8_t so
   copy.from = socket;
   records.insert(records.begin() + socket + 1, copy);
   rebuildCellSockets(genome, *cell, locusId, records, genomeFrames(genome), nullptr);
+  holdGeneDecimals(genome);  // D121
   return true;
 }
 
@@ -1238,6 +1452,7 @@ bool insertLocusSocket(Genome& genome, std::uint32_t locusId, std::uint8_t socke
   std::vector<SocketRecord> records = identityRecords(*cell);
   records.insert(records.begin() + socket + 1, fresh);
   rebuildCellSockets(genome, *cell, locusId, records, genomeFrames(genome), nullptr);
+  holdGeneDecimals(genome);  // D121
   return true;
 }
 
@@ -1250,6 +1465,7 @@ bool deleteLocusSocket(Genome& genome, std::uint32_t locusId, std::uint8_t socke
   std::vector<SocketRecord> records = identityRecords(*cell);
   records.erase(records.begin() + socket);
   rebuildCellSockets(genome, *cell, locusId, records, genomeFrames(genome), nullptr);
+  holdGeneDecimals(genome);  // D121
   return true;
 }
 
@@ -1279,6 +1495,7 @@ Genome extractGenome(const Organism& organism, const std::vector<std::uint32_t>&
     genes.energyRegister = node->energyRegister;  // indexed by socket: nothing to re-key
     genes.socketTypes = node->socketTypes;
     genes.startingStore = node->startingStoreGene;
+    genes.biteBytes = node->biteBytesGene;
     genome.loci.push_back(std::move(genes));
   }
 
@@ -1353,8 +1570,10 @@ Genome extractGenome(const Organism& organism, const std::vector<std::uint32_t>&
     reanchorGenome(genome, before);
   }
   normaliseAxonSockets(genome);  // only a body whose axons were never seated
+  seatPlacentaFeed(genome);      // and a placenta feed never seated (D122)
   normaliseSocketTypes(genome);  // build plans: every planned bond's socket is a junction
   seedStartingStores(genome);  // only loci never seeded (a body made without finalizeSpawn)
+  holdGeneDecimals(genome);  // D121: read off a body, its real genes held to 6 decimals
   return genome;
 }
 
@@ -1367,6 +1586,19 @@ Genome copyGenomeWithEntropy(const Genome& source, Rng& rng, const GenomeCopyRat
   // The build tree the source's genes are written on (D98): a copy error that changes a cell's
   // attachment re-expresses that cell in its new frame (reanchorGenome).
   const BuildTree sourceTree = genomeBuildTree(source);
+
+  // The bite gene (Paul 2026-11-29), each cell on a stream forked from the copy's (fork does not
+  // advance it, so no other draw of the copy moved); keyed by the locus id (0: the placenta's cell).
+  {
+    const Rng biteBase = rng.fork(kSaltBiteBytes);
+    for (LocusGenes& locus : copy.loci) {
+      Rng biteRng = biteBase.fork(locus.locusId);
+      locus.biteBytes = copyBiteBytes(locus.biteBytes, r, biteRng);
+    }
+    Rng placentaRng = biteBase.fork(0);
+    copy.fruiting.placenta.cell.biteBytes =
+        copyBiteBytes(copy.fruiting.placenta.cell.biteBytes, r, placentaRng);
+  }
 
   OrganismGenes& g = copy.organism;
   g.peripheralStoreCapFactor = clampWalletCapFactor(jitterScale(g.peripheralStoreCapFactor, r, rng));
@@ -1447,17 +1679,22 @@ Genome copyGenomeWithEntropy(const Genome& source, Rng& rng, const GenomeCopyRat
   // no other gene's draw moved when they were added. None at rate 0. No re-anchoring: the build
   // tree depends on lengths only, and a cell hanging off a moved socket follows it rigidly.
   applySocketCountErrors(copy, rates.structural, rng, report);
+  holdGeneDecimals(copy);  // D121: the copy's real genes held to 6 decimals
   return copy;
 }
 
 bool duplicateGenomeLocus(Genome& genome, std::uint32_t sourceId, Rng& rng,
                           const PlacentaPlan& placenta) {
-  return duplicateLocus(genome, sourceId, rng, placenta);
+  const bool done = duplicateLocus(genome, sourceId, rng, placenta);
+  holdGeneDecimals(genome);  // D121
+  return done;
 }
 
 bool insertGenomeLocus(Genome& genome, std::uint32_t sourceId, Rng& rng,
                        const PlacentaPlan& placenta) {
-  return insertLocus(genome, sourceId, rng, placenta);
+  const bool done = insertLocus(genome, sourceId, rng, placenta);
+  holdGeneDecimals(genome);  // D121
+  return done;
 }
 
 // --- Build ----------------------------------------------------------------------------------
@@ -1583,6 +1820,7 @@ SkeletonNode buildCell(const Genome& genome, const StemLocusSpec& locus, std::ui
     node.energyRegister = genes->energyRegister;
     node.socketTypes = genes->socketTypes;
     node.startingStoreGene = genes->startingStore;
+    node.biteBytesGene = genes->biteBytes;
   }
   return node;
 }
@@ -1619,29 +1857,31 @@ namespace {
 RegisterTemplate sizedTemplate(std::size_t count) {
   RegisterTemplate t;
   t.expected.assign(1 + count, 0.0f);
-  t.drive.assign(count, 0.0f);
+  t.drive.assign(count, 0);
   return t;
 }
 
-RegisterTemplate anyPatternTemplate(float drive, std::size_t count) {
+RegisterTemplate anyPatternTemplate(std::uint8_t level, std::size_t count) {
   RegisterTemplate t = sizedTemplate(count);
   t.expected.fill(levelSeed(kPushAnyPatternExpectedSeed));
   t.width = levelSeed(kPushAnyPatternWidthSeed);
-  t.drive.fill(drive);
+  t.drive.fill(level);
   return t;
 }
 
-// Spawn jitter of a gen-0 template: the pattern and width as in a copy; the drives
-// multiplicatively, so a drive seeded at 0 (an empty socket) stays exactly 0 and gen-0 does not
-// fruit; in a copy it stays 0 unless its rare mutation event fires (copyDrive).
+// Spawn jitter of a gen-0 template: the pattern and width as in a copy; the valves
+// multiplicatively, as before (D116), on the level and kept a level: the jittered drive is rounded
+// to the nearest level (valveLevel), so a valve seeded at 0 (an empty socket) stays exactly 0 and
+// gen-0 does not fruit; in a copy it stays 0 unless its rare mutation event fires (copyDrive). The
+// same one draw per valve as before.
 void jitterSeedTemplate(RegisterTemplate& t, Rng& rng) {
   const float rate = kChaosJitterRate;
   for (float& e : t.expected) {
     e = std::clamp(e + rng.range(-rate, rate) * kByteScale, 0.0f, kByteScale);
   }
   t.width = std::max(kMinTemplateWidth, jitterScale(t.width, rate, rng));
-  for (float& d : t.drive) {
-    d = clamp01f(jitterScale(d, rate, rng));
+  for (std::uint8_t& d : t.drive) {
+    d = valveLevel(jitterScale(valveDrive(d), rate, rng));
   }
 }
 
@@ -1715,11 +1955,20 @@ void seedGen0CellGenes(const Organism& organism, SkeletonNode& node, Rng& rng) {
   // The routing is written by socket: the seed reads which cell type each socket sends to.
   float fuelWeight = kStemStateFuelWeightSeed;
   const std::size_t count = socketCount(node);
+  // The emission sockets' seed drives and pattern as the cell's factory built it (D74, D107: the
+  // gen-0 kite's genome authors the actuator's flagellum and waste vents, gen0KiteGenome; a body
+  // made without such a genome has none): every seed template drives a vent or flagellum socket
+  // the routing below leaves empty (no outbound axon) at the authored drive.
+  const RegisterTemplate* authored =
+      node.energyRegister.templates.empty() ? nullptr : &node.energyRegister.templates.front();
+  const RegisterTemplate authoredCopy = authored != nullptr ? *authored : RegisterTemplate{};
   std::vector<RegisterTemplate> seeds;
   const auto typedRouting = [&](auto driveForType) {
-    RegisterTemplate t = anyPatternTemplate(kPushEmptySocketDriveSeed, count);
+    RegisterTemplate t = anyPatternTemplate(valveLevel(kPushEmptySocketDriveSeed), count);
     for (std::size_t s = 0; s < count; ++s) {
-      t.drive[s] = driveForType(outboundTypeAt(organism, node, static_cast<std::uint8_t>(s)));
+      // The drive seed rounded once to its level here, at the seeding site (D116).
+      t.drive[s] =
+          valveLevel(driveForType(outboundTypeAt(organism, node, static_cast<std::uint8_t>(s))));
     }
     return t;
   };
@@ -1758,8 +2007,9 @@ void seedGen0CellGenes(const Organism& organism, SkeletonNode& node, Rng& rng) {
       full.width = levelSeed(kPushComputerWidthSeed);
       for (std::size_t s = 0; s < count; ++s) {
         const bool wired = hasOutboundAt(organism, node, static_cast<std::uint8_t>(s));
-        hungry.drive[s] = wired ? kPushComputerHungryDriveSeed : kPushEmptySocketDriveSeed;
-        full.drive[s] = wired ? kPushComputerFullDriveSeed : kPushEmptySocketDriveSeed;
+        hungry.drive[s] =
+            valveLevel(wired ? kPushComputerHungryDriveSeed : kPushEmptySocketDriveSeed);
+        full.drive[s] = valveLevel(wired ? kPushComputerFullDriveSeed : kPushEmptySocketDriveSeed);
       }
       seeds.push_back(hungry);
       seeds.push_back(full);
@@ -1801,6 +2051,25 @@ void seedGen0CellGenes(const Organism& organism, SkeletonNode& node, Rng& rng) {
       std::clamp(chaosJitterFloat(kPerceptorFocusHalfAngle, rng), 0.0f, 3.14159265f);
   node.senseConeRangeFactor = std::max(
       0.0f, chaosJitterFloat(senseConeRangeSeedFactor(kPerceptorFocusHalfAngle), rng));
+  // The bite gene (Paul 2026-11-29): its seed jittered as a copy jitters it, on a stream forked
+  // from the spawn stream by the cell's id (fork does not advance it: no other spawn draw moved).
+  {
+    Rng biteRng = rng.fork(kSaltBiteBytes ^ node.id);
+    node.biteBytesGene =
+        copyBiteBytes(static_cast<float>(kChompFieldBytes), kChaosJitterRate, biteRng);
+  }
+  if (authored != nullptr) {
+    for (RegisterTemplate& t : seeds) {
+      for (std::size_t s = 0; s < count && s < authoredCopy.drive.size(); ++s) {
+        const SocketType type = node.socketTypes[s];
+        if ((type == SocketType::Vent || type == SocketType::Flagellum) &&
+            !hasOutboundAt(organism, node, static_cast<std::uint8_t>(s))) {
+          t.drive[s] = authoredCopy.drive[s];
+        }
+      }
+      t.emission = authoredCopy.emission;
+    }
+  }
   node.energyRegister.templates.clear();
   for (RegisterTemplate& t : seeds) {
     jitterSeedTemplate(t, rng);
@@ -1825,8 +2094,8 @@ LocusGenes placentaCellGenesAtSeed() {
   full.expected[kRegisterOwnSlot] = levelSeed(kPushComputerOwnExpectedSeed);
   hungry.width = levelSeed(kPushComputerWidthSeed);
   full.width = levelSeed(kPushComputerWidthSeed);
-  hungry.drive.fill(kPushEmptySocketDriveSeed);
-  full.drive.fill(kPushEmptySocketDriveSeed);
+  hungry.drive.fill(valveLevel(kPushEmptySocketDriveSeed));
+  full.drive.fill(valveLevel(kPushEmptySocketDriveSeed));
   genes.energyRegister.templates.push_back(hungry);
   genes.energyRegister.templates.push_back(full);
   return genes;
@@ -1973,25 +2242,25 @@ void seedGen0FruitingGenes(Organism& organism) {
     return;
   }
   // The placenta counts from its cord (D98), so its planned sockets do not depend on which bud
-  // site the cord leaves: a moved bud site keeps the feed (QA M1, 2026-11-27).
-  PlacentaSockets planned;
-  if (!plannedPlacentaSockets(genome, planned)) {
-    return;
-  }
+  // site the cord leaves: a moved bud site keeps the feed (QA M1, 2026-11-27). The feed socket is
+  // a gene of the plan (D122), seeded here by today's geometry (placentaFeedSeedSocket).
   LocusGenes& placenta = organism.fruiting.placenta.cell;
+  organism.fruiting.placenta.feedAxon.srcSocket = placentaFeedSeedSocket(socketCount(placenta));
+  const PlacentaSockets planned{0, organism.fruiting.placenta.feedAxon.srcSocket};
   placenta.socketTypes.fill(SocketType::Vent);
   if (planned.cord < placenta.socketTypes.size()) {
     placenta.socketTypes[planned.cord] = SocketType::Junction;
   }
   for (RegisterTemplate& t : placenta.energyRegister.templates) {
-    t.drive.fill(kPushEmptySocketDriveSeed);
+    t.drive.fill(valveLevel(kPushEmptySocketDriveSeed));
   }
   // The placenta feeds only the child's first cell (D89): one feed junction, driven.
   if (planned.feed < placenta.socketTypes.size()) {
     placenta.socketTypes[planned.feed] = SocketType::Junction;
     if (!placenta.energyRegister.templates.empty() &&
         planned.feed < placenta.energyRegister.templates.front().drive.size()) {
-      placenta.energyRegister.templates.front().drive[planned.feed] = kPushComputerHungryDriveSeed;
+      placenta.energyRegister.templates.front().drive[planned.feed] =
+          valveLevel(kPushComputerHungryDriveSeed);
     }
   }
 }

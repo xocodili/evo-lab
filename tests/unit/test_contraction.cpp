@@ -3,8 +3,9 @@
 //
 // A fibre's drive is the bytes it carried in the push over its bandwidth then; its contraction
 // is kContractionMax x the normalised sigmoid of the drive; a bundle averages its fibres; a
-// non-muscle bone never contracts; the bone's target is rest x (1 - contraction), held by the
-// body's bone solve. Contraction is free (its price is the hop loss on the flow). The
+// non-muscle bone never contracts; the bone's target is rest x (1 - contraction), with no floor,
+// held by the body's bone solve, where excluded volume has the last word (D109): a bone asking to
+// press its cells into each other ends at their contact, strained. Contraction is free (its price is the hop loss on the flow). The
 // joint-bending muscle is retired.
 
 #include "engine/core/kinematics/KinematicSkeleton.hpp"
@@ -106,7 +107,7 @@ struct KiteTank {
     id = tank.seedGenome(evolab::gen0SpawnGenome(42, kCell), 42);
     REQUIRE(id != 0);
   }
-  Organism& kite() { return *tank.population.findById(id); }
+  Organism& kite() { return *tank.population.findByLineage(id); }
 };
 
 // A body compared cell by cell and axon by axon by id, whatever the order of its lists.
@@ -133,7 +134,7 @@ BodyById bodyById(const Organism& o) {
   ts::StateHasher h;
   h.value(o.rootNodeId);
   h.f(o.heading);
-  h.value(o.ledgerHeat);
+  h.value(o.ledgerEntropy);
   h.value(o.ledgerReleasedToField);
   h.f(o.bodyDynamics.rootWorldYaw);
   h.f(o.bodyDynamics.rootYawRate);
@@ -180,7 +181,7 @@ std::vector<std::uint64_t> ledgers(const Organism& o) {
     out.push_back(n.ledgerAxonOut);
     out.push_back(n.conveyInBytesTotal);
   }
-  out.push_back(static_cast<std::uint64_t>(o.ledgerHeat));
+  out.push_back(static_cast<std::uint64_t>(o.ledgerEntropy));
   out.push_back(static_cast<std::uint64_t>(o.ledgerReleasedToField));
   out.push_back(static_cast<std::uint64_t>(o.ledgerFromField));
   return out;
@@ -269,14 +270,25 @@ TEST_CASE("contraction 2: a bone's target is rest x (1 - contraction); a bundle 
     CHECK(evolab::bondTargetLength(pair, 1, 2, 3.0f * kCell) ==
           Catch::Approx(2.0f * kCell).margin(1.0e-5f));
   }
-  SECTION("full bandwidth on the kite's M-A diagonal: shortened until its cells touch") {
+  SECTION("full bandwidth on the kite's M-A diagonal: the full third is asked for, below its "
+          "cells' contact; the body step never presses them inside it (D109)") {
     clearFlows(kite);
     setPairFlow(kite, M, A, 64, 64);
     const float rest = pairOf(kite, M, A).restLength;
     REQUIRE(rest * (2.0f / 3.0f) < kCell);  // a third would press M into A
-    CHECK(target(kite, M, A) == kCell);      // one cell diameter: contact (D47)
+    // No floor: the target is the full shortening, below contact.
+    CHECK(target(kite, M, A) == Catch::Approx(rest * (2.0f / 3.0f)).margin(1.0e-5f));
     CHECK(target(kite, P, C) == pairOf(kite, P, C).restLength);  // the others untouched
     CHECK(target(kite, M, P) == pairOf(kite, M, P).restLength);
+    // The excluded volume wins over the bone: M and A never overlap (D47). The held frame (the
+    // P-C antagonist) stops the diagonal before contact (about 1.36).
+    float closest = 1.0e9f;
+    for (int t = 0; t < 30; ++t) {
+      kite.updateKinematics(k.tank.world, kCell, kHeight);
+      closest = std::min(closest, dist(kite, M, A));
+    }
+    CHECK(closest >= kCell - 1.0e-4f);
+    CHECK(dist(kite, M, A) < rest - 0.25f * (rest - kCell));
   }
   SECTION("drive 0.5 on both fibres: the centre, one sixth shorter") {
     clearFlows(kite);
@@ -284,10 +296,20 @@ TEST_CASE("contraction 2: a bone's target is rest x (1 - contraction); a bundle 
     CHECK(target(kite, M, A) ==
           Catch::Approx(pairOf(kite, M, A).restLength * (5.0f / 6.0f)).margin(1.0e-5f));
   }
-  SECTION("a side has only the room to its cells' contact") {
+  SECTION("a side asks for its full shortening; the body step ends it at its cells' contact") {
     clearFlows(kite);
     setPairFlow(kite, M, P, 32, 64);
-    CHECK(target(kite, M, P) == std::min(pairOf(kite, M, P).restLength, kCell));
+    const float rest = pairOf(kite, M, P).restLength;
+    REQUIRE(rest * (5.0f / 6.0f) < kCell);  // a sixth would press M into P
+    CHECK(target(kite, M, P) == Catch::Approx(rest * (5.0f / 6.0f)).margin(1.0e-5f));
+    float closest = 1.0e9f;
+    for (int t = 0; t < 30; ++t) {
+      kite.updateKinematics(k.tank.world, kCell, kHeight);
+      closest = std::min(closest, dist(kite, M, P));
+    }
+    CHECK(closest >= kCell - 1.0e-4f);  // excluded volume wins (D47, D109): never inside contact
+    // Most of the way to contact (the held frame takes the rest), strained against its target.
+    CHECK(dist(kite, M, P) < rest - 0.75f * (rest - kCell));
   }
   SECTION("a bundle averages its fibres: one at full flow, its twin idle, half the shortening") {
     clearFlows(kite);
@@ -328,7 +350,8 @@ TEST_CASE("contraction 2: a bone's target is rest x (1 - contraction); a bundle 
 }
 
 TEST_CASE("contraction 3: contracting one kite diagonal shortens it and lengthens its "
-          "antagonist; one side shortens to its cells' contact; a strained body does not spin",
+          "antagonist; one side contracts until its cells touch, and collision holds it there; "
+          "a strained body does not spin",
           "[contraction][part][gate1]") {
   SECTION("the M-A diagonal against P-C (D80: natural antagonists)") {
     KiteTank k;
@@ -378,8 +401,8 @@ TEST_CASE("contraction 3: contracting one kite diagonal shortens it and lengthen
     CHECK(dist(kite, M, A) == Catch::Approx(restMA).margin(2.0e-3f));
     CHECK(dist(kite, P, C) == Catch::Approx(restPC).margin(2.0e-3f));
   }
-  SECTION("one side: it shortens toward its cells' contact, the held frame takes the strain, and "
-          "the body does not spin on it") {
+  SECTION("one side: it asks for more than its cells' contact, ends at contact by collision "
+          "(D109), the held frame takes the strain, and the body does not spin on it") {
     for (const std::uint32_t other : {P, C}) {
       KiteTank k;
       Organism& kite = k.kite();
@@ -391,21 +414,31 @@ TEST_CASE("contraction 3: contracting one kite diagonal shortens it and lengthen
       clearFlows(kite);
       setPairFlow(kite, M, other, 48, 64);
       const float want = target(kite, M, other);
-      REQUIRE(want == std::min(rest, kCell));  // a side has only the room to contact
+      // No floor (D109): drive 0.75 asks for rest x (1 - c(0.75)), below the cells' contact.
+      REQUIRE(want == Catch::Approx(rest * (1.0f - evolab::contractionOfDrive(0.75f)))
+                          .margin(1.0e-5f));
+      REQUIRE(want < kCell);
       kite.updateKinematics(k.tank.world, kCell, kHeight);
       const float axis1 = axisYaw(kite);
       float drift = 0.0f;
+      float closest = dist(kite, M, other);
       for (int t = 0; t < 200; ++t) {
         kite.updateKinematics(k.tank.world, kCell, kHeight);
         drift = std::max(drift, std::abs(wrap(axisYaw(kite) - axis1)));
+        closest = std::min(closest, dist(kite, M, other));
       }
       const float side = dist(kite, M, other);
       std::cout << "[contraction 3] side M-" << other << ": rest " << rest << " target " << want
                 << " held at " << side << "; M-" << across << " " << restAcross << " -> "
                 << dist(kite, M, across) << "; long-axis turn " << wrap(axis1 - axis0)
-                << " rad, then drift " << drift << " rad over 200 ticks\n";
-      CHECK(side < rest - 0.25f * (rest - want));  // shortened most of the way to contact
-      CHECK(side >= kCell - 1.0e-3f);              // never into its partner cell (D47)
+                << " rad, then drift " << drift << " rad over 200 ticks; closest " << closest
+                << '\n';
+      // The contraction is stopped by collision, not by a floor: the side shortens most of the
+      // way to its cells' contact (the held frame takes the rest), never into its partner cell
+      // on any tick (D47), and ends strained against its target (it asked for less).
+      CHECK(side < rest - 0.75f * (rest - kCell));
+      CHECK(closest >= kCell - 1.0e-4f);
+      CHECK(side > want + 0.25f * (kCell - want));
       CHECK(dist(kite, M, across) > restAcross);    // the frame is strained: the far side gives
       CHECK(drift < 1.0e-4f);                       // no spin on the strain (holdTurn)
     }

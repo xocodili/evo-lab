@@ -287,8 +287,8 @@ TEST_CASE("signals 3: a level change costs 0.03 per bit flipped: 0->63 and 31->3
   CHECK(debt > basalOnly);
 }
 
-TEST_CASE("signals 4: a template switch costs 0.03 per valve whose setting changes; the same "
-          "winner again costs nothing",
+TEST_CASE("signals 4: a template switch costs 0.03 per valve bit it flips (popcount of old XOR new "
+          "level, D116); the same winner again costs nothing",
           "[signal][cost][part][gate1]") {
   // X at the centre, Y north (X's socket 0); they send to each other.
   constexpr std::uint32_t kCap = 200000;
@@ -300,18 +300,29 @@ TEST_CASE("signals 4: a template switch costs 0.03 per valve whose setting chang
   low.expected.fill(0.0f);
   high.expected.fill(63.0f);
   low.width = high.width = 9.0f;
-  low.drive.fill(0.0f);
-  high.drive.fill(0.0f);
-  low.drive[0] = 1.0f;   // differs
-  high.drive[2] = 1.0f;  // differs
-  high.drive[4] = 0.5f;  // differs
-  low.drive[6] = high.drive[6] = 0.25f;  // the same in both: no change
+  // Valves are 6-bit levels (D116); a switch pays per bit flipped, plain binary (was: 0.03 per
+  // valve whose drive differs, 3 valves here).
+  low.drive.fill(0);
+  high.drive.fill(0);
+  low.drive[0] = 63;                    // 63 -> 0: 6 bits
+  high.drive[2] = 63;                   // 0 -> 63: 6 bits
+  low.drive[4] = 31;                    // 31 -> 32 (011111 -> 100000): one level, 6 bits
+  high.drive[4] = 32;
+  low.drive[5] = 1;                     // 1 -> 3 (01 -> 11): two levels, 1 bit
+  high.drive[5] = 3;
+  low.drive[6] = high.drive[6] = 16;    // the same in both: no change
   evolab::SkeletonNode& x = *o.findNode(1);
   x.energyRegister.templates = {low, high};
-  CHECK(evolab::stem::valveChanges(x.energyRegister, 0, 1, evolab::kRegisterSocketCount) == 3u);
-  CHECK(evolab::stem::valveChanges(x.energyRegister, 1, 1, evolab::kRegisterSocketCount) == 0u);
-  // From no winner (every valve closed) to `low`: its two open valves.
-  CHECK(evolab::stem::valveChanges(x.energyRegister, -1, 0, evolab::kRegisterSocketCount) == 2u);
+  CHECK(evolab::stem::valveBitsFlipped(x.energyRegister, 0, 1, evolab::kRegisterSocketCount) ==
+        19u);
+  CHECK(evolab::stem::valveBitsFlipped(x.energyRegister, 1, 0, evolab::kRegisterSocketCount) ==
+        19u);
+  CHECK(evolab::stem::valveBitsFlipped(x.energyRegister, 1, 1, evolab::kRegisterSocketCount) ==
+        0u);
+  // From no winner (every valve closed, level 0) to `low`: the bits set in its levels,
+  // 63 (6) + 31 (5) + 1 (1) + 16 (1).
+  CHECK(evolab::stem::valveBitsFlipped(x.energyRegister, -1, 0, evolab::kRegisterSocketCount) ==
+        13u);
 
   // Last tick `low` won; now X and Y read high levels, so `high` wins.
   x.lastTemplate = 0;
@@ -321,11 +332,11 @@ TEST_CASE("signals 4: a template switch costs 0.03 per valve whose setting chang
   evolab::Organism switched = o;
   evolab::stem::push(switched, 7, rng);
   REQUIRE(switched.findNode(1)->lastTemplate == 1);
-  CHECK(switched.findNode(1)->valvesChanged == 3);
-  CHECK(switched.findNode(2)->valvesChanged == 0);  // an empty register routes nothing
-  const double expected = 3.0 * evolab::kEntropyRate;
+  CHECK(switched.findNode(1)->valveBitsFlipped == 19);
+  CHECK(switched.findNode(2)->valveBitsFlipped == 0);  // an empty register routes nothing
+  const double expected = 19.0 * evolab::kEntropyRate;
   const MeanPaid paid = meanChangePaid(switched, 1, expected, 20000);
-  std::cout << "[signals 4] a switch changing 3 valves: mean paid " << paid.mean << " (expected "
+  std::cout << "[signals 4] a switch flipping 19 valve bits: mean paid " << paid.mean << " (expected "
             << expected << " +- " << paid.bound << ")\n";
   CHECK(std::abs(paid.mean - expected) <= paid.bound);
   CHECK(paid.ledgerOff == 0);
@@ -334,7 +345,7 @@ TEST_CASE("signals 4: a template switch costs 0.03 per valve whose setting chang
   evolab::Organism again = switched;
   evolab::stem::push(again, 8, rng);
   REQUIRE(again.findNode(1)->lastTemplate == 1);
-  CHECK(again.findNode(1)->valvesChanged == 0);
+  CHECK(again.findNode(1)->valveBitsFlipped == 0);
 }
 
 TEST_CASE("signals 5: a steady cell pays nothing beyond its rent, though the loss jitters what "
@@ -350,10 +361,10 @@ TEST_CASE("signals 5: a steady cell pays nothing beyond its rent, though the los
   low.expected.fill(0.0f);
   high.expected.fill(63.0f);
   low.width = high.width = 9.0f;
-  low.drive.fill(0.0f);
-  high.drive.fill(0.0f);
-  low.drive[0] = 0.5f;
-  high.drive[0] = 1.0f;
+  low.drive.fill(0);
+  high.drive.fill(0);
+  low.drive[0] = evolab::valveLevel(0.5f);  // level 32: one bit set
+  high.drive[0] = evolab::valveLevel(1.0f);
   o.findNode(1)->energyRegister.templates = {low, high};
   for (evolab::SkeletonNode& n : o.nodes) {
     n.stemStateFuelWeight = 0.0f;
@@ -371,7 +382,7 @@ TEST_CASE("signals 5: a steady cell pays nothing beyond its rent, though the los
     flips += o.findNode(1)->lastTemplate != 0 ? 1 : 0;
     if (t > 1) {
       CHECK(o.findNode(1)->levelBitsFlipped == 0);
-      CHECK(o.findNode(1)->valvesChanged == 0);
+      CHECK(o.findNode(1)->valveBitsFlipped == 0);
     }
     const std::uint64_t before = o.findNode(1)->changeCostPaidTotal;
     evolab::stem::payUpkeep(o, field, rng);
@@ -383,7 +394,7 @@ TEST_CASE("signals 5: a steady cell pays nothing beyond its rent, though the los
   CHECK(flips == 0);
   CHECK(jittered > 0);
   CHECK(paidAfterFirst == 0u);
-  CHECK(paidFirst <= 1u);  // the first tick opens one valve from closed (0.03 in the mean)
+  CHECK(paidFirst <= 1u);  // the first tick opens a level-32 valve from closed: 1 bit (0.03 mean)
   CHECK(o.findNode(2)->changeCostPaidTotal == 0u);
   CHECK(evolab::stem::ledgerImbalancedNodes(o) == 0);
 }
@@ -451,7 +462,8 @@ TEST_CASE("signals 6: gen-0 register behaviour is unchanged by the rescale: on t
   REQUIRE(c != nullptr);
   const evolab::EnergyRegister& reg = c->energyRegister;
   REQUIRE(reg.templates.size() == 2u);
-  // The mapping: every expected value and width is the old one times 9; drives unchanged.
+  // The mapping: every expected value and width is the old one times 9; drives are the old ones
+  // rounded to their levels (D116; the spawn jitter makes the same draws).
   for (std::size_t k = 0; k < 9; ++k) {
     CHECK(std::abs(reg.templates[0].expected[k] - 9.0f * oldHungryExpected[k]) < 1.0e-4f);
     CHECK(std::abs(reg.templates[1].expected[k] - 9.0f * oldFullExpected[k]) < 1.0e-4f);
@@ -459,8 +471,8 @@ TEST_CASE("signals 6: gen-0 register behaviour is unchanged by the rescale: on t
   CHECK(std::abs(reg.templates[0].width - 9.0f * oldHungryWidth) < 1.0e-4f);
   CHECK(std::abs(reg.templates[1].width - 9.0f * oldFullWidth) < 1.0e-4f);
   for (std::size_t s = 0; s < 8; ++s) {
-    CHECK(reg.templates[0].drive[s] == oldHungryDrive[s]);
-    CHECK(reg.templates[1].drive[s] == 0.0f);
+    CHECK(reg.templates[0].drive[s] == evolab::valveLevel(oldHungryDrive[s]));
+    CHECK(reg.templates[1].drive[s] == 0);
   }
   // Every recorded pattern, each old level b read as the new level 9b.
   int same = 0;

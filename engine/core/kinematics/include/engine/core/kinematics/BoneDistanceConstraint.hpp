@@ -37,6 +37,14 @@ struct BoneDistanceConstraintParams {
   // a body whose bones cannot all hold their lengths at once (an over-held frame with one bone
   // contracted) by the same angle every step, a body spinning on its own strain.
   bool holdTurn = false;
+  // Excluded volume between a bone's own two nodes (D109): when the body's collision makes them
+  // respond to each other, the solve holds the bone at no less than their contact distance
+  // (collision has priority over the bone; the bone's own target is unchanged and the bone ends
+  // strained against its nodes). Indexed by joint (the edge to that joint's parent) and by loop
+  // bone; empty, or 0 for a bone, = no bound. Set by solveBonesWithPreparedCollision from the
+  // prepared colliders, not by callers.
+  std::span<const float> jointContactLength;
+  std::span<const float> loopContactLength;
 };
 
 namespace bone_distance_detail {
@@ -85,8 +93,10 @@ void projectBonePair(NodeLike& parentNode, NodeLike& childNode, std::uint32_t pa
   childNode.worldZ -= nz * correction * childScale;
 }
 
-// One Gauss-Seidel sweep over every tree edge, then every loop bone. False if a joint's node is
-// missing from the span (a loop bone with a missing node is skipped).
+// One Gauss-Seidel sweep over every tree edge, then every loop bone, each held at its rest length
+// or, where the collision bounds it (jointContactLength, loopContactLength), at no less than its
+// nodes' contact. False if a joint's node is missing from the span (a loop bone with a missing
+// node is skipped).
 template <typename NodeLike, std::size_t Extent>
 bool projectBoneDistanceSweep(const KinematicSkeleton& skeleton, std::span<NodeLike, Extent> nodes,
                               const NodeSpanIndex<NodeLike>& nodeIndex,
@@ -105,17 +115,21 @@ bool projectBoneDistanceSweep(const KinematicSkeleton& skeleton, std::span<NodeL
     if (parentNodeIndex == kInvalidNodeSpanIndex || childNodeIndex == kInvalidNodeSpanIndex) {
       return false;
     }
+    const float contact =
+        jointIndex < params.jointContactLength.size() ? params.jointContactLength[jointIndex] : 0.0f;
     projectBonePair(nodes[parentNodeIndex], nodes[childNodeIndex], parentJoint.nodeId,
-                    joint.nodeId, joint.restLength, stiffness, params);
+                    joint.nodeId, std::max(joint.restLength, contact), stiffness, params);
   }
-  for (const LoopBone& loop : params.loops) {
+  for (std::size_t l = 0; l < params.loops.size(); ++l) {
+    const LoopBone& loop = params.loops[l];
     const std::size_t a = nodeIndex.indexOf(loop.nodeA);
     const std::size_t b = nodeIndex.indexOf(loop.nodeB);
     if (a == kInvalidNodeSpanIndex || b == kInvalidNodeSpanIndex || a == b) {
       continue;
     }
-    projectBonePair(nodes[a], nodes[b], loop.nodeA, loop.nodeB, loop.restLength, stiffness,
-                    params);
+    const float contact = l < params.loopContactLength.size() ? params.loopContactLength[l] : 0.0f;
+    projectBonePair(nodes[a], nodes[b], loop.nodeA, loop.nodeB, std::max(loop.restLength, contact),
+                    stiffness, params);
   }
   return true;
 }

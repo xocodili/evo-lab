@@ -72,30 +72,48 @@ std::string replaced(std::string text, const std::string& from, const std::strin
 
 }  // namespace
 
-TEST_CASE("genome io 1: a float is written in the shortest text that reads back to its bits",
+TEST_CASE("genome io 1: a real gene is held to 6 decimals (D121) and written with exactly 6, which "
+          "read back to its bits",
           "[genome-io][part][gate1]") {
-  const auto readsBack = [](float v) {
-    const std::string text = evolab::geneFloatText(v);
+  // Was "a float is written in the shortest text that reads back to its bits" (0.5 -> "0.5",
+  // 30 -> "30", -0 -> "-0", 1.26 -> "1.26"; every finite float written). Since D121 a real gene is
+  // held to 6 decimals and written as exactly that text; a value not held to them is refused.
+  CHECK(evolab::geneFloatText(0.5f) == "0.500000");
+  CHECK(evolab::geneFloatText(30.0f) == "30.000000");
+  CHECK(evolab::geneFloatText(-0.0f) == "-0.000000");
+  CHECK(evolab::geneFloatText(1.26f) == "1.260000");
+  // Ties away from zero: 1/128 = 0.0078125 exactly (7,812.5 millionths).
+  CHECK(evolab::geneDecimalText(0.0078125f) == "0.007813");
+  CHECK(evolab::geneDecimalText(-0.0078125f) == "-0.007813");
+  CHECK(evolab::geneDecimal(0.0078125f) == std::strtof("0.007813", nullptr));
+  // A value not held to 6 decimals is refused by the writer; its held value is written.
+  CHECK_THROWS(evolab::geneFloatText(3.14159265f));
+  CHECK(evolab::geneFloatText(evolab::geneDecimal(3.14159265f)) == "3.141593");
+  CHECK(evolab::geneDecimal(-1.0e-7f) == 0.0f);
+  CHECK(std::signbit(evolab::geneDecimal(-1.0e-7f)));  // -0 keeps its sign
+  const auto heldReadsBack = [](float v) {
+    const float q = evolab::geneDecimal(v);
+    const std::string text = evolab::geneFloatText(q);  // does not throw: q is held
     const float back = std::strtof(text.c_str(), nullptr);
-    return std::memcmp(&back, &v, sizeof v) == 0;
+    const float again = evolab::geneDecimal(q);
+    return std::memcmp(&back, &q, sizeof q) == 0 && std::memcmp(&again, &q, sizeof q) == 0;
   };
-  CHECK(evolab::geneFloatText(0.5f) == "0.5");
-  CHECK(evolab::geneFloatText(30.0f) == "30");
-  CHECK(evolab::geneFloatText(-0.0f) == "-0");
-  CHECK(evolab::geneFloatText(1.26f) == "1.26");
   const float specials[] = {std::numeric_limits<float>::min(),
                             std::numeric_limits<float>::denorm_min(),
                             std::numeric_limits<float>::max(),
                             -std::numeric_limits<float>::max(),
                             std::nextafter(1.0f, 2.0f),
                             3.14159265f,
+                            12.3456789f,
+                            8388607.5f,
                             1.0e9f,
                             16777217.0f};
   for (const float v : specials) {
     INFO(v);
-    CHECK(readsBack(v));
+    CHECK(heldReadsBack(v));
   }
-  // Every finite bit pattern drawn at random (200,000 draws).
+  // Every finite bit pattern drawn at random (200,000 draws): its held value is within half a
+  // millionth (and half its own spacing) of it, idempotent, and written text reads back to it.
   std::mt19937 rng(7);
   int checked = 0;
   for (int i = 0; i < 200000; ++i) {
@@ -106,11 +124,14 @@ TEST_CASE("genome io 1: a float is written in the shortest text that reads back 
       continue;
     }
     ++checked;
-    if (!readsBack(v)) {
-      FAIL("does not read back: bits " << bits << " text " << evolab::geneFloatText(v));
+    const float q = evolab::geneDecimal(v);
+    const double spacing = std::fabs(static_cast<double>(std::nextafter(q, 2.0f * q + 1.0f)) - q);
+    if (!heldReadsBack(v) ||
+        std::fabs(static_cast<double>(q) - static_cast<double>(v)) > 0.5e-6 + spacing) {
+      FAIL("not held: bits " << bits << " text " << evolab::geneDecimalText(v));
     }
   }
-  std::cout << "[genome io 1] random finite floats read back: " << checked << '\n';
+  std::cout << "[genome io 1] random finite floats held and read back: " << checked << '\n';
   CHECK_THROWS(evolab::geneFloatText(std::numeric_limits<float>::infinity()));
   CHECK_THROWS(evolab::geneFloatText(std::numeric_limits<float>::quiet_NaN()));
 }
@@ -161,7 +182,12 @@ TEST_CASE("genome io 3: the reader is strict: every deviation is refused with it
     const char* errorHas;
   };
   const std::vector<Bad> bads = {
-      {"wrong format", replaced(good, "evolab.genome/1", "evolab.genome/2"), "format"},
+      {"wrong format", replaced(good, "evolab.genome/2", "evolab.genome/3"), "format"},
+      // Format 1 wrote valves as drives in [0, 1]; since D116 they are levels (format 2).
+      {"format 1", replaced(good, "evolab.genome/2", "evolab.genome/1"), "format"},
+      {"a valve as a fraction", replaced(good, "\"drive\": [0, ", "\"drive\": [0.5, "),
+       "expected a non-negative integer"},
+      {"a valve past 63", replaced(good, "\"drive\": [0, ", "\"drive\": [64, "), "out of range"},
       {"missing key", replaced(good, "\"tumbleRateFactor\": ", "\"tumbleRateFactorX\": "),
        "tumbleRateFactor"},
       {"unknown key", replaced(good, "\"handedness\"", "\"extra\": 1, \"handedness\""),
@@ -289,4 +315,98 @@ TEST_CASE("genome io 4: data/genomes/gen0-kite.json is the gen-0 kite (spawn see
   CHECK(tank.auditBadTicks == 0);
   CHECK(tank.ledgerBadCellTicks == 0);
   CHECK(tank.population.findById(id)->alive);
+}
+
+TEST_CASE("genome io 5: every real gene holds at most 6 decimals (D121) through many copies and "
+          "spawns, and every such genome saves and loads bit for bit",
+          "[genome-io][part][gate1]") {
+  // Every number the writer emits is an integer (ids, sockets, valve levels, the build order) or
+  // a real gene with exactly 6 decimals: read off the text itself, independently of the helper.
+  const auto numbersHeld = [](const std::string& text, int& reals) {
+    bool ok = true;
+    for (std::size_t i = 0; i < text.size();) {
+      const char c = text[i];
+      const bool starts = (c == '-' || (c >= '0' && c <= '9')) &&
+                          (i == 0 || text[i - 1] == ' ' || text[i - 1] == '[');
+      if (!starts) {
+        ++i;
+        continue;
+      }
+      std::size_t j = i + 1;
+      while (j < text.size() && text[j] >= '0' && text[j] <= '9') ++j;
+      if (j < text.size() && text[j] == '.') {
+        std::size_t k = j + 1;
+        while (k < text.size() && text[k] >= '0' && text[k] <= '9') ++k;
+        ok = ok && k - j - 1 == 6;
+        ++reals;
+        j = k;
+      }
+      ok = ok && (j >= text.size() || text[j] == ',' || text[j] == ']' || text[j] == '\n' ||
+                  text[j] == '}');
+      i = j;
+    }
+    return ok;
+  };
+  // A lineage of 300 generations at the world's rates (structure included), each generation saved
+  // and loaded: the text holds 6 decimals, and the load is the genome bit for bit.
+  evolab::Genome g = evolab::gen0SpawnGenome(kGen0FileSpawnSeed, kCell);
+  evolab::Rng rng(2026);
+  int reals = 0;
+  int bad = 0;
+  for (int gen = 0; gen < 300; ++gen) {
+    g = evolab::copyGenomeWithEntropy(g, rng);
+    const std::string text = evolab::genomeToJson(g);  // throws on a real gene not held
+    bad += numbersHeld(text, reals) ? 0 : 1;
+    evolab::Genome back;
+    REQUIRE(evolab::genomeFromJson(text, back));
+    evolab::Genome held = back;
+    evolab::holdGeneDecimals(held);  // holding a held genome changes nothing
+    CHECK(evolab::genomeToJson(held) == text);
+    CHECK(evolab::genomeToJson(back) == text);
+    g = back;
+  }
+  // Gen-0 spawns on 50 spawn seeds (the spawn jitter held, D121).
+  for (std::uint64_t seed = 1; seed <= 50; ++seed) {
+    const std::string text = evolab::genomeToJson(evolab::gen0SpawnGenome(seed, kCell));
+    bad += numbersHeld(text, reals) ? 0 : 1;
+  }
+  // The spawned body itself carries its genes held (holdBodyGeneDecimals): every real gene of
+  // every cell and axon equals its held value.
+  {
+    evolab::testsupport::CleanTank tank;
+    REQUIRE(tank.population.seedCamperAt(tank.world, kCell, evolab::kTerrainHeightScale,
+                                         tank.siteX, tank.siteZ, kGen0FileSpawnSeed));
+    const evolab::Organism& body = tank.population.organisms().front();
+    int unheld = 0;
+    const auto check = [&](float x) { unheld += evolab::geneDecimal(x) == x ? 0 : 1; };
+    for (const evolab::SkeletonNode& n : body.nodes) {
+      for (float x : {n.activationBias, n.stemStateFuelWeight, n.tasteRadiusFactor,
+                      n.senseConeDirection, n.senseConeHalfAngle, n.senseConeRangeFactor,
+                      n.startingStoreGene, n.biteBytesGene}) {
+        check(x);
+      }
+      for (const evolab::RegisterTemplate& t : n.energyRegister.templates) {
+        for (float e : t.expected) check(e);
+        check(t.width);
+        for (float e : t.emission) check(e);
+      }
+    }
+    for (const evolab::NeuralAxon& a : body.neuralAxons) {
+      for (float x : {a.believeWeightGene, a.believeLearnRate, a.ruleA, a.ruleB, a.ruleC, a.ruleD,
+                      a.feedWeightGene, a.feedLearnRate, a.stpUse, a.stpRecoveryTicks,
+                      a.stpFacilitationTicks, a.upkeepGraceGene, a.boneRestLength, a.boneAngle}) {
+        check(x);
+      }
+    }
+    for (float x : {body.peripheralStoreCapFactor, body.hubStoreCapFactor, body.tumbleRateFactor,
+                    body.tumbleTurnFactor, body.tumbleChiralityBias, body.perceptorLightWeight,
+                    body.eligibilityTicks, body.forgetTicks}) {
+      check(x);
+    }
+    CHECK(unheld == 0);
+  }
+  std::cout << "[genome io 5] 300 generations and 50 spawns: " << reals
+            << " real genes written, every one with 6 decimals; texts not held: " << bad << '\n';
+  CHECK(bad == 0);
+  CHECK(reals > 0);
 }

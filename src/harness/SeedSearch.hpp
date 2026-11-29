@@ -1,0 +1,61 @@
+#pragma once
+
+// The stage-1 seed search (D106; D61 NSGA-II): the seed genome's searchable genes (the gene list,
+// GeneCatalog.hpp) moved by NSGA-II's own operators within their ranges; two objectives, the
+// life-1 and life-2 scores (Stage1.hpp), both maximised; budding blocked by the bud-off fixture.
+// Every evaluation is a fresh, deterministic clean-room run of its own genome (the same spawn
+// seed for every individual: common random numbers, so a score is a function of the genome); the
+// evaluations of a generation run in parallel on std::thread.
+//
+// Output, per generation g, in <out>/gen-<gggg>/:
+//   evaluated.csv   every individual evaluated in the generation (gen 0: the first population;
+//                   later: the offspring): ids, parents, rank and crowding (in the pool it was
+//                   selected from, blank if it did not survive), the flag, both objectives, every
+//                   searchable gene, the room that gave each objective, and per room both scores,
+//                   the per-cell breakdown of both rungs and the laws;
+//   population.csv  the population after selection (same columns): the --resume file;
+//   front.csv       its first front (rank 0);
+//   front/ind-<id>.json  each front genome (GenomeIO);
+//   state.txt       the generation, the next individual id and the search's settings (for
+//                   --resume).
+
+#include "harness/GeneCatalog.hpp"
+#include "harness/Nsga2.hpp"
+#include "harness/Stage1.hpp"
+#include "sim/Genome.hpp"
+
+#include <cstdint>
+#include <iosfwd>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace evolab::harness {
+
+struct SearchOptions {
+  int population = 32;
+  int generations = 10;  // offspring generations after the first population (gen 0)
+  int threads = 1;
+  std::uint64_t seed = 1;  // the search's own random stream
+  std::string outDir = "search-out";
+  std::string resumeDir;   // a gen-<gggg> directory to continue from (empty: start fresh)
+  Stage1Params stage1{};
+  nsga2::Params nsga{};
+  std::ostream* log = nullptr;
+};
+
+// Run the search. False (and `error`) on a failure to read or write its files.
+bool runSeedSearch(const Genome& seed, const SearchSpace& space, const SearchOptions& options,
+                   std::string* error = nullptr);
+
+// Evaluate a batch of genomes on `threads` threads (results in input order; every room of every
+// genome is one job).
+std::vector<Stage1Evaluation> evaluateBatch(const std::vector<Genome>& genomes,
+                                            const Stage1Params& params, int threads);
+
+// The settings a search records in state.txt and a resume must match (key, value; in order).
+std::vector<std::pair<std::string, std::string>> searchSettings(const Genome& seed,
+                                                                const SearchSpace& space,
+                                                                const SearchOptions& options);
+
+}  // namespace evolab::harness

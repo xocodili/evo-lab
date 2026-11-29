@@ -424,12 +424,21 @@ void stepCampBodyDynamics(Organism& organism, const engine::core::kinematics::Ki
   // No joint muscle (retired with D60/D77): bones contract instead, through their lengths.
   const std::vector<engine::core::kinematics::MuscleCommand> muscles;
 
-  const bool hasStroke =
-      organism.pendingImpulseNodeId != 0 &&
-      (organism.pendingImpulseX != 0.0f || organism.pendingImpulseZ != 0.0f);
-  const float strokeImpulseX = organism.pendingImpulseX;
-  const float strokeImpulseZ = organism.pendingImpulseZ;
-  const std::uint32_t strokeNodeId = organism.pendingImpulseNodeId;
+  // The impulses of this step: every flagellum's thrust queued by the emission phase (D74), and
+  // a single impulse a test may set directly (pendingImpulse*).
+  std::vector<Organism::QueuedImpulse> impulses = organism.queuedImpulses;
+  if (organism.pendingImpulseNodeId != 0 &&
+      (organism.pendingImpulseX != 0.0f || organism.pendingImpulseZ != 0.0f)) {
+    impulses.push_back(
+        {organism.pendingImpulseNodeId, organism.pendingImpulseX, organism.pendingImpulseZ});
+  }
+  float strokeImpulseX = 0.0f;
+  float strokeImpulseZ = 0.0f;
+  for (const Organism::QueuedImpulse& impulse : impulses) {
+    strokeImpulseX += impulse.x;
+    strokeImpulseZ += impulse.z;
+  }
+  const bool hasStroke = !impulses.empty();
 
   engine::core::kinematics::ArticulatedStepParams params;
   // The current (D97): the floating base takes the body's resultant (each wet cell's drag toward
@@ -478,12 +487,18 @@ void stepCampBodyDynamics(Organism& organism, const engine::core::kinematics::Ki
     // torpedo that edge lay along the lever, so the two are the same, but on the kite the
     // actuator's tree edge is a side, 45 degrees off the mouth-actuator line the stroke is aimed
     // along, and a straight stroke turned the body every tick.
+    // Each impulse with its own lever (D74: a body may carry several flagella).
     const SkeletonNode* root = organism.findNode(skeleton.rootNodeId());
-    const SkeletonNode* effector = organism.findNode(strokeNodeId);
-    if (root != nullptr && effector != nullptr) {
-      const float leverX = effector->worldX - root->worldX;
-      const float leverZ = effector->worldZ - root->worldZ;
-      const float yawDelta = (leverX * strokeImpulseZ - leverZ * strokeImpulseX) * kBodyInvInertia;
+    float yawDelta = 0.0f;
+    for (const Organism::QueuedImpulse& impulse : impulses) {
+      const SkeletonNode* effector = organism.findNode(impulse.nodeId);
+      if (root != nullptr && effector != nullptr) {
+        const float leverX = effector->worldX - root->worldX;
+        const float leverZ = effector->worldZ - root->worldZ;
+        yawDelta += (leverX * impulse.z - leverZ * impulse.x) * kBodyInvInertia;
+      }
+    }
+    if (yawDelta != 0.0f) {
       organism.bodyDynamics.rootWorldYaw =
           engine::core::kinematics::normalizeAngle(organism.bodyDynamics.rootWorldYaw + yawDelta);
     }
@@ -538,6 +553,7 @@ void stepCampBodyDynamics(Organism& organism, const engine::core::kinematics::Ki
   organism.pendingImpulseNodeId = 0;
   organism.pendingImpulseX = 0.0f;
   organism.pendingImpulseZ = 0.0f;
+  organism.queuedImpulses.clear();
   organism.lastTideVelX = 0.0f;
   organism.lastTideVelZ = 0.0f;
   organism.nodeTideVelX.clear();

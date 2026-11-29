@@ -10,6 +10,7 @@
 #include "sim/Chaos.hpp"
 #include "sim/NeuralAxon.hpp"
 #include "sim/NeuronStem.hpp"
+#include "sim/StemPhysics.hpp"
 #include "sim/StemPhysicsConstants.hpp"
 #include "sim/WorldConstants.hpp"
 
@@ -75,10 +76,32 @@ Genome gen0KiteGenome(float sideLength) {
       {V, J, J, J, V, V, V, V},  // P: M 1, C 2, A 3
       computerTypes,             // C: bud site 2, A 5, P 6, M 7
   };
+  // The gen-0 emission sockets' seed drives (D74, D107), in the same body-frame count: the
+  // actuator drives its flagellum (6 o'clock, socket 4) and its two waste vents beside it (4:30 and
+  // 7:30, sockets 3 and 5: bilateral symmetry) at kPushFlagellumDriveSeed; every other vent of
+  // every cell is sealed (0). Written as the cell's one authored template, so the frame change
+  // below carries it into the cell's own count; seedGen0CellGenes puts these drives on the sockets
+  // the gen-0 routing leaves empty (D68: a made-up seed for the seed search to replace). A valve
+  // is a level (D116): the seed 0.066 is rounded once, here, to the nearest level, 4 (4 / 63 =
+  // 0.0635).
+  const std::uint8_t f = valveLevel(kPushFlagellumDriveSeed);
+  const std::uint8_t emissionDrives[][kRegisterSocketCount] = {
+      {0, 0, 0, 0, 0, 0, 0, 0},  // M
+      {0, 0, 0, f, f, f, 0, 0},  // A: waste vent 3, flagellum 4, waste vent 5
+      {0, 0, 0, 0, 0, 0, 0, 0},  // P
+      {0, 0, 0, 0, 0, 0, 0, 0},  // C
+  };
   for (std::size_t i = 0; i < genome.morphology.loci.size(); ++i) {
     LocusGenes genes;
     genes.locusId = genome.morphology.loci[i].nodeId;
     genes.socketTypes = types[i];
+    const bool emits = std::any_of(std::begin(emissionDrives[i]), std::end(emissionDrives[i]),
+                                   [](std::uint8_t d) { return d > 0; });
+    if (emits) {
+      RegisterTemplate authored;
+      authored.drive.assign(std::begin(emissionDrives[i]), std::end(emissionDrives[i]));
+      genes.energyRegister.templates.push_back(authored);
+    }
     genome.loci.push_back(genes);
   }
 
@@ -154,6 +177,8 @@ Genome gen0KiteGenome(float sideLength) {
     authored.push_back({locus.nodeId, 0u, SocketFrame{0.0f, authoringHand}});
   }
   reanchorGenome(genome, authored);
+  // D121: the seed's real genes held to 6 decimals (its bone lengths and turns are computed).
+  holdGeneDecimals(genome);
   return genome;
 }
 
@@ -285,9 +310,19 @@ Organism spawnOrganismFromGenome(const Genome& genome, std::uint32_t id, float w
     }
   }
   applyOrganismGenes(organism, genome.organism);
+  // D121: the genes as applied, held to 6 decimals (a genome read from a file already is).
+  holdBodyGeneDecimals(organism);
+  Genome held = genome;
+  holdGeneDecimals(held);  // the carried plan held to the same decimals (D121)
+  const auto plan = std::make_shared<const Genome>(std::move(held));  // the plan it was given (D53, D123)
+  for (SkeletonNode& node : organism.nodes) {
+    node.plan = plan;
+  }
   // The store is water-filled by the capacities of the genome's own cap factors.
   endowCampNodes(organism, storageBytes);
   organism.endowGen0Structure();
+  // Spawned, not built: the body starts switched on (D120; no draws).
+  stem::switchOnAtSpawn(organism);
   return organism;
 }
 

@@ -142,7 +142,7 @@ struct Room {
     population.findById(camperId)->disableTideAdvection = true;
     feedbag.attach(camperId);
   }
-  evolab::Organism* camper() { return population.findById(camperId); }
+  evolab::Organism* camper() { return population.findByLineage(camperId); }
   void step() {
     world.tick();
     energon.tick(world, 1.0f, kCell, kHeight, 1);
@@ -153,7 +153,7 @@ struct Room {
 
 void driveSocket(evolab::Organism& o, std::uint32_t cell, std::uint8_t socket, float drive) {
   for (RegisterTemplate& t : o.findNode(cell)->energyRegister.templates) {
-    t.drive[socket] = drive;
+    t.drive[socket] = evolab::valveLevel(drive);  // the drive rounded to its level (D116)
   }
 }
 
@@ -392,8 +392,8 @@ TEST_CASE("socket 1: gen-0 seeds: bonds are junctions, the computer's east socke
   const evolab::LocusGenes& placenta = g.fruiting.placenta.cell;
   CHECK(placenta.socketTypes == evolab::SocketTypes{J, V, V, V, J, V, V, V});
   CHECK(std::count(placenta.socketTypes.begin(), placenta.socketTypes.end(), B) == 0);
-  const evolab::SocketValues hungry{0, 0, 0, 0, 1, 0, 0, 0};
-  const evolab::SocketValues none(8, 0.0f);
+  const evolab::SocketLevels hungry{0, 0, 0, 0, evolab::kSignalLevelMax, 0, 0, 0};  // D116
+  const evolab::SocketLevels none(8, 0);
   CHECK(placenta.energyRegister.templates.at(0).drive == hungry);
   CHECK(placenta.energyRegister.templates.at(1).drive == none);
 }
@@ -998,8 +998,8 @@ TEST_CASE("socket 4: the seating of a copy uses the child's hand", "[socket-type
   CHECK(handMatters == 0);
 }
 
-TEST_CASE("socket 5: push by type: an empty junction, a vent and a flagellum move nothing; only a "
-          "bud site fills a sac",
+TEST_CASE("socket 5: push by type: an empty junction moves nothing, a vent emits, a flagellum "
+          "spends; only a bud site fills a sac",
           "[socket-types][push][part][gate2]") {
   SECTION("unit: a drive of 1.0 on an empty socket of each type") {
     for (const SocketType type : {J, V, F, B}) {
@@ -1027,7 +1027,7 @@ TEST_CASE("socket 5: push by type: an empty junction, a vent and a flagellum mov
       RegisterTemplate t;
       t.expected.fill(3.5f);
       t.width = 7.0f;
-      t.drive[3] = 1.0f;  // only the empty socket is driven
+      t.drive[3] = evolab::valveLevel(1.0f);  // only the empty socket is driven
       o.findNode(1)->energyRegister.templates = {t};
       evolab::Rng rng(3);
       const std::int64_t before = evolab::stem::organismEnergy(o);
@@ -1035,15 +1035,31 @@ TEST_CASE("socket 5: push by type: an empty junction, a vent and a flagellum mov
         evolab::stem::push(o, tick, rng);
       }
       CHECK(evolab::stem::organismEnergy(o) == before);
+      CHECK(o.findNode(2)->store.empty());
+      bool tape = false;
+      bool stroke = false;
+      for (const evolab::EmissionParcel& p : o.emissions) {
+        tape = tape || (p.kind == evolab::EmissionKind::Tape && p.socket == 3);
+        stroke = stroke || (p.kind == evolab::EmissionKind::Flagellum && p.socket == 3);
+      }
       if (type == B) {
         REQUIRE(o.sacs.size() == 1);
         CHECK(o.sacs.front().socket == 3);
         CHECK(o.findNode(1)->store.size() < 5000u);
-      } else {
+      } else if (type == J) {
         CHECK(o.sacs.empty());
         CHECK(o.findNode(1)->store.size() == 5000u);  // the energy stays with the sender
         CHECK(o.findNode(1)->ledgerAxonOut == 0u);
-        CHECK(o.findNode(2)->store.empty());
+        CHECK(o.emissions.empty());
+      } else {
+        // D71/D73/D107 (a vent emits its tape, the dial's share entropy) and D74/D107 (a
+        // flagellum spends its units as work, entropy), 2026-11-29: the energy leaves the cell
+        // at the socket (was: a vent and a flagellum moved nothing).
+        CHECK(o.sacs.empty());
+        CHECK(o.findNode(1)->store.size() < 5000u);
+        CHECK(o.findNode(1)->ledgerAxonOut == 5000u - o.findNode(1)->store.size());
+        CHECK(tape == (type == V));
+        CHECK(stroke == (type == F));
       }
     }
   }
@@ -1071,7 +1087,7 @@ TEST_CASE("socket 5: push by type: an empty junction, a vent and a flagellum mov
       RegisterTemplate t;
       t.expected.fill(3.5f);
       t.width = 7.0f;
-      t.drive[s] = 1.0f;
+      t.drive[s] = evolab::valveLevel(1.0f);
       o.findNode(1)->energyRegister.templates = {t};
       evolab::Rng rng(3);
       evolab::stem::push(o, 1, rng);
@@ -1080,8 +1096,8 @@ TEST_CASE("socket 5: push by type: an empty junction, a vent and a flagellum mov
     }
   }
 
-  SECTION("clean room: the computer's bud site made a junction, a vent or a flagellum moves no "
-          "energy; the run is the control's, store for store") {
+  SECTION("clean room: the computer's bud site made a junction moves no energy (the run is the "
+          "control's, store for store); made a vent or a flagellum it sends energy out") {
     for (const SocketType type : {J, V, F}) {
       INFO("type " << static_cast<int>(type));
       Room room;
@@ -1099,9 +1115,19 @@ TEST_CASE("socket 5: push by type: an empty junction, a vent and a flagellum mov
       const evolab::Organism& x = *room.camper();
       const evolab::Organism& y = *control.camper();
       REQUIRE(x.nodes.size() == y.nodes.size());
-      for (std::size_t i = 0; i < x.nodes.size(); ++i) {
-        CHECK(x.nodes[i].store.size() == y.nodes[i].store.size());
-        CHECK(x.nodes[i].ledgerAxonOut == y.nodes[i].ledgerAxonOut);
+      if (type == J) {
+        for (std::size_t i = 0; i < x.nodes.size(); ++i) {
+          CHECK(x.nodes[i].store.size() == y.nodes[i].store.size());
+          CHECK(x.nodes[i].ledgerAxonOut == y.nodes[i].ledgerAxonOut);
+        }
+      } else {
+        // The hub's pushes out are the control's and what it vented or spent at the site (was:
+        // the control's, store for store, for all three types).
+        CHECK(x.findNode(C)->ledgerAxonOut > y.findNode(C)->ledgerAxonOut);
+        CHECK(x.ledgerEntropy > y.ledgerEntropy);
+        if (type == V) {
+          CHECK(x.ledgerReleasedToField > y.ledgerReleasedToField);
+        }
       }
     }
   }

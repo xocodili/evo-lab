@@ -71,18 +71,77 @@ int freeHubSocket(const Organism& organism, std::uint32_t hubId, std::uint8_t fi
 float cordBuildCost(float cordLength) {
   return 2.0f * stem::lengthBuildCost(cordLength);
 }
-// The most the placenta can cost in whole bytes (the cord's fraction rounded up): what must be
-// there before it is built, so the draw of the fraction never decides whether it is built.
-std::uint32_t placentaBuildCeiling(float cordLength) {
-  return kParthenogenesisStepBasalCost +
-         static_cast<std::uint32_t>(std::ceil(cordBuildCost(cordLength)));
+// The cord's length in a factory's genes (nominal if never set).
+float factoryCordLength(const FruitingGenes& factory) {
+  return factory.cord.restLength > 0.0f ? factory.cord.restLength
+                                        : nominalBoneLength(kWorldCellSize);
 }
-// The cord's structural mass in whole bytes: its cost by stochastic rounding (exact mean), on a
-// stream forked from the pass's by the site, so no other draw of the pass moves.
-std::uint32_t drawCordMass(float cordLength, const Rng& rng, std::uint32_t cellId,
-                           std::uint8_t socket) {
+
+// The placenta as its factory genes build it (D33): an undifferentiated stem cell with the
+// placenta's per-cell genes and socket types, and the plan's junctions on its cord and feed
+// sockets (D71, D122). placeBudAt builds this cell; its price is read off it (D128).
+SkeletonNode placentaCell(const FruitingGenes& factory) {
+  SkeletonNode placenta;
+  placenta.neuron = NeuronType::None;  // undifferentiated stem cell
+  placenta.alive = true;
+  placenta.activationBias = factory.placenta.cell.activationBias;
+  placenta.stemStateFuelWeight = factory.placenta.cell.stemStateFuelWeight;
+  placenta.tasteRadiusFactor = factory.placenta.cell.tasteRadiusFactor;
+  placenta.senseConeDirection = factory.placenta.cell.senseConeDirection;  // D94: carried, inert
+  placenta.senseConeHalfAngle = factory.placenta.cell.senseConeHalfAngle;
+  placenta.senseConeRangeFactor = factory.placenta.cell.senseConeRangeFactor;
+  placenta.biteBytesGene = factory.placenta.cell.biteBytes;  // carried, inert (not a mouth)
+  placenta.energyRegister = factory.placenta.cell.energyRegister;
+  // Its socket types (D71): the genome's placenta genes, and the build plan's junctions: the
+  // socket its cord ends in and the socket toward the child's first cell, the only cell it feeds
+  // (D89; plannedPlacentaSockets). The feed junction carries nothing until that cell exists (an
+  // empty junction moves nothing); the feed axon is then seated in it.
+  placenta.socketTypes = factory.placenta.cell.socketTypes;
+  const PlacentaSockets planned = placentaSocketsOf(factory);
+  if (planned.cord < placenta.socketTypes.size()) {
+    placenta.socketTypes[planned.cord] = SocketType::Junction;
+  }
+  if (planned.feed < placenta.socketTypes.size()) {
+    placenta.socketTypes[planned.feed] = SocketType::Junction;
+  }
+  return placenta;
+}
+
+// The placenta's capacities (D128, Paul 2026-11-29: the placenta pays for its specialties like
+// every other cell): kParthenogenesisStepBasalCost x their size (capacity::specialtySize: its
+// sockets, its taste disc, its register slots on the one bond its plan wires, its feed), on top of
+// its step cost and the cord, held as its structure.
+float placentaCapacityCost(const FruitingGenes& factory) {
+  const SkeletonNode placenta = placentaCell(factory);
+  Genome plan;
+  plan.fruiting = factory;
+  return capacity::specialtyBuildCost(placenta,
+                                      capacity::plannedRegisterSlots(plan, 0, placenta));
+}
+
+// The most the placenta can cost in whole bytes (each fraction rounded up): what must be there
+// before it is built, so the draws of the fractions never decide whether it is built. Its step
+// cost, the cord (by its length) and its capacities (D128).
+std::uint32_t placentaBuildCeiling(const FruitingGenes& factory) {
+  return kParthenogenesisStepBasalCost +
+         static_cast<std::uint32_t>(std::ceil(cordBuildCost(factoryCordLength(factory)))) +
+         static_cast<std::uint32_t>(std::ceil(placentaCapacityCost(factory)));
+}
+// The cord's and the placenta's capacities' structural mass in whole bytes: each cost by
+// stochastic rounding (exact mean), on a stream forked from the pass's by the site, the cord's
+// draw first (so it is the draw it was before D128), so no other draw of the pass moves.
+struct PlacentaMass {
+  std::uint32_t cord = 0;
+  std::uint32_t capacities = 0;
+};
+PlacentaMass drawPlacentaMass(const FruitingGenes& factory, const Rng& rng, std::uint32_t cellId,
+                              std::uint8_t socket) {
   Rng costRng = rng.fork((static_cast<std::uint64_t>(cellId) << 8) | socket);
-  return costRng.roundStochastic(cordBuildCost(cordLength));
+  PlacentaMass mass;
+  mass.cord = costRng.roundStochastic(cordBuildCost(factoryCordLength(factory)));
+  const float capacities = placentaCapacityCost(factory);
+  mass.capacities = capacities > 0.0f ? costRng.roundStochastic(capacities) : 0u;
+  return mass;
 }
 
 // Four-type set among a set of live cells. Used only for the newborn's viability floor (D30): a
@@ -144,7 +203,7 @@ std::uint32_t builtNodeForLocus(const BudState& bud, std::uint32_t locusId) {
 }
 
 // Move `units` bytes from one cell's store to another's, as a birth transfer: one hop along a
-// wire of `length`, so that wire's hop loss (D86) is lost as heat on the way.
+// wire of `length`, so that wire's hop loss (D86) is lost as entropy on the way.
 std::uint32_t birthTransfer(Organism& organism, SkeletonNode& from, std::vector<std::uint8_t>& to,
                             std::uint32_t units, float length, Rng& rng) {
   const float eta = 1.0f - stem::hopLossRate(length);
@@ -158,7 +217,7 @@ std::uint32_t birthTransfer(Organism& organism, SkeletonNode& from, std::vector<
   from.ledgerBirthOut += units;
   const std::uint32_t delivered =
       std::min<std::uint32_t>(units, rng.roundStochastic(static_cast<float>(units) * eta));
-  organism.ledgerHeat += units - delivered;
+  organism.ledgerEntropy += units - delivered;
   for (std::uint32_t i = 0; i < delivered; ++i) {
     to.push_back(energonHopCoolByte(payload[i], eta));
   }
@@ -178,8 +237,28 @@ float cordLinkTurn(const Organism& organism, const BudState& bud) {
   return cord != nullptr ? axonBoneLinkTurn(organism, *cord, cord->srcNodeId) : 0.0f;
 }
 
+// The direction the child's first cell hangs off the placenta (D122, Paul 2026-11-29: built
+// according to the plan): the placenta's planned feed socket as the placenta lies (a turn from the
+// parent's link frame). With the gen-0 seed (socket 4 of 8) that is straight along the cord; a
+// socket-count change that moved the feed socket swings the child with it, like any limb (D100).
+// A placenta with no planned feed socket has no direction to build its first cell along.
+bool feedLinkTurn(const Organism& organism, const BudState& bud, float& turn) {
+  const SkeletonNode* placenta = organism.findNode(bud.placentaNodeId);
+  if (placenta == nullptr || bud.placentaFeedSocket >= socketCount(*placenta)) {
+    return false;
+  }
+  turn = socketLinkTurn(cellSocketFrame(*placenta), bud.placentaFeedSocket);
+  return true;
+}
+
+// The child's frame faces back along the feed (D88, D98: its first cell counts from the
+// placenta). Until 2026-11-29 (D122) it was the cord's direction turned by pi.
 float childFrameTurn(const Organism& organism, const BudState& bud) {
-  return normalizeAngle(cordLinkTurn(organism, bud) + kPi);
+  float feed = 0.0f;
+  if (!feedLinkTurn(organism, bud, feed)) {
+    feed = cordLinkTurn(organism, bud);  // nothing is built off a placenta with no feed socket
+  }
+  return normalizeAngle(feed + kPi);
 }
 
 // What the next build step places: the new cell, one bone to the bud (a plan bone to an
@@ -195,7 +274,8 @@ struct StepPlan {
   // world direction is measured at the attach cell when it is placed: frameTurnToWorldDirection).
   // Off a built cell it is the genome's turn in the child's frame plus frameTurn (D88).
   float turn = 0.0f;
-  // Placenta attach: the feed axon's bone direction (along the cord), a turn from the frame.
+  // Placenta attach: the feed axon's bone direction (along its planned socket, D122), a turn from
+  // the frame.
   float feedTurn = 0.0f;
   // The child's frame (childFrameTurn): every plan axon's bone is the genome's turned by it.
   float frameTurn = 0.0f;
@@ -254,8 +334,9 @@ StepPlan planNextStep(const Organism& organism, const BudState& bud) {
 
   // Where the new cell goes (planBuildAttach, Genome.hpp: the rule the gen-0 factory shares):
   // off the built cell whose plan edge is shortest, along that edge (in the child's frame, D88).
-  // With no plan axon to a built cell it hangs off the placenta (the feed axon's bone: nominal
-  // length, along the cord): the first cell of the build order.
+  // With no plan axon to a built cell it hangs off the placenta (the feed axon's bone, D122: its
+  // gene's rest length, along the placenta's planned feed socket): the first cell of the build
+  // order. A placenta with no planned feed socket builds nothing.
   {
     const BuildAttach attach =
         planBuildAttach(bud.genome, locus.nodeId, [&](std::uint32_t locusId) -> std::uint32_t {
@@ -269,8 +350,10 @@ StepPlan planNextStep(const Organism& organism, const BudState& bud) {
       plan.turn = normalizeAngle(attach.turn + plan.frameTurn);
     } else {
       plan.attachNodeId = bud.placentaNodeId;
-      plan.restLength = nominalBoneLength(kWorldCellSize);
-      plan.turn = cordLinkTurn(organism, bud);
+      plan.restLength = placentaFeedLength(bud.genome);
+      if (!feedLinkTurn(organism, bud, plan.turn)) {
+        return plan;  // not valid: the plan has no feed bond to hang the cell from
+      }
       plan.feedTurn = plan.turn;
     }
   }
@@ -309,7 +392,8 @@ StepPlan planNextStep(const Organism& organism, const BudState& bud) {
     // The placenta feeds only the child's mouth (D89, 2026-11-27, Paul; supersedes push v2's
     // feed and return axon to every cell, D57): one feed axon (placenta -> cell, the placenta's
     // feed-axon genes) into the cell it attaches to, the first of the build order, whatever its
-    // type. It is that cell's bone to the bud: nominal along the cord (D84 prices that length).
+    // type. It is that cell's bone to the bud: its gene's length along its planned socket (D122;
+    // D84 prices that length).
     StepPlan::PlannedAxon feed;  // genes nullptr: the placenta's feed-axon gene
     feed.srcNodeId = bud.placentaNodeId;
     feed.dstNodeId = 0;
@@ -335,6 +419,13 @@ StepPlan planNextStep(const Organism& organism, const BudState& bud) {
   }
   // The new cell's starting store: its locus's gene (D33), not a fixed endowment split.
   const LocusGenes* genes = genomeLocusGenes(bud.genome, locus.nodeId);
+  // Its capacities (D125, D126: sockets, gape, sense, resistance, flagella, registers), priced
+  // by size on top of the cell (rounded up here, as the axons).
+  {
+    const SkeletonNode probe = buildCell(bud.genome, locus, locus.nodeId);
+    plan.cost += static_cast<std::uint32_t>(std::ceil(capacity::specialtyBuildCost(
+        probe, capacity::plannedRegisterSlots(bud.genome, locus.nodeId, probe))));
+  }
   plan.share = genes != nullptr ? static_cast<std::uint32_t>(
                                       std::lround(std::max(0.0f, genes->startingStore)))
                                 : 0u;
@@ -417,6 +508,11 @@ Organism makeChild(const Organism& parent, const BudState& bud, std::uint32_t ch
 
   // The factory genes pass on with the rest of the genome: the child's own fruiting uses them.
   child.fruiting = bud.genome.fruiting;
+  child.parentOrganismId = parent.id;  // its origin (D129)
+  child.origin = OrganismOrigin::Birth;
+  child.originTick = simTick;
+  // Its cells carry the plan they were built from (D53, D123: the bud's, whole; a cell that died
+  // in gestation, a bond that grew loose or into another cell stay out of it).
 
   std::unordered_map<std::uint32_t, std::uint32_t> toLocus;  // parent node id -> locus id
   const auto& loci = bud.genome.morphology.loci;
@@ -520,7 +616,9 @@ Organism makeChild(const Organism& parent, const BudState& bud, std::uint32_t ch
 
 }  // namespace
 
-std::uint32_t placentaBuildBytes(float cordLength) { return placentaBuildCeiling(cordLength); }
+std::uint32_t placentaBuildBytes(const FruitingGenes& factory) {
+  return placentaBuildCeiling(factory);
+}
 
 // --- Legacy validity checks -----------------------------------------------------------------
 
@@ -565,6 +663,45 @@ std::vector<std::uint32_t> budNodeIds(const Organism& organism) {
   return ids;
 }
 
+const Genome* fruitingPlan(const Organism& organism) {
+  // The plan of the cell that would fruit (D123): the first live cell with a bud site, outside any
+  // bud on the body (node order), then the computer, then any live cell with a plan.
+  const std::vector<std::uint32_t> buds = budNodeIds(organism);
+  const auto own = [&](const SkeletonNode& node) {
+    return node.alive && node.plan != nullptr &&
+           std::find(buds.begin(), buds.end(), node.id) == buds.end();
+  };
+  for (const SkeletonNode& node : organism.nodes) {
+    if (own(node) && std::find(node.socketTypes.begin(), node.socketTypes.end(),
+                               SocketType::BudSite) != node.socketTypes.end()) {
+      return node.plan.get();
+    }
+  }
+  if (const SkeletonNode* hub = organism.findNode(organism.computerNodeId); hub && own(*hub)) {
+    return hub->plan.get();
+  }
+  for (const SkeletonNode& node : organism.nodes) {
+    if (own(node)) {
+      return node.plan.get();
+    }
+  }
+  return nullptr;
+}
+
+Genome carriedGenome(const Organism& organism) {
+  if (const Genome* plan = fruitingPlan(organism)) {
+    return *plan;
+  }
+  // A body assembled outside the spawn and birth paths (tests) was never given a plan: its own
+  // body (not any bud on it) is its plan.
+  return extractGenome(organism, budNodeIds(organism));
+}
+
+std::uint32_t organismGeneration(const Organism& organism) {
+  const Genome* plan = fruitingPlan(organism);
+  return plan != nullptr ? plan->lineage.generation : 0u;
+}
+
 bool budPlanComplete(const BudState& bud) {
   return bud.nextStep >= bud.genome.fruiting.buildOrder.size();
 }
@@ -602,17 +739,39 @@ bool budSiteEligible(const Organism& organism, const SkeletonNode& cell, std::ui
   return world.isWetWorld(cell.worldX, cell.worldZ, cellSize);
 }
 
-// The bud's genome: read off the parent's own body (not any bud on it) and copied with entropy.
-// A sexual version would recombine two extracted genomes here, before the copy.
+// The bud's genome (D53, QA B-1; D123, 2026-11-29): the plan the budding cell carries (the genome
+// it was built from), copied with entropy; never a plan read off the body (until 2026-11-29 it was
+// extractGenome of the body, so growth outcomes were written back into the germline in about a
+// quarter of copies), and not an organism-wide plan (a colony's halves and a grafted cell bud
+// their own). A sexual version would recombine two carried plans here, before the copy.
 // With the bud site known, the copy judges room with the factory's placenta in the child's planned
 // layout (2026-11-27 (e), point 5b).
 // A new cell the copy could not seat (no socket with room, D67) dooms the bud (D99, Q24):
 // `unseated` is set and the bud, once built, dies in the next pass (tickParthenogenesisPass).
-Genome budGenome(const Organism& organism, Rng& rng, const ParthenogenesisPassOptions& options,
-                 const PlacentaPlan& placenta, bool& unseated) {
-  const Genome germline = extractGenome(organism, budNodeIds(organism));
+Genome budGenome(Organism& organism, std::uint32_t cellId, Rng& rng,
+                 const ParthenogenesisPassOptions& options, const PlacentaPlan& placenta,
+                 bool& unseated) {
+  SkeletonNode* cell = organism.findNode(cellId);
+  if (cell == nullptr) {
+    return Genome{};
+  }
+  if (cell->plan == nullptr) {
+    // Cells never given a plan (assembled by hand, tests): their body, read once, is their plan.
+    const std::vector<std::uint32_t> buds = budNodeIds(organism);
+    const auto read = std::make_shared<const Genome>(extractGenome(organism, buds));
+    for (SkeletonNode& node : organism.nodes) {
+      if (node.plan == nullptr && std::find(buds.begin(), buds.end(), node.id) == buds.end()) {
+        node.plan = read;
+      }
+    }
+  }
+  // The budding cell's own plan (D123), not the organism's: a grafted cell buds its donor's.
   GenomeCopyReport report;
-  Genome genome = copyGenomeWithEntropy(germline, rng, options.copyRates, placenta, &report);
+  const Genome& source = *organism.findNode(cellId)->plan;
+  Genome genome = copyGenomeWithEntropy(source, rng, options.copyRates, placenta, &report);
+  // Its lineage (D129): one generation on from the budding cell's plan, that plan its parent; its
+  // own world id is given by the world's identity pass (Identity.hpp).
+  genome.lineage = PlanLineage{source.lineage.generation + 1, 0, source.lineage.planId};
   unseated = report.lociUnseated > 0;
   normaliseBuildOrder(genome);
   return genome;
@@ -620,17 +779,18 @@ Genome budGenome(const Organism& organism, Rng& rng, const ParthenogenesisPassOp
 
 // Build the factory (D33) at `socket` of `hubId` from the bud's genome: the placenta and its cord
 // (an axon with its bone) there. The caller checked the site and paid the build cost (the flat
-// step cost for the placenta and `cordMass` for the cord, D84); the placenta starts with
-// `placentaStore` (booked as its birth credit).
+// step cost and `mass.capacities` for the placenta, D128, and `mass.cord` for the cord, D84); the
+// placenta starts with `placentaStore` (booked as its birth credit).
 void placeBudAt(Organism& organism, std::uint32_t hubId, std::uint8_t socket, Genome genome,
                 float cellSize, std::uint64_t simTick, std::vector<std::uint8_t> placentaStore,
-                std::uint32_t cordMass, bool unseated) {
+                PlacentaMass mass, bool unseated) {
   SkeletonNode* hub = organism.findNode(hubId);
   BudState bud;
   bud.unseatedCell = unseated;
   bud.hubNodeId = hubId;
   bud.startTick = simTick;
   bud.genome = std::move(genome);
+  bud.plan = std::make_shared<const Genome>(bud.genome);  // the zygote (D123)
   // The genome builds its own factory (D33): cord and placenta come from the bud's genome.
   const FruitingGenes& factory = bud.genome.fruiting;
   bud.builtNodeIds.assign(bud.genome.morphology.loci.size(), 0u);
@@ -643,37 +803,20 @@ void placeBudAt(Organism& organism, std::uint32_t hubId, std::uint8_t socket, Ge
   float placentaX = 0.0f;
   float placentaZ = 0.0f;
   socketGrowthSpot(organism, hubId, socket, restLength, placentaX, placentaZ);
-  SkeletonNode placenta;
+  SkeletonNode placenta = placentaCell(factory);
   placenta.id = organism.freshNodeId();
-  stem::bookCellStructure(placenta, kParthenogenesisStepBasalCost);
-  placenta.neuron = NeuronType::None;  // undifferentiated stem cell
-  placenta.alive = true;
-  placenta.activationBias = factory.placenta.cell.activationBias;
-  placenta.stemStateFuelWeight = factory.placenta.cell.stemStateFuelWeight;
-  placenta.tasteRadiusFactor = factory.placenta.cell.tasteRadiusFactor;
-  placenta.senseConeDirection = factory.placenta.cell.senseConeDirection;  // D94: carried, inert
-  placenta.senseConeHalfAngle = factory.placenta.cell.senseConeHalfAngle;
-  placenta.senseConeRangeFactor = factory.placenta.cell.senseConeRangeFactor;
-  placenta.energyRegister = factory.placenta.cell.energyRegister;
-  // Its socket types (D71): the genome's placenta genes, and the build plan's junctions: the
-  // socket its cord ends in and the socket toward the child's first cell, the only cell it feeds
-  // (D89; plannedPlacentaSockets). The feed junction carries nothing until that cell exists (an
-  // empty junction moves nothing); the feed axon is then seated in it.
-  placenta.socketTypes = factory.placenta.cell.socketTypes;
+  // Its step cost and its capacities (D128), held as its structural mass (D55).
+  stem::bookCellStructure(placenta, kParthenogenesisStepBasalCost + mass.capacities);
+  placenta.plan = bud.plan;  // built from the bud's plan, it carries it (D123)
   // It counts from its cord (D98): its socket 0 faces the hub, back along the cord, in the bud
-  // genome's hand. So the plan's sockets (cord 0, feed 4) are its own whatever bud site the cord
-  // leaves, and the feed drive seeded on socket 4 always drives the feed (QA M1).
+  // genome's hand. So the plan's sockets (cord 0, the feed socket its plan gives, D122) are its
+  // own whatever bud site the cord leaves, and the feed drive seeded on the feed socket stays on
+  // it through any socket-count change (QA M1, M-1).
   const float cordTurn = socketLinkTurn(cellSocketFrame(*hub), socket);
   setCellSocketFrame(placenta,
                      SocketFrame{normalizeAngle(cordTurn + kPi), bud.genome.organism.handedness});
   PlacentaSockets planned;
   plannedPlacentaSockets(bud.genome, planned);
-  if (planned.cord < placenta.socketTypes.size()) {
-    placenta.socketTypes[planned.cord] = SocketType::Junction;
-  }
-  if (planned.feed < placenta.socketTypes.size()) {
-    placenta.socketTypes[planned.feed] = SocketType::Junction;
-  }
   bud.placentaFeedSocket = planned.feed;
   placenta.stemStoreCapacity = static_cast<std::uint32_t>(
       std::max(1L, std::lround(factory.placenta.storeCapacity)));
@@ -696,7 +839,7 @@ void placeBudAt(Organism& organism, std::uint32_t hubId, std::uint8_t socket, Ge
   cord.boneMuscle = false;
   cord.srcSocket = socket;
   cord.dstSocket = planned.cord;  // the plan's (kNoSocket: seated at the placenta by addNeuralAxon)
-  cord.structuralMass = cordMass;  // the axon and its bone, priced by the cord's length (D84)
+  cord.structuralMass = mass.cord;  // the axon and its bone, priced by the cord's length (D84)
 
   organism.nodes.push_back(std::move(placenta));
   bud.cordAxonId = organism.addNeuralAxon(cord).id;
@@ -739,7 +882,7 @@ bool initiateBud(Organism& organism, std::uint32_t computerId, float cellSize,
     return false;
   }
   bool unseated = false;
-  Genome genome = budGenome(organism, rng, options,
+  Genome genome = budGenome(organism, computerId, rng, options,
                             PlacentaPlan{true, static_cast<std::uint8_t>(slot)}, unseated);
   if (genome.morphology.loci.empty()) {
     return false;
@@ -752,17 +895,19 @@ bool initiateBud(Organism& organism, std::uint32_t computerId, float cellSize,
     return false;
   }
   // Test-only start: the hub pays the build cost directly, held as structural mass (D55), priced
-  // by the bud genome's cord length (D84); the most it can cost must be there.
-  if (hub->store.size() < placentaBuildCeiling(cordLength)) {
+  // by the bud genome's cord length (D84) and its placenta's capacities (D128); the most it can
+  // cost must be there.
+  if (hub->store.size() < placentaBuildCeiling(genome.fruiting)) {
     return false;
   }
-  const std::uint32_t cordMass =
-      drawCordMass(cordLength, rng, computerId, static_cast<std::uint8_t>(slot));
-  if (!stem::tryBuildFromCell(organism, *hub, kParthenogenesisStepBasalCost + cordMass)) {
+  const PlacentaMass mass =
+      drawPlacentaMass(genome.fruiting, rng, computerId, static_cast<std::uint8_t>(slot));
+  if (!stem::tryBuildFromCell(organism, *hub,
+                              kParthenogenesisStepBasalCost + mass.cord + mass.capacities)) {
     return false;
   }
   placeBudAt(organism, computerId, static_cast<std::uint8_t>(slot), std::move(genome), cellSize,
-             simTick, {}, cordMass, unseated);
+             simTick, {}, mass, unseated);
   return true;
 }
 
@@ -774,16 +919,17 @@ bool tryBuildPlacentaFromSac(Organism& organism, std::size_t sacIndex, const Bar
   }
   const BudSac& sac = organism.sacs[sacIndex];
   const SkeletonNode* cell = organism.findNode(sac.cellId);
-  // The most the placenta can cost on the body's cord length (D84) must be in the sac; the bud
-  // genome's own cord length is priced below, after the copy.
-  if (sac.store.size() < placentaBuildCeiling(placentaBoneLength(organism)) || !liveCell(cell) ||
+  // The most the placenta can cost by the body's factory genes (D84: its cord length; D128: its
+  // capacities) must be in the sac; the bud genome's own are priced below, after the copy.
+  if (sac.store.size() < placentaBuildCeiling(organism.fruiting) || !liveCell(cell) ||
       organism.nodes.size() + 1 >= kOrganismCellCeiling ||
       !budSiteEligible(organism, *cell, sac.socket, world, cellSize,
                        placentaBoneLength(organism))) {
     return false;
   }
   bool unseated = false;
-  Genome genome = budGenome(organism, rng, options, PlacentaPlan{true, sac.socket}, unseated);
+  Genome genome =
+      budGenome(organism, sac.cellId, rng, options, PlacentaPlan{true, sac.socket}, unseated);
   if (genome.morphology.loci.empty()) {
     return false;
   }
@@ -795,12 +941,13 @@ bool tryBuildPlacentaFromSac(Organism& organism, std::size_t sacIndex, const Bar
   if (!socketAvailableForGrowth(organism, sac.cellId, sac.socket, cordLength, cellSize)) {
     return false;
   }
-  // Priced by that cord length (D84): the most it can cost must be in the sac.
-  if (sac.store.size() < placentaBuildCeiling(cordLength)) {
+  // Priced by that cord length (D84) and the placenta's capacities (D128): the most it can cost
+  // must be in the sac.
+  if (sac.store.size() < placentaBuildCeiling(genome.fruiting)) {
     return false;
   }
-  const std::uint32_t cordMass = drawCordMass(cordLength, rng, sac.cellId, sac.socket);
-  const std::size_t buildCost = kParthenogenesisStepBasalCost + cordMass;
+  const PlacentaMass mass = drawPlacentaMass(genome.fruiting, rng, sac.cellId, sac.socket);
+  const std::size_t buildCost = kParthenogenesisStepBasalCost + mass.cord + mass.capacities;
   // The sac's build cost becomes the placenta's and the cord's structure; the rest is the
   // placenta's store.
   BudSac taken = std::move(organism.sacs[sacIndex]);
@@ -808,20 +955,21 @@ bool tryBuildPlacentaFromSac(Organism& organism, std::size_t sacIndex, const Bar
   std::vector<std::uint8_t> rest(taken.store.begin() + static_cast<std::ptrdiff_t>(buildCost),
                                  taken.store.end());
   placeBudAt(organism, taken.cellId, taken.socket, std::move(genome), cellSize, simTick,
-             std::move(rest), cordMass, unseated);
+             std::move(rest), mass, unseated);
   return true;
 }
 
 int settleBudSacs(Organism& organism, EnergonField& field, std::uint64_t simTick, Rng& rng) {
+  // An unfed sac no longer decays by a rule of its own (forgetTicks): it leaks away (D70,
+  // stem::push). Only a sac whose cell or socket is gone is dissolved here.
+  (void)simTick;
   int released = 0;
-  const auto forget = static_cast<std::uint64_t>(std::max(1.0f, organism.forgetTicks));
   for (std::size_t i = organism.sacs.size(); i-- > 0;) {
     const BudSac& sac = organism.sacs[i];
     const SkeletonNode* cell = organism.findNode(sac.cellId);
     const bool gone = !liveCell(cell) || !socketEmpty(organism, sac.cellId, sac.socket) ||
                       cell->socketTypes[sac.socket] != SocketType::BudSite;
-    const bool unfed = simTick >= sac.lastFedTick + forget;
-    if (gone || unfed) {
+    if (gone) {
       stem::releaseSac(organism, i, field, rng);
       ++released;
     }
@@ -898,14 +1046,14 @@ bool tryBuildStep(Organism& organism, std::size_t budIndex, Rng& rng, bool* bloc
         planned.genes != nullptr ? *planned.genes : bud.genome.fruiting.placenta.feedAxon, src,
         dst);
     if (planned.genes == nullptr) {
-      // The feed axon's sockets are seated where it lands (not genes); its bone runs along
-      // the cord, placenta -> cell (its direction from the placenta).
+      // The feed axon (D122): its bone is its gene's rest length along its planned socket, in the
+      // placenta's own count (placenta -> cell); its sockets are seated below.
       axon.srcSocket = kNoSocket;
       axon.dstSocket = kNoSocket;
-      axon.boneRestLength = nominalBoneLength(kWorldCellSize);
+      axon.boneRestLength = plan.restLength;
       axon.boneAngle = 0.0f;
       if (const SkeletonNode* p = target.findNode(placentaId)) {
-        axon.boneAngle = linkToLocalTurn(cellSocketFrame(*p), plan.feedTurn);
+        axon.boneAngle = socketLocalTurn(bud.placentaFeedSocket, socketCount(*p));
       }
     }
     // A plan axon's bone is written in its source cell's frame (D98): it is built as it is.
@@ -998,6 +1146,7 @@ bool tryBuildStep(Organism& organism, std::size_t budIndex, Rng& rng, bool* bloc
   cell.worldX = cellX;
   cell.worldZ = cellZ;
   cell.worldY = cellY;
+  cell.plan = bud.plan;  // a cell built by a placenta carries its bud's plan (D123)
 
   // Room (GrowthPlacement.hpp) for the cell itself (D67): the cell and its seat (its bones to
   // the cell it is placed off) in place, against every collider of the body as it is. With no
@@ -1043,23 +1192,34 @@ bool tryBuildStep(Organism& organism, std::size_t budIndex, Rng& rng, bool* bloc
     }
   }
   const std::vector<float> axonCosts = stepAxonCosts(plan, seatedLengths);
-  if (placenta->store.size() < stepCostCeiling(axonCosts) + plan.share) {
+  // Its capacities (D125, D126; D112's gape among them): kParthenogenesisStepBasalCost x their
+  // size (capacity::specialtySize, the register the plan wires), on top of the cell's own step
+  // cost.
+  const float capacityCost = capacity::specialtyBuildCost(
+      cell, capacity::plannedRegisterSlots(bud.genome, locus.nodeId, cell));
+  if (placenta->store.size() <
+      stepCostCeiling(axonCosts) + static_cast<std::uint32_t>(std::ceil(capacityCost)) + plan.share) {
     return false;
   }
   // Whole bytes by stochastic rounding (exact mean), on a stream forked from the pass's by the
   // new cell, so no other draw of the pass moves.
   std::vector<std::uint32_t> masses(axonCosts.size(), 0u);
   std::uint32_t cost = kParthenogenesisStepBasalCost;
+  std::uint32_t capacityMass = 0;
   {
     Rng costRng = rng.fork(cellId);
     for (std::size_t j = 0; j < axonCosts.size(); ++j) {
       masses[j] = costRng.roundStochastic(axonCosts[j]);
       cost += masses[j];
     }
+    // The capacities last on the same stream (no axon's draw moved), where the gape was drawn.
+    capacityMass = capacityCost > 0.0f ? costRng.roundStochastic(capacityCost) : 0u;
+    cost += capacityMass;
   }
 
   stem::tryBuildFromCell(organism, *placenta, cost);
-  stem::bookCellStructure(cell, kParthenogenesisStepBasalCost);
+  // The cell and its capacities (D125), held as its structural mass (D55).
+  stem::bookCellStructure(cell, kParthenogenesisStepBasalCost + capacityMass);
   cell.ledgerBirthIn = birthTransfer(organism, *placenta, cell.store, plan.share, feedLength, rng);
   cell.storeBytesPriorTick = cell.store.size();
   // The step as the trial grew it, in plan order (each axon a fresh id of this body; its
@@ -1295,7 +1455,8 @@ int reabsorbDeadColonyPlacentas(Organism& organism, std::vector<Organism>& newbo
   eraseNodesAndEdges(organism, dead);
   // The placenta held the two bodies together.
   const int split = splitBodyIntoPieces(organism, newborns, world, cellSize, heightScale, simTick,
-                                        nextOrganismId, field, rng);
+                                        nextOrganismId, field, rng,
+                                        OrganismOrigin::ColonySeparation);
   organism.kinematicStateStale_ = true;
   assignRootAndComputer(organism);
   organism.kinematicsSkeletonScratchValid_ = false;
@@ -1305,20 +1466,26 @@ int reabsorbDeadColonyPlacentas(Organism& organism, std::vector<Organism>& newbo
 int splitBodyIntoPieces(Organism& organism, std::vector<Organism>& newborns,
                         const BarrenWorld& world, float cellSize, float heightScale,
                         std::uint64_t simTick, std::uint32_t& nextOrganismId,
-                        EnergonField& field, Rng& rng) {
+                        EnergonField& field, Rng& rng, OrganismOrigin kind) {
   // A body in two pieces is two bodies: every piece without the root leaves as an organism of
   // its own, with the cells (stores, ledgers, genes), bones and axons it holds and the organism
   // genes of the body. Axons between pieces (none: an axon is a bone, so it would join them)
   // are cut. Energy moves with the cells; none is made or lost. A piece of dead cells only is
   // discarded (its stores went with its deaths).
+  // Any split ends the old organism (D129, Paul 2026-11-29): every piece that goes on, the root's
+  // included, is a new organism with a new id, in piece order (no piece privileged), recording
+  // the organism it came from, how and when. A body that only sheds dead tissue goes on as itself.
   int split = 0;
   const std::vector<std::vector<std::uint32_t>> pieces = bodyPieces(organism);
   if (pieces.size() <= 1) {
     return 0;
   }
+  const std::uint32_t oldId = organism.id;
+  std::uint32_t rootNewId = 0;
   {
     for (const std::vector<std::uint32_t>& piece : pieces) {
       if (std::find(piece.begin(), piece.end(), organism.rootNodeId) != piece.end()) {
+        rootNewId = nextOrganismId++;
         continue;
       }
       const std::unordered_set<std::uint32_t> ids(piece.begin(), piece.end());
@@ -1328,7 +1495,12 @@ int splitBodyIntoPieces(Organism& organism, std::vector<Organism>& newborns,
       Organism part = organism;  // organism genes, harness switches, fruiting genes
       part.id = nextOrganismId++;
       part.createdAtTick = simTick;
-      part.ledgerHeat = 0;
+      part.parentOrganismId = oldId;
+      part.origin = kind;
+      part.originTick = simTick;
+      part.ledgerEntropy = 0;
+      part.emissions.clear();       // what is on its way to the water stays with the body it left
+      part.queuedImpulses.clear();  // and so does the thrust its flagella queued
       part.ledgerReleasedToField = 0;
       part.ledgerEndowment = 0;
       part.ledgerFromField = 0;
@@ -1386,6 +1558,12 @@ int splitBodyIntoPieces(Organism& organism, std::vector<Organism>& newborns,
       newborns.push_back(std::move(part));
       ++split;
     }
+  }
+  if (split > 0 && rootNewId != 0) {
+    organism.id = rootNewId;
+    organism.parentOrganismId = oldId;
+    organism.origin = kind;
+    organism.originTick = simTick;
   }
   assignRootAndComputer(organism);
   organism.kinematicsSkeletonScratchValid_ = false;
@@ -1454,9 +1632,9 @@ ReproductionPassReport tickParthenogenesisPass(std::vector<Organism>& population
                                                         heightScale, simTick, nextOrganismId,
                                                         field, tissueRng);
 
-    // Bud sacs (push v2): a sac whose socket is no longer empty, whose cell is gone, or that has
-    // gone unfed for the organism's forgetting time decays; a sac that holds the
-    // placenta's build cost at an eligible site builds the placenta there.
+    // Bud sacs (push v2): a sac whose socket is no longer empty or whose cell is gone is dissolved
+    // (an unfed one leaks away, D70, stem::push); a sac that holds the placenta's build cost at an
+    // eligible site builds the placenta there.
     report.sacsDecayed += settleBudSacs(organism, field, simTick, tissueRng);
     {
       Rng initRng = world.random().stream(engine::core::random::derive(

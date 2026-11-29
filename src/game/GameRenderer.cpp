@@ -68,18 +68,14 @@ void appendBlobStreak(std::vector<EnergonVertex>& verts, const EnergonBlob& blob
   float b = (tb + hb) * 0.5f;
 
   float alpha = std::min(1.0f, std::max(0.08f, blob.ttl / 50.0f));
-  if (blob.origin == evolab::EnergonOrigin::Fragment) {
-    r = std::min(1.0f, r * 0.35f + 0.65f);
-    g *= 0.15f;
-    b *= 0.10f;
-    alpha = std::min(1.0f, alpha + 0.35f);
-  } else if (blob.grounded && !blob.onWet) {
+  // Colour is worth only (Paul, 2026-11-29: energon is energon): no tint by origin.
+  if (blob.grounded && !blob.onWet) {
     const float grey = 0.35f + 0.15f * byteNorm;
     r = grey * 0.6f + r * 0.4f;
     g = grey * 0.6f + g * 0.4f;
     b = grey * 0.6f + b * 0.4f;
     alpha *= 0.65f;
-  } else if (blob.onWet && blob.origin != evolab::EnergonOrigin::Fragment) {
+  } else if (blob.onWet) {
     r += 0.08f * byteNorm;
     g += 0.06f * byteNorm;
     alpha = std::min(1.0f, alpha + 0.15f);

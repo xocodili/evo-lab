@@ -191,7 +191,7 @@ struct Room {
     evolab::initializeArticulatedSpawnPose(o, world, kCell, kHeight, o.heading);
     return o;
   }
-  evolab::Organism* camper() { return population.findById(camperId); }
+  evolab::Organism* camper() { return population.findByLineage(camperId); }
   void step() {
     world.tick();
     energon.tick(world, 1.0f, kCell, kHeight, 1);
@@ -277,14 +277,27 @@ void requireKiteOfHand(const evolab::Organism& o, const Genome& kite, float mirr
       CHECK(node.socketTypes[s] == kBodyFrameTypes.at(cell)[k]);
     }
     // Register routing to the same physical neighbours: a driven socket holds an outbound axon
-    // to a neighbour of the type its seed drives, and an empty socket is not driven.
+    // to a neighbour of the type its seed drives, and an empty socket is not driven, but for the
+    // gen-0 emission sockets (D74, D107: the actuator's flagellum and the two waste vents beside
+    // it, driven at the gen-0 seed; derived from the authoring table, in the cell's own count,
+    // which the mirror keeps).
     for (const evolab::RegisterTemplate& t : node.energyRegister.templates) {
       for (std::uint8_t s = 0; s < evolab::kRegisterSocketCount; ++s) {
         const bool wired = std::any_of(o.neuralAxons.begin(), o.neuralAxons.end(),
                                        [&](const evolab::NeuralAxon& a) {
                                          return a.srcNodeId == cell && a.srcSocket == s;
                                        });
-        if (!wired) {
+        if (wired) {
+          continue;
+        }
+        const std::uint8_t seed = evolab::testsupport::gen0EmissionSeedDrive(cell, s);
+        const bool emission = seed > 0;
+        if (emission) {
+          // A valve is a level (D116): the seed 0.066 is level 4, and the spawn jitter (x 1 +- 3%,
+          // rounded to the nearest level) cannot move a level 4 (3.88 .. 4.12).
+          CHECK(seed == evolab::valveLevel(evolab::kPushFlagellumDriveSeed));
+          CHECK(t.drive[s] == seed);
+        } else {
           CHECK(t.drive[s] == 0.0f);
         }
       }
@@ -421,7 +434,7 @@ TEST_CASE("frames 3: QA M1 is gone: a moved bud site still feeds the child's fir
     o.findNode(C)->socketTypes[site] = B;
     o.fruiting.cord.exitSocket = site;
     for (evolab::RegisterTemplate& t : o.findNode(C)->energyRegister.templates) {
-      t.drive[site] = 1.0f;
+      t.drive[site] = evolab::valveLevel(1.0f);
     }
     o.findNode(C)->startingStoreGene = 20000.0f;
     // The placenta's genes, as the gen-0 seed wrote them: cord junction 0, feed junction 4, the

@@ -1,7 +1,6 @@
 #include "sim/CellConstants.hpp"
 #include "sim/EnergonString.hpp"
 
-#include "sim/CloacaSignal.hpp"
 #include "sim/EnergonInformation.hpp"
 
 #include <algorithm>
@@ -111,32 +110,9 @@ std::uint64_t energonPackRawBytes(const std::uint8_t* bytes, int count) {
   return packed;
 }
 
-float energonWetTtlScaleForBlob(const EnergonBlob& blob) {
-  switch (blob.origin) {
-    case EnergonOrigin::Fragment:
-    case EnergonOrigin::Waste:
-      return kEnergonFragmentTtlScale;
-    case EnergonOrigin::Cloaca:
-      switch (cloacaBandFromBlob(blob)) {
-        case CloacaBand::Distress:
-          return kEnergonTtlDistressScale;
-        case CloacaBand::Baseline:
-          return kEnergonTtlBaselineScale;
-        case CloacaBand::Mate:
-          return kEnergonTtlMateScale;
-        default:
-          return kEnergonTtlBaselineScale;
-      }
-    case EnergonOrigin::Signal:
-      return kEnergonTtlBaselineScale;
-    case EnergonOrigin::Sunfall:
-    default:
-      return 1.0f;
-  }
-}
-
 float energonWetTtlSeconds(const EnergonBlob& blob, const EnergonConfig& config, float ttlScale) {
-  return config.ttlWetSeconds * energonWetTtlScaleForBlob(blob) * ttlScale;
+  (void)blob;
+  return config.ttlWetSeconds * ttlScale;
 }
 
 float energonDryTtlSeconds(const EnergonBlob& blob, const EnergonConfig& config, float ttlScale) {

@@ -95,6 +95,15 @@ inline constexpr std::uint8_t kComputerBudSiteSocketSeed = 2;
 // every junction toward a cell it will build at the computer's hungry drive
 // (kPushComputerHungryDriveSeed, 1.0); every other drive is kPushEmptySocketDriveSeed (0). No
 // constant of its own.
+// The flagellum (D74, gen-0 seed under D68, made up, for the seed search to replace): the gen-0
+// actuator's templates drive its flagellum socket at this (authored in gen0KiteGenome's
+// body-frame table). Chosen so the thrust matches the retired hand-built stroke: that stroke spent
+// activation x kActuatorStrokeCostPerTick units (the actuator's bias seed 0.35: 0.7 a tick) at
+// kActuatorTranslationEta (0.12) into thrust; the flagellum turns kFlagellumThrustEfficiency (0.02)
+// of what it is driven into thrust, so the same push needs 0.7 x 0.12 / 0.02 = 4.2 units a tick,
+// drive x kAxonChannelCapacity (64): 4.2 / 64 = 0.066. The gen-0 kite's two waste vents beside it
+// (D107) take the same seed (no number of their own).
+inline constexpr float kPushFlagellumDriveSeed = 0.066f;
 // Per-cell state-byte fuel weight: the perceptor's is tilted towards its own fill (other cells
 // keep kStemStateFuelWeightSeed).
 inline constexpr float kStemStateFuelWeightSeedPerceptor = 0.8f;  // gen-0 seed, approved by Paul 2026-11-25

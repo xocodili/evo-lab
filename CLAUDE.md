@@ -23,7 +23,7 @@ Phases there are approved one at a time by Paul. Do not start a phase without th
 
 ```powershell
 cmake -B build -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release
-cmake --build build --target evo-lab evo-lab-tests
+cmake --build build --target evo-lab evo-lab-tests evo-lab-search
 cd build
 .\tests\evo-lab-tests.exe "[gate1]"      # fast parts and laws: every agent, every change (~15 s)
 .\tests\evo-lab-tests.exe "[gate2]"      # clean-room life-scale runs: once per wave of merges
@@ -48,6 +48,7 @@ CSVs to the working directory. Protocol and gate table: [tests/TEST_PLAN.md](tes
 | `engine/core/<module>/` | Reusable game engine, one target per module mirroring the C++ namespace `engine::core::<module>`: `collision` (circle and capsule colliders, spatial-hash broad phase, discrete and continuous narrow phase, contact list, resolution helpers; std only), `kinematics` (articulated bodies, FK; std only, links `collision`), `time` (fixed-step clock), `random` (world seed -> tick seed -> keyed streams; std only), `gfx` (OpenGL, camera, text, sprites). `engine::core` = umbrella. No simulation code. |
 | `platform/` | SDL window/input layer (used by `engine::core::gfx` and the app) |
 | `tests/unit/` | Catch2 tests (`evo-lab-tests`); layers and gates in `tests/TEST_PLAN.md` |
+| `src/harness/` | Test and search harnesses: clean rooms, life rungs, the stage-1 seed search (`evo-lab-search`, D106, D130) |
 | `tests/support/` | Test-only helpers (world state hashes, sockets derived from the genome) |
 | `tools/bench/` | Ad-hoc benchmark and probe sources (not built by CMake) |
 | `docs/` | Design notes, specs, research log |
@@ -57,7 +58,7 @@ CSVs to the working directory. Protocol and gate table: [tests/TEST_PLAN.md](tes
 
 - **Camper**: the CAMP organism (Perceptor, Mouth, Computer, Actuator). This is the only name for
   organisms; the old name was retired on 2026-10-20, so don't reintroduce it in code, tests or docs.
-  Energon is food, not a camper.
+  A camper is a body with all four cell types alive. Energon is food, not a camper.
 - **Gen-0 morphology** is the **kite** (diamond, D79, 2026-11-27): mouth forward (north),
   perceptor west, computer east, actuator south; every pair wired one axon each way (12 axons, each
   a bone), every bone held (four sides 1.26, diagonals M–A and P–C 1.78); built from its genome
@@ -76,7 +77,7 @@ CSVs to the working directory. Protocol and gate table: [tests/TEST_PLAN.md](tes
   source cell's socket 0) and the sense cone are all in that count. Turn a socket or bone into a
   direction only through `localToLinkTurn` (`socketLinkTurn`, `axonBoneLinkTurn`); never write a
   body-frame socket literal in code or tests (derive it: `tests/support/GenomeDerived.hpp`). In the
-  kite's own counts: M: C 3, A 4, P 5; A: M 0, C 1, flagellum 4, P 7; P: M 0, C 1, A 2; C: M 0,
+  kite's own counts: M: C 3, A 4, P 5; A: M 0, C 1, vents 3 and 5, flagellum 4, P 7; P: M 0, C 1, A 2; C: M 0,
   bud site 3, A 6, P 7 (derived by `gen0KiteGenome` from its body-frame authoring table; the
   tests derive them too, never pin them).
 - **Energon**: the byte-string food substrate.

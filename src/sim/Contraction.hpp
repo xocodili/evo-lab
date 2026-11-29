@@ -16,10 +16,13 @@
 // - A bundle (the bone pair, D52) averages its fibres: the pair's target length is its rest
 //   length less the mean of its fibres' shortening (each fibre's rest length x its contraction),
 //   so equal fibres give rest x (1 - mean contraction). Twins and the reverse axon each count.
-// - Two cells joined by a bone are solid (D47): the target never goes below the distance at
-//   which its two cells touch (one cell diameter, the collision geometry; not a new constant). On
-//   the kite that leaves a side (1.23-1.27) about 2-6% to shorten and a diagonal (1.74-1.78) up
-//   to about 31-33%.
+// - The target is the full shortening (no floor; D109, 2026-11-29). Two cells joined by a bone
+//   are still solid (D47): where the target would press them into each other, the body solve's
+//   excluded volume wins (engine BodyCollision.hpp: the solve holds a bone at no less than its
+//   own two cells' contact), and the bone ends strained against its cells. On the kite a side
+//   (1.23-1.27) is 2-6% longer than a cell diameter, so a side asking for more than that is
+//   stopped at its cells' contact (the held frame keeps it a little above); a diagonal
+//   (1.74-1.78) has room for all of a third.
 // - The target is applied 1:1 every tick (no lag): the body's bone solve (tree edges by FK, loop
 //   bones by the held projection) pulls the bone toward it. Length-tension is not modelled.
 //   The push runs after the body step in the tick (CellPopulation::tick), so the next body step
@@ -40,8 +43,8 @@ float fibreDrive(const NeuralAxon& axon);
 float fibreContraction(const NeuralAxon& axon);
 // The target length of the bone pair joining cells a and b whose bundle's mean rest length is
 // `restLength` (SkeletonLink::restLength): restLength less the mean shortening of the pair's
-// seated fibres (the axons buildBoneGraph averages), no shorter than its two cells' contact.
-// Exactly restLength when nothing contracts.
+// seated fibres (the axons buildBoneGraph averages); it may be shorter than its two cells'
+// contact (the body solve's excluded volume then wins). Exactly restLength when nothing contracts.
 float bondTargetLength(const Organism& organism, std::uint32_t a, std::uint32_t b,
                        float restLength);
 

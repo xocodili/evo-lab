@@ -168,11 +168,24 @@ void CellPopulation::seedOnWetTerrain(
     }
     organisms_.push_back(std::move(organism));
   }
+  stampAndRecord();  // D129
+}
+
+void CellPopulation::stampAndRecord() {
+  stampIdentities(organisms_, identity_);
+  for (const Organism& organism : organisms_) {
+    const SkeletonNode* root = organism.findNode(organism.rootNodeId);
+    if (root != nullptr && root->uid != 0) {
+      rootCellOf_[organism.id] = root->uid;
+    }
+  }
 }
 
 void CellPopulation::clear() {
   organisms_.clear();
   nextId_ = 1;
+  identity_ = {};
+  rootCellOf_.clear();
   retired_ = {};
 }
 
@@ -286,6 +299,7 @@ bool CellPopulation::seedCamperAt(const BarrenWorld& world, float cellSize, floa
   organism.landAdjacent =
       organismLandAdjacent(world, organism.rootWorldX(), organism.rootWorldZ(), cellSize);
   organisms_.push_back(std::move(organism));
+  stampAndRecord();  // D129
   return true;
 }
 
@@ -306,6 +320,7 @@ bool CellPopulation::seedGenomeAt(const BarrenWorld& world, float cellSize, floa
   organism.landAdjacent =
       organismLandAdjacent(world, organism.rootWorldX(), organism.rootWorldZ(), cellSize);
   organisms_.push_back(std::move(organism));
+  stampAndRecord();  // D129
   return true;
 }
 
@@ -327,6 +342,13 @@ void CellPopulation::seedGenomes(const BarrenWorld& world, float cellSize, float
       },
       false);
 }
+
+namespace {
+// The emission phase's own stream per organism (a stream key, not a tunable; D11).
+constexpr std::uint64_t kSaltEmission = 0xE3155105ULL;
+// The shear pass's own stream per organism (D124), forked per axon by its id.
+constexpr std::uint64_t kSaltShear = 0x5E4A2B0EULL;
+}  // namespace
 
 void CellPopulation::tick(const BarrenWorld& world, EnergonField& energon, float cellSize,
                           float heightScale, float sunIntensity) {
@@ -407,10 +429,34 @@ void CellPopulation::tick(const BarrenWorld& world, EnergonField& energon, float
   energon.syncMouthAttachments(organisms_, world, cellSize, heightScale);
   energon.pruneMouthAnchors(organisms_, cellSize);
 
+  // Shearing (D124): once every body has moved (its own bone solve and the shore's; the shove is
+  // rigid and stretches no bone), every bone under tension breaks with chance kEntropyRate x its
+  // strain, on a stream per axon (the body's shear stream forked by the axon's id). A broken axon
+  // goes before the push and its holdings go into the water; a body left in pieces is split by
+  // the dead-tissue pass at the end of the tick (D55's split).
+  lastShear_ = ShearPassReport{};
+  for (const std::size_t i : byId) {
+    Organism& organism = organisms_[i];
+    if (organism.alive) {
+      const Rng shearBase =
+          world.random().stream(engine::core::random::derive(organism.id, kSaltShear));
+      const stem::ShearReport sheared = stem::shearBones(organism, energon, shearBase);
+      lastShear_.bonesBroken += sheared.bonesBroken;
+      lastShear_.bodiesSheared += sheared.bonesBroken > 0 ? 1 : 0;
+      lastShear_.structureReleased += sheared.structureReleased;
+    }
+  }
+
   for (const std::size_t i : byId) {
     Organism& organism = organisms_[i];
     if (organism.alive) {
       stem::push(organism, simTick, streams[i]);  // register push v2 (D57)
+      // The emission phase (D70, D73, D74, D101-D103, D107): what the push sent into the water
+      // (vent tapes, open-tip bleeds, sac leaks) goes there, and a flagellum's thrust is queued
+      // for the next body step; on the body's own stream for it, so no other draw moves.
+      Rng emissionRng = world.random().stream(
+          engine::core::random::derive(organism.id, kSaltEmission));
+      stem::releaseEmissions(organism, world, energon, emissionRng);
       stem::payUpkeep(organism, energon, streams[i]);
     }
     if (organism.alive) {
@@ -458,6 +504,8 @@ void CellPopulation::tick(const BarrenWorld& world, EnergonField& energon, float
   organisms_.erase(std::remove_if(organisms_.begin(), organisms_.end(),
                                   [](const Organism& organism) { return !organism.alive; }),
                    organisms_.end());
+  // Every cell, axon and plan made this tick gets its world id (D129), in id order.
+  stampAndRecord();
 }
 
 void PopulationEnergyAudit::add(const Organism& organism) {
@@ -466,9 +514,10 @@ void PopulationEnergyAudit::add(const Organism& organism) {
   }
   held += static_cast<std::int64_t>(stem::organismStructuralMass(organism));
   held += static_cast<std::int64_t>(stem::organismSacStore(organism));  // bud sacs (push v2)
+  held += static_cast<std::int64_t>(stem::organismEmissionUnits(organism));  // to the water
   endowment += organism.ledgerEndowment;
   fromField += organism.ledgerFromField;
-  heat += organism.ledgerHeat;
+  entropy += organism.ledgerEntropy;
   toField += organism.ledgerReleasedToField;
 }
 
@@ -476,7 +525,7 @@ void PopulationEnergyAudit::add(const PopulationEnergyAudit& other) {
   held += other.held;
   endowment += other.endowment;
   fromField += other.fromField;
-  heat += other.heat;
+  entropy += other.entropy;
   toField += other.toField;
 }
 
@@ -543,6 +592,28 @@ Organism* CellPopulation::findById(std::uint32_t id) {
     }
   }
   return nullptr;
+}
+
+const Organism* CellPopulation::findByLineage(std::uint32_t id) const {
+  if (const Organism* organism = findById(id)) {
+    return organism;
+  }
+  const auto root = rootCellOf_.find(id);
+  if (root == rootCellOf_.end()) {
+    return nullptr;
+  }
+  for (const Organism& organism : organisms_) {
+    for (const SkeletonNode& node : organism.nodes) {
+      if (node.uid == root->second && node.alive) {
+        return &organism;
+      }
+    }
+  }
+  return nullptr;
+}
+
+Organism* CellPopulation::findByLineage(std::uint32_t id) {
+  return const_cast<Organism*>(static_cast<const CellPopulation&>(*this).findByLineage(id));
 }
 
 }  // namespace evolab

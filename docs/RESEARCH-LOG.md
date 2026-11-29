@@ -2941,3 +2941,56 @@ Open, in order:
 - The venting copy (built 2026-11-28 in a separate tree, not merged) collides with today's tree (fixed 8-socket push, heat ledger removal, a new gene that breaks today's saved genomes) and makes mouths eat their own excretion; it needs reworking on top of this tree and Paul's decision on how waste leaves a cell.
 
 Test state at commit: gate1 255 cases, 2 failing (spawn pose: a budded child; steric 8); gate2 22 cases, 8 failing (budding 1, continuity 1, continuity 3, growth 2, hand 5, push 8, socket 6, life 4); gate3 5 cases, all passing.
+
+### 2026-11-29 (a) — Waste, entropy and the venting physics (D107, D108, D110, D118); the world's string is 64 bytes
+
+*Built in separate copies by coding agents (venting) and merged by the integrator; agent notes in the session's work copies.*
+
+- **Entropy consumes (D107).** Every cost (basal, rent, register, sensing, signal and valve changes, the work of a flagellum or vent) and every conversion's dial loss leaves the body's ledger as one line, `ledgerEntropy` (renamed from heat; the accounting is unchanged). There is no excretion of spent costs at the cell. The venting copy of 2026-11-28 (excretion released at the cell as hot bytes of 255) was reworked onto the merged tree: mouths had eaten their own excretion on 97.7% of mouth-ticks.
+- **Vents and the flagellum (D71, D73, D74, D103).** A vent emits drive × 64 units of its cell's store a tick, less the 3% dial (entropy), as bytes in its winning template's emission pattern, energy conserved exactly (no per-byte floor, no hot remainder). Gen-0's pattern is (1, 1, 1): 0 is non-existence. Gen-0's actuator drives its flagellum on its 6 o'clock socket and two waste vents at 4:30 and 7:30 (bilateral symmetry); every other vent is sealed. The flagellum's units are entropy; 2% becomes thrust (wet only), queued for the next body step, and a one-cell wake parcel takes the equal and opposite impulse. The hand-built stroke and the tumble (a hand-authored reflex) are removed; their genes are inert.
+- **Pellets (D110, D118).** A value-1 tape laid flat was about 15 world units a vent a tick (five body lengths), and in the 60-kite world every mouth was dead by tick 500 (it chews 32 bytes worth 0.07 each for 1 unit each). Waste, open-axon bleeds and the sac leak now leave as compact pellets of up to 64 bytes, each one byte pitch long (about 9% of the kite's 3-unit body; faeces run about 6-14% of body length, derived from Yang et al. 2017). The world's string cap `kEnergonMaxBytesPerBlob` went 32 → 64 (approved by Paul) to match the axon channel: the organism evolved in a 64-byte energon world.
+- **One decay rate (D108).** Every free string in water cools one step every 3 ticks (sunfall's rate) whatever made it; the origin-based rates and the legacy Cloaca bands (`CloacaSignal.*`) are removed. A byte that rots to 0 splits its string; ligation reseals touching ends. Land decay (18x) is open (Q25).
+- **Numbers.** Ledger and field ledger drift 0 every tick. World seed 42, 3,000 ticks after pellets everywhere: 17 of 60 alive (none before bleeds became pellets: long bleed strings poisoned mouths in a cascade). Mouths still die on other kites' pellets; no births.
+
+### 2026-11-29 (b) — Prices: the mouth's gape, every specialty, sockets, the placenta (D111, D112, D117, D119, D125, D126, D128)
+
+- **The bite is a heritable gene (D111):** seed 32 bytes, real-valued with its jitter (the bite uses the rounded whole bytes), on 1..64.
+- **Every structure has a build price and an upkeep in proportion to its size (D112, D125, D126):** a capacity of S cell-equivalents costs 8 × S to build (held as structure, paid by the placenta, endowed for gen-0) and 1 × S a tick. S: gape / 32; a sense's area over the taste seed disc (stem taste, the perceptor cone); the actuator's receptor 1 (was free); a flagellum 1; a vent 0; a register slot 0.03; a socket 0.03 (build 0.24, rent unchanged). One helper, `capacity::specialtySize`, prices build, endowment and rent; the stem core stays type-blind.
+- **Gen-0 is endowed as if born (D117):** cells, bones and gape booked as a placenta would have booked them, so a gen-0 death decays like a child's. **The placenta pays for its specialties too (D128).**
+- **Numbers.** Gen-0 kite build 40 → 91 units, upkeep 9.4 → 11.4 a tick; placenta structure 8 → 18.4, sac threshold 24 → 35; placentas formed, completions and births unchanged over 2,000 bud starts. With vents sealed the gape's rent alone cut survivors at tick 6,000 from 42 to 3 (D119: the price stands; evolution must justify the gape).
+
+### 2026-11-29 (c) — Heredity: the plan lives in every cell (QA B-1, M-1, M-7; D116, D120, D121, D122, D123, D129)
+
+- **B-1 fixed:** a bud's genome is its budding cell's carried plan copied with entropy, never read off a body. Wiring drift from the plan (entropy off) 18.4% → 0 over 2,000 copies; law 6 checks 30 generations.
+- **Every cell carries its own plan (D123):** a bud is the zygote; colonies' halves and grafted cells keep and pass on their own plans (laws 7, 7b).
+- **The placenta is built from its plan (D122, QA M-1):** its feed socket is a live gene renumbered with its record; undriven feeds 8.2% → 0; about 18% of children grow swung 20-26°.
+- **Valves are 6-bit registers (D116):** levels 0..63, drive = level / 63, mutation ±1 level reflecting, a change costs 0.03 per bit flipped. The gen-0 computer's flipping now costs 0.48 a tick (was 0.09). Genome files are format `evolab.genome/2`.
+- **Power-up (D120):** a placenta-built cell pays once to switch on; gen-0 starts switched on. **Real genes are held to 6 decimals (D121).**
+- **Identity and lineage (D129):** cells and axons carry world-unique ids for life; any split gives every piece a new organism id with its parent, origin and tick; plans carry their generation (a bud's is its parent plan's + 1), id and parent id.
+- **M-7 fixed:** the use-after-free in `hand 2` and `hand 5` (ASan clean).
+
+### 2026-11-29 (d) — Bodies: excluded volume, shearing, contraction rulings (D109, D113-D115, D124)
+
+- **Excluded volume wins over the contact floor (D109):** the floor left contraction; every bone sweep in the engine solve holds a bone at no less than its two cells' contact (a literal collision-last solve made the over-held kite cycle shape every 4-5 ticks and turn).
+- **Ruled as built:** the spin fix about the root as an artefact filter (D113; the momentum-true solve with per-cell water drag is deferred, X10); the one-tick lag (D114); the normalised sigmoid (D115).
+- **Shearing (D124):** an axon's bone under tension breaks with chance 0.03 × max(0, length − rest) / rest a tick; the axon and bone detach and go to the water whole; the body splits if disconnected. The lone gen-0 kite loses its M–A diagonal around ticks 400-600 (its own fibre traffic holds it about 6% stretched); in the world every kite has lost a bone by tick 1,500. A "camper" is now a body with all four cell types alive.
+
+### 2026-11-29 (e) — Taste senses worth (D127)
+
+The receptor (stem taste and the perceptor's cone) sums each byte's value / 127.5 with the same distance attenuation and saturation, not the byte count. A 64-byte value-1 pellet at a mouth reads 0.016 (was 0.865); a sunfall string about 0.63 (unchanged). Signals are read as deviations from each axon's own recent mean, so a steady background reads as baseline (sensory adaptation already in the architecture).
+
+### 2026-11-29 (f) — Stage 1 of the seed search: tools, the first pass, and what QA found (D106, D130)
+
+- **Staged search (D106):** stage 1 is homeostasis alone, the lone clean-room kite with budding blocked by the harness fixture (genes untouched); objectives life 1 (fed every tick) and life 2 (fed 900 of each 1,800 ticks), NSGA-II over a draft gene list (`data/search/stage1-genes.json`, 490 entries, 241 searchable), target `evo-lab-search`. Life 1 now earns its pass (QA M-4: net income, the unfed control asserted to fail).
+- **Gen-0 on the full tree:** life 1 0.849 (only C regulated: P, A and M go empty on 598, 993 and 33 ticks while C holds about 186,000); life 2 0.578. One evaluation (both lives) 1.35 s on one core.
+- **Pass 1** (population 40, 40 generations, one seed, 2 threads, about 25 minutes): life 1 reached 1.0 (all four cells regulated) by generation 5; life 2 stuck at 0.75 (C's rent share scored 0 for any deficit; fed half the time the mouth eats about 30 a tick against upkeep about 22, so no genome can break even on that schedule). It narrowed the perceptor's cone (44° → 15° half-angle) and the gape (32 → 27).
+- **QA 2026-11-29 (adversarial):** blocker: the pass optimised one noise sample (the winner fails at seed 43); majors: the score rewarded low stores, the emission genes were ranged 0..63 (an integration bug), no search guards, four merge regressions (steric 5, kite 3, budding 6, socket 5), stale docs, eviction by origin and a second time-to-live sink (D108 not quite one rate), overflow booked as entropy (D107), about 54% slower per live cell. Held: constants, single charging, one pricing path, type-blind core, determinism and order laws, heredity, the bud-off fixture, ASan/UBSan, search reproducibility; yesterday's B-1, M-1, M-4, M-7 fixed.
+- **Fixes ruled (D130, D131):** several world seeds per genome scored on the worst; a graded rent share; no reward for low stores; emission genes on 1..255; search guards; overflow and refused pushes leave as waste through the vents (the vents' schedule stays: real animals shed faeces while fasting).
+
+Test state (full tree before D130/D131): gate1 291 cases, 4 failing (spawn pose, steric 5, steric 8, kite 3); gate2 23 cases, 13 failing (budding 1, 2, 6; continuity 1, 3; growth 2; hand 5; life 1, 2, 4; push 8; socket 5, 6); gate3 5 pass.
+
+### 2026-11-29 (g) — The score fixed (D130), no overflow to fix (D131), the viewer
+
+- **Score (D130):** every evaluation runs 3 clean rooms (seeds 42, 43, 44: each room's whole randomness, terrain fixed at 42), each objective the worst room. A cell's rent share is min(1, I / (O + rent)) with I and O the positive and negative per-tick net income summed over the window (1 exactly when it pays its rent, graded below). A surplus is any byte held with no debt, so stores enter the score only through who is starving; a larger reserve never scores lower. Emission-pattern genes search 1..255. Individuals with drift, a cell-ledger mismatch or a fixture leak rank last; resume refuses mismatched settings. Gen-0 worst-of-3: 0.646 / 0.622 (room 43's actuator dies at tick 29; its computer spawned with 86,864 against 175,563); pass 1's best: 0.9998 / 0.732. One evaluation 6.8-7.5 s on one thread. Pass 2 (population 40, 40 generations, 3 rooms) started.
+- **Overflow (D131):** no change needed. A bite is cut to the mouth's room and a push to the receiver's room, so nothing taken in is destroyed (QA major 7 was mistaken). The bite was room-limited on 4,609 of 5,112 food-contact ticks: a fed kite's intake is capped by its mouth's capacity.
+- **Viewer:** the HUD shows the day number and a colour legend; energon colour is worth only (the red tint for released strings is gone), so waste pellets show dim dark blue.

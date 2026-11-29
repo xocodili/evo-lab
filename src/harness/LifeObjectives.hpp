@@ -1,14 +1,18 @@
 #pragma once
 
-// The two objectives of H1 (D104, 2026-11-28; tests/TEST_PLAN.md, "The H1 objectives"):
-//   (1) rung 1: the parent alive with every cell regulated;
-//   (2) rung 4: reproductive progress graded from sac fill through placenta, build steps and
-//       birth to a child alive at a horizon, so the landscape has a slope while births are zero.
+// Life-category objectives, measured from recorded runs (tests/TEST_PLAN.md):
+//   rung 1 / rung 2 (D87, D106): every cell regulated: it pays its own upkeep from its net income,
+//       never starves (an empty store or debt) while another cell holds a surplus, and stays out
+//       of debt; no reward for low stores. The stage-1 score of the seed search (D106) is built
+//       on it (harness/Stage1.hpp);
+//   rung 4 (D104, stage 2 of D106): reproductive progress graded from sac fill through placenta,
+//       build steps and birth to a child alive at a horizon, so the landscape has a slope while
+//       births are zero.
 //
 // Recorders sample a run tick by tick (raw series, written to CSV: data first, aggregate later);
 // the objective functions read those series. They are measurement, outside the simulation: they
-// only read the population, never change it. The life tests ([life1], [life4]) and, later, the
-// seed search call them.
+// only read the population, never change it. The life tests ([life1], [life2], [life4]) and the
+// seed search (evo-lab-search) call them.
 
 #include "sim/Genome.hpp"
 
@@ -28,6 +32,7 @@ namespace evolab::harness {
 struct CellTick {
   std::uint64_t tick = 0;
   std::uint32_t cellId = 0;
+  std::uint64_t cellUid = 0;  // its world-unique id (D129; the id to follow across bodies)
   NeuronType type = NeuronType::None;
   bool alive = false;
   std::uint32_t store = 0;
@@ -41,7 +46,8 @@ struct CellTick {
   std::uint64_t senseUpkeep = 0;     // of spent: taste / the perceptor's cone
   std::uint64_t changeUpkeep = 0;    // of spent: the price of change (level bits, valves; D62)
   std::uint64_t otherIn = 0;    // birth and graft credits
-  std::uint64_t otherOut = 0;   // released, birth and graft debits, discarded, built structure
+  std::uint64_t otherOut = 0;   // released, birth and graft debits, built structure
+  std::uint64_t discarded = 0;  // over-cap pushes into it that found no room (not kept)
   std::uint32_t debt = 0;       // unpaid rent carried forward, at the end of the tick
   // Per socket, in the cell's own count (D98): bytes delivered in along axons ending there, and
   // bytes pushed out along axons leaving there. outToSacs: the rest of axonOut (into bud sacs).
@@ -71,17 +77,40 @@ public:
 private:
   struct Ledger {
     std::uint64_t ingested = 0, axonIn = 0, axonOut = 0, spent = 0, registerUpkeep = 0,
-                  senseUpkeep = 0, changeUpkeep = 0, otherIn = 0, otherOut = 0;
+                  senseUpkeep = 0, changeUpkeep = 0, otherIn = 0, otherOut = 0, discarded = 0;
   };
   std::uint32_t organismId_ = 0;
   std::vector<std::uint32_t> cellIds_;
+  std::vector<std::uint64_t> cellUids_;  // the last world id seen for each (D129)
   std::vector<NeuronType> cellTypes_;
   std::vector<Ledger> previous_;
   std::vector<CellTick> ticks_;
   std::size_t indexOf(std::uint32_t cellId, NeuronType type);
 };
 
-// The rung-1 verdict of one cell over the steady-state window (TEST_PLAN.md, "Regulated").
+// The regulation verdict of one cell over a window (TEST_PLAN.md, "Regulated"; D87, D106, D130;
+// QA 2026-11-28 M-4, QA 2026-11-29 M-1). Criteria, each read off the raw series with no threshold:
+//   alive:       alive on every recorded tick of the run;
+//   debt-free:   its unpaid rent (debtBytes) is 0 at the end of every window tick;
+//   pays rent:   its rent over the window is no more than its net income: what it kept of the
+//                food it ate and the bytes delivered into it, net of what it passed on along its
+//                axons and into sacs (ingested + axonIn - axonOut - discarded). Bytes that only
+//                recirculate round the ring add to axonIn and axonOut alike and cancel;
+//   not starving while another holds a surplus: on no window tick does it end with an empty
+//                store or in debt while another live cell of the body ends that tick holding a
+//                surplus. A surplus (D130) is any byte held with no debt: a store above 0 and no
+//                debt, i.e. the other cell is not starving itself. So the reading never depends
+//                on how large any reserve is, only on which cells are starving on that tick.
+// A large or a low store is never a criterion (D106, D130 (3): the computer's reserve is left
+// alone): with the same flows and the same cells starving on the same ticks, a body scores the
+// same whatever its reserves, and a cell whose store never empties is never penalised for it.
+//
+// The graded rent share (D130 (2)): per window tick, the cell's net income that tick x_t =
+// ingested + axonIn - axonOut - discarded; its inflow I = sum of max(0, x_t), its outflow O = sum
+// of max(0, -x_t) (so I - O = net income, and bytes that go out and back on the same tick cancel);
+// rentShare = min(1, I / (O + rent)) (1 when O + rent = 0). It is 1 exactly when the cell pays its
+// rent (I >= O + rent <=> net income >= rent) and falls smoothly toward 0 as its deficit
+// (O + rent - I, the rate its reserve drains) grows: rentShare = I / (I + deficit).
 struct CellRegulation {
   std::uint32_t cellId = 0;
   NeuronType type = NeuronType::None;
@@ -90,24 +119,36 @@ struct CellRegulation {
   std::uint64_t windowTicks = 0;  // ticks of the window it was alive in
   std::uint64_t ticksInDebt = 0;
   std::uint32_t maxDebt = 0;
-  std::uint64_t inflow = 0;   // ingested + axonIn over the window
-  std::uint64_t rent = 0;     // spent over the window
-  std::uint64_t outflow = 0;  // axonOut over the window
+  // Flows over the window.
+  std::uint64_t ingested = 0;
+  std::uint64_t axonIn = 0;
+  std::uint64_t axonOut = 0;
+  std::uint64_t discarded = 0;
+  std::int64_t netIncome = 0;    // ingested + axonIn - axonOut - discarded
+  std::uint64_t grossInflow = 0;  // ingested + axonIn (diagnostic: the pre-M-4 "inflow")
+  std::uint64_t inflow = 0;   // I: the sum over window ticks of the tick's net income where > 0
+  std::uint64_t outflow = 0;  // O: the sum of minus the tick's net income where < 0 (I - O = net)
+  std::uint64_t rent = 0;        // spent over the window
+  double rentShare = 0.0;        // min(1, I / (O + rent)): how much of its draw its income covers
+  // The store over the window.
   double meanStore = 0.0;
-  std::uint64_t ticksAtEmpty = 0;  // window ticks it ended with an empty store (diagnostic only)
+  std::uint32_t minStore = 0;
+  std::uint32_t maxStore = 0;
   std::uint32_t capacity = 0;
-  double fitStart = 0.0;      // least-squares store line at the window's first and last tick
-  double fitEnd = 0.0;
-  double trend = 0.0;         // fitEnd - fitStart
-  double projected = 0.0;     // the line one more window on
-  bool trendsEmpty = false;   // the line falls and reaches empty within one more window
-  bool anotherFills = false;  // another live cell's line rises over the window
-  // The three criteria and the verdict.
-  bool debtFree = false;      // debt 0 on every tick of the window
-  bool paysRent = false;      // rent <= inflow over the window
-  bool notDraining = false;   // not (trendsEmpty and anotherFills)
-  bool regulated = false;     // alive the whole run and all three
-  double score = 0.0;         // graded, in [0, 1]
+  std::uint64_t ticksAtEmpty = 0;   // window ticks it ended with an empty store
+  std::uint64_t ticksStarving = 0;  // window ticks with an empty store or debt
+  std::uint64_t ticksStarvedWhileSurplus = 0;  // of those: another live cell held a surplus
+  double fitStart = 0.0;  // least-squares store line at the window's first and last tick
+  double fitEnd = 0.0;    // (diagnostic only)
+  // The criteria and the verdict.
+  bool debtFree = false;
+  bool paysRent = false;
+  bool notStarving = false;
+  bool regulated = false;  // alive the whole run and all three
+  // Graded, in [0, 1]: (share of the run alive) x (share of window ticks with no debt) x (share
+  // of window ticks not starved while another held a surplus) x rentShare. 1 exactly when
+  // regulated; each criterion it misses lowers it by how far it misses (D130: never a cliff).
+  double score = 0.0;
 };
 
 struct RegulationScore {
@@ -116,12 +157,12 @@ struct RegulationScore {
   std::vector<CellRegulation> cells;
   int regulatedCells = 0;
   bool allAlive = false;
-  bool regulated = false;  // the rung-1 bar: every cell alive the whole run and regulated
-  double score = 0.0;      // mean of the cells' scores (H1 objective 1)
+  bool regulated = false;  // the rung's bar: every cell alive the whole run and regulated
+  double score = 0.0;      // mean of the cells' scores, in [0, 1]
   double worst = 0.0;      // the lowest cell score
 };
 
-// Rung 1 over [windowFirst, windowLast] (inclusive ticks) of a recorded run.
+// Regulation over [windowFirst, windowLast] (inclusive ticks) of a recorded run.
 RegulationScore rung1Regulation(const std::vector<CellTick>& ticks, std::uint64_t windowFirst,
                                 std::uint64_t windowLast);
 // A structured, printable summary (one line per cell, then the body).

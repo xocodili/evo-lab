@@ -49,6 +49,9 @@ public:
   std::uint64_t tickCount() const { return tick_; }
   // The world's randomness: a fresh tick seed every tick; consumers derive keyed streams.
   const engine::core::random::WorldRandom& random() const { return random_; }
+  // Reseed that randomness alone (the terrain and seed() stay): a test harness's room seed on a
+  // fixed tank (harness/CleanRoom.hpp, D130).
+  void reseedRandom(std::uint64_t seed) { random_.reseed(seed); }
 
   std::uint64_t seed() const { return seed_; }
 

@@ -1,19 +1,24 @@
-// Life categories 1 and 4 (tests/TEST_PLAN.md, D87), on the gen-0 kite loaded from its genome
-// file (data/genomes/gen0-kite.json, D59). Together they measure the two objectives of H1 (D104):
-// (1) the parent alive with every cell regulated (rung 1) and (2) reproductive progress graded
-// from sac fill through placenta, build steps and birth (rung 4). Objective definitions:
-// harness/LifeObjectives.hpp and TEST_PLAN.md "The H1 objectives".
+// Life categories 1, 2 and 4 (tests/TEST_PLAN.md, D87), on the gen-0 kite loaded from its genome
+// file (data/genomes/gen0-kite.json, D59).
+//   life 1 cornucopia and life 2 intermittent feeding are stage 1 of the seed search (D106,
+//   homeostasis): the clean room with budding blocked by the bud-off fixture, scored by the
+//   regulation rule (harness/LifeObjectives.hpp, rung1Regulation; harness/Stage1.hpp: the same
+//   functions the search calls). Life 1's unfed control is asserted to fail.
+//   life 4 fruiting measures reproductive progress (D104; stage 2 of D106).
 //
 // Each test records its raw series to CSV in the working directory, asserts the ledger law on
 // every tick, prints its verdict as a structured summary and passes only on its rung's bar. They
 // are measurements: a failure says where the kite stands, not that the test is wrong.
 //
 // Test parameters (recorded with the results in TEST_PLAN.md and the research log):
-//   spawn seed 42 (the clean room's; the gen-0 file was written from it);
+//   room seed 42 alone (the clean room's world, field and spawn seed; the gen-0 file was written
+//   from it; the search takes the worst of 3 rooms, D130, and the tests print room 42's verdict);
 //   cornucopia horizon 3 days (5,400 ticks); steady-state window its second half;
+//   intermittent feeding horizon 4 days, fed the first half of each day; window the last 2 days;
 //   fruiting horizon 3 days, child horizon 1 day (1,800 ticks) after its birth.
 
 #include "harness/LifeObjectives.hpp"
+#include "harness/Stage1.hpp"
 #include "sim/CampTopology.hpp"
 #include "sim/CellPopulation.hpp"
 #include "sim/Genome.hpp"
@@ -32,8 +37,7 @@ namespace {
 
 namespace h = evolab::harness;
 
-constexpr std::uint64_t kSpawnSeed = 42;
-constexpr std::uint64_t kCornucopiaHorizonTicks = 3ull * evolab::kTicksPerDay;
+constexpr std::uint64_t kSpawnSeed = 42;  // the room seed of every run here (CleanTank's)
 constexpr std::uint64_t kFruitingHorizonTicks = 3ull * evolab::kTicksPerDay;
 constexpr std::uint64_t kChildHorizonTicks = 1ull * evolab::kTicksPerDay;
 
@@ -45,41 +49,6 @@ evolab::Genome loadGen0() {
   INFO(error);
   REQUIRE(ok);
   return genome;
-}
-
-struct CornucopiaRun {
-  h::RegulationScore regulation;
-  std::uint64_t ticks = 0;
-  std::uint64_t auditBadTicks = 0;
-  std::int64_t auditWorst = 0;
-  std::uint64_t ledgerBadCellTicks = 0;
-};
-
-// The cornucopia tank for `horizon` ticks, fed (the feed bag at the mouth every tick) or not.
-CornucopiaRun runCornucopia(const evolab::Genome& genome, bool fed, std::uint64_t horizon,
-                            const std::string& csv) {
-  evolab::testsupport::CleanTank tank;
-  const std::uint32_t id = tank.seedGenome(genome, kSpawnSeed);
-  REQUIRE(id != 0);
-  if (fed) {
-    tank.feedbag.attach(id);
-  }
-  h::CellRecorder cells(id);
-  cells.baseline(tank.population);
-  for (std::uint64_t t = 0; t < horizon; ++t) {
-    tank.step();
-    cells.sample(tank.population, tank.world.tickCount());
-  }
-  REQUIRE(cells.writeCsv(csv));
-  CornucopiaRun run;
-  run.ticks = tank.auditTicks;
-  run.auditBadTicks = tank.auditBadTicks;
-  run.auditWorst = tank.auditWorst;
-  run.ledgerBadCellTicks = tank.ledgerBadCellTicks;
-  const std::uint64_t last = tank.world.tickCount();
-  const std::uint64_t first = last - horizon / 2 + 1;  // the steady-state window: the second half
-  run.regulation = h::rung1Regulation(cells.ticks(), first, last);
-  return run;
 }
 
 struct FruitingRun {
@@ -134,37 +103,93 @@ FruitingRun runFruiting(const evolab::Genome& genome, const std::string& csv,
   return run;
 }
 
+void printLedger(const h::LifeRun& run) {
+  std::cout << "  ledger: world audit checked " << run.ticks << " ticks, drift on "
+            << run.auditBadTicks << " (worst " << run.auditWorst << "); cell ledgers off on "
+            << run.ledgerBadCellTicks << " cell-ticks; bud-off fixture: " << run.budDrivesForced
+            << " drive-ticks forced to 0, sac byte-ticks " << run.sacByteTicks << ", buds "
+            << run.budsEver << "\n";
+}
+
 }  // namespace
 
 TEST_CASE("life 1: cornucopia: the gen-0 kite, fed at the mouth every tick in a perfect tank for 3 "
-          "days, keeps every cell alive and regulated",
+          "days with budding blocked, keeps every cell alive and regulated; unfed, it is not",
           "[life1][gate2]") {
   const evolab::Genome gen0 = loadGen0();
-  std::cout << "--- life 1: cornucopia (gen-0 kite from data/genomes/gen0-kite.json, spawn seed "
-            << kSpawnSeed << ", horizon " << kCornucopiaHorizonTicks
-            << " ticks, steady-state window the second half; CSV life1_cornucopia.csv) ---\n";
-  const CornucopiaRun fed =
-      runCornucopia(gen0, true, kCornucopiaHorizonTicks, "life1_cornucopia.csv");
-  std::cout << h::formatRegulation(fed.regulation);
-  std::cout << "  ledger: world audit checked " << fed.ticks << " ticks, drift on "
-            << fed.auditBadTicks << " (worst " << fed.auditWorst << "); cell ledgers off on "
-            << fed.ledgerBadCellTicks << " cell-ticks\n";
+  const h::Stage1Params params;
+  std::cout << "--- life 1: cornucopia (gen-0 kite from data/genomes/gen0-kite.json, room seed "
+            << kSpawnSeed << ", horizon " << params.life1Ticks
+            << " ticks, window the second half, bud-off fixture on; CSV life1_cornucopia.csv) ---\n";
+  const h::LifeRun fed = h::runLife1(gen0, params, kSpawnSeed, true);
+  REQUIRE(fed.organismId != 0);
+  REQUIRE(fed.cells.writeCsv("life1_cornucopia.csv"));
+  const h::RegulationScore score = h::life1Score(fed, params.life1Ticks);
+  std::cout << h::formatRegulation(score);
+  printLedger(fed);
 
-  // Control (TEST_PLAN: the same body unfed). Printed, not a bar.
+  // The control (TEST_PLAN: the same body unfed), asserted to fail: the bar must be able to fail.
   std::cout << "--- life 1 control: the same body unfed (CSV life1_cornucopia_unfed.csv) ---\n";
-  const CornucopiaRun unfed =
-      runCornucopia(gen0, false, kCornucopiaHorizonTicks, "life1_cornucopia_unfed.csv");
-  std::cout << h::formatRegulation(unfed.regulation);
+  const h::LifeRun unfed = h::runLife1(gen0, params, kSpawnSeed, false);
+  REQUIRE(unfed.organismId != 0);
+  REQUIRE(unfed.cells.writeCsv("life1_cornucopia_unfed.csv"));
+  const h::RegulationScore control = h::life1Score(unfed, params.life1Ticks);
+  std::cout << h::formatRegulation(control);
+  printLedger(unfed);
 
-  // The laws, every tick.
-  CHECK(fed.ticks == kCornucopiaHorizonTicks);
+  // The laws, every tick, and the fixture.
+  CHECK(fed.ticks == params.life1Ticks);
   CHECK(fed.auditBadTicks == 0);
   CHECK(fed.ledgerBadCellTicks == 0);
   CHECK(unfed.auditBadTicks == 0);
   CHECK(unfed.ledgerBadCellTicks == 0);
+  CHECK(fed.sacByteTicks == 0);
+  CHECK(unfed.sacByteTicks == 0);
+  // The control fails the bar, and scores below the fed body.
+  CHECK_FALSE(control.regulated);
+  CHECK(control.score < score.score);
   // The rung-1 bar: every cell alive the whole run and regulated.
-  CHECK(fed.regulation.allAlive);
-  CHECK(fed.regulation.regulated);
+  CHECK(score.allAlive);
+  CHECK(score.regulated);
+}
+
+TEST_CASE("life 2: intermittent feeding: the gen-0 kite, fed the first half of each day for 4 days "
+          "with budding blocked, survives the off periods and keeps every cell regulated across "
+          "the cycle",
+          "[life2][gate2]") {
+  const evolab::Genome gen0 = loadGen0();
+  const h::Stage1Params params;
+  const h::TickWindow w =
+      h::life2Window(params.life2Ticks, params.life2Ticks, params.life2Schedule);
+  std::cout << "--- life 2: intermittent feeding (gen-0 kite, room seed " << kSpawnSeed
+            << ", horizon " << params.life2Ticks << " ticks, fed " << params.life2Schedule.onTicks
+            << " on / " << params.life2Schedule.offTicks << " off, window ticks " << w.first << ".."
+            << w.last << ", bud-off fixture on; CSV life2_intermittent.csv) ---\n";
+  const h::LifeRun run = h::runLife2(gen0, params, kSpawnSeed);
+  REQUIRE(run.organismId != 0);
+  REQUIRE(run.cells.writeCsv("life2_intermittent.csv"));
+  const h::RegulationScore score = h::life2Score(run, params.life2Ticks, params.life2Schedule);
+  std::cout << h::formatRegulation(score);
+  printLedger(run);
+
+  // The control (TEST_PLAN: the cornucopia run), over the same horizon and window. Printed.
+  std::cout << "--- life 2 control: the same body fed every tick, same horizon and window (CSV "
+               "life2_control_fed.csv) ---\n";
+  h::Stage1Params fedParams = params;
+  fedParams.life2Schedule = h::FoodSchedule{};
+  const h::LifeRun fed = h::runLife2(gen0, fedParams, kSpawnSeed);
+  REQUIRE(fed.cells.writeCsv("life2_control_fed.csv"));
+  std::cout << h::formatRegulation(h::rung1Regulation(fed.cells.ticks(), w.first, w.last));
+
+  CHECK(run.ticks == params.life2Ticks);
+  CHECK(run.auditBadTicks == 0);
+  CHECK(run.ledgerBadCellTicks == 0);
+  CHECK(run.sacByteTicks == 0);
+  CHECK(fed.auditBadTicks == 0);
+  CHECK(fed.ledgerBadCellTicks == 0);
+  // The rung-2 bar: every cell alive the whole run and regulated across the cycle.
+  CHECK(score.allAlive);
+  CHECK(score.regulated);
 }
 
 TEST_CASE("life 4: fruiting: a cornucopia parent (the gen-0 kite) fills a sac, builds a placenta "
@@ -197,7 +222,7 @@ TEST_CASE("life 4b: fruiting reference: the gen-0 kite with its computer driving
     for (std::size_t s = 0; s < c.socketTypes.size(); ++s) {
       if (c.socketTypes[s] == evolab::SocketType::BudSite) {
         for (evolab::RegisterTemplate& t : c.energyRegister.templates) {
-          t.drive[s] = 1.0f;
+          t.drive[s] = evolab::valveLevel(1.0f);
         }
         found = true;
       }

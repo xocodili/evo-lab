@@ -88,22 +88,6 @@ void energonSetByteAt(EnergonBlob& blob, int index, std::uint8_t value) {
   blob.bytes[index] = value;
 }
 
-void energonCompactZeroBytes(EnergonBlob& blob) {
-  std::uint8_t kept[kEnergonMaxBytesPerBlob]{};
-  int keptCount = 0;
-  for (int i = 0; i < blob.remaining; ++i) {
-    const std::uint8_t byte = energonByteAt(blob, i);
-    if (byte > 0) {
-      kept[keptCount++] = byte;
-    }
-  }
-  blob.remaining = static_cast<std::uint16_t>(keptCount);
-  energonBlobAssignBytes(blob, kept, keptCount);
-  if (keptCount <= 1) {
-    energonBlobInitPoint(blob);
-  }
-}
-
 void energonEntropyDecayBlob(EnergonBlob& blob, int steps) {
   if (steps <= 0 || blob.remaining == 0 || blob.cornucopia) {
     return;
@@ -112,7 +96,6 @@ void energonEntropyDecayBlob(EnergonBlob& blob, int steps) {
     const std::uint8_t cooled = energonDecayByte(energonByteAt(blob, i), steps);
     energonSetByteAt(blob, i, cooled);
   }
-  energonCompactZeroBytes(blob);
 }
 
 }  // namespace evolab

@@ -178,7 +178,8 @@ public:
 
 
 
-  // Bite up to kChompFieldBytes at the mouth projection along the string (may snip into two blobs).
+  // Bite up to maxBytes (a mouth passes its bite gene, capacity::biteBytes; the default is the old
+  // fixed kChompFieldBytes) at the mouth projection along the string (may snip into two blobs).
 
   EnergonBiteResult biteAt(std::uint32_t blobId, float mouthX, float mouthZ,
                            int maxBytes = kChompFieldBytes);
@@ -256,13 +257,41 @@ public:
   // Head to tail only: head-head and tail-tail contacts never join. Only grounded wet strings
   // take part; mouth-anchored, falling, dry and cornucopia strings do not, nor pairs whose
   // joined length would exceed kEnergonMaxBytesPerBlob. Origin does not matter (D75a, energon is
-  // energon): mixed strings join, and the joined string takes the origin (so the decay rate and
-  // mouth stickiness) of the part with more bytes, the lower id's on a tie, and the longer TTL.
+  // energon): mixed strings join, and the joined string takes the origin (so its mouth
+  // stickiness; since D108 no decay rate follows origin) of the part with more bytes, the lower id's on a tie, and the longer TTL.
   // Strings are resolved in ascending id order, each joins at most once per call, and the
   // survivor keeps the lower id. Called once per tick() after decay; returns the number of joins.
   int ligateTouchingStrings(float cellSize);
   int lastLigationCount() const { return lastLigations_; }
   std::uint64_t cumulativeLigations() const { return cumulativeLigations_; }
+
+  // The field's own ledger (D107, D108, 2026-11-29), in byte value (a byte's value is its
+  // energy), over every string but the cornucopia: sunfall is the only input from outside, decay
+  // the only sink (a byte's cooling, a string's TTL running out, and an eviction at the blob cap);
+  // what bodies put in (injectBlob) and bite out (biteAt) is the exchange with the living. So
+  // freeValue() == freeValue at the last clear() + sunfallIn + injectedIn - bittenOut - decayedOut
+  // at every point. ttlOut and evictedOut are the parts of decayedOut lost to the TTL clock and to
+  // the cap.
+  struct ValueLedger {
+    std::uint64_t sunfallIn = 0;
+    std::uint64_t injectedIn = 0;
+    std::uint64_t bittenOut = 0;
+    std::uint64_t decayedOut = 0;
+    std::uint64_t ttlOut = 0;
+    std::uint64_t evictedOut = 0;
+  };
+  const ValueLedger& valueLedger() const { return valueLedger_; }
+  // The summed byte value of every string but the cornucopia (free energon in the tank).
+  std::uint64_t freeValue() const;
+  // The most strings the field has held at the end of a tick since the last clear().
+  int peakBlobCount() const { return peakBlobs_; }
+
+  // The wake parcel (D103): every free string (grounded, not mouth-anchored, not the cornucopia)
+  // whose centre lies within `radius` of (x, z) and behind it, along the unit direction
+  // (dirX, dirZ) (a non-negative component), moves `distance` along that direction. Returns the
+  // number of strings moved. Bytes are unchanged.
+  int carryFreeEnergonBehind(float x, float z, float dirX, float dirZ, float radius,
+                             float distance);
 
   const EnergonSunfallTickStats& lastSunfallTickStats() const { return lastSunfallStats_; }
   std::uint64_t cumulativeSunfallSpawns() const { return cumulativeSunfallSpawns_; }
@@ -300,6 +329,15 @@ private:
   std::uint64_t cumulativeSunfallSpawns_ = 0;
   int lastLigations_ = 0;
   std::uint64_t cumulativeLigations_ = 0;
+  ValueLedger valueLedger_{};
+  int peakBlobs_ = 0;
+  // A string's place in the field without booking it in the ledger (a snipped head: its bytes
+  // were already in the field). Returns its id (0: no room).
+  std::uint32_t insertBlob(EnergonBlob blob);
+  // D108: a byte that has cooled to 0 no longer exists; every string holding one is split there
+  // (no compaction): the bytes on either side become strings of their own, in place (dead bytes
+  // at an end only shorten the string). Ligation may rejoin pieces whose ends touch.
+  void splitAtDeadBytes();
 
 
 
@@ -311,8 +349,9 @@ private:
   void remapAnchorsOnSnip(std::uint32_t tailBlobId, std::uint32_t headBlobId, float splitT);
 
   void splitSegmentAt(EnergonBlob& blob, int index, std::uint8_t eatenByte, float splitT);
-  void splitChompRange(EnergonBlob& blob, int startIndex, int chompCount, float splitTailT,
-                       float splitHeadT);
+  // Returns the head part's id (0: none).
+  std::uint32_t splitChompRange(EnergonBlob& blob, int startIndex, int chompCount,
+                                float splitTailT, float splitHeadT);
 
   EnergonBlob* findBlob(std::uint32_t blobId);
 

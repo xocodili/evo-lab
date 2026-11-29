@@ -1,0 +1,1011 @@
+// Emission physics (venting rework, 2026-11-29): costs are entropy; what leaves the body leaves
+// through its sockets.
+//
+//   D107  every cost and every conversion's dial loss leaves the ledger as entropy (one line, no
+//         carrier); entropy applies to every operation, emission included (kEntropyRate of what
+//         an emission moves). There is no excretion at the cell.
+//   D71   a vent with drive d moves d x kAxonChannelCapacity units of its cell's store a tick; a
+//         closed vent (drive 0) is sealed; an axon in the socket carries the drive instead.
+//   D73   the units leave as bytes in the winning template's 3-byte emission pattern, cyclically
+//         from where the cell's last emission left off; their value is the units' value exactly
+//         (stochastically rounded). A vent's tick of tape leaves as compact pellets of up to
+//         kEnergonMaxBytesPerBlob (64) bytes, each one byte pitch long whatever its byte count,
+//         the first at the socket point, each further one a pitch further out. Gen-0 (1, 1, 1).
+//   D70   a sac has no wall: it leaks kEntropyRate of its contents a tick at its socket.
+//   D74   a flagellum spends d x kAxonChannelCapacity units as work (entropy); 2% of them is
+//   D103  thrust away from the socket while wet, and the wake parcel behind the socket takes the
+//         equal and opposite impulse (the free strings there move with it). No energon wake.
+//   D101  an open axon is an open pipe: what is pushed into it pays its length's hop loss and the
+//   D102  emission's dial, and leaves at its tip as tape (no thrust).
+//   D108  every free string decays at one rate (sunfall's), whatever made it; a byte that cools to
+//         0 no longer exists and splits its string there.
+
+#include "sim/AxonBones.hpp"
+#include "sim/AxonGrowth.hpp"
+#include "sim/BarrenWorld.hpp"
+#include "sim/Capacities.hpp"
+#include "sim/CellConstants.hpp"
+#include "sim/CellPopulation.hpp"
+#include "sim/Chaos.hpp"
+#include "sim/CollisionRules.hpp"
+#include "sim/DayCycle.hpp"
+#include "sim/Energon.hpp"
+#include "sim/EnergonString.hpp"
+#include "sim/Genome.hpp"
+#include "sim/GrowthPlacement.hpp"
+#include "sim/NeuralAxon.hpp"
+#include "sim/Organism.hpp"
+#include "sim/OrganismKinematicBirth.hpp"
+#include "sim/SimConfig.hpp"
+#include "sim/StemBinding.hpp"
+#include "sim/StemPhysics.hpp"
+#include "sim/StemPhysicsConstants.hpp"
+#include "sim/Tide.hpp"
+#include "sim/WorldConstants.hpp"
+#include "support/GenomeDerived.hpp"
+
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <iostream>
+#include <optional>
+#include <vector>
+
+namespace {
+
+using evolab::EmissionKind;
+using evolab::EmissionParcel;
+using evolab::NeuronType;
+using evolab::RegisterTemplate;
+
+constexpr float kCell = evolab::kWorldCellSize;
+constexpr float kHeight = evolab::kTerrainHeightScale;
+const double kU0 = static_cast<double>(evolab::kStorageUnitFieldValue);
+
+evolab::EnergonConfig noSunfall() {
+  evolab::EnergonConfig config;
+  config.spawnRateMax = 0.0f;
+  return config;
+}
+
+evolab::TideConfig stillWater() {
+  evolab::TideConfig tide;
+  tide.amplitude = 0.0f;
+  tide.periodTicks = 0.0f;
+  return tide;
+}
+
+// An undifferentiated cell at (x, z), counting from north (frame turn 0, right-handed), every
+// socket a vent, no taste.
+evolab::SkeletonNode cellAt(std::uint32_t id, float x, float z, std::size_t store) {
+  evolab::SkeletonNode node;
+  node.id = id;
+  node.neuron = NeuronType::None;
+  node.alive = true;
+  node.worldX = x;
+  node.worldZ = z;
+  node.tasteRadiusFactor = 0.0f;
+  node.socketTypes = evolab::allVents();
+  node.stemStoreCapacity = 1000000;
+  node.store.assign(store, evolab::kNeuronConfidenceNeutral);
+  node.ledgerBirthIn = store;
+  return node;
+}
+
+evolab::Organism bodyOf(const std::vector<evolab::SkeletonNode>& cells) {
+  evolab::Organism o;
+  o.id = 1;
+  o.alive = true;
+  o.nodes = cells;
+  o.rootNodeId = cells.front().id;
+  for (const evolab::SkeletonNode& n : o.nodes) {
+    o.ledgerEndowment += n.store.size();
+  }
+  return o;
+}
+
+// One template that always wins, driving the given sockets, with the given emission pattern.
+RegisterTemplate venting(std::initializer_list<std::pair<int, float>> drives,
+                         std::array<float, evolab::kEmissionPatternBytes> pattern) {
+  RegisterTemplate t;
+  t.expected.fill(3.5f);
+  t.width = 7.0f;
+  for (const auto& [s, d] : drives) {
+    t.drive[static_cast<std::size_t>(s)] = evolab::valveLevel(d);  // its level (D116)
+  }
+  t.emission = pattern;
+  return t;
+}
+
+std::vector<const EmissionParcel*> parcelsOf(const evolab::Organism& o, EmissionKind kind) {
+  std::vector<const EmissionParcel*> out;
+  for (const EmissionParcel& p : o.emissions) {
+    if (p.kind == kind) {
+      out.push_back(&p);
+    }
+  }
+  return out;
+}
+
+std::uint64_t sumOf(const std::vector<std::uint8_t>& bytes) {
+  std::uint64_t v = 0;
+  for (std::uint8_t b : bytes) {
+    v += b;
+  }
+  return v;
+}
+
+// A wet site with open water all round (or a dry one), in a still world.
+std::optional<std::pair<float, float>> findSite(const evolab::BarrenWorld& world, bool wet,
+                                                float clearance) {
+  const int res = world.heightmap().resolution;
+  const float half = static_cast<float>(res - 1) * kCell * 0.5f;
+  for (float x = -half + clearance; x <= half - clearance; x += kCell) {
+    for (float z = -half + clearance; z <= half - clearance; z += kCell) {
+      bool ok = true;
+      for (int i = 0; i < 16 && ok; ++i) {
+        const float a = static_cast<float>(i) * 6.2831853f / 16.0f;
+        for (float r = 0.0f; r <= clearance && ok; r += 0.5f * kCell) {
+          ok = world.isWetWorld(x + std::sin(a) * r, z + std::cos(a) * r, kCell) == wet;
+        }
+      }
+      if (ok) {
+        return std::make_pair(x, z);
+      }
+    }
+  }
+  return std::nullopt;
+}
+
+evolab::SkeletonNode& actuatorOf(evolab::Organism& o) {
+  for (evolab::SkeletonNode& n : o.nodes) {
+    if (n.neuron == NeuronType::Actuator) {
+      return n;
+    }
+  }
+  FAIL("no actuator");
+  return o.nodes.front();
+}
+
+// A gen-0 kite at (x, z) facing `yaw`, every template's drives zero but the actuator's flagellum
+// socket at `flagellumDrive`; returns the flagellum socket (read off its socket types).
+std::uint8_t kiteDrivingOnlyItsFlagellum(evolab::Organism& kite, const evolab::BarrenWorld& world,
+                                         float x, float z, float yaw, float flagellumDrive) {
+  evolab::Rng rng = evolab::chaosSpawnRng(7, evolab::kChaosSaltCamper);
+  kite = evolab::makeCamperOrganism(1, x, z, 0.0f, 4000, world.tickCount(),
+                                    evolab::nominalBoneLength(kCell), yaw);
+  kite.finalizeSpawn(rng);
+  evolab::initializeArticulatedSpawnPose(kite, world, kCell, kHeight, yaw);
+  kite.disableTideAdvection = true;
+  std::uint8_t flagellum = evolab::kNoSocket;
+  for (evolab::SkeletonNode& n : kite.nodes) {
+    for (RegisterTemplate& t : n.energyRegister.templates) {
+      t.drive.fill(0.0f);
+    }
+    if (n.neuron != NeuronType::Actuator) {
+      continue;
+    }
+    // The actuator holds plenty (booked as endowment, so the ledger balances).
+    n.store.insert(n.store.end(), 2000, evolab::kNeuronConfidenceNeutral);
+    n.ledgerBirthIn += 2000;
+    kite.ledgerEndowment += 2000;
+    for (std::size_t s = 0; s < n.socketTypes.size(); ++s) {
+      if (n.socketTypes[s] == evolab::SocketType::Flagellum) {
+        flagellum = static_cast<std::uint8_t>(s);
+      }
+    }
+    REQUIRE(flagellum != evolab::kNoSocket);
+    for (RegisterTemplate& t : n.energyRegister.templates) {
+      t.drive[flagellum] = evolab::valveLevel(flagellumDrive);  // its level (D116)
+    }
+  }
+  return flagellum;
+}
+
+}  // namespace
+
+TEST_CASE("emission 1: a vent moves drive x bandwidth units, pays the dial as entropy, and the "
+          "rest leaves as tape in the pattern, its value the units' value exactly",
+          "[emission][vent][part][gate1]") {
+  evolab::SimConfig config;
+  const evolab::BarrenWorld world(config.seed, config.resolution, evolab::Tide(stillWater()));
+  const std::array<float, 3> pattern{60.0f, 120.0f, 200.0f};
+  const std::array<std::uint8_t, 3> bytes{60, 120, 200};
+  evolab::Organism o = bodyOf({cellAt(1, 0.0f, 0.0f, 200000)});
+  constexpr int kSocket = 2;  // east, in the fixture's own count
+  const float drive = 0.25f;
+  // The valve is a level (D116): 0.25 is level 16, a drive of 16 / 63 = 0.254.
+  const float applied = evolab::valveDrive(evolab::valveLevel(drive));
+  o.nodes.front().energyRegister.templates = {venting({{kSocket, drive}}, pattern)};
+  evolab::EnergonField field(3, noSunfall());
+  evolab::Rng rng(5);
+  const std::int64_t energy0 = evolab::stem::organismEnergy(o);
+  std::uint64_t movedTotal = 0;
+  std::uint64_t dialTotal = 0;
+  constexpr int kTicks = 400;
+  for (int t = 1; t <= kTicks; ++t) {
+    const std::uint8_t phase = o.nodes.front().emissionPhase;
+    const std::size_t store = o.nodes.front().store.size();
+    const std::uint64_t entropy = o.ledgerEntropy;
+    evolab::stem::push(o, static_cast<std::uint64_t>(t), rng);
+    const auto tapes = parcelsOf(o, EmissionKind::Tape);
+    REQUIRE(tapes.size() == 1);  // one tape a tick for the one vent
+    const EmissionParcel& tape = *tapes.front();
+    CHECK(tape.socket == kSocket);
+    const std::uint64_t moved = store - o.nodes.front().store.size();
+    const std::uint64_t dial = o.ledgerEntropy - entropy;
+    // What left the cell is the dial's share (entropy) plus the tape's units.
+    CHECK(moved == dial + tape.units);
+    CHECK(static_cast<double>(dial) >= std::floor(static_cast<double>(moved) * evolab::kEntropyRate));
+    CHECK(static_cast<double>(dial) <= std::ceil(static_cast<double>(moved) * evolab::kEntropyRate));
+    // Value is energy, exactly: the bytes' sum is the units' value, rounded either way.
+    const double value = static_cast<double>(tape.units) * kU0;
+    const double sum = static_cast<double>(sumOf(tape.tape));
+    CHECK(sum >= std::floor(value));
+    CHECK(sum <= std::ceil(value));
+    // In pattern order, from where the last tick's tape ended; only the last byte may be cut.
+    for (std::size_t i = 0; i < tape.tape.size(); ++i) {
+      const std::uint8_t p = bytes[(phase + i) % 3];
+      if (i + 1 < tape.tape.size()) {
+        CHECK(tape.tape[i] == p);
+      } else {
+        CHECK(tape.tape[i] >= 1);
+        CHECK(tape.tape[i] <= p);
+      }
+    }
+    CHECK(o.nodes.front().emissionPhase == (phase + tape.tape.size()) % 3);
+    movedTotal += moved;
+    dialTotal += dial;
+    // Into the water: the bytes as strings from the socket outward, value for value.
+    const std::uint64_t valueBefore = field.freeValue();
+    const std::uint64_t toFieldBefore = o.ledgerReleasedToField;
+    const float yaw = tape.yaw;
+    const auto expectedTape = tape.tape;
+    const std::uint64_t units = tape.units;
+    evolab::stem::releaseEmissions(o, world, field, rng);
+    CHECK(o.emissions.empty());
+    CHECK(o.ledgerReleasedToField - toFieldBefore == units);
+    CHECK(field.freeValue() - valueBefore == sumOf(expectedTape));
+    REQUIRE(!field.blobs().empty());
+    const evolab::EnergonBlob& first = field.blobs().front();
+    CHECK(first.tailX == Catch::Approx(std::sin(yaw) * 0.5f * kCell).margin(1e-4));
+    CHECK(first.tailZ == Catch::Approx(std::cos(yaw) * 0.5f * kCell).margin(1e-4));
+    CHECK(((first.headX - first.tailX) * std::sin(yaw) + (first.headZ - first.tailZ) * std::cos(yaw)) >
+          0.0f);  // outward
+    field.clear();
+  }
+  const double perTick = static_cast<double>(movedTotal) / kTicks;
+  const double dialRate = static_cast<double>(dialTotal) / static_cast<double>(movedTotal);
+  std::cout << "[emission 1] drive=" << drive << " units/tick=" << perTick
+            << " expected=" << applied * evolab::kAxonChannelCapacity << " dial=" << dialRate << '\n';
+  CHECK(perTick == Catch::Approx(applied * evolab::kAxonChannelCapacity).margin(0.25));
+  CHECK(dialRate == Catch::Approx(evolab::kEntropyRate).margin(0.005));
+  CHECK(evolab::stem::organismEnergy(o) == energy0);
+  CHECK(evolab::stem::organismLedgerDrift(o) == 0);
+  CHECK(evolab::stem::ledgerImbalancedNodes(o) == 0);
+
+  SECTION("a vent's tape leaves as compact pellets: up to 64 bytes each, one pitch long, each "
+          "further one a pitch further out") {
+    evolab::Organism big = bodyOf({cellAt(1, 0.0f, 0.0f, 200000)});
+    // A dim pattern lays many bytes: 62 units x 14.2 of value in bytes of 2, 4 and 6 (~220).
+    big.nodes.front().energyRegister.templates = {venting({{kSocket, 1.0f}}, {2, 4, 6})};
+    evolab::EnergonField water(3, noSunfall());
+    evolab::stem::push(big, 1, rng);
+    const auto tapes = parcelsOf(big, EmissionKind::Tape);
+    REQUIRE(tapes.size() == 1);
+    const std::vector<std::uint8_t> tape = tapes.front()->tape;
+    const float yaw = tapes.front()->yaw;
+    const float sx = tapes.front()->x;
+    const float sz = tapes.front()->z;
+    REQUIRE(tape.size() > 3u * static_cast<std::size_t>(evolab::kEnergonMaxBytesPerBlob));
+    evolab::stem::releaseEmissions(big, world, water, rng);
+    std::size_t matched = 0;
+    std::vector<const evolab::EnergonBlob*> pellets;
+    for (const evolab::EnergonBlob& blob : water.blobs()) {
+      const std::size_t n = static_cast<std::size_t>(blob.remaining);
+      REQUIRE(matched + n <= tape.size());
+      CHECK(std::equal(blob.bytes, blob.bytes + n,
+                       tape.begin() + static_cast<std::ptrdiff_t>(matched)));
+      pellets.push_back(&blob);
+      matched += n;
+    }
+    CHECK(matched == tape.size());
+    REQUIRE(pellets.size() == 4);
+    const float pitch = kCell * evolab::kEnergonSegmentUnitFactor;
+    CHECK(pellets[0]->tailX == Catch::Approx(sx).margin(1e-4));
+    CHECK(pellets[0]->tailZ == Catch::Approx(sz).margin(1e-4));
+    for (std::size_t i = 0; i < pellets.size(); ++i) {
+      INFO("pellet " << i);
+      CHECK(pellets[i]->remaining ==
+            (i + 1 < pellets.size() ? evolab::kEnergonMaxBytesPerBlob
+                                    : static_cast<int>(tape.size()) - 3 * evolab::kEnergonMaxBytesPerBlob));
+      const float hx = pellets[i]->headX - pellets[i]->tailX;
+      const float hz = pellets[i]->headZ - pellets[i]->tailZ;
+      CHECK(std::hypot(hx, hz) == Catch::Approx(pitch).margin(1e-4));  // whatever its byte count
+      CHECK(hx * std::sin(yaw) + hz * std::cos(yaw) == Catch::Approx(pitch).margin(1e-4));  // outward
+      if (i > 0) {
+        CHECK(pellets[i]->tailX == Catch::Approx(pellets[i - 1]->headX).margin(1e-4));
+        CHECK(pellets[i]->tailZ == Catch::Approx(pellets[i - 1]->headZ).margin(1e-4));
+      }
+    }
+    // Full pellets touch end to end but cannot ligate (together they would pass the cap).
+    CHECK(water.ligateTouchingStrings(kCell) == 0);
+  }
+
+  SECTION("gen-0 (1, 1, 1): the darkest grey that exists, about 14 bytes per unit, no zero") {
+    evolab::Organism grey = bodyOf({cellAt(1, 0.0f, 0.0f, 200000)});
+    grey.nodes.front().energyRegister.templates = {venting({{kSocket, 0.25f}}, {1, 1, 1})};
+    std::uint64_t units = 0;
+    std::uint64_t count = 0;
+    for (int t = 1; t <= 50; ++t) {
+      evolab::stem::push(grey, static_cast<std::uint64_t>(t), rng);
+      for (const EmissionParcel* p : parcelsOf(grey, EmissionKind::Tape)) {
+        units += p->units;
+        count += p->tape.size();
+        for (std::uint8_t b : p->tape) {
+          CHECK(b == 1);
+        }
+        CHECK(p->tape.size() == sumOf(p->tape));
+      }
+      grey.emissions.clear();
+    }
+    const double perUnit = static_cast<double>(count) / static_cast<double>(units);
+    std::cout << "[emission 1] gen-0 grey: bytes/unit=" << perUnit << " (units x " << kU0 << ")\n";
+    CHECK(perUnit == Catch::Approx(kU0).margin(0.05));
+  }
+}
+
+TEST_CASE("emission 2: a sealed vent emits nothing; an axon in a vent carries the drive instead",
+          "[emission][vent][part][gate1]") {
+  evolab::Organism o = bodyOf({cellAt(1, 0.0f, 0.0f, 5000)});
+  o.nodes.front().energyRegister.templates = {venting({}, {200, 200, 200})};
+  evolab::Rng rng(3);
+  for (int t = 1; t <= 50; ++t) {
+    evolab::stem::push(o, static_cast<std::uint64_t>(t), rng);
+  }
+  CHECK(o.emissions.empty());
+  CHECK(o.nodes.front().store.size() == 5000u);
+  CHECK(o.ledgerEntropy == 0u);
+
+  // Two cells, the axon 1 -> 2 out of 1's socket 0 (north), a vent by type: the drive on it goes
+  // along the axon (D71: an axon in a socket carries the drive whatever the type), not out.
+  evolab::Organism pair = bodyOf({cellAt(1, 0.0f, 0.0f, 5000), cellAt(2, 0.0f, 1.05f, 0)});
+  evolab::NeuralAxon axon = evolab::makeDevelopmentalAxon(1, 2);
+  axon.srcSocket = 0;
+  axon.dstSocket = 4;
+  axon.feedWeight = axon.feedWeightGene = 0.5f;
+  pair.addNeuralAxon(axon);
+  REQUIRE(pair.findNode(1)->socketTypes[0] == evolab::SocketType::Vent);
+  pair.findNode(1)->energyRegister.templates = {venting({{0, 1.0f}}, {200, 200, 200})};
+  evolab::stem::push(pair, 1, rng);
+  CHECK(parcelsOf(pair, EmissionKind::Tape).empty());
+  CHECK(pair.neuralAxons.front().lastCarriedBytes > 0u);
+}
+
+TEST_CASE("emission 3: a leaky sac loses kEntropyRate of its contents a tick at its socket",
+          "[emission][sac][part][gate1]") {
+  evolab::SimConfig config;
+  const evolab::BarrenWorld world(config.seed, config.resolution, evolab::Tide(stillWater()));
+  evolab::Organism o = bodyOf({cellAt(1, 0.0f, 0.0f, 100)});
+  o.nodes.front().socketTypes[3] = evolab::SocketType::BudSite;
+  o.nodes.front().energyRegister.templates = {venting({}, {1, 1, 1})};
+  evolab::BudSac sac;
+  sac.cellId = 1;
+  sac.socket = 3;
+  sac.store.assign(1000, evolab::kNeuronConfidenceNeutral);
+  o.sacs.push_back(sac);
+  o.ledgerEndowment += 1000;
+  REQUIRE(evolab::stem::organismLedgerDrift(o) == 0);
+  evolab::Rng rng(1);
+  evolab::stem::push(o, 1, rng);
+  REQUIRE(o.sacs.size() == 1);
+  CHECK(o.sacs.front().store.size() == 970u);  // 3% of 1000
+  CHECK(o.lastSacLeakUnits == 30u);
+  const auto leaks = parcelsOf(o, EmissionKind::SacLeak);
+  REQUIRE(leaks.size() == 1);
+  CHECK(leaks.front()->units == 30u);
+  CHECK(leaks.front()->socket == 3);
+  // At the socket on the cell's surface.
+  const float yaw = evolab::stem::socketWorldYaw(o, o.nodes.front(), 3);
+  CHECK(leaks.front()->x == Catch::Approx(std::sin(yaw) * 0.5f * kCell).margin(1e-4));
+  CHECK(leaks.front()->z == Catch::Approx(std::cos(yaw) * 0.5f * kCell).margin(1e-4));
+  CHECK(evolab::stem::organismLedgerDrift(o) == 0);
+  // Released as every release is: hot bytes (255) and one partial byte, its rounding entropy.
+  evolab::EnergonField water(3, noSunfall());
+  evolab::stem::releaseEmissions(o, world, water, rng);
+  std::vector<std::uint8_t> released;
+  for (const evolab::EnergonBlob& b : water.blobs()) {
+    released.insert(released.end(), b.bytes, b.bytes + b.remaining);
+  }
+  std::cout << "[emission 3] a leak of 30 units released as bytes:";
+  for (std::uint8_t b : released) {
+    std::cout << ' ' << static_cast<int>(b);
+  }
+  std::cout << '\n';
+  CHECK(sumOf(released) == static_cast<std::uint64_t>(std::floor(30.0 * kU0)));
+  // As pellets (Paul 2026-11-29: the shape only): one byte pitch each, the first at the socket.
+  {
+    const float pitch = kCell * evolab::kEnergonSegmentUnitFactor;
+    REQUIRE(!water.blobs().empty());
+    CHECK(water.blobs().front().tailX == Catch::Approx(std::sin(yaw) * 0.5f * kCell).margin(1e-4));
+    CHECK(water.blobs().front().tailZ == Catch::Approx(std::cos(yaw) * 0.5f * kCell).margin(1e-4));
+    for (const evolab::EnergonBlob& b : water.blobs()) {
+      CHECK(std::hypot(b.headX - b.tailX, b.headZ - b.tailZ) == Catch::Approx(pitch).margin(1e-4));
+    }
+  }
+  CHECK(evolab::stem::organismLedgerDrift(o) == 0);
+
+  // A trickle settles where the leak matches it: fed d a tick (after the cord's hop loss) and
+  // leaking 3% after it arrives, S = (S + d) x 0.97, so S = 0.97 d / 0.03.
+  evolab::Organism fed = bodyOf({cellAt(1, 0.0f, 0.0f, 400000)});
+  fed.nodes.front().socketTypes[3] = evolab::SocketType::BudSite;
+  fed.fruiting.placenta.storeCapacity = 1.0e6f;
+  fed.nodes.front().energyRegister.templates = {venting({{3, 0.25f}}, {1, 1, 1})};
+  for (int t = 1; t <= 600; ++t) {
+    evolab::stem::push(fed, static_cast<std::uint64_t>(t), rng);
+    fed.emissions.clear();  // the water is not the point here
+  }
+  REQUIRE(fed.sacs.size() == 1);
+  const double inflow = 0.25 * evolab::stem::sacFeedBandwidth(fed);
+  const double delivered =
+      inflow * (1.0 - evolab::stem::hopLossRate(evolab::placentaBoneLength(fed)));
+  std::cout << "[emission 3] trickle " << delivered << "/tick settles at "
+            << fed.sacs.front().store.size() << '\n';
+  CHECK(static_cast<double>(fed.sacs.front().store.size()) ==
+        Catch::Approx(delivered * (1.0 - evolab::kEntropyRate) / evolab::kEntropyRate).epsilon(0.1));
+}
+
+TEST_CASE("emission 4: every cost is entropy, not excretion; the world: both ledgers exact every "
+          "tick, sunfall in, decay out",
+          "[emission][ledger][law][gate1]") {
+  SECTION("unit: a kite's upkeep is entropy and leaves nothing in the water") {
+    evolab::Rng spawn = evolab::chaosSpawnRng(7, evolab::kChaosSaltCamper);
+    evolab::Organism kite = evolab::makeCamperOrganism(1, 0.0f, 0.0f, 0.0f, 4000, 0,
+                                                       evolab::nominalBoneLength(kCell), 0.0f);
+    kite.finalizeSpawn(spawn);
+    evolab::EnergonField field(3, noSunfall());
+    evolab::Rng rng(2);
+    std::uint64_t spentBefore = 0;
+    for (const evolab::SkeletonNode& n : kite.nodes) {
+      spentBefore += n.ledgerSpent;
+    }
+    const std::uint64_t entropy = kite.ledgerEntropy;
+    evolab::stem::payUpkeep(kite, field, rng);
+    std::uint64_t spent = 0;
+    for (const evolab::SkeletonNode& n : kite.nodes) {
+      spent += n.ledgerSpent;
+    }
+    CHECK(spent > spentBefore);
+    CHECK(kite.ledgerEntropy - entropy == spent - spentBefore);
+    CHECK(kite.emissions.empty());       // no excretion at the cell (D107)
+    CHECK(field.activeCount() == 0);
+    CHECK(evolab::stem::organismLedgerDrift(kite) == 0);
+  }
+
+  SECTION("world: 12 gen-0 campers, 600 ticks: both ledgers exact every tick") {
+    evolab::SimConfig config;
+    config.seed = 7;
+    config.camperCount = 12;
+    evolab::BarrenWorld world(config.seed, config.resolution, evolab::makeTideFromConfig(config));
+    evolab::DayCycle dayCycle(static_cast<float>(evolab::kTicksPerDay));
+    evolab::EnergonConfig ec;
+    ec.indifferentSun = true;
+    ec.spawnRateMax = 10.0f;
+    ec.maxBlobs = 4000;
+    evolab::EnergonField energon(config.seed, ec);
+    evolab::CellPopulation cells;
+    cells.seedCampers(world, kCell, kHeight, config.camperCount, config.seed);
+    const std::uint64_t value0 = energon.freeValue();
+    int driftTicks = 0;
+    int fieldTicks = 0;
+    int pendingTicks = 0;
+    std::uint64_t vented = 0;
+    for (int t = 0; t < 600; ++t) {
+      world.tick();
+      const float sun = dayCycle.sunIntensity(world.tickCount());
+      energon.tick(world, sun, kCell, kHeight, cells.liveCamperCount());
+      cells.tick(world, energon, kCell, kHeight, sun);
+      driftTicks += cells.energyAudit().drift() == 0 ? 0 : 1;
+      const auto& l = energon.valueLedger();
+      fieldTicks += energon.freeValue() + l.bittenOut + l.decayedOut ==
+                            value0 + l.sunfallIn + l.injectedIn
+                        ? 0
+                        : 1;
+      for (const evolab::Organism& o : cells.organisms()) {
+        pendingTicks += o.emissions.empty() ? 0 : 1;  // everything is in the water by the tick's end
+        vented += o.lastVentedUnits;
+      }
+    }
+    const evolab::PopulationEnergyAudit audit = cells.energyAudit();
+    const auto& l = energon.valueLedger();
+    std::cout << "[emission 4] sunfallIn=" << l.sunfallIn << " decayedOut=" << l.decayedOut
+              << " (ttl " << l.ttlOut << ", evicted " << l.evictedOut << ") injectedIn="
+              << l.injectedIn << " bittenOut=" << l.bittenOut << " toFieldUnits=" << audit.toField
+              << " entropyUnits=" << audit.entropy << " vented=" << vented << " peakBlobs="
+              << energon.peakBlobCount() << '\n';
+    CHECK(driftTicks == 0);
+    CHECK(fieldTicks == 0);
+    CHECK(pendingTicks == 0);
+    CHECK(vented > 0u);
+    CHECK(audit.entropy > 0u);
+    // What bodies put in arrives at the exchange rate (a tape exactly, a hot release less its
+    // rounding entropy).
+    const double inRatio =
+        static_cast<double>(l.injectedIn) / (static_cast<double>(audit.toField) * kU0);
+    CHECK(inRatio == Catch::Approx(1.0).margin(0.01));
+  }
+}
+
+TEST_CASE("emission 5: a flagellum spends its units as work; 2% is thrust away from its socket, "
+          "only when wet; the wake parcel takes the equal and opposite impulse",
+          "[emission][flagellum][part][gate1]") {
+  evolab::SimConfig config;
+  const evolab::BarrenWorld world(config.seed, config.resolution, evolab::Tide(stillWater()));
+  constexpr float kDrive = 0.5f;  // 32 units a tick
+  const float r = evolab::cellColliderRadius(kCell);
+
+  SECTION("wet") {
+    const auto site = findSite(world, true, 6.0f);
+    REQUIRE(site.has_value());
+    evolab::Organism kite;
+    const float yaw = 0.7f;
+    const std::uint8_t flagellum =
+        kiteDrivingOnlyItsFlagellum(kite, world, site->first, site->second, yaw, kDrive);
+    evolab::SkeletonNode& a = actuatorOf(kite);
+    const float sYaw = evolab::stem::socketWorldYaw(kite, a, flagellum);
+    // The flagellum faces backward: the body's forward plus a half turn.
+    CHECK(std::cos(sYaw - (yaw + 3.14159265f)) == Catch::Approx(1.0f).margin(1e-3));
+    const float dx = std::sin(sYaw);
+    const float dz = std::cos(sYaw);
+    float sx = 0.0f;
+    float sz = 0.0f;
+    evolab::stem::socketPoint(a, sYaw, sx, sz);
+    evolab::EnergonField field(3, noSunfall());
+    const auto put = [&](float along, float across) {
+      evolab::EnergonBlob blob;
+      const std::uint8_t b = 100;
+      evolab::energonBlobAssignBytes(blob, &b, 1);
+      blob.initialBytes = 1;
+      blob.origin = evolab::EnergonOrigin::Sunfall;
+      blob.x = sx + dx * along + dz * across;
+      blob.z = sz + dz * along - dx * across;
+      blob.grounded = true;
+      blob.onWet = true;
+      blob.ttl = 100.0f;
+      return field.injectBlobReturnId(blob);
+    };
+    const std::uint32_t behind = put(0.4f * r, 0.2f * r);  // within a radius, behind the socket
+    const std::uint32_t far = put(1.5f * r, 0.0f);         // beyond a radius
+    const std::uint32_t front = put(-0.3f * r, 0.0f);      // in front of the socket
+    const auto at = [&](std::uint32_t id) {
+      for (const evolab::EnergonBlob& b : field.blobs()) {
+        if (b.id == id) {
+          return std::make_pair(b.x, b.z);
+        }
+      }
+      FAIL("string gone");
+      return std::make_pair(0.0f, 0.0f);
+    };
+    const auto behind0 = at(behind);
+    const auto far0 = at(far);
+    const auto front0 = at(front);
+    const std::size_t store = a.store.size();
+    const std::uint64_t entropy = kite.ledgerEntropy;
+    const std::uint64_t value0 = field.freeValue();
+    evolab::Rng rng(4);
+    evolab::stem::push(kite, 1, rng);
+    const auto strokes = parcelsOf(kite, EmissionKind::Flagellum);
+    REQUIRE(strokes.size() == 1);
+    const std::uint64_t units = strokes.front()->work;
+    CHECK(strokes.front()->units == 0u);  // it holds no energy: the work is already entropy
+    CHECK(units == store - actuatorOf(kite).store.size());
+    CHECK(kite.ledgerEntropy - entropy == units);
+    CHECK(units >= 31u);
+    CHECK(units <= 33u);
+    const std::uint64_t toField = kite.ledgerReleasedToField;
+    evolab::stem::releaseEmissions(kite, world, field, rng);
+    // No energon wake (D107): nothing is released for the stroke.
+    CHECK(kite.ledgerReleasedToField == toField);
+    CHECK(field.freeValue() == value0);
+    // The impulse: units x the stroke's conversion x 2%, away from the socket.
+    REQUIRE(kite.queuedImpulses.size() == 1);
+    const evolab::Organism::QueuedImpulse& j = kite.queuedImpulses.front();
+    const float impulse = static_cast<float>(units) * evolab::kActuatorThrustPerStrokeByte *
+                          evolab::kFlagellumThrustEfficiency;
+    CHECK(j.nodeId == a.id);
+    CHECK(j.x == Catch::Approx(-dx * impulse).margin(1e-6));
+    CHECK(j.z == Catch::Approx(-dz * impulse).margin(1e-6));
+    // Equal and opposite: the parcel (one cell of water) moves cells x the body's move along the
+    // socket's direction; the free string behind the socket within a radius goes with it.
+    const float parcelMove =
+        static_cast<float>(kite.nodes.size()) * impulse * evolab::kBodyInvMass;
+    CHECK(at(behind).first == Catch::Approx(behind0.first + dx * parcelMove).margin(1e-5));
+    CHECK(at(behind).second == Catch::Approx(behind0.second + dz * parcelMove).margin(1e-5));
+    CHECK(at(far) == far0);
+    CHECK(at(front) == front0);
+    CHECK(kite.lastWakeParcelStrings == 1);
+    // The body step applies the thrust: the body moves forward, away from the socket.
+    const float x0 = kite.findNode(kite.rootNodeId)->worldX;
+    const float z0 = kite.findNode(kite.rootNodeId)->worldZ;
+    evolab::capacity::runLocomotion(
+        kite, world, kCell, kHeight,
+        static_cast<float>(world.heightmap().resolution - 1) * kCell * 0.5f, rng);
+    const float mx = kite.findNode(kite.rootNodeId)->worldX - x0;
+    const float mz = kite.findNode(kite.rootNodeId)->worldZ - z0;
+    const float forward = -(mx * dx + mz * dz);
+    std::cout << "[emission 5] units=" << units << " impulse=" << impulse
+              << " parcelMove=" << parcelMove << " bodyForward=" << forward << '\n';
+    CHECK(forward == Catch::Approx(impulse).epsilon(0.25));
+    CHECK(kite.queuedImpulses.empty());
+    CHECK(evolab::stem::organismLedgerDrift(kite) == 0);
+  }
+
+  SECTION("dry: the units are still spent, no thrust, no parcel") {
+    const auto site = findSite(world, false, 4.0f);
+    REQUIRE(site.has_value());
+    evolab::Organism kite;
+    kiteDrivingOnlyItsFlagellum(kite, world, site->first, site->second, 0.0f, kDrive);
+    evolab::EnergonField field(3, noSunfall());
+    evolab::Rng rng(4);
+    evolab::stem::push(kite, 1, rng);
+    REQUIRE(parcelsOf(kite, EmissionKind::Flagellum).size() == 1);
+    const std::uint64_t units = parcelsOf(kite, EmissionKind::Flagellum).front()->work;
+    evolab::stem::releaseEmissions(kite, world, field, rng);
+    CHECK(kite.queuedImpulses.empty());
+    CHECK(kite.lastThrustImpulse == 0.0f);
+    CHECK(kite.lastFlagellumUnits == units);
+    CHECK(kite.lastWakeParcelStrings == 0);
+    CHECK(field.activeCount() == 0);
+    CHECK(evolab::stem::organismLedgerDrift(kite) == 0);
+  }
+}
+
+TEST_CASE("emission 6: an open axon bleeds at its tip: its length's hop loss and the dial are "
+          "entropy, the rest leaves there as tape, no thrust",
+          "[emission][axon][part][gate1]") {
+  evolab::SimConfig config;
+  const evolab::BarrenWorld world(config.seed, config.resolution, evolab::Tide(stillWater()));
+  evolab::Organism o = bodyOf({cellAt(1, 0.0f, 0.0f, 400000)});
+  const float reach = 2.0f * evolab::nominalBoneLength(kCell);
+  evolab::AxonGenes genes = evolab::axonGenesAtSeed();
+  genes.boneRestLength = reach;
+  genes.boneAngle = 3.14159265f / 2.0f;  // east
+  genes.srcSocket = 2;
+  evolab::NeuralAxon axon = evolab::buildAxon(genes, 1, 0);
+  const evolab::AxonGrowthResult grown = evolab::growAxon(o, axon, kCell);
+  REQUIRE(grown.outcome == evolab::AxonGrowthOutcome::Nothing);
+  // Open at its far end, as the factory leaves a loose axon (assembleOrganismFromGenome).
+  axon.dstNodeId = o.freshNodeId();
+  axon.uncappedNodeId = axon.dstNodeId;
+  axon.dstSocket = evolab::kNoSocket;
+  axon.boneRestLength = grown.grownLength;
+  axon.feedWeight = axon.feedWeightGene = 1.0f;  // 64 a tick at drive 1
+  axon.feedLearnRate = 0.0f;                      // and kept there
+  o.addNeuralAxon(axon);
+  const evolab::NeuralAxon& loose = o.neuralAxons.front();
+  REQUIRE(evolab::axonHasFreeTip(o, loose));
+  const std::uint8_t socket = loose.srcSocket;
+  o.nodes.front().energyRegister.templates = {venting({{socket, 0.5f}}, {30, 90, 150})};
+  float tipX = 0.0f;
+  float tipZ = 0.0f;
+  REQUIRE(evolab::freeBoneTipPose(o, loose, tipX, tipZ));
+  evolab::EnergonField field(3, noSunfall());
+  evolab::Rng rng(6);
+  std::uint64_t carried = 0;
+  std::uint64_t lost = 0;
+  for (int t = 1; t <= 400; ++t) {
+    const std::size_t store = o.nodes.front().store.size();
+    const std::uint64_t entropy = o.ledgerEntropy;
+    evolab::stem::push(o, static_cast<std::uint64_t>(t), rng);
+    const std::uint64_t sent = store - o.nodes.front().store.size();
+    CHECK(sent == o.neuralAxons.front().lastCarriedBytes);
+    const auto tips = parcelsOf(o, EmissionKind::Bleed);
+    REQUIRE(tips.size() == 1);
+    CHECK(tips.front()->x == Catch::Approx(tipX).margin(1e-4));
+    CHECK(tips.front()->z == Catch::Approx(tipZ).margin(1e-4));
+    CHECK(tips.front()->units + (o.ledgerEntropy - entropy) == sent);
+    const double value = static_cast<double>(tips.front()->units) * kU0;
+    CHECK(static_cast<double>(sumOf(tips.front()->tape)) >= std::floor(value));
+    CHECK(static_cast<double>(sumOf(tips.front()->tape)) <= std::ceil(value));
+    carried += sent;
+    lost += o.ledgerEntropy - entropy;
+    const float bleedYaw = tips.front()->yaw;
+    evolab::stem::releaseEmissions(o, world, field, rng);
+    // As pellets (Paul 2026-11-29): one byte pitch each, the first at the tip, outward along the
+    // axon, each further one a pitch further out.
+    const float pitch = kCell * evolab::kEnergonSegmentUnitFactor;
+    REQUIRE(!field.blobs().empty());
+    CHECK(field.blobs().front().tailX == Catch::Approx(tipX).margin(1e-4));
+    CHECK(field.blobs().front().tailZ == Catch::Approx(tipZ).margin(1e-4));
+    for (std::size_t b = 0; b < field.blobs().size(); ++b) {
+      const evolab::EnergonBlob& blob = field.blobs()[b];
+      CHECK(std::hypot(blob.headX - blob.tailX, blob.headZ - blob.tailZ) ==
+            Catch::Approx(pitch).margin(1e-4));
+      CHECK((blob.headX - blob.tailX) * std::sin(bleedYaw) + (blob.headZ - blob.tailZ) * std::cos(bleedYaw) > 0.0f);
+      if (b > 0) {
+        CHECK(blob.tailX == Catch::Approx(field.blobs()[b - 1].headX).margin(1e-4));
+      }
+    }
+    CHECK(o.queuedImpulses.empty());  // no pump, no exit speed, no thrust
+    field.clear();
+  }
+  const double lossRate = static_cast<double>(lost) / static_cast<double>(carried);
+  const double expected =
+      1.0 - (1.0 - evolab::stem::hopLossRate(reach)) * (1.0 - evolab::kEntropyRate);
+  std::cout << "[emission 6] reach=" << reach << " carried=" << carried << " entropy=" << lossRate
+            << " expected (hop then dial)=" << expected << '\n';
+  CHECK(lossRate == Catch::Approx(expected).margin(0.01));
+  CHECK(carried == Catch::Approx(400.0 * 32.0).epsilon(0.02));
+  CHECK(evolab::stem::organismLedgerDrift(o) == 0);
+  CHECK(evolab::stem::ledgerImbalancedNodes(o) == 0);
+}
+
+TEST_CASE("emission 7: the emission pattern is a template gene: gen-0 (1, 1, 1), copied exactly "
+          "with the entropy off, at the dial within U[-r, r] x 255 kept on 1..255",
+          "[emission][genome][part][gate1]") {
+  evolab::Organism spawned = evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 100000, 0,
+                                                        evolab::nominalBoneLength(kCell), 0.0f);
+  spawned.alive = true;
+  evolab::Rng seedRng(11);
+  spawned.finalizeSpawn(seedRng);
+  const evolab::Genome gen0 = evolab::extractGenome(spawned);
+  std::size_t templates = 0;
+  for (const evolab::LocusGenes& l : gen0.loci) {
+    for (const RegisterTemplate& t : l.energyRegister.templates) {
+      CHECK(t.emission == std::array<float, 3>{1.0f, 1.0f, 1.0f});
+      ++templates;
+    }
+  }
+  REQUIRE(templates >= 5);
+  evolab::Genome bright = gen0;
+  for (evolab::LocusGenes& l : bright.loci) {
+    for (RegisterTemplate& t : l.energyRegister.templates) {
+      t.emission = {100.0f, 128.0f, 200.0f};
+    }
+  }
+  const float r = evolab::kChaosJitterRate;
+  long moved = 0;
+  long n = 0;
+  long darkMoved = 0;
+  long darkTotal = 0;
+  double sum = 0.0;
+  for (int seed = 1; seed <= 400; ++seed) {
+    evolab::Rng off(static_cast<std::uint64_t>(seed));
+    const evolab::Genome exact =
+        evolab::copyGenomeWithEntropy(bright, off, evolab::GenomeCopyRates{0.0f, 0.0f});
+    evolab::Rng on(static_cast<std::uint64_t>(seed));
+    const evolab::Genome jittered =
+        evolab::copyGenomeWithEntropy(bright, on, evolab::GenomeCopyRates{r, 0.0f});
+    evolab::Rng onDark(static_cast<std::uint64_t>(seed));
+    const evolab::Genome darkCopy =
+        evolab::copyGenomeWithEntropy(gen0, onDark, evolab::GenomeCopyRates{r, 0.0f});
+    for (std::size_t i = 0; i < bright.loci.size(); ++i) {
+      const auto& src = bright.loci[i].energyRegister.templates;
+      const auto& ex = exact.loci[i].energyRegister.templates;
+      const auto& jt = jittered.loci[i].energyRegister.templates;
+      REQUIRE(ex.size() == src.size());
+      REQUIRE(jt.size() == src.size());
+      for (std::size_t k = 0; k < src.size(); ++k) {
+        CHECK(ex[k].emission == src[k].emission);
+        for (std::size_t b = 0; b < 3; ++b) {
+          const double d = (jt[k].emission[b] - src[k].emission[b]) / 255.0;
+          CHECK(std::abs(d) <= r * (1.0 + 1e-4));
+          moved += d != 0.0 ? 1 : 0;
+          sum += d;
+          ++n;
+        }
+      }
+      for (const RegisterTemplate& t : darkCopy.loci[i].energyRegister.templates) {
+        for (float e : t.emission) {
+          CHECK(e >= 1.0f);  // a byte that exists
+          CHECK(e <= 1.0f + r * 255.0f + 1e-3f);
+          darkMoved += e > 1.0f ? 1 : 0;
+          ++darkTotal;
+        }
+      }
+    }
+  }
+  std::cout << "[emission 7] bytes=" << n << " moved=" << moved << " meanMove=" << sum / n
+            << " gen-0 copies brightened=" << darkMoved << "/" << darkTotal << '\n';
+  CHECK(moved >= 0.99 * static_cast<double>(n));
+  CHECK(std::abs(sum / n) <= 5.0 * r / std::sqrt(3.0 * static_cast<double>(n)));
+  // From (1, 1, 1), the floor at 1 keeps about half the copies at 1.
+  CHECK(static_cast<double>(darkMoved) / darkTotal == Catch::Approx(0.5).margin(0.06));
+}
+
+TEST_CASE("emission 8: one decay rate for every free string (D108); a byte cooled to 0 splits "
+          "its string there",
+          "[emission][energon][decay][part][gate1]") {
+  evolab::SimConfig config;
+  const evolab::BarrenWorld world(config.seed, config.resolution, evolab::Tide(stillWater()));
+  const auto site = findSite(world, true, 6.0f);
+  REQUIRE(site.has_value());
+  const auto string = [&](float dx, const std::vector<std::uint8_t>& bytes,
+                          evolab::EnergonOrigin origin) {
+    evolab::EnergonBlob blob;
+    evolab::energonBlobAssignBytes(blob, bytes.data(), static_cast<int>(bytes.size()));
+    blob.initialBytes = static_cast<std::uint8_t>(bytes.size());
+    blob.origin = origin;
+    blob.x = site->first + dx;
+    blob.z = site->second;
+    blob.grounded = true;
+    blob.onWet = true;
+    blob.ttl = 1000.0f;
+    evolab::energonBlobLayoutSegment(blob, kCell, 0.0f);
+    return blob;
+  };
+
+  SECTION("sunfall and a released string cool alike: one step every kSunfallEntropyPeriodTicks") {
+    evolab::EnergonField field(3, noSunfall());
+    const std::vector<std::uint8_t> bytes(8, 200);
+    const std::uint32_t sun = field.injectBlobReturnId(string(0.0f, bytes, evolab::EnergonOrigin::Sunfall));
+    const std::uint32_t released =
+        field.injectBlobReturnId(string(4.0f, bytes, evolab::EnergonOrigin::Fragment));
+    // Grounded TTL no longer depends on origin.
+    CHECK(evolab::energonWetTtlSeconds(*std::find_if(field.blobs().begin(), field.blobs().end(),
+                                                     [&](const auto& b) { return b.id == sun; }),
+                                       field.config()) ==
+          evolab::energonWetTtlSeconds(*std::find_if(field.blobs().begin(), field.blobs().end(),
+                                                     [&](const auto& b) { return b.id == released; }),
+                                       field.config()));
+    evolab::BarrenWorld clock(config.seed, config.resolution, evolab::Tide(stillWater()));
+    constexpr int kTicks = 10 * evolab::kSunfallEntropyPeriodTicks;
+    for (int t = 0; t < kTicks; ++t) {
+      clock.tick();
+      field.tick(clock, 0.0f, kCell, kHeight, 0);
+    }
+    for (const evolab::EnergonBlob& b : field.blobs()) {
+      INFO("string " << b.id);
+      REQUIRE(b.remaining == 8);
+      for (int i = 0; i < 8; ++i) {
+        CHECK(b.bytes[i] == 200 - 10);  // ten steps in thirty ticks, whatever made it
+      }
+    }
+    const auto& l = field.valueLedger();
+    CHECK(l.decayedOut == 2u * 8u * 10u);
+  }
+
+  SECTION("a byte that cools to 0 stops existing and splits its string (no compaction)") {
+    evolab::EnergonField field(3, noSunfall());
+    const evolab::EnergonBlob whole =
+        string(0.0f, {9, 9, 1, 9, 9, 9, 1, 9}, evolab::EnergonOrigin::Fragment);
+    field.injectBlob(whole);
+    evolab::BarrenWorld clock(config.seed, config.resolution, evolab::Tide(stillWater()));
+    // Up to the tick of the string's first cooling step (within kSunfallEntropyPeriodTicks; the
+    // pieces take ids of their own, and so their own phase of the step, from then on).
+    for (int t = 0; t < evolab::kSunfallEntropyPeriodTicks && field.activeCount() == 1; ++t) {
+      clock.tick();
+      field.tick(clock, 0.0f, kCell, kHeight, 0);
+    }
+    // One step: the two 1s are gone; three strings of 8s remain where they lay, in order.
+    std::vector<const evolab::EnergonBlob*> pieces;
+    for (const evolab::EnergonBlob& b : field.blobs()) {
+      pieces.push_back(&b);
+    }
+    std::sort(pieces.begin(), pieces.end(),
+              [](const auto* a, const auto* b) { return a->tailX < b->tailX; });
+    REQUIRE(pieces.size() == 3);
+    CHECK(pieces[0]->remaining == 2);
+    CHECK(pieces[1]->remaining == 3);
+    CHECK(pieces[2]->remaining == 1);
+    for (const auto* p : pieces) {
+      CHECK(p->origin == evolab::EnergonOrigin::Fragment);
+      for (int i = 0; i < p->remaining; ++i) {
+        CHECK(p->bytes[i] == 8);
+      }
+    }
+    // The pieces keep their places along the old string (a gap where each dead byte was).
+    CHECK(pieces[0]->tailX == Catch::Approx(whole.tailX).margin(1e-4));
+    CHECK(pieces[2]->headX == Catch::Approx(whole.headX).margin(1e-4));
+    CHECK(pieces[1]->tailX > pieces[0]->headX);
+    CHECK(pieces[2]->tailX > pieces[1]->headX);
+    const auto& l = field.valueLedger();
+    CHECK(field.freeValue() + l.decayedOut == 9u * 6u + 2u);
+  }
+}
+
+TEST_CASE("emission 9: a pellet is a string like any other: bitten, split and ligated along its "
+          "own compact length",
+          "[emission][energon][pellet][part][gate1]") {
+  evolab::SimConfig config;
+  const evolab::BarrenWorld world(config.seed, config.resolution, evolab::Tide(stillWater()));
+  const auto site = findSite(world, true, 6.0f);
+  REQUIRE(site.has_value());
+  const float pitch = kCell * evolab::kEnergonSegmentUnitFactor;
+  // One tick of a vent at the site (one pellet): at drive 0.25, 16 units less the dial, about 220
+  // of value (22 bytes of 10).
+  const auto ventOnce = [&](evolab::EnergonField& water, std::array<float, 3> pattern,
+                            float drive) {
+    evolab::Organism o = bodyOf({cellAt(1, site->first, site->second, 200000)});
+    o.nodes.front().energyRegister.templates = {venting({{2, drive}}, pattern)};
+    evolab::Rng rng(9);
+    evolab::stem::push(o, 1, rng);
+    evolab::stem::releaseEmissions(o, world, water, rng);
+    REQUIRE(water.blobs().size() == 1);
+    return water.blobs().front();
+  };
+  const auto within = [&](const evolab::EnergonBlob& piece, const evolab::EnergonBlob& pellet) {
+    // Both ends of the piece lie on the pellet's own length.
+    for (const auto& [x, z] : {std::make_pair(piece.tailX, piece.tailZ),
+                              std::make_pair(piece.headX, piece.headZ)}) {
+      float t = 0.0f;
+      evolab::EnergonBlob probe = pellet;
+      CHECK(evolab::energonPointSegmentDistanceSq(x, z, probe, t) < 1.0e-8f);
+    }
+  };
+
+  SECTION("a bite takes bytes around the mouth's projection and snips the pellet in place") {
+    evolab::EnergonField water(3, noSunfall());
+    const evolab::EnergonBlob pellet = ventOnce(water, {10, 10, 10}, 0.25f);
+    REQUIRE(pellet.remaining >= 20);
+    const int n = pellet.remaining;
+    const float mx = 0.5f * (pellet.tailX + pellet.headX);
+    const float mz = 0.5f * (pellet.tailZ + pellet.headZ);
+    const evolab::EnergonBiteResult bite = water.biteAt(pellet.id, mx, mz, 8);
+    CHECK(bite.byteCount == 8);
+    CHECK(bite.snipped);
+    REQUIRE(water.blobs().size() == 2);
+    int left = 0;
+    for (const evolab::EnergonBlob& piece : water.blobs()) {
+      left += piece.remaining;
+      within(piece, pellet);
+    }
+    CHECK(left == n - 8);
+  }
+
+  SECTION("a byte that cools to 0 splits the pellet; the pieces' ends touch, so ligation rejoins "
+          "them") {
+    evolab::EnergonField water(3, noSunfall());
+    const evolab::EnergonBlob pellet = ventOnce(water, {2, 1, 2}, 0.1f);  // about 50 bytes
+    const int n = pellet.remaining;
+    int ones = 0;
+    for (int i = 0; i < n; ++i) {
+      ones += pellet.bytes[i] == 1 ? 1 : 0;
+    }
+    REQUIRE(ones >= 2);
+    evolab::BarrenWorld clock(config.seed, config.resolution, evolab::Tide(stillWater()));
+    std::uint64_t ligations = 0;
+    for (int t = 0; t < evolab::kSunfallEntropyPeriodTicks; ++t) {
+      clock.tick();
+      water.tick(clock, 0.0f, kCell, kHeight, 0);
+      ligations += static_cast<std::uint64_t>(water.lastLigationCount());
+      if (water.valueLedger().decayedOut > 0) {
+        break;
+      }
+    }
+    // The 1s are gone: their pieces lay a fraction of a pitch apart and knit again.
+    int bytes = 0;
+    for (const evolab::EnergonBlob& piece : water.blobs()) {
+      bytes += piece.remaining;
+      for (int i = 0; i < piece.remaining; ++i) {
+        CHECK(piece.bytes[i] == 1);  // the 2s cooled one step
+      }
+    }
+    std::cout << "[emission 9] pellet of " << n << " bytes with " << ones << " 1s: "
+              << water.blobs().size() << " strings after the step, " << ligations
+              << " ligations\n";
+    CHECK(bytes == n - ones);
+    CHECK(ligations > 0u);
+    CHECK(water.blobs().size() < static_cast<std::size_t>(ones));
+  }
+
+  SECTION("two pellets end to end, together within the cap, ligate into one string") {
+    evolab::EnergonField water(3, noSunfall());
+    const evolab::EnergonBlob first = ventOnce(water, {10, 10, 10}, 0.25f);
+    evolab::EnergonBlob second = first;
+    second.id = 0;
+    energonTranslateBlob(second, first.headX - first.tailX, first.headZ - first.tailZ);
+    water.injectBlob(second);
+    REQUIRE(first.remaining * 2 <= evolab::kEnergonMaxBytesPerBlob);
+    CHECK(water.ligateTouchingStrings(kCell) == 1);
+    REQUIRE(water.blobs().size() == 1);
+    const evolab::EnergonBlob& joined = water.blobs().front();
+    CHECK(joined.remaining == 2 * first.remaining);
+    CHECK(std::hypot(joined.headX - joined.tailX, joined.headZ - joined.tailZ) ==
+          Catch::Approx(2.0f * pitch).margin(1e-4));
+  }
+}

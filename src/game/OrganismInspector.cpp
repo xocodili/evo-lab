@@ -4,6 +4,7 @@
 #include "sim/CellConstants.hpp"
 #include "sim/NeuralAxon.hpp"
 #include "sim/NeuronSignal.hpp"
+#include "sim/OrganismParthenogenesis.hpp"
 #include "sim/StemPhysics.hpp"
 #include "sim/WorldConstants.hpp"
 
@@ -53,29 +54,45 @@ std::string formatOrganismArchitectureLabel(const Organism& organism, std::uint6
   char line[256];
   const std::uint64_t age = simTick > organism.createdAtTick ? simTick - organism.createdAtTick : 0;
   std::snprintf(line, sizeof(line),
-                "Camper #%u  age %llu ticks  fuel %zu (%.1f days at %.2f/tick)  heat %llu\n",
+                "Camper #%u  age %llu ticks  fuel %zu (%.1f days at %.2f/tick)  entropy %llu\n",
                 organism.id, static_cast<unsigned long long>(age), organism.totalFuelBytes(),
                 daysOfEnergon(organism), static_cast<double>(upkeepPerTick(organism)),
-                static_cast<unsigned long long>(organism.ledgerHeat));
+                static_cast<unsigned long long>(organism.ledgerEntropy));
   out << line;
-  out << "Cells: type store/cap  activation  debt  level (0-63)  change paid\n";
+  // Its origin and generation (D129).
+  {
+    static const char* const kOrigins[] = {"gen-0", "birth", "split", "colony separation"};
+    const auto origin = static_cast<std::size_t>(organism.origin);
+    const Genome* plan = fruitingPlan(organism);
+    std::snprintf(line, sizeof(line), "Origin %s of #%u at tick %llu  generation %u  plan %llu\n",
+                  origin < 4 ? kOrigins[origin] : "?", organism.parentOrganismId,
+                  static_cast<unsigned long long>(organism.originTick), organismGeneration(organism),
+                  static_cast<unsigned long long>(plan != nullptr ? plan->lineage.planId : 0));
+    out << line;
+  }
+  out << "Cells: id uid type store/cap  activation  debt  level (0-63)  change paid  capacity size\n";
   for (const SkeletonNode& node : organism.nodes) {
     if (node.neuron == NeuronType::None && node.store.empty()) {
       continue;
     }
-    std::snprintf(line, sizeof(line), "  %u %s %zu/%zu  a=%.2f  debt=%u  level=%u/%u  change=%llu%s\n",
-                  node.id, cellTypeLabel(node.neuron), node.store.size(),
+    // Its capacities in cell-equivalents (D125, D126; capacity::specialtySize).
+    const float size =
+        capacity::specialtySize(node, stem::registerSlotCount(organism, node)).total();
+    std::snprintf(line, sizeof(line),
+                  "  %u u%llu %s %zu/%zu  a=%.2f  debt=%u  level=%u/%u  change=%llu  S=%.2f%s\n",
+                  node.id, static_cast<unsigned long long>(node.uid), cellTypeLabel(node.neuron),
+                  node.store.size(),
                   capacity::storeCapacity(organism, node), node.activation, node.debtBytes,
                   static_cast<unsigned>(node.lastEmittedByte),
                   static_cast<unsigned>(kSignalLevelMax),
-                  static_cast<unsigned long long>(node.changeCostPaidTotal),
+                  static_cast<unsigned long long>(node.changeCostPaidTotal), size,
                   node.alive ? "" : " (dead)");
     out << line;
   }
-  out << "Axons: src>dst  believe  feed  carried  last level\n";
+  out << "Axons: uid src>dst  believe  feed  carried  last level\n";
   for (const NeuralAxon& axon : organism.neuralAxons) {
-    std::snprintf(line, sizeof(line), "  %u>%u  w=%+.2f  f=%.2f  %u  %u%s\n", axon.srcNodeId,
-                  axon.dstNodeId, axon.believeWeight, axon.feedWeight, axon.lastCarriedBytes,
+    std::snprintf(line, sizeof(line), "  u%llu %u>%u  w=%+.2f  f=%.2f  %u  %u%s\n",
+                  static_cast<unsigned long long>(axon.uid), axon.srcNodeId, axon.dstNodeId, axon.believeWeight, axon.feedWeight, axon.lastCarriedBytes,
                   static_cast<unsigned>(axon.lastReceived.byte),
                   axon.uncappedNodeId != 0 ? " (open)" : "");
     out << line;

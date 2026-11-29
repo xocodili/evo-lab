@@ -21,6 +21,7 @@
 #include "sim/Organism.hpp"
 #include "sim/OrganismKinematicBirth.hpp"
 #include "sim/ShoreBoundary.hpp"
+#include "sim/StemPhysics.hpp"
 #include "sim/SimConfig.hpp"
 #include "sim/Tide.hpp"
 #include "sim/TideAdvection.hpp"
@@ -193,21 +194,51 @@ int dryCells(const evolab::Organism& organism, const evolab::BarrenWorld& world)
   return dry;
 }
 
-// One locomotion tick with `strokeBytes` asked of the actuator (its store topped up, so the
-// stroke is never short of bytes: these tests ask how far it goes, not how it is paid for).
+// The actuator's flagellum socket (D74), read off its socket types (never a literal).
+std::uint8_t flagellumSocket(const evolab::SkeletonNode& cell) {
+  for (std::size_t s = 0; s < cell.socketTypes.size(); ++s) {
+    if (cell.socketTypes[s] == evolab::SocketType::Flagellum) {
+      return static_cast<std::uint8_t>(s);
+    }
+  }
+  FAIL("no flagellum socket");
+  return 0;
+}
+
+// One locomotion tick with `units` driven into the actuator's flagellum (D74, 2026-11-29: was a
+// hand-built stroke of that many bytes). The units leave its store (topped up, so it is never
+// short: these tests ask how far it goes, not how it is paid for) as work, entropy (D107), as the
+// push books them; the emission phase turns them into thrust, and the body step applies it.
 void locomote(evolab::Organism& organism, const evolab::BarrenWorld& world,
-              const evolab::ShoreBoundary* shore, std::uint32_t strokeBytes, evolab::Rng& rng) {
+              const evolab::ShoreBoundary* shore, std::uint32_t units, evolab::Rng& rng) {
   evolab::SkeletonNode& actuator = actuatorOf(organism);
   if (actuator.store.size() < 200) {
     actuator.store.insert(actuator.store.end(), 200, static_cast<std::uint8_t>(128));
+    actuator.ledgerBirthIn += 200;
   }
-  actuator.pendingStrokeBytes = strokeBytes;
-  actuator.activation = 1.0f;
+  if (units > 0) {
+    evolab::EmissionParcel parcel;
+    parcel.kind = evolab::EmissionKind::Flagellum;
+    parcel.nodeId = actuator.id;
+    parcel.socket = flagellumSocket(actuator);
+    parcel.yaw = evolab::stem::socketWorldYaw(organism, actuator, parcel.socket);
+    evolab::stem::socketPoint(actuator, parcel.yaw, parcel.x, parcel.z);
+    parcel.work = units;
+    actuator.store.erase(actuator.store.end() - static_cast<std::ptrdiff_t>(units),
+                         actuator.store.end());
+    actuator.ledgerAxonOut += units;
+    organism.ledgerEntropy += units;
+    organism.emissions.push_back(parcel);
+  }
+  evolab::EnergonField water(1);
+  evolab::stem::releaseEmissions(organism, world, water, rng);
   evolab::capacity::runLocomotion(organism, world, kCell, kHeight, halfExtentOf(world), rng,
                                   shore);
 }
 
-constexpr std::uint32_t kStroke = 12;
+// The retired stroke's 12 bytes at its efficiency (0.12) gave the push 72 units give at the
+// flagellum's (0.02): the same thrust.
+constexpr std::uint32_t kStroke = 72;
 
 // How far a kite goes per stroke in open water, at steady state (the reference a wall may only
 // take from).
@@ -417,13 +448,16 @@ TEST_CASE("shore 4: a dry actuator gives no thrust", "[shore][locomotion][part][
     before.emplace_back(n.worldX, n.worldZ);
   }
   locomote(kite, world, &shore, kStroke, rng);
-  const std::size_t store = actuatorOf(kite).store.size();
   for (int t = 0; t < 50; ++t) {
     locomote(kite, world, &shore, kStroke, rng);
     CHECK_FALSE(kite.lastStrokePaid);
     CHECK_FALSE(kite.lastInWater);
+    // A dry flagellum still spends what it is driven (D74, D107: work, entropy), with no thrust
+    // (was: a dry stroke spent nothing).
+    CHECK(kite.lastFlagellumUnits == kStroke);
+    CHECK(kite.lastThrustImpulse == 0.0f);
+    CHECK(kite.queuedImpulses.empty());
   }
-  CHECK(actuatorOf(kite).store.size() == store);  // nothing spent
   for (std::size_t i = 0; i < kite.nodes.size(); ++i) {
     CHECK(std::hypot(kite.nodes[i].worldX - before[i].first,
                      kite.nodes[i].worldZ - before[i].second) < 1e-3f);

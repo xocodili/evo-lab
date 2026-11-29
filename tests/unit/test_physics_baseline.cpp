@@ -97,7 +97,7 @@ TEST_CASE("I1/I3: every cell's energy ledger balances every tick (no teleports)"
   REQUIRE(imbalanced == 0);
 }
 
-TEST_CASE("I4: the push loses energy as heat, never creates it", "[invariant][heat][law][gate1]") {
+TEST_CASE("I4: the push loses energy as entropy, never creates it", "[invariant][heat][law][gate1]") {
   Tank tank(11, 1, 0.0f);
   evolab::Organism& camper = *tank.cells.findById(tank.cells.organisms().front().id);
   const auto totalStore = [&]() {
@@ -126,10 +126,11 @@ TEST_CASE("I4: the push loses energy as heat, never creates it", "[invariant][he
   // Push v2 (D57): the fullest cell drives every socket in every template (a mutant gene value),
   // so energy has to move whichever template wins.
   for (evolab::RegisterTemplate& t : fullest->energyRegister.templates) {
-    t.drive.fill(1.0f);
+    t.drive.fill(evolab::valveLevel(1.0f));
   }
   const std::size_t before = totalStore();
-  const std::uint64_t heatBefore = camper.ledgerHeat;
+  const std::uint64_t heatBefore = camper.ledgerEntropy;
+  const std::uint64_t emittedBefore = evolab::stem::organismEmissionUnits(camper);
   std::uint64_t carried = 0;
   for (int i = 0; i < 200; ++i) {
     evolab::Rng rng(static_cast<std::uint64_t>(i));
@@ -141,7 +142,11 @@ TEST_CASE("I4: the push loses energy as heat, never creates it", "[invariant][he
   const std::size_t after = totalStore();
   REQUIRE(carried > 0);         // the push actually ran
   REQUIRE(after < before);      // and lost something on the way
-  REQUIRE(before - after == camper.ledgerHeat - heatBefore);
+  // D107: what left the stores is entropy (hop losses, the vents' dial, the flagellum's work) or
+  // on its way to the water (the vents' tape, the sacs' leak: the body's emissions, released by
+  // the emission phase, which this push-only loop does not run).
+  REQUIRE(before - after == (camper.ledgerEntropy - heatBefore) +
+                                (evolab::stem::organismEmissionUnits(camper) - emittedBefore));
 }
 
 TEST_CASE("I5: unpaid upkeep becomes debt, is repaid first, and kills past the grace amount",
@@ -202,13 +207,12 @@ TEST_CASE("I2/I6: the stem core reads no oracle and never branches on cell type"
     INFO("forbidden token: " << forbidden);
     REQUIRE(src.find(forbidden) == std::string::npos);
   }
-  // NeuronType may appear only in the gen-0 seed, the "is this a cell" check, and the one
-  // capacity line (actuator stroke size).
+  // NeuronType may appear only in the gen-0 seed and the "is this a cell" check (the one
+  // capacity line, the actuator's stroke size, is retired with the stroke, D74, 2026-11-29).
   std::istringstream lines(src);
   std::string line;
   bool inSeed = false;
   int typedLines = 0;
-  int capacityLines = 0;
   while (std::getline(lines, line)) {
     if (line.find("float activationBiasSeed(") != std::string::npos) {
       inSeed = true;
@@ -226,15 +230,10 @@ TEST_CASE("I2/I6: the stem core reads no oracle and never branches on cell type"
         line.find("NeuronType::None") == line.rfind("NeuronType::")) {
       continue;  // "is this a cell at all" checks
     }
-    if (line == "    if (node.neuron == NeuronType::Actuator) {") {
-      ++capacityLines;  // the single capacity line: stroke size follows activation
-      continue;
-    }
     INFO("typed line: " << line);
     ++typedLines;
   }
   REQUIRE(typedLines == 0);
-  REQUIRE(capacityLines == 1);
 }
 
 TEST_CASE("Indifferent sun: rain does not depend on how many organisms are alive",

@@ -74,7 +74,9 @@ void FeedbagHarness::supply(const CellPopulation& population, EnergonField& fiel
     return;
   }
   for (const std::uint32_t id : organismIds_) {
-    const Organism* organism = population.findById(id);
+    // The body it feeds, followed through splits (D129: a split renames every piece; the piece
+    // holding its root cell is fed, as the piece that kept the id was until then).
+    const Organism* organism = population.findByLineage(id);
     if (organism == nullptr || !organism->alive) {
       continue;
     }

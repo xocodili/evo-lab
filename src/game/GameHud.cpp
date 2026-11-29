@@ -1,5 +1,7 @@
 #include "game/GameHud.hpp"
 
+#include "sim/WorldConstants.hpp"
+
 #include <cstdio>
 
 namespace evolab::game {
@@ -10,7 +12,7 @@ const char* kHudSizeTemplate =
     "evo-lab  Phase 2.x\n"
     "Archetype: CAMP camper\n"
     "FPS: 9999.9\n"
-    "Time: Night 23:59  sun 100%\n"
+    "Time: Day 9999, 23:59 (Night)  sun 100%\n"
     "Tide: +99.9  Falling  [-99..+99]\n"
     "Energon: 9999 blobs  99999999 bytes\n"
     "  wet 9999  dry 9999  falling 9999\n"
@@ -20,19 +22,29 @@ const char* kHudSizeTemplate =
     "Cells: 999 CAMP campers (999 degraded, 999 stem)\n"
     "Hover: Camper #99999 CAMP\n"
     "Tick: 99999999  Seed: 99999999\n"
-    "[Paused]";
+    "[Paused]"
+    "\nLegend\n"
+    "  cells: orange mouth, sky-blue perceptor,\n"
+    "    green actuator, yellow computer, pale blue stem\n"
+    "  mouth rings: orange bite reach, yellow sticky,\n"
+    "    green flash = tasting food\n"
+    "  pale yellow ring: taste disc\n"
+    "  blue-green arc: perceptor cone (bright = food)\n"
+    "  energon colour = worth: dark blue poor -> red rich\n"
+    "    (waste pellets are dim dark blue)\n"
+    "  grey: on dry land; vertical streaks: falling\n";
 
 }  // namespace
 
 std::string formatDiagnosticsText(const SimDiagnostics& stats) {
-  char buffer[1024];
+  char buffer[2048];
   const char* hoverLine = stats.hoveredCellSummary.empty() ? "Hover: —" : stats.hoveredCellSummary.c_str();
   std::snprintf(
       buffer, sizeof(buffer),
       "evo-lab  Phase 2.x\n"
       "Archetype: %s\n"
       "FPS: %.1f\n"
-      "Time: %s %02d:%02d  sun %.0f%%\n"
+      "Time: Day %llu, %02d:%02d (%s)  sun %.0f%%\n"
       "Tide: %+.1f  %s  [%.0f..%.0f]\n"
       "Energon: %d blobs  %llu bytes\n"
       "  wet %d  dry %d  falling %d\n"
@@ -42,9 +54,20 @@ std::string formatDiagnosticsText(const SimDiagnostics& stats) {
       "Cells: %d CAMP campers (%d degraded, %d stem)\n"
       "%s\n"
       "Tick: %llu  Seed: %llu\n"
-      "%s",
-      stats.archetypeLabel, stats.fps, stats.dayNight, stats.clockHours,
-      stats.clockMinutes, stats.sunIntensity * 100.0f,
+      "%s"
+      "\nLegend\n"
+      "  cells: orange mouth, sky-blue perceptor,\n"
+      "    green actuator, yellow computer, pale blue stem\n"
+      "  mouth rings: orange bite reach, yellow sticky,\n"
+      "    green flash = tasting food\n"
+      "  pale yellow ring: taste disc\n"
+      "  blue-green arc: perceptor cone (bright = food)\n"
+      "  energon colour = worth: dark blue poor -> red rich\n"
+      "    (waste pellets are dim dark blue)\n"
+        "  grey: on dry land; vertical streaks: falling\n",
+      stats.archetypeLabel, stats.fps,
+      static_cast<unsigned long long>(stats.simTick / kTicksPerDay + 1), stats.clockHours,
+      stats.clockMinutes, stats.dayNight, stats.sunIntensity * 100.0f,
       stats.waterLevel, stats.tidePhase, stats.tideMin, stats.tideMax, stats.energon.blobCount,
       static_cast<unsigned long long>(stats.energon.totalBytes), stats.energon.groundedWet,
       stats.energon.groundedDry, stats.energon.falling, stats.energon.wetEdibleBytes,

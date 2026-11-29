@@ -52,13 +52,13 @@ Every life-category test also asserts the ledger law over its whole run.
 
 A body where one cell hoards and the others starve fails, even if all four are alive.
 
-How the tests read it (2026-11-28 (h), `rung1Regulation` in `src/harness/LifeObjectives.cpp`; the window is the run's second half, a test parameter):
+How the tests read it (2026-11-29, QA M-4, D106, D130; `rung1Regulation` in `src/harness/LifeObjectives.cpp`; life 1's window is the run's second half, life 2's the second half rounded down to whole feeding periods; test parameters):
 - **Alive:** the cell is alive on every recorded tick of the run.
 - **No debt:** its unpaid rent (`debtBytes`) is 0 at the end of every tick of the window.
-- **Pays its own rent from its own inflow:** over the window, its rent (everything it spent: basal, upkeep, capacity use, plasticity, debt repaid) is no more than its inflow (eaten plus delivered along axons).
-- **Does not trend toward empty while another fills:** fit a least-squares line to its store over the window. It *trends toward empty* if the line falls and, continued one more window, reaches 0 or below. Another cell *fills* if its line rises over the window. A cell fails if it trends toward empty while another fills.
-- **Regulated** = all four. The body meets rung 1 when every cell is regulated.
-- Nothing else is a criterion: no fill fraction, reserve size or significance threshold (they would be new constants). How often a cell sits at an empty store is printed as a diagnostic only.
+- **Pays its own rent from its own net income:** over the window, its rent (everything it spent: basal, upkeep, capacity use, plasticity, debt repaid) is no more than its net income: what it kept of the food it ate and the bytes delivered into it, net of what it passed on along its axons and into sacs (eaten + axon in − axon out − discarded). Bytes that only recirculate round the ring add to axon in and axon out alike and cancel (until 2026-11-28 the gross inflow was used, and the unfed control passed it).
+- **Never starves while another cell holds a surplus:** on no window tick does it end with an empty store or in debt while another live cell of the body ends that tick holding a surplus. A surplus is any byte held with no debt (D130): a store above 0 and no debt, that is, the other cell is not starving itself. Until 2026-11-29 a surplus was a store above the holder's own rent that tick, so a body whose other cells sat at or below their rent excused the starving cell (QA 2026-11-29 M-1).
+- **Regulated** = all four. The body meets the bar when every cell is regulated.
+- No reward for low stores and no penalty for a reserve (the computer's reserve is left alone, D106, D130 (3)): the stores enter only through which cells are starving on each tick, so with the same flows and the same cells starving on the same ticks a body scores the same whatever its reserves (`stage1 8`: QA's computer holding 200,000 and QA's every-cell-nearly-empty body both score 0.9375). Nothing else is a criterion: no fill fraction, reserve size or significance threshold. The fitted store line and the ticks at an empty store are printed as diagnostics.
 
 **Bars.** Each test states its horizons (N days, k generations, set horizons) and records them with its result. Those are test parameters, not world constants.
 
@@ -66,11 +66,15 @@ How the tests read it (2026-11-28 (h), `rung1Regulation` in `src/harness/LifeObj
 
 H1 is measured on two objectives: (1) the parent alive with every cell regulated (rung 1) and (2) reproductive progress graded from sac fill through placenta, build steps and birth (rung 4), so the landscape has a slope while births are zero. `src/harness/LifeObjectives.hpp` computes both from a recorded run, for the life tests and, later, the seed search.
 
-**Objective 1: regulation score**, in [0, 1]. Per cell, over the steady-state window:
+**Objective 1: regulation score** (the stage-1 score of D106: life 1 and life 2 each, `harness/Stage1.hpp`), in [0, 1]. Per cell, over the window:
 
-score = (share of the run alive) × (share of window ticks with no debt) × min(1, inflow / rent) × reserve
+score = (share of the run alive) × (share of window ticks with no debt) × (share of window ticks not starved while another held a surplus) × rent share
 
-Here reserve is 1 unless the cell trends toward empty while another fills. Then it is the fitted store at the window's end over the fitted store at its start, clamped to [0, 1]. The body's value is the mean over its cells (the worst cell is reported too). A cell scores 1 exactly when it is regulated; each criterion it misses lowers the score by how far it misses.
+rent share (D130 (2), graded, never a cliff) = min(1, I / (O + rent)), where per window tick the cell's net income that tick is x = eaten + axon in − axon out − discarded, I is the sum of x over the ticks where it is positive and O the sum of −x where it is negative (I − O = net income; bytes that go out and come back on the same tick cancel). It is 1 exactly when the cell pays its rent and falls smoothly toward 0 as its deficit (O + rent − I, the rate its reserve drains) grows: rent share = I / (I + deficit). Until 2026-11-29 it was min(1, max(0, net income) / rent): any net loss scored 0, so a computer funding the others through a fast scored 0 whatever its deficit.
+
+The body's value is the mean over its cells (the worst cell is reported too). A cell scores 1 exactly when it is regulated; each criterion it misses lowers the score by how far it misses.
+
+**Several rooms** (D130 (1); the seed search, `harness/Stage1.hpp`): every evaluation runs the genome in 3 clean rooms (room seeds 42, 43, 44; `--seeds`, `--room-seed`), and each objective is the worst (the minimum) of that rung's score over the rooms. A room seed is the room's whole randomness: the world's random streams (tick seeds and every keyed stream), the energon field's seed and the spawn stream (height, heading, starting store, spawn jitter). The tank's terrain stays seed 42's (the same pond and site in every room; `--terrain-seed room` gives each room its own seed's terrain, whose ponds differ in depth and shore). Room 42 is the clean room of the life tests, tick for tick. The life tests run room 42 alone.
 
 **Objective 2: reproductive progress** = stage + fraction, in [0, 5], the furthest point reached over the run:
 
@@ -87,20 +91,21 @@ The fractions are ratios of quantities the world already defines. No weight or t
 
 ## The life tests
 
-Both load the gen-0 kite from `data/genomes/gen0-kite.json` (D59: the genome file, spawn seed 42) and run in the cornucopia tank (`tests/support/CleanTank.hpp`): still water with tide advection off, constant sun 1.0, no sunfall, and the feed bag keeping a food string at the mouth every tick. They are in `tests/unit/test_life.cpp`.
+Both load the gen-0 kite from `data/genomes/gen0-kite.json` (D59: the genome file, room seed 42) and run in the cornucopia tank (`tests/support/CleanTank.hpp`): still water with tide advection off, constant sun 1.0, no sunfall, and the feed bag keeping a food string at the mouth every tick. They are in `tests/unit/test_life.cpp`.
 
 | Test | Gate | Parameters | Records | Bar |
 |---|---|---|---|---|
-| `life 1` cornucopia | `[life1][gate2]` | Horizon 3 days (5,400 ticks); steady-state window ticks 2,701–5,400 | `life1_cornucopia.csv`: per cell per tick: store, capacity, eaten, axon in and out, rent (and its register and sense parts), other ledger moves, debt, bytes in and out per socket, bytes into sacs, the winning template and its match, the state byte, activation, position. Control: the same body unfed (`life1_cornucopia_unfed.csv`), printed, not a bar | Every cell alive and regulated; the world ledger drift 0 and every cell ledger balanced on every tick |
+| `life 1` cornucopia | `[life1][gate2]` | Horizon 3 days (5,400 ticks); steady-state window ticks 2,701–5,400; bud-off fixture on (D106) | `life1_cornucopia.csv`: per cell per tick: store, capacity, eaten, axon in and out, rent (and its register, sense and change parts), other ledger moves, discarded, debt, bytes in and out per socket, bytes into sacs, the winning template and its match, the state byte, activation, position. Control: the same body unfed (`life1_cornucopia_unfed.csv`), **asserted to fail** | Every cell alive and regulated; the world ledger drift 0 and every cell ledger balanced on every tick |
+| `life 2` intermittent feeding | `[life2][gate2]` | Horizon 4 days (7,200 ticks); fed the first half of each day (900 on, 900 off; a harness parameter, Paul to confirm); window the last 2 days (ticks 3,601–7,200); bud-off fixture on | `life2_intermittent.csv` as life 1. Control: the same body fed every tick over the same horizon and window (`life2_control_fed.csv`), printed | Every cell alive and regulated across the cycle; the ledger law every tick |
 | `life 4` fruiting | `[life4][gate2]` | Parent horizon 3 days; child horizon 1 day (1,800 ticks) after its birth (the run is extended to cover it) | `life4_fruiting.csv`: per tick: the largest sac and its need, the placenta, its store and the next step's need, steps done and planned, cells built and alive, the pass counters, the child and its age, the stage and fraction. `life4_fruiting_cells.csv`: the parent's cells, as in `life 1` | A viable birth whose child is alive at the child horizon; the ledger law every tick |
 | `life 4b` fruiting reference | `[life4][.measure]` | As `life 4`, with the computer's bud-site drive set to 1.0 in every template (a mutant gene value) | `life4b_fruiting*.csv` | None (a reference measurement) |
 
 ## Gates
 
-| Gate | Runs | When | Size (2026-11-28 (i); times on the shared 2-core machine) |
+| Gate | Runs | When | Size (times on the shared 2-core machine) |
 |---|---|---|---|
-| `[gate1]` | Parts and the fast law tests | Every agent, on every change | 248 cases, about 15–30 s |
-| `[gate2]` | Life categories 1–5 (clean room), and the clean-room part tests that run a body for thousands of ticks or through a gestation | The integrator, once per wave of merges | 22 cases, about 25 s |
+| `[gate1]` | Parts and the fast law tests | Every agent, on every change | 292 cases on 2026-11-29 (248 on 2026-11-28), about 15–30 s |
+| `[gate2]` | Life categories 1–5 (clean room), and the clean-room part tests that run a body for thousands of ticks or through a gestation | The integrator, once per wave of merges | 23 cases on 2026-11-29, about 25 s |
 | `[gate3]` | Life category 6 and the world-scale law tests | Before Paul's end-of-day commit | 5 cases, about 60–200 s |
 | `[.measure]` | Category 7 and long measurement runs (hidden) | On request: `evo-lab-tests "[measure]"` | 7 cases (+ `law 5b`, the within-body residue, 2026-11-28 (i)) |
 
@@ -110,12 +115,12 @@ Hidden in `[.measure]`: `push 14` (2 × 20,000 clean-room ticks), `single camper
 
 In `[gate3]`: `I1/I3` (12 campers, 2,400 ticks), `deletion 8` (the world ledger over thousands of ticks) and `law 1b` (determinism over 2,000 world ticks).
 
-## Where we stand (2026-11-28 (h): rungs 1 and 4 now have tests)
+## Where we stand (2026-11-29: rungs 1, 2 and 4 have tests)
 
 | # | Status |
 |---|---|
-| 1 | **Met by the written definition** (`life 1`, gen-0 kite from its file, 3 days). All four cells are alive, have no debt on any tick, and pay their rent from their inflow. None trends toward empty: M, A and P are flat at 21.5 of 62, 13.8 of 32 and 12.6 of 32, and C rises from 196 k to 217 k of 350 k over the window. P's store is empty at the end of 666 of the 2,700 window ticks (A 215, M 52). The unfed control fails: C falls from 108 k to 41 k and would be empty within another window. See the decision for Paul in the research log 2026-11-28 (h) |
-| 2 | **Fails** (as of 2026-11-27). Half-fed, the hub averages 0.20 and the body dies around tick 30,500. No life test yet |
+| 1 | **Fails** (2026-11-29, D130 rule, room 42; `life 1`, gen-0 kite, 3 days, budding blocked). All four cells alive; score 0.849 (worst 0.628, A). Only C is regulated (net income 24,460 against rent 17,157; store mean 185,896, min 182,236). M, A and P starve while C holds its reserve: an empty store or debt on 33, 993 and 598 of the 2,700 window ticks; A is in debt on 18 of them and misses its rent by 1 byte (net income 14,436, rent 14,437). The unfed control fails (asserted): C's net income is −60,645 (rent share 0.423: it lives off its reserve) and M, A, P starve on 14, 975 and 1,055 ticks; score 0.665 (0.559 under the old rule, whose rent share was 0 for any net loss). Over the search's 3 rooms gen-0 scores 0.646 (room 43: A dies at tick 29, in debt from tick 17; room 43's C starts with 86,864 against 175,563 in room 42) |
+| 2 | **Fails** (2026-11-29, D130 rule, room 42; `life 2`, 4 days, fed the first half of each day). All alive; score 0.741 (worst 0.638). C's net income is −24,416 against rent 22,696 over the 2-day window (store 127,650 → 80,500), rent share 0.652 (I 88,193 over O 112,609 + rent): it funds the others through the fasts. P, A and M starve on 1,121, 1,283 and 57 of the 3,600 window ticks; A is in debt on 29 of them, M on 2. The fed control scores 0.850. Over the 3 rooms gen-0 scores 0.622 (room 43) |
 | 3 | No test. Needs the omnidirectional perceptor (D82) and the flagellum (D74) |
 | 4 | **Fails** (`life 4`): gen-0 reaches stage 0, with no sac (its bud-site drives are 0). With the mutant bud-site drive 1.0 (`life 4b`), it reaches stage 2 at 2.60. A placenta is built at tick 2 and 3 of the 5 planned cells by tick 10 (the copy added a locus). Two of those cells starve by tick 63. The next step, the computer, needs 171,907 bytes (its starting store), and the placenta holds 163,431 at day 3 |
 | 5 | Partial. `hand 5` and `socket 2` cover copy errors over 2,000 copies; parental leakage is untested |
@@ -145,4 +150,4 @@ Done on 2026-11-28 (research log 2026-11-28 (a)):
 
 Still open:
 - **Kite rewrites** not yet derived from the genome: the socket tables of push 11, socket 1/3, hand 2/4 (they pin the gen-0 kite's values) and the cost literals listed in the audit's section 4.
-- **Life tests:** rungs 1 and 4 exist (2026-11-28 (h)). Rungs 2, 3, 5, 6 (as a life test) and 7 still to build. Each writes its CSV.
+- **Life tests:** rungs 1 and 4 exist (2026-11-28 (h)), rung 2 (2026-11-29). Rungs 3, 5, 6 (as a life test) and 7 still to build. Each writes its CSV.

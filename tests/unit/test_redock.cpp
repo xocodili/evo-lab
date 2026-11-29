@@ -86,7 +86,16 @@ Fixture makeFixture(bool loseDiagonal, evolab::Handedness hand = evolab::Handedn
   const evolab::NeuralAxon* diagonal = o.findNeuralAxon(M, A);
   REQUIRE(diagonal != nullptr);
   const float towardA = diagonal->boneAngle;
+  evolab::EnergonField field(5, noSunfall());
   if (loseDiagonal) {
+    // Removed as a prune removes them (D55): their structure goes to the water (D117: gen-0
+    // axons hold their build price; until 2026-11-29 they held none).
+    evolab::Rng releaseRng(7);  // its own stream: the fixture's other draws do not move
+    for (evolab::NeuralAxon& a : o.neuralAxons) {
+      if ((a.srcNodeId == M && a.dstNodeId == A) || (a.srcNodeId == A && a.dstNodeId == M)) {
+        evolab::stem::releaseAxonStructure(o, a, field, releaseRng);
+      }
+    }
     o.neuralAxons.erase(std::remove_if(o.neuralAxons.begin(), o.neuralAxons.end(),
                                        [](const evolab::NeuralAxon& a) {
                                          return (a.srcNodeId == M && a.dstNodeId == A) ||
@@ -95,7 +104,6 @@ Fixture makeFixture(bool loseDiagonal, evolab::Handedness hand = evolab::Handedn
                         o.neuralAxons.end());
     o.kinematicsSkeletonScratchValid_ = false;
   }
-  evolab::EnergonField field(5, noSunfall());
   evolab::stem::killCell(o, *o.findNode(P), field, rng);
   evolab::stem::disposeDeadCells(o, field, rng);
   REQUIRE(o.findNode(P) == nullptr);
@@ -386,7 +394,7 @@ TEST_CASE("redock 6: an autapse: onto the axon's own live cell, same socket rule
   // paying the hop's heat; every ledger balances.
   for (evolab::RegisterTemplate& t : o.findNode(M)->energyRegister.templates) {
     t.drive.fill(0.0f);
-    t.drive[axon.srcSocket] = 1.0f;
+    t.drive[axon.srcSocket] = evolab::valveLevel(1.0f);
   }
   evolab::Rng rng(11);
   REQUIRE(o.findNode(M)->store.size() > 0);

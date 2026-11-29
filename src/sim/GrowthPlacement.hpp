@@ -88,12 +88,12 @@ float placentaBoneLength(const Organism& organism);
 // in too when the first-built cell (the genome's build order) is in the piece. The child grows
 // back from its mouth (D88, 2026-11-27): its frame follows the cord, so its north (turn 0, the
 // first cell's socket 0) points from the first-built cell to the placenta. In the genome's frame
-// the placenta is therefore one nominal bone due north of the first-built cell, joined to it by
-// its feed axon (a bone running south, placenta -> cell, seated in that cell's socket nearest
-// it, as a build step seats it: its socket 0, D98), whatever socket of the hub the cord leaves.
-// The placenta counts from its cord: its socket 0 faces north (the hub's side), its feed leaves
-// its socket 4. Its id is
-// kPlannedPlacentaId. It is the placenta a child's cells are built against in gestation.
+// the placenta is therefore one feed-bone length (its feed-axon gene's rest length) due north of
+// the first-built cell, joined to it by its feed axon (a bone running south, placenta -> cell,
+// seated in that cell's socket nearest it, as a build step seats it: its socket 0, D98), whatever
+// socket of the hub the cord leaves. The placenta counts from its cord (its socket 0) and its
+// feed leaves its planned feed socket (plannedPlacentaSockets), so its frame is turned so that
+// socket faces the first cell. Its id is kPlannedPlacentaId. It is the placenta a child's cells are built against in gestation.
 bool plannedLayout(const Genome& genome, std::uint32_t anchorId, Organism& out,
                    const PlacentaPlan& placenta = {});
 
@@ -103,14 +103,30 @@ inline constexpr std::uint32_t kPlannedPlacentaId = 0xFFFFFF00u;
 // The placenta's planned sockets (build plans, D71; the placenta feeds only the child's first
 // cell, D89, 2026-11-27): where its cord ends and where its one feed axon, into the first cell of
 // the build order (the cell it attaches to), sits. The placenta counts from its cord (D98,
-// LocalFrames.hpp): the cord ends in its socket 0, facing the hub, and the first cell hangs off it
-// straight along the cord, so the feed takes the free socket nearest the opposite turn (socket 4). Both are independent of the bud site the cord leaves (before D98 they
-// were read in the parent's frame, so a moved bud site moved the feed socket away from the seeded
-// feed drive: QA M1). False if the genome has no locus.
+// LocalFrames.hpp): the cord ends in its socket 0, its attachment. The feed socket is in the plan
+// (D122, Paul 2026-11-29): its feed-axon gene's srcSocket, a socket of the placenta's own count,
+// renumbered with its record by a socket-count change like every bond end (D98, D100), so the
+// feed drive and junction seeded on it stay on it and the child's first cell, which hangs off it,
+// swings with it like any limb. (Until 2026-11-29 the feed was derived as the free socket nearest
+// the half-turn from the cord, which a count change left off its drive: QA M-1.) Both are
+// independent of the bud site the cord leaves. False if the genome has no locus; `feed` is
+// kNoSocket if the plan has no feed socket within the placenta's count.
 struct PlacentaSockets {
   std::uint8_t cord = 0xFFu;
   std::uint8_t feed = 0xFFu;
 };
 bool plannedPlacentaSockets(const Genome& genome, PlacentaSockets& out);
+// The same read off a factory's genes alone (D128: the placenta its parent prices and builds).
+PlacentaSockets placentaSocketsOf(const FruitingGenes& factory);
+
+// The gen-0 seed of the feed socket (D122): the free socket (the cord's socket 0 taken) nearest
+// the half-turn from the cord in a placenta of `count` sockets (socket 4 of 8). Used only to seed
+// a feed socket the plan never had (seedGen0FruitingGenes; seatPlacentaFeed).
+std::uint8_t placentaFeedSeedSocket(std::size_t count);
+// Seat a plan's feed socket that was never seated (kNoSocket, or outside the placenta's count),
+// as normaliseAxonSockets seats a never-seated axon end: at its gen-0 seed. A seated one is kept.
+void seatPlacentaFeed(Genome& genome);
+// The feed bone's rest length in the plan (D122): the feed-axon gene's, nominal if never set.
+float placentaFeedLength(const Genome& genome);
 
 }  // namespace evolab

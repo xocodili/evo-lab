@@ -18,8 +18,10 @@ inline constexpr std::uint32_t kStemCellReserveUnitBytes = 48u * kStemCellBasalB
 inline constexpr std::uint32_t kStemCellStorageMaxBytes = kStemCellReserveUnitBytes * 4u;
 // Ticks a neuron may run basal-arrears before death (conveyance/refill happens same frame after viability).
 inline constexpr std::uint32_t kNeuronBasalGraceTicks = 8u;
-// Field energon string capacity (sunfall quanta / bigmouth chomp width).
-inline constexpr int kEnergonMaxBytesPerBlob = 32;
+// Field energon string capacity: the world's string cap equals one axon channel
+// (kAxonChannelCapacity), approved by Paul 2026-11-29 (was 32, the sunfall quantum and the mouth's
+// chomp width, which stay kChompFieldBytes).
+inline constexpr int kEnergonMaxBytesPerBlob = 64;
 inline constexpr float kEnergonSegmentUnitFactor = 0.22f;
 // Visual-only scale for blob pillars/streaks (field quanta are 32 B; render stays readable).
 inline constexpr float kEnergonRenderSizeScale = 0.5f;
@@ -167,6 +169,13 @@ inline constexpr std::uint8_t kCloacaPaletteMateFloor = 192u;
 inline constexpr std::uint32_t kActuatorStrokeCostPerTick = 2u;
 inline constexpr float kActuatorThrustPerStrokeByte = 0.055f;
 inline constexpr float kActuatorTranslationEta = 0.12f;
+// The flagellum (D74, D103, D107; approved by Paul): of the units driven into a flagellum socket,
+// this fraction is thrust (pushing the cell away from the socket's direction, only while its cell
+// is wet). The impulse is the units x kActuatorThrustPerStrokeByte (the retired stroke's gross
+// conversion) x this. All the units are work and leave the ledger as entropy (D107). Since the
+// flagellum replaced the hand-built stroke, kActuatorStrokeCostPerTick and kActuatorTranslationEta
+// are unused by the simulation (they only explain the flagellum's gen-0 seed).
+inline constexpr float kFlagellumThrustEfficiency = 0.02f;
 inline constexpr float kActuatorTumbleRate = 0.07f;
 inline constexpr float kActuatorTumbleTurn = 0.85f;
 inline constexpr float kDefaultTumbleRateFactor = 1.0f;

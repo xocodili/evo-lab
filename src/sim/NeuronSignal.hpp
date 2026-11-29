@@ -31,6 +31,10 @@ int signalBitsFlipped(std::uint8_t before, std::uint8_t after);
 // (from 0 it goes to 1, from 63 to 62), so every loss event moves the level by exactly one and
 // the event rate is kEntropyRate at every level, the bounds included. One draw.
 std::uint8_t jitterSignalLevel(std::uint8_t level, Rng& rng);
+// The same jitter at a given event rate (jitterSignalLevel is this at kEntropyRate). A valve's
+// copy (D116) uses it at the copy's jitter rate (kEntropyRate at the world's dial), so a valve
+// mutates exactly as a signal level is lost.
+std::uint8_t jitterLevel(std::uint8_t level, float rate, Rng& rng);
 
 // Photoreceptor ambient light: 0 = night, kSignalLevelMax = full sun.
 std::uint8_t diurnalLightConfidence(float sunIntensity);

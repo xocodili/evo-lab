@@ -1,10 +1,8 @@
 #include "sim/Contraction.hpp"
 
 #include "sim/CellConstants.hpp"
-#include "sim/CollisionRules.hpp"
 #include "sim/NeuralAxon.hpp"
 #include "sim/Organism.hpp"
-#include "sim/WorldConstants.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -75,11 +73,10 @@ float bondTargetLength(const Organism& organism, std::uint32_t a, std::uint32_t 
   for (const auto& [id, s] : shortening) {
     sum += s;
   }
-  // Two cells joined by a bone are solid (D47): a fibre shortens its bone at most until its two
-  // cells touch (one cell diameter, the collision geometry), never into each other. A bone
-  // already shorter than that at rest is not lengthened.
-  const float contact = std::min(restLength, 2.0f * cellColliderRadius(kWorldCellSize));
-  return std::max(restLength - sum / static_cast<float>(fibres), contact);
+  // No floor (D109): the target is the full shortening the fibres ask for. Where it would press
+  // the bone's two cells into each other, the body solve's excluded volume (D47) wins: the solve
+  // holds the bone at no less than its two cells' contact, and the bone ends strained against them.
+  return restLength - sum / static_cast<float>(fibres);
 }
 
 }  // namespace evolab

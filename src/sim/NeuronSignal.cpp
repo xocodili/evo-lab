@@ -11,13 +11,17 @@ int signalBitsFlipped(std::uint8_t before, std::uint8_t after) {
 }
 
 std::uint8_t jitterSignalLevel(std::uint8_t level, Rng& rng) {
-  // One draw (as copyDrive): the event fires when u < rate, and given that, u < rate / 2 is a
-  // fair coin for the direction.
+  return jitterLevel(level, kEntropyRate, rng);
+}
+
+std::uint8_t jitterLevel(std::uint8_t level, float rate, Rng& rng) {
+  // One draw: the event fires when u < rate, and given that, u < rate / 2 is a fair coin for the
+  // direction.
   const float u = rng.unit();
-  if (u >= kEntropyRate) {
+  if (u >= rate) {
     return level;
   }
-  const bool down = u < 0.5f * kEntropyRate;
+  const bool down = u < 0.5f * rate;
   if (down) {
     return level == 0 ? 1 : static_cast<std::uint8_t>(level - 1);
   }

@@ -160,7 +160,7 @@ struct Room {
     camperId = population.organisms().front().id;
     population.findById(camperId)->disableTideAdvection = true;
   }
-  evolab::Organism* camper() { return population.findById(camperId); }
+  evolab::Organism* camper() { return population.findByLineage(camperId); }
 };
 
 void endowPlacenta(evolab::Organism& o, std::size_t units) {
@@ -445,13 +445,13 @@ TEST_CASE("grow 5: a loose axon past its grace is pruned: it held no content, so
     REQUIRE(o.findNode(1)->alive);
     const std::size_t store = o.findNode(1)->store.size();
     const std::uint64_t toField = o.ledgerReleasedToField;
-    const std::uint64_t heat = o.ledgerHeat;
+    const std::uint64_t heat = o.ledgerEntropy;
     pruned = evolab::stem::pruneAxons(o, field, rng);
     if (pruned > 0) {
       CHECK(o.neuralAxons.empty());
       CHECK(o.findNode(1)->store.size() == store);  // no content to drain back
       // Its structure: the booked 10, into the water less the world entropy rate as heat (D55).
-      CHECK((o.ledgerReleasedToField - toField) + (o.ledgerHeat - heat) == 10u);
+      CHECK((o.ledgerReleasedToField - toField) + (o.ledgerEntropy - heat) == 10u);
     }
     CHECK(evolab::stem::organismLedgerDrift(o) == 0);
     CHECK(evolab::stem::ledgerImbalancedNodes(o) == 0);

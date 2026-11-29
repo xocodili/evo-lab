@@ -142,7 +142,7 @@ struct Room {
     population.findById(camperId)->disableTideAdvection = true;
     feedbag.attach(camperId);
   }
-  evolab::Organism* camper() { return population.findById(camperId); }
+  evolab::Organism* camper() { return population.findByLineage(camperId); }
   void step() {
     world.tick();
     energon.tick(world, 1.0f, kCell, kHeight, 1);
@@ -164,7 +164,7 @@ struct Room {
 // Mutant gene value: the computer drives `socket` at `drive` in every template.
 void driveSocket(evolab::Organism& o, std::uint32_t cell, std::uint8_t socket, float drive) {
   for (RegisterTemplate& t : o.findNode(cell)->energyRegister.templates) {
-    t.drive[socket] = drive;
+    t.drive[socket] = evolab::valveLevel(drive);  // its level (D116)
   }
 }
 
@@ -322,7 +322,7 @@ TEST_CASE("growth 1: a socket without room is never used for a placenta, and a d
     CHECK(driftAbs == 0);
   }
 
-  SECTION("a sac left at it is unfed and decays by the sac rule") {
+  SECTION("a sac left at it is unfed and leaks away into the water (D70)") {
     evolab::BudSac sac;
     sac.cellId = C;
     sac.socket = kNoRoom;
@@ -335,22 +335,27 @@ TEST_CASE("growth 1: a socket without room is never used for a placenta, and a d
     sac.lastFedTick = room.world.tickCount();
     room.camper()->sacs.push_back(sac);
     driveSocket(*room.camper(), C, kNoRoom, 1.0f);  // the drive is there; the room is not
-    const auto forget = static_cast<int>(room.camper()->forgetTicks);
-    int decayedAt = -1;
+    // Since D70 (2026-11-29) the sac has no wall: it leaks kEntropyRate of what it holds a tick
+    // (0.3 of 10 units, stochastically rounded), so it shrinks and is gone; no unfed-decay rule
+    // (was: it held its 10 units for the forgetting time, then decayed).
+    int goneAt = -1;
+    std::size_t last = 10;
     std::int64_t driftAbs = 0;  // every tick (until 2026-11-28 only after the last)
-    for (int t = 1; t <= forget + 5 && decayedAt < 0; ++t) {
+    for (int t = 1; t <= 3000 && goneAt < 0; ++t) {
       room.step();
       driftAbs += std::abs(room.population.energyAudit().drift());
+      CHECK(room.population.lastReproductionReport().sacsDecayed == 0);
       if (room.camper()->sacs.empty()) {
-        decayedAt = t;
+        goneAt = t;
       } else {
-        CHECK(room.camper()->sacs.front().store.size() == 10u);  // never fed
+        const std::size_t now = room.camper()->sacs.front().store.size();
+        CHECK(now <= last);  // never fed, only leaking
+        last = now;
       }
       CHECK(room.camper()->buds.empty());
     }
-    std::cout << "[growth 1] forgetTicks=" << forget << " sacDecayedAfter=" << decayedAt << '\n';
-    CHECK(decayedAt >= forget - 1);
-    CHECK(decayedAt <= forget + 1);
+    std::cout << "[growth 1] sac of 10 leakedAwayAfter=" << goneAt << '\n';
+    CHECK(goneAt > 0);
     CHECK(driftAbs == 0);
   }
 
@@ -638,6 +643,7 @@ TEST_CASE("growth 4: a change of the bone graph re-measures the joint state; the
     room.holdContraction = true;
     driveSocket(*room.camper(), C, evolab::testsupport::budSiteSocket(*room.camper(), C), 1.0f);
     room.camper()->findNode(C)->startingStoreGene = 20000.0f;
+    evolab::testsupport::writeBodyIntoPlan(*room.camper());  // the edits are the plan's (D53)
     evolab::ParthenogenesisPassOptions options;
     options.copyRates = evolab::GenomeCopyRates{0.0f, 0.0f};
     room.population.setReproductionOptions(options);

@@ -26,15 +26,16 @@ std::uint8_t energonDecayByte(std::uint8_t byte, int steps = kEnergonEntropyDeca
 // Axon hop basal cost: transmitted bytes cool by (1 − η) of kEnergonHopCoolSpan.
 std::uint8_t energonHopCoolByte(std::uint8_t byte, float eta);
 
-// Cloaca vent tiers on the shared palette (single byte on the wire).
-inline constexpr std::uint8_t kEnergonPaletteDistress = 32u;
-inline constexpr std::uint8_t kEnergonPaletteBaseline = 128u;
+// The cornucopia's default byte (makeCornucopiaBlob). (The legacy cloaca's Distress and Baseline
+// tiers were removed with the origin-based decay rates, D108, 2026-11-29.)
 inline constexpr std::uint8_t kEnergonPaletteMate = 240u;
 
 std::uint8_t energonRandomSunfallByte(Rng& rng);
 
 void energonSetByteAt(EnergonBlob& blob, int index, std::uint8_t value);
-void energonCompactZeroBytes(EnergonBlob& blob);
+// Cool every byte of the string by `steps` (a byte stops at 0). A byte that reaches 0 no longer
+// exists (D108): the string is not compacted here; the field splits it there
+// (EnergonField::splitAtDeadBytes).
 void energonEntropyDecayBlob(EnergonBlob& blob, int steps);
 
 }  // namespace evolab

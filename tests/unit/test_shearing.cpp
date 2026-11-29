@@ -1,0 +1,366 @@
+// Shearing (D124, 2026-11-29, Paul): bones under tension break.
+//
+// Every axon is a bone (D56). Each tick, once every body has moved, every axon whose bone is
+// longer than its own rest length breaks with chance kEntropyRate x strain, strain =
+// max(0, length - rest) / rest, on a stream keyed by the axon's id (D11, D105). A broken bone is a
+// broken axon: it is detached from both cells and removed, nothing reconnects, and everything it
+// holds goes into the water as energon (its content, none between phases, and its structure, as
+// pellets, D110, D118); nothing drains back to a cell. A body left in pieces splits by D55's rule
+// (disposeDeadTissuePass).
+
+#include "engine/core/random/Random.hpp"
+#include "sim/AxonBones.hpp"
+#include "sim/BarrenWorld.hpp"
+#include "sim/CampTopology.hpp"
+#include "sim/CellConstants.hpp"
+#include "sim/CellPopulation.hpp"
+#include "sim/Chaos.hpp"
+#include "sim/CollisionRules.hpp"
+#include "sim/Energon.hpp"
+#include "sim/Genome.hpp"
+#include "sim/NeuralAxon.hpp"
+#include "sim/OrganismKinematicBirth.hpp"
+#include "sim/OrganismParthenogenesis.hpp"
+#include "sim/SimConfig.hpp"
+#include "sim/StemPhysics.hpp"
+#include "sim/StemPhysicsConstants.hpp"
+#include "sim/Tide.hpp"
+#include "sim/WorldConstants.hpp"
+#include "support/CleanTank.hpp"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <iostream>
+#include <map>
+#include <set>
+#include <vector>
+
+namespace {
+
+constexpr float kCell = evolab::kWorldCellSize;
+constexpr float kHeight = evolab::kTerrainHeightScale;
+constexpr std::uint32_t P = evolab::kCampPerceptorId;
+constexpr std::uint32_t M = evolab::kCampMouthId;
+constexpr std::uint32_t C = evolab::kCampComputerId;
+constexpr std::uint32_t A = evolab::kCampActuatorId;
+
+evolab::EnergonConfig noSunfall() {
+  evolab::EnergonConfig config;
+  config.spawnRateMax = 0.0f;
+  return config;
+}
+
+float length(const evolab::Organism& o, const evolab::NeuralAxon& axon) {
+  const evolab::SkeletonNode* s = o.findNode(axon.srcNodeId);
+  const evolab::SkeletonNode* d = o.findNode(axon.dstNodeId);
+  return std::hypot(d->worldX - s->worldX, d->worldZ - s->worldZ);
+}
+
+// The gen-0 kite as the clean room spawns it, after one body step.
+evolab::Organism kiteAtRest() {
+  evolab::testsupport::CleanTank tank;
+  const std::uint32_t id = tank.seedGenome(evolab::gen0SpawnGenome(42, kCell), 42);
+  REQUIRE(id != 0);
+  evolab::Organism kite = *tank.population.findById(id);
+  kite.updateKinematics(tank.world, kCell, kHeight);
+  return kite;
+}
+
+// Every bone's rest length set to its length now: the pose is the body's rest pose, exactly.
+void restAtPose(evolab::Organism& o) {
+  for (evolab::NeuralAxon& axon : o.neuralAxons) {
+    axon.boneRestLength = length(o, axon);
+  }
+}
+
+evolab::NeuralAxon* firstAxon(evolab::Organism& o, std::uint32_t src, std::uint32_t dst) {
+  for (evolab::NeuralAxon& axon : o.neuralAxons) {
+    if (axon.srcNodeId == src && axon.dstNodeId == dst && axon.uncappedNodeId == 0) {
+      return &axon;
+    }
+  }
+  return nullptr;
+}
+
+bool hasAxon(const evolab::Organism& o, std::uint32_t id) {
+  return o.findNeuralAxonById(id) != nullptr;
+}
+
+std::uint64_t fieldValue(const evolab::EnergonField& field) {
+  std::uint64_t total = 0;
+  for (const evolab::EnergonBlob& blob : field.blobs()) {
+    for (int i = 0; i < blob.remaining; ++i) {
+      total += blob.bytes[i];
+    }
+  }
+  return total;
+}
+
+std::int64_t populationEnergy(const std::vector<evolab::Organism>& population) {
+  std::int64_t total = 0;
+  for (const evolab::Organism& organism : population) {
+    total += evolab::stem::organismEnergy(organism);
+  }
+  return total;
+}
+
+// What a cell holds and has booked.
+std::vector<std::uint64_t> cellBooks(const evolab::SkeletonNode& n) {
+  return {n.store.size(),      n.structuralMass,   n.ledgerIngested,   n.ledgerAxonIn,
+          n.ledgerAxonOut,     n.ledgerSpent,      n.ledgerReleased,   n.ledgerBirthIn,
+          n.ledgerBirthOut,    n.ledgerGraftIn,    n.ledgerGraftOut,   n.ledgerDiscarded,
+          n.ledgerBuiltOut,    n.ledgerStructureIn, n.ledgerStructureOut, n.debtBytes};
+}
+
+}  // namespace
+
+TEST_CASE("shear 1: a bone at rest never breaks, nor one shorter than its rest, nor a free stick",
+          "[shear][part][gate1]") {
+  evolab::Organism base = kiteAtRest();
+  REQUIRE(base.neuralAxons.size() == 12);
+  float solved = 0.0f;
+  for (const evolab::NeuralAxon& axon : base.neuralAxons) {
+    solved = std::max(solved, evolab::stem::axonBoneStrain(base, axon));
+  }
+  std::cout << "[shear 1] gen-0 kite after one body step: largest bone strain " << solved << '\n';
+
+  SECTION("every bone at its rest length: strain 0, no break on any stream") {
+    restAtPose(base);
+    for (const evolab::NeuralAxon& axon : base.neuralAxons) {
+      CHECK(evolab::stem::axonBoneStrain(base, axon) == 0.0f);
+    }
+    evolab::EnergonField field(1, noSunfall());
+    int broken = 0;
+    for (std::uint64_t trial = 0; trial < 20000; ++trial) {
+      evolab::Organism o = base;
+      broken += evolab::stem::shearBones(o, field, evolab::Rng(engine::core::random::derive(7, trial)))
+                    .bonesBroken;
+    }
+    CHECK(broken == 0);
+    CHECK(field.blobs().empty());
+  }
+  SECTION("a bone shorter than its rest (a contracting fibre) is under no tension") {
+    restAtPose(base);
+    for (evolab::NeuralAxon& axon : base.neuralAxons) {
+      axon.boneRestLength *= 1.5f;  // every bone is now a third shorter than its rest
+    }
+    for (const evolab::NeuralAxon& axon : base.neuralAxons) {
+      CHECK(evolab::stem::axonBoneStrain(base, axon) == 0.0f);
+    }
+    evolab::EnergonField field(1, noSunfall());
+    int broken = 0;
+    for (std::uint64_t trial = 0; trial < 20000; ++trial) {
+      evolab::Organism o = base;
+      broken += evolab::stem::shearBones(o, field, evolab::Rng(engine::core::random::derive(9, trial)))
+                    .bonesBroken;
+    }
+    CHECK(broken == 0);
+  }
+  SECTION("a free stick (no cell at its tip) is held at its rest length: strain 0") {
+    evolab::NeuralAxon* ma = firstAxon(base, M, A);
+    REQUIRE(ma != nullptr);
+    ma->dstNodeId = 999;  // no such cell: the open end is a free tip
+    ma->uncappedNodeId = 999;
+    CHECK(evolab::axonHasFreeTip(base, *ma));
+    CHECK(evolab::stem::axonBoneStrain(base, *ma) == 0.0f);
+  }
+}
+
+TEST_CASE("shear 2: a bone stretched by s breaks at rate kEntropyRate x s, on its own stream",
+          "[shear][part][gate1]") {
+  evolab::Organism base = kiteAtRest();
+  restAtPose(base);
+  for (evolab::NeuralAxon& axon : base.neuralAxons) {
+    axon.structuralMass = 0;  // nothing to release: the rate only
+  }
+  const evolab::NeuralAxon* pc = firstAxon(base, P, C);
+  REQUIRE(pc != nullptr);
+  const std::uint32_t target = pc->id;
+  constexpr int kTrials = 20000;
+  for (const float s : {0.1f, 0.5f, 2.0f}) {
+    evolab::Organism stretched = base;
+    evolab::NeuralAxon* axon = stretched.findNeuralAxonById(target);
+    axon->boneRestLength = length(stretched, *axon) / (1.0f + s);
+    const float strain = evolab::stem::axonBoneStrain(stretched, *axon);
+    REQUIRE(std::abs(strain - s) < 1.0e-5f * (1.0f + s));
+    evolab::EnergonField field(1, noSunfall());
+    int targetBroken = 0;
+    int othersBroken = 0;
+    int reversedDisagree = 0;
+    for (int trial = 0; trial < kTrials; ++trial) {
+      const evolab::Rng stream(engine::core::random::derive(1234, static_cast<std::uint64_t>(trial)));
+      evolab::Organism o = stretched;
+      const evolab::stem::ShearReport r = evolab::stem::shearBones(o, field, stream);
+      const bool gone = !hasAxon(o, target);
+      targetBroken += gone ? 1 : 0;
+      othersBroken += r.bonesBroken - (gone ? 1 : 0);
+      // Order-independent (D105): the same draw whatever the order of the body's axon list.
+      if (trial < 2000) {
+        evolab::Organism reversed = stretched;
+        std::reverse(reversed.neuralAxons.begin(), reversed.neuralAxons.end());
+        evolab::stem::shearBones(reversed, field, stream);
+        reversedDisagree += (!hasAxon(reversed, target)) != gone ? 1 : 0;
+      }
+    }
+    const double p = static_cast<double>(evolab::kEntropyRate) * s;
+    const double mean = p * kTrials;
+    const double sd = std::sqrt(kTrials * p * (1.0 - p));
+    std::cout << "[shear 2] s=" << s << ": " << targetBroken << " of " << kTrials
+              << " broke (expected " << mean << " +- " << sd << "); others " << othersBroken
+              << '\n';
+    CHECK(std::abs(static_cast<double>(targetBroken) - mean) < 4.0 * sd);
+    CHECK(othersBroken == 0);
+    CHECK(reversedDisagree == 0);
+  }
+}
+
+TEST_CASE("shear 3: a broken axon releases exactly its content plus structure into the water, "
+          "as pellets where the bone was, and nothing to its cells",
+          "[shear][ledger][part][gate1]") {
+  evolab::Organism kite = kiteAtRest();
+  evolab::NeuralAxon* ma = firstAxon(kite, M, A);
+  REQUIRE(ma != nullptr);
+  const std::uint32_t id = ma->id;
+  constexpr std::uint32_t kStructure = 500;
+  kite.ledgerEndowment += kStructure - ma->structuralMass;
+  ma->structuralMass = kStructure;
+  ma->upkeepDebtBytes = 3;
+  // Strained past 1 / kEntropyRate: it breaks on every stream.
+  ma->boneRestLength = length(kite, *ma) / 40.0f;
+  REQUIRE(evolab::kEntropyRate * evolab::stem::axonBoneStrain(kite, *ma) >= 1.0f);
+
+  std::map<std::uint32_t, std::vector<std::uint64_t>> books;
+  for (const evolab::SkeletonNode& n : kite.nodes) {
+    books[n.id] = cellBooks(n);
+  }
+  const std::int64_t driftBefore = evolab::stem::organismLedgerDrift(kite);
+  const std::int64_t energyBefore = evolab::stem::organismEnergy(kite);
+  const std::uint64_t entropyBefore = kite.ledgerEntropy;
+  const std::uint64_t toFieldBefore = kite.ledgerReleasedToField;
+  const std::size_t axonsBefore = kite.neuralAxons.size();
+  const evolab::SkeletonNode mouth = *kite.findNode(M);
+
+  evolab::EnergonField field(1, noSunfall());
+  const evolab::stem::ShearReport report = evolab::stem::shearBones(kite, field, evolab::Rng(77));
+  CHECK(report.bonesBroken == 1);
+  CHECK(report.structureReleased == kStructure);
+  CHECK_FALSE(hasAxon(kite, id));
+  CHECK(kite.neuralAxons.size() == axonsBefore - 1);
+  // Nothing reconnects; nothing goes to a cell.
+  for (const evolab::SkeletonNode& n : kite.nodes) {
+    CHECK(cellBooks(n) == books[n.id]);
+  }
+  CHECK(evolab::stem::ledgerImbalancedNodes(kite) == 0);
+  // All of it is in the water or heat: content (none) plus structure.
+  const std::uint64_t heat = kite.ledgerEntropy - entropyBefore;
+  const std::uint64_t toField = kite.ledgerReleasedToField - toFieldBefore;
+  CHECK(heat + toField == kStructure);
+  CHECK(evolab::stem::organismEnergy(kite) == energyBefore);
+  CHECK(evolab::stem::organismLedgerDrift(kite) == driftBefore);
+  // The structure's release as every release of structure (D55): the entropy rate, then the
+  // packing remainder (under one unit).
+  CHECK(heat <= static_cast<std::uint64_t>(std::ceil(kStructure * evolab::kEntropyRate)) + 1);
+  CHECK(heat >= static_cast<std::uint64_t>(std::floor(kStructure * evolab::kEntropyRate)));
+  const std::uint64_t value = fieldValue(field);
+  CHECK(static_cast<std::uint64_t>(std::floor(static_cast<double>(value) /
+                                              evolab::kStorageUnitFieldValue)) == toField);
+  // As pellets (D110, D118): each one byte pitch long, the first from the mouth's surface along
+  // the bone toward the actuator.
+  REQUIRE_FALSE(field.blobs().empty());
+  const float pitch = kCell * evolab::kEnergonSegmentUnitFactor;
+  for (const evolab::EnergonBlob& blob : field.blobs()) {
+    CHECK(std::abs(std::hypot(blob.headX - blob.tailX, blob.headZ - blob.tailZ) - pitch) < 1.0e-4f);
+  }
+  const evolab::EnergonBlob& first = field.blobs().front();
+  CHECK(std::abs(std::hypot(first.tailX - mouth.worldX, first.tailZ - mouth.worldZ) -
+                 evolab::cellColliderRadius(kCell)) < 1.0e-4f);
+  std::cout << "[shear 3] structure " << kStructure << ": to the water " << toField << " units ("
+            << value << " byte value, " << field.blobs().size() << " pellets), heat " << heat
+            << '\n';
+}
+
+TEST_CASE("shear 4: a body whose only link breaks splits where it was",
+          "[shear][split][part][gate1]") {
+  evolab::BarrenWorld world(42, 128, evolab::makeTideFromConfig(evolab::SimConfig{}));
+  evolab::EnergonField field(42, noSunfall());
+  // A chain camper M-P-C-A (one axon each way per link): the P-C link alone joins M-P to C-A.
+  evolab::Organism body = evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 100000, 0,
+                                                     evolab::nominalBoneLength(kCell), 0.0f);
+  body.alive = true;
+  evolab::Rng spawn(5);
+  body.finalizeSpawn(spawn);
+  evolab::initializeArticulatedSpawnPose(body, world, kCell, kHeight, 0.0f);
+  const auto order = [](std::uint32_t n) { return n == M ? 0 : n == P ? 1 : n == C ? 2 : 3; };
+  body.neuralAxons.erase(std::remove_if(body.neuralAxons.begin(), body.neuralAxons.end(),
+                                        [&](const evolab::NeuralAxon& axon) {
+                                          return std::abs(order(axon.srcNodeId) -
+                                                          order(axon.dstNodeId)) != 1;
+                                        }),
+                         body.neuralAxons.end());
+  body.kinematicsSkeletonScratchValid_ = false;
+  REQUIRE(body.neuralAxons.size() == 6);
+  std::set<std::uint32_t> link;
+  for (evolab::NeuralAxon& axon : body.neuralAxons) {
+    if (order(axon.srcNodeId) + order(axon.dstNodeId) == 3) {  // P-C, either way
+      axon.boneRestLength = length(body, axon) / 40.0f;      // certain to break
+      link.insert(axon.id);
+    }
+  }
+  REQUIRE(link.size() == 2);
+  std::vector<evolab::Organism> population{body};
+  const std::int64_t energyBefore = populationEnergy(population);
+  std::map<std::uint32_t, std::pair<float, float>> pose;
+  for (const evolab::SkeletonNode& n : population.front().nodes) {
+    pose[n.id] = {n.worldX, n.worldZ};
+  }
+
+  const evolab::stem::ShearReport sheared =
+      evolab::stem::shearBones(population.front(), field, evolab::Rng(3));
+  CHECK(sheared.bonesBroken == 2);
+  for (const std::uint32_t id : link) {
+    CHECK_FALSE(hasAxon(population.front(), id));
+  }
+  std::uint32_t nextId = 100;
+  const evolab::TissueDisposalPassReport report =
+      evolab::disposeDeadTissuePass(population, field, world, kCell, kHeight, 1, nextId);
+  CHECK(report.piecesSplit == 1);
+  CHECK(report.cellsRemoved == 0);
+  REQUIRE(population.size() == 2);
+  const evolab::Organism& head = population[0];
+  const evolab::Organism& tail = population[1];
+  // Any split ends the old organism (D129, 2026-11-29; was: the root's piece kept id 1).
+  CHECK(head.id != 1u);
+  CHECK(tail.id != 1u);
+  CHECK(head.id != tail.id);
+  CHECK(head.parentOrganismId == 1u);
+  CHECK(tail.parentOrganismId == 1u);
+  CHECK(head.alive);
+  CHECK(tail.alive);
+  REQUIRE(head.nodes.size() == 2);
+  REQUIRE(tail.nodes.size() == 2);
+  CHECK(head.findNode(M) != nullptr);
+  CHECK(head.findNode(P) != nullptr);
+  CHECK(tail.findNode(C) != nullptr);
+  CHECK(tail.findNode(A) != nullptr);
+  // No open end is left: the broken axons are gone, not dangling.
+  for (const evolab::Organism& o : population) {
+    CHECK(o.neuralAxons.size() == 2);
+    for (const evolab::NeuralAxon& axon : o.neuralAxons) {
+      CHECK(axon.uncappedNodeId == 0);
+    }
+    CHECK(evolab::stem::ledgerImbalancedNodes(o) == 0);
+  }
+  // Where they were, and no energy made or lost.
+  float moved = 0.0f;
+  for (const evolab::Organism& o : population) {
+    for (const evolab::SkeletonNode& n : o.nodes) {
+      moved = std::max(moved, std::hypot(n.worldX - pose[n.id].first, n.worldZ - pose[n.id].second));
+    }
+  }
+  CHECK(moved == 0.0f);
+  CHECK(report.energyDrift == 0);
+  CHECK(populationEnergy(population) == energyBefore);
+}

@@ -28,11 +28,9 @@ add_library(evolab_sim STATIC
   sim/Organism.cpp
   sim/EnergonReceptor.cpp
   sim/NeuronSignal.cpp
-  sim/CloacaSignal.cpp
   sim/CampTopology.cpp
   sim/CampLocomotionBody.cpp
   sim/NeuronStem.cpp
-  sim/NeuronMusculature.cpp
   sim/OrganismKinematics.cpp
   sim/OrganismKinematicBirth.cpp
   sim/OrganismFactories.cpp
@@ -42,6 +40,7 @@ add_library(evolab_sim STATIC
   sim/AxonGrowth.cpp
   sim/Contraction.cpp
   sim/LocalFrames.cpp
+  sim/Identity.cpp
   sim/Chaos.cpp
   sim/OrganismHgt.cpp
   sim/WorldBinding.cpp
@@ -66,9 +65,22 @@ target_link_libraries(evolab_sim PUBLIC engine::core::collision engine::core::ki
 add_library(evolab_harness STATIC
   harness/FeedbagHarness.cpp
   harness/LifeObjectives.cpp
+  harness/CleanRoom.cpp
+  harness/Stage1.cpp
+  harness/MiniJson.cpp
+  harness/GeneCatalog.cpp
+  harness/Nsga2.cpp
+  harness/SeedSearch.cpp
 )
 target_include_directories(evolab_harness PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(evolab_harness PUBLIC evolab_sim)
+find_package(Threads REQUIRED)
+target_link_libraries(evolab_harness PUBLIC evolab_sim Threads::Threads)
+
+# The stage-1 seed search (D106): headless, no viewer or platform layer.
+add_executable(evo-lab-search
+  app/SearchMain.cpp
+)
+target_link_libraries(evo-lab-search PRIVATE evolab_harness evolab_sim)
 
 add_executable(evo-lab
   app/main.cpp

@@ -132,7 +132,7 @@ struct Room {
     camperId = population.organisms().front().id;
     population.findById(camperId)->disableTideAdvection = true;
   }
-  evolab::Organism* camper() { return population.findById(camperId); }
+  evolab::Organism* camper() { return population.findByLineage(camperId); }
   void step() {
     world.tick();
     energon.tick(world, 1.0f, kCell, kHeight, 1);

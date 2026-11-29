@@ -41,6 +41,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <iostream>
@@ -101,7 +102,9 @@ RegisterTemplate anyPattern(const std::array<float, evolab::kRegisterSocketCount
   RegisterTemplate t;
   t.expected.fill(3.5f);
   t.width = 7.0f;
-  t.drive.assign(drive.begin(), drive.end());
+  for (std::size_t k = 0; k < drive.size() && k < t.drive.size(); ++k) {
+    t.drive[k] = evolab::valveLevel(drive[k]);  // each drive rounded to its level (D116)
+  }
   return t;
 }
 
@@ -202,7 +205,7 @@ struct Room {
     population.findById(camperId)->disableTideAdvection = true;
     feedbag.attach(camperId);
   }
-  evolab::Organism* camper() { return population.findById(camperId); }
+  evolab::Organism* camper() { return population.findByLineage(camperId); }
   void step() {
     world.tick();
     energon.tick(world, 1.0f, kCell, kHeight, 1);
@@ -433,7 +436,7 @@ TEST_CASE("push 4: the push is order-independent", "[push][law][gate1]") {
   for (const evolab::SkeletonNode& n : o.nodes) {
     CHECK(n.store.size() == reversed.findNode(n.id)->store.size());
   }
-  CHECK(o.ledgerHeat == reversed.ledgerHeat);
+  CHECK(o.ledgerEntropy == reversed.ledgerEntropy);
 }
 
 TEST_CASE("push 5: twins share their socket's drive, each carrying drive x its own bandwidth",
@@ -457,6 +460,7 @@ TEST_CASE("push 5: twins share their socket's drive, each carrying drive x its o
   twins[1]->feedWeight = 0.75f;
   twins[1]->feedWeightGene = 0.75f;
   route(o, 1, drives({{0, 0.5f}}));
+  const float kHalf = evolab::valveDrive(evolab::valveLevel(0.5f));
   std::uint64_t sumA = 0;
   std::uint64_t sumB = 0;
   constexpr int kTicks = 300;
@@ -466,15 +470,17 @@ TEST_CASE("push 5: twins share their socket's drive, each carrying drive x its o
     evolab::stem::push(c, 1, r);
     const evolab::NeuralAxon* a = c.findNeuralAxonById(twins[0]->id);
     const evolab::NeuralAxon* b = c.findNeuralAxonById(twins[1]->id);
-    CHECK(a->lastDrive == 0.5f);
-    CHECK(b->lastDrive == 0.5f);
-    CHECK((a->lastCarriedBytes == 10u || a->lastCarriedBytes == 11u));  // 0.5 x 21
-    CHECK(b->lastCarriedBytes == 24u);                                  // 0.5 x 48
+    // The drive 0.5 is valve level 32 (D116), 32 / 63 = 0.508 (was exactly 0.5: 10 or 11 of 21
+    // with mean 10.5, and exactly 24 of 48).
+    CHECK(a->lastDrive == kHalf);
+    CHECK(b->lastDrive == kHalf);
+    CHECK((a->lastCarriedBytes == 10u || a->lastCarriedBytes == 11u));  // 0.508 x 21 = 10.67
+    CHECK((b->lastCarriedBytes == 24u || b->lastCarriedBytes == 25u));  // 0.508 x 48 = 24.38
     sumA += a->lastCarriedBytes;
     sumB += b->lastCarriedBytes;
   }
-  CHECK(static_cast<double>(sumA) / kTicks == Catch::Approx(10.5).margin(0.3));
-  CHECK(sumB == 24u * kTicks);
+  CHECK(static_cast<double>(sumA) / kTicks == Catch::Approx(21.0 * kHalf).margin(0.3));
+  CHECK(static_cast<double>(sumB) / kTicks == Catch::Approx(48.0 * kHalf).margin(0.3));
 }
 
 TEST_CASE("push 6: the ledger balances and every hop loses exactly its wire's hop loss (the world "
@@ -501,7 +507,7 @@ TEST_CASE("push 6: the ledger balances and every hop loses exactly its wire's ho
     for (const evolab::SkeletonNode& n : o.nodes) {
       inBefore[n.id] = n.ledgerAxonIn;
     }
-    const std::uint64_t heatBefore = o.ledgerHeat;
+    const std::uint64_t heatBefore = o.ledgerEntropy;
     evolab::stem::push(o, static_cast<std::uint64_t>(t), rng);
     std::uint64_t carried = 0;
     for (const evolab::NeuralAxon& a : o.neuralAxons) {
@@ -522,7 +528,7 @@ TEST_CASE("push 6: the ledger balances and every hop loses exactly its wire's ho
     for (const evolab::SkeletonNode& n : o.nodes) {
       delivered += n.ledgerAxonIn - inBefore[n.id];
     }
-    CHECK(o.ledgerHeat - heatBefore == carried - delivered);  // the loss is heat, paid by the sender
+    CHECK(o.ledgerEntropy - heatBefore == carried - delivered);  // the loss is heat, paid by the sender
     carriedTotal += carried;
     deliveredTotal += delivered;
   }
@@ -589,7 +595,7 @@ TEST_CASE("push 8: an empty-socket drive fills a sac, builds a placenta at that 
       continue;
     }
     for (const RegisterTemplate& t : hub.energyRegister.templates) {
-      CHECK(t.drive[s] == 0.0f);
+      CHECK(t.drive[s] == 0);
     }
   }
   // Mutant gene values (not tuned constants): the computer drives its empty socket 2 in both
@@ -602,7 +608,7 @@ TEST_CASE("push 8: an empty-socket drive fills a sac, builds a placenta at that 
   REQUIRE(kSocket != evolab::kNoSocket);
   REQUIRE(evolab::socketEmpty(parent, C, kSocket));
   for (RegisterTemplate& t : hub.energyRegister.templates) {
-    t.drive[kSocket] = 1.0f;
+    t.drive[kSocket] = evolab::valveLevel(1.0f);
   }
   hub.startingStoreGene = 20000.0f;
   const std::uint64_t builtOutBefore = hub.ledgerBuiltOut;
@@ -689,11 +695,13 @@ TEST_CASE("push 8: an empty-socket drive fills a sac, builds a placenta at that 
   CHECK(auditDrift == 0);
 }
 
-TEST_CASE("push 9: a drive that stops leaves the sac to decay into the water", "[push][fruiting][part][gate2]") {
-  SECTION("unit: unfed for the forgetting time, the sac's contents go to the field, less entropy") {
-    // Only the push and the sac rule run here (no reproduction pass), so the sac only fills.
+TEST_CASE("push 9: a drive that stops leaves the sac to leak away into the water (D70)",
+          "[push][fruiting][part][gate2]") {
+  SECTION("unit: unfed, the sac loses kEntropyRate of its contents a tick at its socket") {
+    // Only the push runs here (no reproduction pass, no emission phase), so the sac fills and
+    // leaks and the leak waits in the body's emissions. (Until 2026-11-29: unfed for the
+    // forgetting time, the sac decayed into the field less the entropy rate.)
     evolab::Organism o = stemBody({stemCell(1, 0, 0, 5000), stemCell(2, 0, 1.05f, 0)}, {{1, 2}});
-    o.forgetTicks = 100.0f;
     route(o, 1, drives({{3, 0.5f}}));  // socket 3 is empty
     REQUIRE(evolab::socketEmpty(o, 1, 3));
     // Socket types (D71, 2026-11-27): a sac forms only on a bud site; a cell nothing seeded has
@@ -708,38 +716,47 @@ TEST_CASE("push 9: a drive that stops leaves the sac to decay into the water", "
     CHECK(o.sacs.front().socket == 3);
     CHECK(o.sacs.front().lastFedTick == 10u);
     const std::size_t held = o.sacs.front().store.size();
-    CHECK(held > 90u);  // ~10.5 a tick less the hop loss
-    CHECK(held < 115u);
-    CHECK(evolab::stem::organismEnergy(o) == before);  // the sac is counted
+    // ~10.2 a tick arrive (10.5 less the hop loss) and 3% leaks: 10.2 x (1 - 0.97^10) / 0.03 = 89
+    // (was: > 90 and < 115, with no leak).
+    CHECK(held > 75u);
+    CHECK(held < 105u);
+    CHECK(o.lastSacLeakUnits > 0u);
+    CHECK(evolab::stem::organismEnergy(o) == before);  // the sac and its leak are counted
     route(o, 1, drives({}));  // the drive stops
     evolab::EnergonField field(42);
-    for (std::uint64_t t = 11; t < 110; ++t) {
+    std::uint64_t leaked = 0;
+    int ticks = 0;
+    for (std::uint64_t t = 11; t < 400 && !o.sacs.empty(); ++t, ++ticks) {
+      const std::size_t size = o.sacs.front().store.size();
+      const std::uint64_t pending = evolab::stem::organismEmissionUnits(o);
       evolab::stem::push(o, t, rng);
-      CHECK(evolab::settleBudSacs(o, field, t, rng) == 0);
+      CHECK(evolab::settleBudSacs(o, field, t, rng) == 0);  // no unfed-decay rule any more
+      const std::size_t after = o.sacs.empty() ? 0 : o.sacs.front().store.size();
+      REQUIRE(after <= size);
+      const std::uint64_t leak = size - after;
+      CHECK(evolab::stem::organismEmissionUnits(o) - pending == leak);  // on its way to the water
+      const double mean = static_cast<double>(size) * evolab::kEntropyRate;
+      CHECK(static_cast<double>(leak) >= std::floor(mean));
+      CHECK(static_cast<double>(leak) <= std::ceil(mean));
+      leaked += leak;
     }
-    REQUIRE(o.sacs.size() == 1);
-    CHECK(o.sacs.front().store.size() == held);  // nothing more arrives, nothing leaks yet
-    const std::uint64_t heatBefore = o.ledgerHeat;
-    const std::uint64_t fieldBefore = o.ledgerReleasedToField;
-    CHECK(evolab::settleBudSacs(o, field, 110, rng) == 1);
-    CHECK(o.sacs.empty());
-    const std::uint64_t heat = o.ledgerHeat - heatBefore;
-    const std::uint64_t released = o.ledgerReleasedToField - fieldBefore;
-    CHECK(heat + released == held);
-    CHECK(heat >= static_cast<std::uint64_t>(std::floor(held * evolab::kEntropyRate)));
+    std::cout << "[push 9] sac=" << held << " leaked=" << leaked << " goneAfter=" << ticks << '\n';
+    CHECK(o.sacs.empty());  // an empty sac is gone
+    CHECK(leaked == held);
     CHECK(evolab::stem::organismEnergy(o) == before);
     CHECK(evolab::stem::ledgerImbalancedNodes(o) == 0);
   }
 
-  SECTION("clean room: a short drive, then none: the sac waits a day, then decays") {
+  SECTION("clean room: a short drive, then none: the sac leaks away, nothing dissolves it") {
     Room room;
     evolab::Organism& o = *room.camper();
     // The computer's bud site, read off the body (was the literal 2: the body-frame count).
     const std::uint8_t site = evolab::testsupport::budSiteSocket(o, C);
     REQUIRE(site != evolab::kNoSocket);
     for (RegisterTemplate& t : o.findNode(C)->energyRegister.templates) {
-      t.drive[site] = 0.3f;  // ~6 bytes a tick: under the build cost after one tick (its bud
-                             // site: the first with room for a placenta, 2026-11-27)
+      // Drive 0.3 (level 19, D116), ~6 bytes a tick: under the build cost after one tick (its bud
+      // site: the first with room for a placenta, 2026-11-27).
+      t.drive[site] = evolab::valveLevel(0.3f);
     }
     room.step();
     REQUIRE(room.camper()->sacs.size() == 1);
@@ -750,27 +767,29 @@ TEST_CASE("push 9: a drive that stops leaves the sac to decay into the water", "
                      std::ceil(2.0f * evolab::stem::lengthBuildCost(
                                           evolab::placentaBoneLength(*room.camper()))));
     for (RegisterTemplate& t : room.camper()->findNode(C)->energyRegister.templates) {
-      t.drive[site] = 0.0f;
+      t.drive[site] = 0;
     }
-    const auto forget = static_cast<int>(room.camper()->forgetTicks);
-    int decayedAt = -1;
+    // Was: the sac waits the forgetting time unchanged, then decays (sacsDecayed).
+    int goneAt = -1;
+    int dissolved = 0;
     std::int64_t auditDrift = 0;
-    for (int t = 1; t <= forget + 5; ++t) {
+    std::size_t last = held;
+    for (int t = 1; t <= 2000; ++t) {
       room.step();
       auditDrift += std::abs(room.population.energyAudit().drift());
-      if (room.population.lastReproductionReport().sacsDecayed > 0) {
-        decayedAt = t;
+      dissolved += room.population.lastReproductionReport().sacsDecayed;
+      CHECK(room.camper()->buds.empty());
+      if (room.camper()->sacs.empty()) {
+        goneAt = t;
         break;
       }
-      CHECK(room.camper()->sacs.front().store.size() == held);
-      CHECK(room.camper()->buds.empty());
+      const std::size_t now = room.camper()->sacs.front().store.size();
+      CHECK(now <= last);  // nothing more arrives; it only leaks
+      last = now;
     }
-    std::cout << "[push 9] forgetTicks=" << forget << " sac=" << held << " decayedAfter="
-              << decayedAt << '\n';
-    CHECK(decayedAt >= forget - 1);
-    CHECK(decayedAt <= forget + 1);
-    CHECK(room.camper()->sacs.empty());
-    CHECK(room.camper()->buds.empty());
+    std::cout << "[push 9] sac=" << held << " leakedAwayAfter=" << goneAt << '\n';
+    CHECK(goneAt > 0);
+    CHECK(dissolved == 0);
     CHECK(auditDrift == 0);
   }
 }
@@ -786,17 +805,19 @@ TEST_CASE("push 10: register templates are inherited: exact without entropy, jit
     float v = 0.0f;
     for (evolab::SkeletonNode& n : parent.nodes) {
       for (RegisterTemplate& t : n.energyRegister.templates) {
+        // Real genes held to 6 decimals, as every gene is (D121; was the raw values).
         for (float& e : t.expected) {
           v += 1.0f;
-          e = std::fmod(0.37f * v, 7.0f);
+          e = evolab::geneDecimal(std::fmod(0.37f * v, 7.0f));
         }
-        t.width = 0.5f + 0.1f * v;
+        t.width = evolab::geneDecimal(0.5f + 0.1f * v);
         for (std::size_t s = 0; s < t.drive.size(); ++s) {
-          t.drive[s] = std::fmod(0.13f * (v + static_cast<float>(s)), 1.0f);
+          t.drive[s] = evolab::valveLevel(std::fmod(0.13f * (v + static_cast<float>(s)), 1.0f));
         }
       }
     }
   }
+  evolab::testsupport::writeBodyIntoPlan(parent);  // the edits are the plan's (D53)
   const evolab::Genome germline = evolab::extractGenome(parent);
   // Read in the parent's own cell frames (D98: the read genome may count P or C from A, which
   // re-indexes their registers; was compared index by index as read).
@@ -866,7 +887,8 @@ TEST_CASE("push 10: register templates are inherited: exact without entropy, jit
     }
   }
 
-  SECTION("entropy on: patterns and widths jittered every copy, drives by rare events in [0, 1]") {
+  SECTION("entropy on: patterns and widths jittered every copy, valves by rare one-level events "
+          "on 0..63") {
     const float r = evolab::kChaosJitterRate;
     const evolab::GenomeCopyRates jitterOnly{r, 0.0f};
     int varied = 0;
@@ -877,7 +899,7 @@ TEST_CASE("push 10: register templates are inherited: exact without entropy, jit
     evolab::Genome zeros = germline;  // every drive 0, as on a gen-0 empty socket
     for (evolab::LocusGenes& l : zeros.loci) {
       for (RegisterTemplate& t : l.energyRegister.templates) {
-        t.drive.fill(0.0f);
+        t.drive.fill(0);
       }
     }
     for (int i = 0; i < 200; ++i) {
@@ -903,8 +925,10 @@ TEST_CASE("push 10: register templates are inherited: exact without entropy, jit
                              : 1;
           varied += q[t].width != p[t].width ? 1 : 0;
           for (std::size_t s = 0; s < q[t].drive.size(); ++s) {
-            outOfBounds += std::abs(q[t].drive[s] - p[t].drive[s]) <= r + eps ? 0 : 1;
-            outOfBounds += q[t].drive[s] >= 0.0f && q[t].drive[s] <= 1.0f ? 0 : 1;
+            // A valve moves one level at most (D116; was by up to r on [0, 1]).
+            const int step = static_cast<int>(q[t].drive[s]) - static_cast<int>(p[t].drive[s]);
+            outOfBounds += std::abs(step) <= 1 ? 0 : 1;
+            outOfBounds += q[t].drive[s] <= evolab::kSignalLevelMax ? 0 : 1;
             drivesVaried += q[t].drive[s] != p[t].drive[s] ? 1 : 0;
           }
         }
@@ -913,9 +937,9 @@ TEST_CASE("push 10: register templates are inherited: exact without entropy, jit
       const evolab::Genome z = evolab::copyGenomeWithEntropy(zeros, zr, jitterOnly);
       for (const evolab::LocusGenes& l : z.loci) {
         for (const RegisterTemplate& t : l.energyRegister.templates) {
-          for (float d : t.drive) {
-            zeroMoved += d > 0.0f ? 1 : 0;
-            outOfBounds += d >= 0.0f && d <= r + eps ? 0 : 1;
+          for (std::uint8_t d : t.drive) {
+            zeroMoved += d > 0 ? 1 : 0;
+            outOfBounds += d <= 1 ? 0 : 1;  // a closed valve opens one level (was: by up to r)
           }
         }
       }
@@ -932,15 +956,25 @@ TEST_CASE("push 10: register templates are inherited: exact without entropy, jit
   }
 
   SECTION("gen-0 spawn: empty-socket drives stay exactly 0 (gen-0 does not fruit)") {
+    // But for the gen-0 emission sockets (D74, D107, 2026-11-29): the actuator's flagellum and
+    // its two waste vents are driven at the gen-0 seed (jittered), so the kite swims and vents.
     for (int i = 0; i < 50; ++i) {
       evolab::Organism o = evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 0, 0, 1.0f);
       evolab::Rng rng(static_cast<std::uint64_t>(i) + 501);
       o.finalizeSpawn(rng);
       for (const evolab::SkeletonNode& n : o.nodes) {
         for (std::uint8_t s = 0; s < evolab::kWorldHubSocketCount; ++s) {
+          const std::uint8_t seed = evolab::testsupport::gen0EmissionSeedDrive(n.id, s);
+          if (seed > 0) {
+            for (const RegisterTemplate& t : n.energyRegister.templates) {
+              // Level 4 (D116): the spawn jitter, x 1 +- 3% rounded to a level, cannot move it.
+              CHECK(t.drive[s] == seed);
+            }
+            continue;
+          }
           if (evolab::socketEmpty(o, n.id, s)) {
             for (const RegisterTemplate& t : n.energyRegister.templates) {
-              CHECK(t.drive[s] == 0.0f);
+              CHECK(t.drive[s] == 0);
             }
           }
         }
@@ -1012,19 +1046,24 @@ TEST_CASE("push 11: every axon end sits in a socket, deterministically from its 
     const auto at = [&](std::uint32_t cell, std::uint32_t nb) {
       return static_cast<std::size_t>(expected.at(cell).at(nb));
     };
+    // Valves are levels (D116): read as drives, level / 63, the margins one level wider than
+    // the spawn jitter's (the seed rounded to its level, then x 1 +- 3% and rounded again).
     const auto& mouth = o.findNode(M)->energyRegister.templates.front().drive;
-    CHECK(mouth[at(M, C)] == Catch::Approx(0.67f).margin(0.03f));
-    CHECK(mouth[at(M, A)] == Catch::Approx(0.17f).margin(0.01f));
-    CHECK(mouth[at(M, P)] == Catch::Approx(0.17f).margin(0.01f));
-    CHECK(o.findNode(P)->energyRegister.templates.front().drive[at(P, C)] ==
-          Catch::Approx(1.0f).margin(0.031f));
-    CHECK(o.findNode(A)->energyRegister.templates.front().drive[at(A, C)] ==
-          Catch::Approx(1.0f).margin(0.031f));
+    const auto driveOf = [](std::uint8_t level) { return evolab::valveDrive(level); };
+    const float level = 1.0f / static_cast<float>(evolab::kSignalLevelMax);
+    CHECK(driveOf(mouth[at(M, C)]) == Catch::Approx(0.67f).margin(0.03f + level));
+    CHECK(driveOf(mouth[at(M, A)]) == Catch::Approx(0.17f).margin(0.01f + level));
+    CHECK(driveOf(mouth[at(M, P)]) == Catch::Approx(0.17f).margin(0.01f + level));
+    CHECK(driveOf(o.findNode(P)->energyRegister.templates.front().drive[at(P, C)]) ==
+          Catch::Approx(1.0f).margin(0.031f + level));
+    CHECK(driveOf(o.findNode(A)->energyRegister.templates.front().drive[at(A, C)]) ==
+          Catch::Approx(1.0f).margin(0.031f + level));
     const auto& hub = o.findNode(C)->energyRegister.templates;
     REQUIRE(hub.size() == 2);
     for (std::size_t s : {at(C, M), at(C, P), at(C, A)}) {
-      CHECK(hub[0].drive[static_cast<std::size_t>(s)] == Catch::Approx(1.0f).margin(0.031f));
-      CHECK(hub[1].drive[static_cast<std::size_t>(s)] == 0.0f);
+      CHECK(driveOf(hub[0].drive[static_cast<std::size_t>(s)]) ==
+            Catch::Approx(1.0f).margin(0.031f + level));
+      CHECK(hub[1].drive[static_cast<std::size_t>(s)] == 0);
     }
   }
 
@@ -1356,15 +1395,17 @@ TEST_CASE("push 14: clean room with the gen-0 seeds, fed every tick and fed half
 
 // --- 15. Drives (valves) copy exactly, with rare mutation ---------------------------------------
 //
-// Paul, 2026-11-27: a closed socket is part of the inherited geometry. A drive copies exactly
+// Paul, 2026-11-27: a closed socket is part of the inherited geometry. A valve copies exactly
 // unless a mutation event fires (probability = the copy's jitter rate, kEntropyRate by default,
-// per drive per copy); then it moves by a uniform amount in [-rate, rate) and reflects off 0 and
-// 1 (never clamped). One draw per drive either way, so the other genes' draws do not move.
+// per valve per copy). Since D116 (2026-11-29) a valve is a 6-bit register, a level 0..63, and the
+// event moves it one level up or down with equal chance, reflecting at 0 and 63 (0 -> 1,
+// 63 -> 62): the signal-level jitter (until D116: a uniform step in [-rate, rate) on [0, 1],
+// reflected off 0 and 1). One draw per valve either way, so the other genes' draws do not move.
 
 namespace {
 
-// Every drive of every template in the genome set to `value`.
-evolab::Genome withDrives(evolab::Genome g, float value) {
+// Every valve of every template in the genome set to `value` (a level, D116).
+evolab::Genome withDrives(evolab::Genome g, std::uint8_t value) {
   for (evolab::LocusGenes& l : g.loci) {
     for (RegisterTemplate& t : l.energyRegister.templates) {
       t.drive.fill(value);
@@ -1390,7 +1431,7 @@ void forEachDrivePair(const evolab::Genome& copy, const evolab::Genome& source, 
 
 // The genome with every drive removed from view (for comparing the other genes).
 evolab::Genome drivesBlanked(evolab::Genome g) {
-  g = withDrives(std::move(g), 0.0f);
+  g = withDrives(std::move(g), 0);
   g.fruiting.placenta.cell.energyRegister.templates.clear();
   return g;
 }
@@ -1434,7 +1475,8 @@ bool sameExceptDrives(const evolab::Genome& a, const evolab::Genome& b) {
 
 }  // namespace
 
-TEST_CASE("push 15: drives copy exactly unless a rare mutation event fires; they reflect at 0 and 1",
+TEST_CASE("push 15: valves copy exactly unless a rare mutation event fires; then they move one "
+          "level, reflecting at 0 and 63",
           "[push][genome][part][gate1]") {
   Room room;
   const evolab::Genome gen0 = evolab::extractGenome(*room.camper());
@@ -1447,14 +1489,14 @@ TEST_CASE("push 15: drives copy exactly unless a rare mutation event fires; they
   }
   REQUIRE(drivesPerCopy == 40);  // M, P, A one template each, C two: 5 x 8
 
-  SECTION("entropy off: every drive (0, 1 and between) is an exact copy") {
+  SECTION("entropy off: every valve (0, 63 and between) is an exact copy") {
     evolab::Genome g = gen0;
-    float v = 0.0f;
+    int v = 0;
     for (evolab::LocusGenes& l : g.loci) {
       for (RegisterTemplate& t : l.energyRegister.templates) {
-        for (float& d : t.drive) {
-          d = std::fmod(v, 3.0f) == 0.0f ? 0.0f : (std::fmod(v, 3.0f) == 1.0f ? 1.0f : 0.37f);
-          v += 1.0f;
+        for (std::uint8_t& d : t.drive) {
+          d = v % 3 == 0 ? 0 : (v % 3 == 1 ? evolab::kSignalLevelMax : evolab::valveLevel(0.37f));
+          ++v;
         }
       }
     }
@@ -1462,40 +1504,42 @@ TEST_CASE("push 15: drives copy exactly unless a rare mutation event fires; they
       evolab::Rng rng(static_cast<std::uint64_t>(i) + 11);
       const evolab::Genome c = evolab::copyGenomeWithEntropy(g, rng, evolab::GenomeCopyRates{0.0f, 0.0f});
       int differ = 0;
-      forEachDrivePair(c, g, [&](float q, float p) { differ += q != p ? 1 : 0; });
+      forEachDrivePair(c, g, [&](int q, int p) { differ += q != p ? 1 : 0; });
       CHECK(differ == 0);
     }
   }
 
-  SECTION("entropy on: about the rate of drives change per copy; a closed valve stays closed") {
+  SECTION("entropy on: about the rate of valves change per copy; a closed valve stays closed") {
     constexpr int kCopies = 4000;
-    const evolab::Genome mid = withDrives(gen0, 0.5f);
-    const evolab::Genome zero = withDrives(gen0, 0.0f);
+    const evolab::Genome mid = withDrives(gen0, evolab::valveLevel(0.5f));  // level 32
+    const evolab::Genome zero = withDrives(gen0, 0);
     long changed = 0;
+    long up = 0;
     long badStep = 0;
     long zeroStayed = 0;
     long zeroMoved = 0;
     long zeroBad = 0;
-    float zeroMax = 0.0f;
+    int zeroMax = 0;
     for (int i = 0; i < kCopies; ++i) {
       evolab::Rng rng(static_cast<std::uint64_t>(i) + 9001);
       const evolab::Genome c = evolab::copyGenomeWithEntropy(mid, rng, jitterOnly);
-      forEachDrivePair(c, mid, [&](float q, float p) {
+      forEachDrivePair(c, mid, [&](int q, int p) {
         if (q != p) {
           ++changed;
-          badStep += std::abs(q - p) <= r + 1.0e-6f ? 0 : 1;
+          up += q > p ? 1 : 0;
+          badStep += std::abs(q - p) == 1 ? 0 : 1;  // exactly one level (D116)
         }
       });
       evolab::Rng zr(static_cast<std::uint64_t>(i) + 19001);
       const evolab::Genome z = evolab::copyGenomeWithEntropy(zero, zr, jitterOnly);
-      forEachDrivePair(z, zero, [&](float q, float) {
-        if (q == 0.0f) {
+      forEachDrivePair(z, zero, [&](int q, int) {
+        if (q == 0) {
           ++zeroStayed;
           return;
         }
         ++zeroMoved;
         zeroMax = std::max(zeroMax, q);
-        zeroBad += q > 0.0f && q <= r ? 0 : 1;  // reflected: opened a little, never negative
+        zeroBad += q == 1 ? 0 : 1;  // reflected at 0: a closed valve opens to level 1
       });
     }
     const double n = static_cast<double>(kCopies) * static_cast<double>(drivesPerCopy);  // 160,000
@@ -1503,75 +1547,92 @@ TEST_CASE("push 15: drives copy exactly unless a rare mutation event fires; they
     const double zeroStayFrac = static_cast<double>(zeroStayed) / n;
     std::cout << "[push 15] copies=" << kCopies << " drives=" << n
               << " changedFraction=" << changedFrac << " zeroStayedFraction=" << zeroStayFrac
-              << " zeroMoved=" << zeroMoved << " zeroMax=" << zeroMax << "\n";
+              << " zeroMoved=" << zeroMoved << " zeroMax=" << zeroMax << " up=" << up << "\n";
     // Binomial sd of the fraction: sqrt(0.03 x 0.97 / 160,000) = 0.00043; bounds about 5 sd.
     CHECK(changedFrac == Catch::Approx(r).margin(0.0025));
     CHECK(zeroStayFrac == Catch::Approx(1.0 - r).margin(0.0025));
+    // A fair coin for the direction: sd sqrt(changed / 4), about 35 at 4,800 events; 5 sd.
+    CHECK(std::abs(2.0 * static_cast<double>(up) - static_cast<double>(changed)) <=
+          5.0 * std::sqrt(static_cast<double>(changed)));
     CHECK(badStep == 0);
     CHECK(zeroBad == 0);
     CHECK(zeroMoved + zeroStayed == static_cast<long>(n));
   }
 
-  SECTION("near 1: drives reflect down from 1, never exceed it and do not pile up on it") {
+  SECTION("near 63: valves reflect down from 63, never exceed it, and move at the rate there") {
+    // Was "near 1" on drives in [0, 1] (start 1 and 0.99, a clamp would pile moved drives on 1).
+    // On levels (D116) the bound's rule is the reflection itself: from 63 every event goes to 62
+    // (so the event rate at the bound is the rate, not half of it), and from 62 it goes to 61 or 63
+    // with equal odds.
     constexpr int kCopies = 4000;
-    for (const float start : {1.0f, 0.99f}) {
-      const evolab::Genome g = withDrives(gen0, start);
+    const int top = evolab::kSignalLevelMax;
+    for (const int start : {top, top - 1}) {
+      const evolab::Genome g = withDrives(gen0, static_cast<std::uint8_t>(start));
       long moved = 0;
       long above = 0;
-      long atOne = 0;
+      long atTop = 0;
       long outside = 0;
       for (int i = 0; i < kCopies; ++i) {
         evolab::Rng rng(static_cast<std::uint64_t>(i) + 31001);
         const evolab::Genome c = evolab::copyGenomeWithEntropy(g, rng, jitterOnly);
-        forEachDrivePair(c, g, [&](float q, float p) {
-          above += q > 1.0f ? 1 : 0;
+        forEachDrivePair(c, g, [&](int q, int p) {
+          above += q > top ? 1 : 0;
           if (q == p) {
             return;
           }
           ++moved;
-          atOne += q == 1.0f ? 1 : 0;
-          outside += q >= start - r - 1.0e-6f && q <= 1.0f ? 0 : 1;
+          atTop += q == top ? 1 : 0;
+          outside += std::abs(q - start) == 1 && q <= top ? 0 : 1;
         });
       }
-      std::cout << "[push 15] start=" << start << " moved=" << moved << " atOne=" << atOne << "\n";
+      std::cout << "[push 15] start=" << start << " moved=" << moved << " atTop=" << atTop << "\n";
       CHECK(above == 0);
       CHECK(outside == 0);
-      // A clamp would put about half (from 1) or a third (from 0.99) of the moved drives on 1.
-      CHECK(atOne <= 2);
-      CHECK(moved > 4000);  // about 0.03 x 160,000 = 4,800
+      // About 0.03 x 160,000 = 4,800 at either start (sd 68; 5 sd).
+      CHECK(std::abs(static_cast<double>(moved) - r * 160000.0) <= 5.0 * std::sqrt(r * 160000.0));
+      if (start == top) {
+        CHECK(atTop == 0);  // every event from 63 reflects to 62
+      } else {
+        CHECK(std::abs(2.0 * static_cast<double>(atTop) - static_cast<double>(moved)) <=
+              5.0 * std::sqrt(static_cast<double>(moved)));
+      }
     }
   }
 
-  SECTION("no upward drift: a mid-range drive's mean stays put over many generations") {
+  SECTION("no upward drift: a mid-range valve's mean stays put over many generations") {
     constexpr int kLineages = 500;
     constexpr int kGenerations = 600;
+    const std::uint8_t start = evolab::valveLevel(0.5f);  // level 32
     double sum = 0.0;
     long count = 0;
     long outside = 0;
     for (int lineage = 0; lineage < kLineages; ++lineage) {
-      evolab::Genome g = withDrives(gen0, 0.5f);
+      evolab::Genome g = withDrives(gen0, start);
       evolab::Rng rng(static_cast<std::uint64_t>(lineage) + 41001);
       for (int gen = 0; gen < kGenerations; ++gen) {
         g = evolab::copyGenomeWithEntropy(g, rng, jitterOnly);
       }
-      forEachDrivePair(g, gen0, [&](float q, float) {
+      forEachDrivePair(g, gen0, [&](int q, int) {
         sum += q;
         ++count;
-        outside += q >= 0.0f && q <= 1.0f ? 0 : 1;
+        outside += q >= 0 && q <= evolab::kSignalLevelMax ? 0 : 1;
       });
     }
     const double mean = sum / static_cast<double>(count);
     std::cout << "[push 15] lineages=" << kLineages << " generations=" << kGenerations
-              << " drives=" << count << " meanDrive=" << mean << " (start 0.5)\n";
-    // Per drive: variance r^3/3 per generation, so sd sqrt(600 x 9e-6) = 0.073 after 600; the
-    // mean of 20,000 independent drives has sd 0.0005. Bound about 5 sd.
+              << " valves=" << count << " meanLevel=" << mean << " (start " << int{start}
+              << ")\n";
+    // Per valve: variance r (one level, with probability r) per generation, so sd
+    // sqrt(600 x 0.03) = 4.2 levels after 600 (the bounds 0 and 63 are 7 sd away); the mean of
+    // 20,000 independent valves has sd 0.03 levels. Bound 5 sd (was 0.0025 in drive units, 0.16
+    // levels).
     CHECK(outside == 0);
-    CHECK(mean == Catch::Approx(0.5).margin(0.0025));
+    CHECK(mean == Catch::Approx(static_cast<double>(start)).margin(0.15));
   }
 
-  SECTION("draw order: the other genes copy the same whatever the drives are") {
-    const evolab::Genome a = withDrives(gen0, 0.0f);
-    const evolab::Genome b = withDrives(gen0, 0.5f);
+  SECTION("draw order: the other genes copy the same whatever the valves are") {
+    const evolab::Genome a = withDrives(gen0, 0);
+    const evolab::Genome b = withDrives(gen0, evolab::valveLevel(0.5f));
     for (int i = 0; i < 200; ++i) {
       const evolab::GenomeCopyRates rates;  // default rates, structural errors included
       evolab::Rng ra(static_cast<std::uint64_t>(i) + 51001);
@@ -1594,7 +1655,10 @@ TEST_CASE("push 15: drives copy exactly unless a rare mutation event fires; they
       bool any = false;
       for (const evolab::SkeletonNode& n : b.nodes) {
         for (std::uint8_t s = 0; s < evolab::kWorldHubSocketCount; ++s) {
-          if (!evolab::socketEmpty(b, n.id, s)) {
+          // The gen-0 emission sockets are driven at their seed (D74, D107): not an empty-socket
+          // drive of 0.
+          if (!evolab::socketEmpty(b, n.id, s) ||
+              evolab::testsupport::gen0EmissionSeedDrive(n.id, s) > 0.0f) {
             continue;
           }
           for (const RegisterTemplate& t : n.energyRegister.templates) {
@@ -1616,5 +1680,131 @@ TEST_CASE("push 15: drives copy exactly unless a rare mutation event fires; they
     // Binomial sd of the fraction about 0.011 here; bound about 4 sd.
     CHECK(frac == Catch::Approx(expected).margin(0.045));
     CHECK(withPositive < kCopies);
+  }
+}
+
+// --- 16. Power-up (D120, 2026-11-29, Paul) ----------------------------------------------------
+//
+// A cell built by a placenta switches on from dark (level 0) and closed (every valve 0): its first
+// level and first valves are a change it pays for once, per bit flipped (D62, D116). A gen-0 body
+// is spawned, not built: it starts as if born, already switched on (stem::switchOnAtSpawn), so
+// its first tick pays only for what differs from the state it was spawned in.
+
+namespace {
+
+int levelBits(std::uint8_t level) { return std::popcount(static_cast<unsigned>(level)); }
+
+int valveBitsOf(const evolab::SkeletonNode& n, int winner) {
+  if (winner < 0) {
+    return 0;
+  }
+  int bits = 0;
+  for (std::uint8_t v : n.energyRegister.templates.at(static_cast<std::size_t>(winner)).drive) {
+    bits += levelBits(v);
+  }
+  return bits;
+}
+
+}  // namespace
+
+TEST_CASE("push 16: power-up: a gen-0 cell starts switched on and pays nothing for it; a "
+          "placenta-built cell pays its power-up once",
+          "[push][signal][cost][part][gate1]") {
+  Room room;
+  SECTION("gen-0: spawned switched on; its first tick pays only for what changed") {
+    const evolab::Organism spawned = *room.camper();
+    evolab::Organism o = spawned;
+    int wouldHavePaid = 0;
+    for (const evolab::SkeletonNode& n : o.nodes) {
+      if (!n.alive) {
+        continue;
+      }
+      INFO("cell " << n.id);
+      // The spawn state is the cell's seeded first state: the level it secretes, and a winner
+      // (the template that wins with every cell lit so, switchOnAtSpawn).
+      CHECK(n.lastEmittedByte == evolab::stem::stemStateByte(o, n));
+      CHECK(n.lastTemplate >= 0);
+      wouldHavePaid += levelBits(n.lastEmittedByte) + valveBitsOf(n, n.lastTemplate);
+    }
+    evolab::Rng rng(1);
+    evolab::stem::emitSignals(o, 1, rng);
+    evolab::stem::push(o, 1, rng);
+    int sameLevel = 0;
+    int sameWinner = 0;
+    double paid = 0.0;
+    for (const evolab::SkeletonNode& n : o.nodes) {
+      if (!n.alive) {
+        continue;
+      }
+      const evolab::SkeletonNode& s = *spawned.findNode(n.id);
+      INFO("cell " << n.id << " level " << int{s.lastEmittedByte} << " -> " << int{n.lastEmittedByte}
+                   << " winner " << s.lastTemplate << " -> " << n.lastTemplate);
+      if (n.lastEmittedByte == s.lastEmittedByte) {
+        ++sameLevel;
+        CHECK(n.levelBitsFlipped == 0);
+      } else {
+        CHECK(n.levelBitsFlipped == levelBits(n.lastEmittedByte ^ s.lastEmittedByte));
+      }
+      if (n.lastTemplate == s.lastTemplate) {
+        ++sameWinner;
+        CHECK(n.valveBitsFlipped == 0);
+      }
+      if (n.lastEmittedByte == s.lastEmittedByte && n.lastTemplate == s.lastTemplate) {
+        CHECK(evolab::stem::changeCostThisTick(n) == 0.0f);
+      }
+      paid += evolab::stem::changeCostThisTick(n);
+    }
+    std::cout << "[push 16] gen-0 first tick: " << sameLevel << " cells at their spawn level, "
+              << sameWinner << " at their spawn winner; price of change " << paid
+              << " (from dark and closed it would be " << wouldHavePaid * evolab::kEntropyRate
+              << ")\n";
+    CHECK(sameLevel >= 1);
+    CHECK(sameWinner >= 1);
+    CHECK(wouldHavePaid > 0);
+  }
+
+  SECTION("placenta-built: switches on from dark and closed, paying once") {
+    evolab::Organism mother = *room.camper();
+    evolab::ParthenogenesisPassOptions options;
+    options.copyRates = evolab::GenomeCopyRates{0.0f, 0.0f};
+    evolab::Rng buildRng(3);
+    REQUIRE(evolab::initiateBud(mother, mother.computerNodeId, kCell, 1, buildRng, options));
+    evolab::SkeletonNode* placenta = mother.findNode(mother.buds.front().placentaNodeId);
+    placenta->store.assign(evolab::kParthenogenesisChildEndowmentBytes + 10000u,
+                           evolab::kNeuronConfidenceNeutral);
+    placenta->ledgerBirthIn += placenta->store.size();
+    std::vector<std::uint32_t> before;
+    for (const evolab::SkeletonNode& n : mother.nodes) {
+      before.push_back(n.id);
+    }
+    REQUIRE(evolab::tryBuildStep(mother, 0, buildRng));
+    std::uint32_t built = 0;
+    for (const evolab::SkeletonNode& n : mother.nodes) {
+      if (n.alive && std::find(before.begin(), before.end(), n.id) == before.end()) {
+        built = n.id;
+      }
+    }
+    REQUIRE(built != 0);
+    CHECK(mother.findNode(built)->lastEmittedByte == 0);  // dark
+    CHECK(mother.findNode(built)->lastTemplate == -1);    // every valve closed
+    evolab::Rng rng(1);
+    evolab::stem::emitSignals(mother, 1, rng);
+    evolab::stem::push(mother, 1, rng);
+    const evolab::SkeletonNode first = *mother.findNode(built);
+    const int powerUp = levelBits(first.lastEmittedByte) + valveBitsOf(first, first.lastTemplate);
+    std::cout << "[push 16] placenta-built cell " << built << ": level "
+              << int{first.lastEmittedByte} << ", winner " << first.lastTemplate
+              << ", power-up " << powerUp << " bits (" << powerUp * evolab::kEntropyRate << ")\n";
+    CHECK(first.levelBitsFlipped == levelBits(first.lastEmittedByte));
+    CHECK(first.valveBitsFlipped == valveBitsOf(first, first.lastTemplate));
+    CHECK(powerUp > 0);
+    // The next tick changes from that state, not from dark and closed again.
+    evolab::stem::emitSignals(mother, 2, rng);
+    evolab::stem::push(mother, 2, rng);
+    const evolab::SkeletonNode& second = *mother.findNode(built);
+    CHECK(second.levelBitsFlipped == levelBits(second.lastEmittedByte ^ first.lastEmittedByte));
+    CHECK(second.valveBitsFlipped ==
+          evolab::stem::valveBitsFlipped(second.energyRegister, first.lastTemplate,
+                                         second.lastTemplate, evolab::socketCount(second)));
   }
 }

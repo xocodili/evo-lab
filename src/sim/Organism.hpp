@@ -19,6 +19,7 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
 #include <random>
 #include <string>
 #include <unordered_map>
@@ -42,6 +43,11 @@ class EnergonField;
 struct SkeletonNode {
 
   std::uint32_t id = 0;
+  // Its world-unique id for its whole life (D129, Paul 2026-11-29): kept through splits, grafts
+  // and birth (the cell itself moves), given by the world's identity pass (Identity.hpp; 0 until
+  // then). The per-body `id` stays the body's own reference. A socket is (this uid, its local
+  // index): stable for the cell's life, as a socket count changes only at a copy.
+  std::uint64_t uid = 0;
 
   NeuronType neuron = NeuronType::None;
 
@@ -99,6 +105,9 @@ struct SkeletonNode {
   float senseConeDirection = 0.0f;
   float senseConeHalfAngle = kPerceptorFocusHalfAngle;
   float senseConeRangeFactor = senseConeRangeSeedFactor(kPerceptorFocusHalfAngle);
+  // Heritable: the mouth's largest bite in bytes (Genome.hpp: LocusGenes::biteBytes). Read only
+  // by a mouth's bite (capacity::biteBytes); inert on every other cell.
+  float biteBytesGene = static_cast<float>(kChompFieldBytes);
   // Heritable: the type of each of the cell's sockets (D71, Genome.hpp: SocketType). It decides
   // what a drive on an empty socket does (stem::push). A cell nothing seeded has vents only.
   SocketTypes socketTypes = allVents();
@@ -124,11 +133,11 @@ struct SkeletonNode {
   // its match. The last winner is also how the cell's valves are set (the price of change).
   int lastTemplate = -1;
   float lastMatch = 0.0f;
-  // Runtime, the price of change (D62/D69): this tick's bits flipped by the cell's signal level
-  // (emitSignals) and valves changed by its winning template (push); paid and cleared in
-  // payUpkeep.
+  // Runtime, the price of change (D62/D69/D116): this tick's bits flipped by the cell's signal
+  // level (emitSignals) and by its valves when its winning template switched (push); paid and
+  // cleared in payUpkeep.
   std::uint8_t levelBitsFlipped = 0;
-  std::uint16_t valvesChanged = 0;
+  std::uint16_t valveBitsFlipped = 0;
   // Telemetry: cumulative storage units this cell paid as the price of change (inside ledgerSpent).
   std::uint64_t changeCostPaidTotal = 0;
   // Telemetry: cumulative storage units this cell paid as sensing upkeep (inside ledgerSpent):
@@ -141,8 +150,10 @@ struct SkeletonNode {
   // Runtime: recent mean of this cell's own per-tick energy change (modulator baseline).
   float energyMean = 0.0f;
   bool energyMeanPrimed = false;
-  // Runtime: stroke bytes requested this tick (capacity: actuator).
-  std::uint32_t pendingStrokeBytes = 0;
+  // Runtime (D73 ticker tape): where the cell's emission cycle stands, the index into its winning
+  // template's 3-byte pattern of the next byte it lays (each tick's tape continues the cycle where
+  // the last left off, over every socket and open axon the cell emits from, in its own count).
+  std::uint8_t emissionPhase = 0;
   // Energy ledger (storage units, cumulative). Every change to store is booked here.
   std::uint64_t ledgerIngested = 0;
   std::uint64_t ledgerAxonIn = 0;
@@ -153,7 +164,7 @@ struct SkeletonNode {
   std::uint64_t ledgerBirthOut = 0;
   std::uint64_t ledgerGraftIn = 0;   // store this cell brought when grafted onto a new body (HGT)
   std::uint64_t ledgerGraftOut = 0;  // store that left with this cell when it was grafted away
-  std::uint64_t ledgerDiscarded = 0;  // over-cap pushes that found no room (heat)
+  std::uint64_t ledgerDiscarded = 0;  // over-cap pushes that found no room (entropy)
   // Store this cell paid to build structure (a cell, a bone, an axon it placed, or an HGT
   // insertion): held as structural mass where it was placed, not lost (D55, 2026-11-26).
   std::uint64_t ledgerBuiltOut = 0;
@@ -164,6 +175,16 @@ struct SkeletonNode {
   // ledger: structuralMass == ledgerStructureIn - ledgerStructureOut. Gen-0 cells are given it as
   // part of their endowment (Organism::finalizeSpawn).
   std::uint32_t structuralMass = 0;
+  // The plan this cell carries (D123, Paul 2026-11-29: like DNA in every cell; there is no
+  // organism-wide genome): the build plan it was built from, shared (immutable) by every cell
+  // built from the same plan. A cell built by a placenta carries its bud's plan (the zygote: the
+  // budding cell's plan copied once with entropy when the bud started); a gen-0 cell the genome
+  // its seeds made (finalizeSpawn); a cell of a body spawned from a genome that genome; a grafted
+  // cell keeps its donor's (D22). When the cell starts a bud, the bud's plan is a copy of this one
+  // (OrganismParthenogenesis.cpp, budGenome). Nothing that happens to the body reaches it (D53).
+  // Empty only for a cell assembled by hand outside those paths (tests): its body is read as its
+  // plan when one of its cells first fruits.
+  std::shared_ptr<const Genome> plan;
   std::uint64_t ledgerStructureIn = 0;   // booked when built (or endowed, or arrived with a graft)
   std::uint64_t ledgerStructureOut = 0;  // released at deletion, or left with a graft
 
@@ -235,6 +256,8 @@ struct BudState {
   // duplication fails and the bud dies, D99, Q24, Paul 2026-11-28). Such a bud is released unborn
   // in the next reproduction pass. Bookkeeping, not a gene.
   bool unseatedCell = false;
+  // The bud's plan (D123): its genome, shared by every cell its placenta builds (and the placenta).
+  std::shared_ptr<const Genome> plan;
 };
 
 // A bud sac (push v2, D57, 2026-11-26): what a cell has pushed into one of its empty bud sites
@@ -252,6 +275,31 @@ struct BudSac {
   std::uint64_t lastFedTick = 0;
 };
 
+// What leaves a body into the water through its sockets (D70, D71, D73, D74, D101-D103, D107;
+// 2026-11-29), from the push (stem::push) until the tick's emission phase puts it there
+// (stem::releaseEmissions, CellPopulation::tick, right after the push). Costs are not here: they
+// are entropy the moment they are paid (Organism::ledgerEntropy). Until it is released a parcel's
+// units count as the body's energy (stem::organismEnergy), so the ledger balances at every point.
+enum class EmissionKind : std::uint8_t {
+  Tape = 0,       // a vent's tape at its socket (D73): `tape` holds the bytes, their value the units'
+  Bleed = 1,      // an open axon's tape at its tip (D101, D102), as a vent's
+  SacLeak = 2,    // a leaky sac's 3% at its socket (D70): plain energon (releaseUnitsToFieldAt)
+  Flagellum = 3,  // a flagellum's stroke (D74, D103): `work` units, already entropy; thrust if wet
+};
+
+struct EmissionParcel {
+  EmissionKind kind = EmissionKind::Tape;
+  std::uint32_t nodeId = 0;      // the cell it leaves
+  std::uint8_t socket = 0xFFu;   // the socket it leaves by
+  float x = 0.0f;                // where it enters the water (fixed when booked)
+  float y = 0.0f;
+  float z = 0.0f;
+  float yaw = 0.0f;              // world direction out of the socket (or along the open axon)
+  std::uint64_t units = 0;       // energy held, in storage units (0 for a flagellum's stroke)
+  std::uint64_t work = 0;        // a flagellum's units, spent as work (entropy, booked at the push)
+  std::vector<std::uint8_t> tape;  // Tape, Bleed: the bytes in order; their sum is the value
+};
+
 struct ColonyAxon {
 
   std::uint32_t targetOrganismId = 0;
@@ -262,6 +310,14 @@ struct ColonyAxon {
 
 
 
+// How an organism began (D129, Paul 2026-11-29).
+enum class OrganismOrigin : std::uint8_t {
+  Gen0 = 0,              // seeded by the world
+  Birth = 1,             // a bud released (releaseBud)
+  Split = 2,             // a piece of a body that fell apart (disposal, a graft or prune)
+  ColonySeparation = 3,  // a piece of a colony whose placenta died and was reabsorbed (D45)
+};
+
 class Organism {
 
 public:
@@ -269,6 +325,13 @@ public:
   std::uint32_t id = 0;
 
   std::uint64_t createdAtTick = 0;
+
+  // Its origin (D129): any split ends the old id (every piece, the root's included, is a new
+  // organism); each new organism records the organism it came from (0 for gen-0), how, and the
+  // tick. Not genes.
+  std::uint32_t parentOrganismId = 0;
+  OrganismOrigin origin = OrganismOrigin::Gen0;
+  std::uint64_t originTick = 0;
 
   std::uint32_t rootNodeId = 0;
 
@@ -333,7 +396,7 @@ public:
   std::uint64_t parthenogenesisCelebrationStartTick = 0;
   float parthenogenesisBirthHeading = 0.0f;
   bool disableTideAdvection = false;
-  // Nursery harness: freeze stroke/tumble so babies graze in place (no drift, no crawl).
+  // Nursery harness: no flagellum thrust (its units are still spent, D74) so babies graze in place.
   bool disableNurseryLocomotion = false;
   // Nursery / chemotaxis harness: skip terrain boundary dry threat scans (scanBlocks).
   bool disableTerrainThreatScan = false;
@@ -368,11 +431,31 @@ public:
   // Body frame the bones' joint angles were written in (set when the body is laid out); the
   // genome stores bone angles relative to it.
   float linkFrameYaw = 0.0f;
-  // Cumulative heat (storage units) dissipated by this organism: hop loss, mastication, costs.
-  std::uint64_t ledgerHeat = 0;
+  // Cumulative entropy (storage units, D107) of this organism: hop loss, mastication, costs.
+  std::uint64_t ledgerEntropy = 0;
   // Cumulative storage units this organism returned to the field (cell death releases, and
   // structural mass released when tissue is deleted).
   std::uint64_t ledgerReleasedToField = 0;
+  // Emissions on their way into the water (left a store in the push, released by the tick's
+  // emission phase; held energy of the body until then).
+  std::vector<EmissionParcel> emissions;
+  // Flagellum thrust queued by the emission phase for the next body step (D74): each an impulse
+  // at a cell (summed in translation, each with its own lever in the turn).
+  struct QueuedImpulse {
+    std::uint32_t nodeId = 0;
+    float x = 0.0f;
+    float z = 0.0f;
+  };
+  std::vector<QueuedImpulse> queuedImpulses;
+  // Telemetry of the last emission phase: units driven into flagella, the thrust impulse queued,
+  // free strings the wake parcels carried, units vented as tape, bled at open tips, leaked by sacs,
+  // and the entropy of the emission dial (vents and bleeds).
+  std::uint64_t lastFlagellumUnits = 0;
+  float lastThrustImpulse = 0.0f;
+  int lastWakeParcelStrings = 0;
+  std::uint64_t lastVentedUnits = 0;
+  std::uint64_t lastBledUnits = 0;
+  std::uint64_t lastSacLeakUnits = 0;
   // World ledger inflows (D55, 2026-11-26). Gen-0 endowment: the stores its factory placed plus
   // the structural mass of its cells (finalizeSpawn). From the field: the gross units its mouths
   // took from the field (what a bite yields before its mastication cost). A body made inside the
@@ -490,8 +573,9 @@ public:
 
   // Single spawn hook: developmental axon trust + skeleton jitter (once per parameter).
   void finalizeSpawn(Rng& rng);
-  // The gen-0 endowment of structure (D55): each live cell is given the structural mass a built
-  // cell holds (kParthenogenesisStepBasalCost), booked as endowment. The last step of
+  // The gen-0 endowment of structure (D55, D117): the structure a placenta would have booked
+  // building the same body (each cell's step cost and gape, each axon's length price, each build
+  // step's bone), booked as endowment (Organism.cpp). The last step of
   // finalizeSpawn, and the only one a body spawned from a loaded genome takes (its genes are the
   // genome's; spawnOrganismFromGenome, StemBinding.hpp). No draws.
   void endowGen0Structure();

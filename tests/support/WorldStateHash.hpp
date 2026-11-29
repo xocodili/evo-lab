@@ -60,14 +60,21 @@ inline void hashRegister(StateHasher& h, const EnergyRegister& reg) {
       h.f(e);
     }
     h.f(t.width);
-    for (float d : t.drive) {
-      h.f(d);
+    for (std::uint8_t d : t.drive) {
+      h.value(d);
+    }
+    for (float e : t.emission) {
+      h.f(e);
     }
   }
 }
 
 inline void hashNode(StateHasher& h, const SkeletonNode& n) {
   h.value(n.id);
+  h.value(n.uid);  // its world id and its plan's lineage (D129)
+  h.value(n.plan != nullptr ? n.plan->lineage.planId : 0);
+  h.value(n.plan != nullptr ? n.plan->lineage.generation : 0);
+  h.value(n.plan != nullptr ? n.plan->lineage.parentPlanId : 0);
   h.value(n.neuron);
   h.value(n.alive);
   h.f(n.worldX);
@@ -81,6 +88,7 @@ inline void hashNode(StateHasher& h, const SkeletonNode& n) {
   h.f(n.senseConeDirection);
   h.f(n.senseConeHalfAngle);
   h.f(n.senseConeRangeFactor);
+  h.f(n.biteBytesGene);
   h.f(n.socketFrameTurn);
   h.f(n.startingStoreGene);
   h.f(n.tasteSalience);
@@ -95,8 +103,8 @@ inline void hashNode(StateHasher& h, const SkeletonNode& n) {
   h.value(n.lastTemplate);
   h.f(n.lastMatch);
   h.value(n.levelBitsFlipped);
-  h.value(n.valvesChanged);
-  h.value(n.pendingStrokeBytes);
+  h.value(n.valveBitsFlipped);
+  h.value(n.emissionPhase);
   h.value(n.ledgerIngested);
   h.value(n.ledgerAxonIn);
   h.value(n.ledgerAxonOut);
@@ -119,6 +127,7 @@ inline void hashNode(StateHasher& h, const SkeletonNode& n) {
 
 inline void hashAxon(StateHasher& h, const NeuralAxon& a) {
   h.value(a.id);
+  h.value(a.uid);  // its world id (D129)
   h.value(a.srcNodeId);
   h.value(a.dstNodeId);
   h.value(a.srcSocket);
@@ -149,14 +158,35 @@ inline void hashAxon(StateHasher& h, const NeuralAxon& a) {
 inline std::uint64_t organismStateHash(const Organism& o) {
   StateHasher h;
   h.value(o.id);
+  h.value(o.parentOrganismId);  // its origin (D129)
+  h.value(o.origin);
+  h.value(o.originTick);
   h.value(o.alive);
   h.value(o.rootNodeId);
   h.value(o.computerNodeId);
   h.f(o.heading);
   h.f(o.linkFrameYaw);
   h.value(o.handedness);
-  h.value(o.ledgerHeat);
+  h.value(o.ledgerEntropy);
   h.value(o.ledgerReleasedToField);
+  h.value(o.emissions.size());
+  for (const EmissionParcel& p : o.emissions) {
+    h.value(p.kind);
+    h.value(p.nodeId);
+    h.value(p.socket);
+    h.f(p.x);
+    h.f(p.z);
+    h.f(p.yaw);
+    h.value(p.units);
+    h.value(p.work);
+    h.vec(p.tape);
+  }
+  h.value(o.queuedImpulses.size());
+  for (const Organism::QueuedImpulse& q : o.queuedImpulses) {
+    h.value(q.nodeId);
+    h.f(q.x);
+    h.f(q.z);
+  }
   h.value(o.ledgerEndowment);
   h.value(o.ledgerFromField);
   h.value(o.offspringSpawnedCount);
@@ -261,7 +291,7 @@ inline std::uint64_t worldStateHash(const CellPopulation& population, const Ener
   h.value(audit.held);
   h.value(audit.endowment);
   h.value(audit.fromField);
-  h.value(audit.heat);
+  h.value(audit.entropy);
   h.value(audit.toField);
   return h.digest();
 }

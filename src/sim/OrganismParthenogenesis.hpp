@@ -66,7 +66,7 @@ struct ParthenogenesisPassOptions {
 };
 
 // What one pass did (telemetry; energyDrift must be zero: the pass only moves energy between
-// stores, heat and the field).
+// stores, entropy and the field).
 struct ReproductionPassReport {
   int budsStarted = 0;
   int buildSteps = 0;
@@ -96,7 +96,7 @@ struct BudReleaseResult {
 // cost (a cell, plus the cord axon and its bone priced by length, D84) with the length-priced
 // fraction rounded up (the test in tryBuildPlacentaFromSac; exposed for the life tests' graded
 // reproductive progress, harness/LifeObjectives.hpp).
-std::uint32_t placentaBuildBytes(float cordLength);
+std::uint32_t placentaBuildBytes(const FruitingGenes& factory);
 
 bool axonGraphLegal(const Organism& organism);
 bool campGenotypeValid(const Organism& organism);
@@ -111,6 +111,19 @@ bool budPlanComplete(const BudState& bud);
 bool computerHasBud(const Organism& organism, std::uint32_t computerId);
 // Ids of every placenta and built bud cell.
 std::vector<std::uint32_t> budNodeIds(const Organism& organism);
+
+// The plan an organism would fruit from (D53, D123, 2026-11-29): plans live in cells
+// (SkeletonNode::plan), so this is the plan of the cell that would fruit: the first live cell with
+// a bud site outside any bud (node order), else the computer, else any live cell with a plan; for
+// a body never given one (assembled by hand, tests) its own body read as a genome (extractGenome,
+// its buds left out). For a genome save, a viewer or a test; budding reads the budding cell's own.
+Genome carriedGenome(const Organism& organism);
+// That plan itself, or nullptr for a body never given one.
+const Genome* fruitingPlan(const Organism& organism);
+// An organism's generation (D129): its fruiting cell's plan's (fruitingPlan; 0 if none). Its cells
+// can carry plans of other generations (a colony's child half one more, a grafted cell its
+// donor's): the cell that would fruit decides, as it decides what the body passes on.
+std::uint32_t organismGeneration(const Organism& organism);
 
 // Test-only forced start (ParthenogenesisPassOptions::forceBudStart): a computer with no bud of
 // its own, at an eligible free socket. False when the option is off.
@@ -158,11 +171,14 @@ int reabsorbDeadColonyPlacentas(Organism& organism, std::vector<Organism>& newbo
 // organism (appended to `newborns`, ids from nextOrganismId), a piece of dead cells only is
 // discarded (its structural mass released to `field`). A piece that leaves keeps every cell
 // where it was: its root yaw and joint state are measured from that pose (no re-layout, D55).
-// Returns the number of pieces that left.
+// Returns the number of pieces that left. Any split ends the old organism (D129): when a piece
+// leaves, the root's piece takes a new id too (ids in piece order), and every piece records
+// `parentOrganismId` (the old id), `origin` (`kind`) and `originTick`.
 int splitBodyIntoPieces(Organism& organism, std::vector<Organism>& newborns,
                         const BarrenWorld& world, float cellSize, float heightScale,
                         std::uint64_t simTick, std::uint32_t& nextOrganismId,
-                        EnergonField& field, Rng& rng);
+                        EnergonField& field, Rng& rng,
+                        OrganismOrigin kind = OrganismOrigin::Split);
 
 // Dead-cell deletion pass (D55, 2026-11-26), once per tick after the reproduction and dock
 // passes, for every live organism in population order: axons marked for pruning are pruned

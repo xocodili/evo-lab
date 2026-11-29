@@ -180,7 +180,7 @@ struct Room {
     population.findById(camperId)->disableTideAdvection = true;
     feedbag.attach(camperId);
   }
-  evolab::Organism* camper() { return population.findById(camperId); }
+  evolab::Organism* camper() { return population.findByLineage(camperId); }
   void step() {
     world.tick();
     energon.tick(world, 1.0f, kCell, kHeight, 1);
@@ -305,12 +305,32 @@ TEST_CASE("kite 1: the gen-0 genome and body: four cells, 12 axons, Paul's socke
     INFO("cell " << n.id);
     CHECK(n.socketTypes == kTypes.at(n.id));
   }
-  // Seeds as before: the flagellum's drive 0 (flagellum physics is not built, D74), the
-  // computer's hungry template on its three wired sockets, its bud site undriven.
+  // Seeds: the actuator's flagellum and its two waste vents driven at the gen-0 seed (D74, D107,
+  // 2026-11-29: the flagellum's drive was 0 while it had no physics; jittered), every other vent
+  // sealed, the computer's hungry template on its three wired sockets, its bud site undriven.
   const evolab::SkeletonNode& actuator = *camper.findNode(A);
-  for (const evolab::RegisterTemplate& t : actuator.energyRegister.templates) {
-    CHECK(t.drive[4] == 0.0f);
+  int emitting = 0;
+  for (std::size_t s = 0; s < actuator.socketTypes.size(); ++s) {
+    const std::uint8_t seed =
+        evolab::testsupport::gen0EmissionSeedDrive(A, static_cast<std::uint8_t>(s));
+    if (seed > 0) {
+      ++emitting;
+      CHECK((actuator.socketTypes[s] == evolab::SocketType::Vent ||
+             actuator.socketTypes[s] == evolab::SocketType::Flagellum));
+      // A valve is a level (D116): the seed 0.066 rounded once to level 4.
+      CHECK(seed == evolab::valveLevel(evolab::kPushFlagellumDriveSeed));
+      CHECK(seed == 4);
+    }
+    for (const evolab::RegisterTemplate& t : actuator.energyRegister.templates) {
+      if (seed > 0) {
+        // The spawn jitter (x 1 +- 3%, rounded to the nearest level) cannot move level 4.
+        CHECK(t.drive[s] == seed);
+      } else if (actuator.socketTypes[s] != evolab::SocketType::Junction) {
+        CHECK(t.drive[s] == 0.0f);
+      }
+    }
   }
+  CHECK(emitting == 3);  // the flagellum and the two vents beside it
   for (const evolab::RegisterTemplate& t : camper.findNode(C)->energyRegister.templates) {
     CHECK(t.drive[evolab::testsupport::budSiteSocket(camper, C)] == 0.0f);
   }
