@@ -62,41 +62,47 @@ float senseAreaCostPerTick(float radiusFactor, float halfAngle);
 float senseConeRange(const SkeletonNode& node, float cellSize);
 // A live cell's sensing upkeep in storage units per tick (fractional; stem::payUpkeep charges it
 // by stochastic rounding): its taste disc for a tasting cell, its sense cone for the perceptor,
-// nothing for the actuator.
+// nothing for the actuator (its resistance receptor is charged in its basal, specialtyRentPerTick).
 float senseCostPerTick(const SkeletonNode& node);
 // The mouth's largest bite in whole bytes (Paul 2026-11-29): its bite gene
 // (SkeletonNode::biteBytesGene) rounded, kept on 1..kEnergonMaxBytesPerBlob.
 int biteBytes(const SkeletonNode& node);
-// The gape's price (D112, Paul 2026-11-29): priced like a bone (D84 build, D86 rent), the seed
-// kChompFieldBytes (32 bytes) its nominal as 1.26 is a bone's. Only a cell that bites pays it: the
+// The gape's price (D112, Paul 2026-11-29): priced like a bone was (D84 build, D86 rent), the seed
+// kChompFieldBytes (32 bytes) its nominal as 1.26 is a bone's. Since D147 (2026-11-30) it is a
+// bone of cartilage: the seed gape is one nominal bone, built and rented as one. Only a cell that bites pays it: the
 // mouth (this capacity layer is where a cell type decides what a cell does; the stem core asks it,
 // as it asks senseCostPerTick, and never names a type). Every other cell carries the gene inert,
 // free.
-//   rent:  kAxonTransitBasalCostPerTick x gape / kChompFieldBytes a tick, part of the cell's basal
-//          (stem::cellBasalPerTick, D96: debt, death and the one-tick reserve treat it as basal);
-//   build: kParthenogenesisStepBasalCost x gape / kChompFieldBytes on top of the cell's own step
-//          cost, held as the cell's structural mass (D55), paid by the placenta that builds it.
+//   rent:  (D147) a frame's, the entropy rate x kStemCellBasalCostPerTick x a nominal bone's volume
+//          share x gape / kChompFieldBytes a tick, part of the cell's basal (stem::cellBasalPerTick,
+//          D96: debt, death and the one-tick reserve treat it as basal);
+//   build: (D147) a nominal bone's build (stem::lengthBuildCost(1.26)) x gape / kChompFieldBytes
+//          on top of the cell's own step cost, held as the cell's structural mass (D55), paid by
+//          the placenta that builds it.
 // gape = biteBytes(node), the whole bytes the bite takes.
-float biteRentPerTick(const SkeletonNode& node);
+float biteRentPerTick(const SkeletonNode& node, float entropyRate);
 float biteBuildCost(const SkeletonNode& node);
 
 // --- The price of a capacity (D125, D126, Paul 2026-11-29) -------------------------------------
 // Every specialised capacity, and every socket, pays in proportion to its size, the unit being the
 // cell itself: a capacity of size S cell-equivalents costs kParthenogenesisStepBasalCost x S to
 // build (held as the cell's structural mass, D55: paid by the placenta that builds the cell,
-// endowed for gen-0, D117, released at death) and kAxonTransitBasalCostPerTick x S a tick, on top
+// endowed for gen-0, D117, released at death) and kStemCellBasalCostPerTick x S a tick, on top
 // of the cell's own step cost and basal. This layer alone decides which capacities a cell has.
 // Sizes, every one through existing constants:
-//   sockets      each socket: its D93 rent, kEntropyRate / kAxonTransitBasalCostPerTick (D126);
-//   gape         a cell that bites (the mouth): gape / kChompFieldBytes (D112);
+//   sockets      each socket: its D93 rent, the entropy rate / kStemCellBasalCostPerTick (D126);
+//   gape         a cell that bites (the mouth): a frame (D147), one nominal bone's volume
+//                (stem::frameVolumeShare(1.26)) x gape / kChompFieldBytes; it rents by the
+//                structure rule, the entropy rate of that (SpecialtySize::basal);
 //   sense        every sense the same per area (D94): the taste disc of a tasting cell, the
 //                perceptor's cone: senseCostPerTick / kTasteBaseCostPerTick
 //                ((radius / seed)^2, times halfAngle / pi for the cone);
 //   resistance   the actuator's resistance receptor: the price of a seed sense (a seed taste disc,
 //                1); it reads one scalar of its own body (displacement against thrust);
-//   flagella     each flagellum socket: one bone at nominal length (1);
+//   flagella     each flagellum socket: the entropy rate (D136: cheap to build, 198 (D143), and to
+//                keep, 0.03, like an axon; its cost is the thrust it burns; was a nominal bone, 1);
 //   registers    each register slot (template x wired socket):
-//                kRegisterSlotUpkeepPerTick / kAxonTransitBasalCostPerTick;
+//                registerSlotUpkeepPerTick / kStemCellBasalCostPerTick;
 //   vents        a pore: nothing beyond its socket.
 // Where each rent is charged (unchanged lines of stem::payUpkeep): sockets, gape, resistance and
 // flagella in the cell's basal (stem::cellBasalPerTick, D96: specialtyRentPerTick); the sense as
@@ -110,16 +116,21 @@ struct SpecialtySize {
   float registers = 0.0f;
   float total() const { return sockets + gape + sense + resistance + flagella + registers; }
   // The part charged in the cell's basal.
-  float basal() const { return sockets + gape + resistance + flagella; }
+  // The gape is a frame and rents by the structure rule (D147): the entropy dial's share of a
+  // cell's basal per cell's worth of volume, at the world's rate (D138).
+  float basal(float entropyRate) const {
+    return sockets + entropyRate * gape + resistance + flagella;
+  }
 };
 // The sizes of a cell's capacities with `registerSlots` register slots (a dead cell senses nothing;
-// it pays nothing either way: upkeep is charged to live cells).
-SpecialtySize specialtySize(const SkeletonNode& node, std::size_t registerSlots);
+// it pays nothing either way: upkeep is charged to live cells). The entropy-priced sizes (sockets,
+// flagella, registers) are at the world's entropy rate (D138).
+SpecialtySize specialtySize(const SkeletonNode& node, std::size_t registerSlots, float entropyRate);
 // Its build price: kParthenogenesisStepBasalCost x total size (on top of the cell's own step cost).
-float specialtyBuildCost(const SkeletonNode& node, std::size_t registerSlots);
-// Its basal rent a tick: kAxonTransitBasalCostPerTick x basal size (sockets, gape, resistance,
+float specialtyBuildCost(const SkeletonNode& node, std::size_t registerSlots, float entropyRate);
+// Its basal rent a tick: kStemCellBasalCostPerTick x basal size (sockets, gape, resistance,
 // flagella; part of stem::cellBasalPerTick).
-float specialtyRentPerTick(const SkeletonNode& node);
+float specialtyRentPerTick(const SkeletonNode& node, float entropyRate);
 // The register slots a cell's plan wires (build price): its templates x the sockets its plan's
 // bonds leave (outbound plan axons to another locus of `plan`), as stem::registerSlotCount counts
 // them on a built body. A cell is priced for the register its plan builds, when it is built.

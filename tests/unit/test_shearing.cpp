@@ -49,7 +49,7 @@ constexpr std::uint32_t A = evolab::kCampActuatorId;
 
 evolab::EnergonConfig noSunfall() {
   evolab::EnergonConfig config;
-  config.spawnRateMax = 0.0f;
+  config.supply = 0.0f;
   return config;
 }
 
@@ -62,7 +62,8 @@ float length(const evolab::Organism& o, const evolab::NeuralAxon& axon) {
 // The gen-0 kite as the clean room spawns it, after one body step.
 evolab::Organism kiteAtRest() {
   evolab::testsupport::CleanTank tank;
-  const std::uint32_t id = tank.seedGenome(evolab::gen0SpawnGenome(42, kCell), 42);
+  const std::uint32_t id =
+      tank.seedGenome(evolab::gen0SpawnGenome(42, kCell, evolab::kEntropyRate), 42);
   REQUIRE(id != 0);
   evolab::Organism kite = *tank.population.findById(id);
   kite.updateKinematics(tank.world, kCell, kHeight);
@@ -136,7 +137,8 @@ TEST_CASE("shear 1: a bone at rest never breaks, nor one shorter than its rest, 
     int broken = 0;
     for (std::uint64_t trial = 0; trial < 20000; ++trial) {
       evolab::Organism o = base;
-      broken += evolab::stem::shearBones(o, field, evolab::Rng(engine::core::random::derive(7, trial)))
+      broken += evolab::stem::shearBones(o, field, evolab::kEntropyRate,
+                                         evolab::Rng(engine::core::random::derive(7, trial)))
                     .bonesBroken;
     }
     CHECK(broken == 0);
@@ -154,7 +156,8 @@ TEST_CASE("shear 1: a bone at rest never breaks, nor one shorter than its rest, 
     int broken = 0;
     for (std::uint64_t trial = 0; trial < 20000; ++trial) {
       evolab::Organism o = base;
-      broken += evolab::stem::shearBones(o, field, evolab::Rng(engine::core::random::derive(9, trial)))
+      broken += evolab::stem::shearBones(o, field, evolab::kEntropyRate,
+                                         evolab::Rng(engine::core::random::derive(9, trial)))
                     .bonesBroken;
     }
     CHECK(broken == 0);
@@ -193,7 +196,8 @@ TEST_CASE("shear 2: a bone stretched by s breaks at rate kEntropyRate x s, on it
     for (int trial = 0; trial < kTrials; ++trial) {
       const evolab::Rng stream(engine::core::random::derive(1234, static_cast<std::uint64_t>(trial)));
       evolab::Organism o = stretched;
-      const evolab::stem::ShearReport r = evolab::stem::shearBones(o, field, stream);
+      const evolab::stem::ShearReport r =
+          evolab::stem::shearBones(o, field, evolab::kEntropyRate, stream);
       const bool gone = !hasAxon(o, target);
       targetBroken += gone ? 1 : 0;
       othersBroken += r.bonesBroken - (gone ? 1 : 0);
@@ -201,7 +205,7 @@ TEST_CASE("shear 2: a bone stretched by s breaks at rate kEntropyRate x s, on it
       if (trial < 2000) {
         evolab::Organism reversed = stretched;
         std::reverse(reversed.neuralAxons.begin(), reversed.neuralAxons.end());
-        evolab::stem::shearBones(reversed, field, stream);
+        evolab::stem::shearBones(reversed, field, evolab::kEntropyRate, stream);
         reversedDisagree += (!hasAxon(reversed, target)) != gone ? 1 : 0;
       }
     }
@@ -244,7 +248,8 @@ TEST_CASE("shear 3: a broken axon releases exactly its content plus structure in
   const evolab::SkeletonNode mouth = *kite.findNode(M);
 
   evolab::EnergonField field(1, noSunfall());
-  const evolab::stem::ShearReport report = evolab::stem::shearBones(kite, field, evolab::Rng(77));
+  const evolab::stem::ShearReport report =
+      evolab::stem::shearBones(kite, field, evolab::kEntropyRate, evolab::Rng(77));
   CHECK(report.bonesBroken == 1);
   CHECK(report.structureReleased == kStructure);
   CHECK_FALSE(hasAxon(kite, id));
@@ -260,13 +265,15 @@ TEST_CASE("shear 3: a broken axon releases exactly its content plus structure in
   CHECK(heat + toField == kStructure);
   CHECK(evolab::stem::organismEnergy(kite) == energyBefore);
   CHECK(evolab::stem::organismLedgerDrift(kite) == driftBefore);
-  // The structure's release as every release of structure (D55): the entropy rate, then the
-  // packing remainder (under one unit).
-  CHECK(heat <= static_cast<std::uint64_t>(std::ceil(kStructure * evolab::kEntropyRate)) + 1);
-  CHECK(heat >= static_cast<std::uint64_t>(std::floor(kStructure * evolab::kEntropyRate)));
+  // D124: everything goes into the water (fx 2026-11-30: was less the entropy rate, as a death's
+  // structure, then the packing remainder). Its value is the one release rule's
+  // (stem::unitsToFieldValue): units x kStorageUnitFieldValue, stochastically rounded.
+  CHECK(heat == 0u);
+  CHECK(toField == kStructure);
   const std::uint64_t value = fieldValue(field);
-  CHECK(static_cast<std::uint64_t>(std::floor(static_cast<double>(value) /
-                                              evolab::kStorageUnitFieldValue)) == toField);
+  const double exact = static_cast<double>(kStructure) * evolab::kStorageUnitFieldValue;
+  CHECK(static_cast<double>(value) >= std::floor(exact));
+  CHECK(static_cast<double>(value) <= std::ceil(exact));
   // As pellets (D110, D118): each one byte pitch long, the first from the mouth's surface along
   // the bone toward the actuator.
   REQUIRE_FALSE(field.blobs().empty());
@@ -291,7 +298,7 @@ TEST_CASE("shear 4: a body whose only link breaks splits where it was",
                                                      evolab::nominalBoneLength(kCell), 0.0f);
   body.alive = true;
   evolab::Rng spawn(5);
-  body.finalizeSpawn(spawn);
+  body.finalizeSpawn(evolab::kEntropyRate, spawn);
   evolab::initializeArticulatedSpawnPose(body, world, kCell, kHeight, 0.0f);
   const auto order = [](std::uint32_t n) { return n == M ? 0 : n == P ? 1 : n == C ? 2 : 3; };
   body.neuralAxons.erase(std::remove_if(body.neuralAxons.begin(), body.neuralAxons.end(),
@@ -318,7 +325,7 @@ TEST_CASE("shear 4: a body whose only link breaks splits where it was",
   }
 
   const evolab::stem::ShearReport sheared =
-      evolab::stem::shearBones(population.front(), field, evolab::Rng(3));
+      evolab::stem::shearBones(population.front(), field, evolab::kEntropyRate, evolab::Rng(3));
   CHECK(sheared.bonesBroken == 2);
   for (const std::uint32_t id : link) {
     CHECK_FALSE(hasAxon(population.front(), id));
@@ -362,5 +369,14 @@ TEST_CASE("shear 4: a body whose only link breaks splits where it was",
   }
   CHECK(moved == 0.0f);
   CHECK(report.energyDrift == 0);
-  CHECK(populationEnergy(population) == energyBefore);
+  // The old organism's books (its heat and releases) went to the world ledger with the split
+  // (D129: every piece starts its own, alike; fx 2026-11-30: the root's piece kept them).
+  CHECK(populationEnergy(population) + report.endedBooks.energy() == energyBefore);
+  for (const evolab::Organism& piece : population) {
+    CHECK(piece.createdAtTick == 1u);
+    CHECK(piece.ledgerEntropy == 0u);
+    CHECK(piece.ledgerReleasedToField == 0u);
+    CHECK(piece.ledgerEndowment == 0u);
+    CHECK(piece.ledgerFromField == 0u);
+  }
 }

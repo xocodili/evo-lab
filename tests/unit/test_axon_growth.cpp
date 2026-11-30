@@ -59,7 +59,7 @@ float side() { return evolab::nominalBoneLength(kCell); }
 
 evolab::EnergonConfig noSunfall() {
   evolab::EnergonConfig config;
-  config.spawnRateMax = 0.0f;
+  config.supply = 0.0f;
   return config;
 }
 
@@ -317,7 +317,7 @@ TEST_CASE("grow 2: a ray blocked by another cell bonds into it when a junction f
     options.dockRateOverride = 1.0f;
     options.autapseRateOverride = 0.0f;
     const evolab::HgtDockPassReport report =
-        evolab::tickHgtDockPass(population, field, kCell, random, options);
+        evolab::tickHgtDockPass(population, field, kCell, evolab::kEntropyRate, random, options);
     CHECK(report.internalCandidates == 1);
     CHECK(report.internalDocks == 1);
     const evolab::NeuralAxon* docked = population.front().findNeuralAxonById(id);
@@ -357,9 +357,11 @@ TEST_CASE("grow 3: a ray that meets nothing leaves a loose axon of its full reac
     REQUIRE(evolab::freeBoneTipPose(o, o.neuralAxons.back(), x, z));
     CHECK(std::fabs(x) < 1.0e-5f);
     CHECK(z == Catch::Approx(reach).margin(1.0e-5));
-    // It pays rent by length (D86) from its one live cell.
-    CHECK(evolab::stem::axonRentPerTick(o.neuralAxons.back()) ==
-          Catch::Approx(evolab::kAxonTransitBasalCostPerTick * reach / side()));
+    // It pays rent by its volume (D147: the structure rule, the entropy rate x a cell's basal x
+    // its capsule's share of a cell) from its one live cell.
+    CHECK(evolab::stem::axonRentPerTick(o.neuralAxons.back(), evolab::kEntropyRate) ==
+          Catch::Approx(evolab::kEntropyRate * evolab::kStemCellBasalCostPerTick *
+                        evolab::stem::frameVolumeShare(reach)));
   }
 }
 
@@ -375,7 +377,7 @@ TEST_CASE("grow 4: a build step pays the D84 price on the length each axon actua
   evolab::ParthenogenesisPassOptions options;
   options.forceBudStart = true;
   options.copyRates = evolab::GenomeCopyRates{0.0f, 0.0f};
-  REQUIRE(evolab::initiateBud(mother, C, kCell, 0, rng, options));
+  REQUIRE(evolab::initiateBud(mother, C, kCell, 0, evolab::kEntropyRate, rng, options));
   evolab::Genome& genome = mother.buds.front().genome;
   // 1.7 sides: a price of 13.6 bytes, so the stochastic rounding's fraction is tested too.
   const float reach = 1.7f * side();
@@ -390,7 +392,7 @@ TEST_CASE("grow 4: a build step pays the D84 price on the length each axon actua
     evolab::Organism o = mother;
     evolab::Rng r(static_cast<std::uint64_t>(run) + 101);
     const std::size_t before = o.neuralAxons.size();
-    REQUIRE(evolab::tryBuildStep(o, 0, r));
+    REQUIRE(evolab::tryBuildStep(o, 0, evolab::kEntropyRate, r));
     REQUIRE(o.nodes.back().neuron == NeuronType::Mouth);
     REQUIRE(o.neuralAxons.size() == before + 2);  // the feed axon and the unended axon
     const evolab::NeuralAxon* loose = nullptr;
@@ -424,13 +426,17 @@ TEST_CASE("grow 4: a build step pays the D84 price on the length each axon actua
 TEST_CASE("grow 5: a loose axon past its grace is pruned: it held no content, so its cell's store "
           "is untouched; its structure goes into the water at its booked mass; the ledger is exact",
           "[growth][axon-growth][rent][part][gate1]") {
-  // A cell with an empty store and a loose axon of reach 1.26 with grace gene 0.5 (4 bytes of
-  // debt tolerated; the cell dies only past 9.92 of basal debt, D96). The axon was built: it
-  // holds 10 bytes of structural mass, booked as endowment.
+  // A cell with an empty store and a loose axon of reach 1.26 with grace gene 0.5 (D133: 0.5 x
+  // its cell's upkeep a tick, 1.27 = basal 1 + sockets 0.24 + the axon's rent 0.03: 0.64 bytes of
+  // debt tolerated; the cell dies only past 3 x 1.27 = 3.81 of debt, D134). The axon already
+  // carries 1 unpaid byte (at 0.03 a tick, D132, its first whole byte falls due after about 33
+  // ticks, later than its empty cell's own death). The axon was built: it holds 10 bytes of structural mass,
+  // booked as endowment.
   evolab::Organism o = bodyOf({cellAt(1, 0.0f, 0.0f)});
   evolab::NeuralAxon axon = rayAxon(1, 0, 0.0f, side(), 0);
   REQUIRE(evolab::growAxon(o, axon, kCell).outcome == AxonGrowthOutcome::Nothing);
   axon.upkeepGraceGene = 0.5f;
+  axon.upkeepDebtBytes = 1;
   axon.structuralMass = 10;
   o.ledgerEndowment += 10;
   o.addNeuralAxon(axon);
@@ -441,12 +447,12 @@ TEST_CASE("grow 5: a loose axon past its grace is pruned: it held no content, so
   int pruned = 0;
   while (pruned == 0 && ticks < 20) {
     ++ticks;
-    evolab::stem::payUpkeep(o, field, rng);
+    evolab::stem::payUpkeep(o, field, evolab::kEntropyRate, rng);
     REQUIRE(o.findNode(1)->alive);
     const std::size_t store = o.findNode(1)->store.size();
     const std::uint64_t toField = o.ledgerReleasedToField;
     const std::uint64_t heat = o.ledgerEntropy;
-    pruned = evolab::stem::pruneAxons(o, field, rng);
+    pruned = evolab::stem::pruneAxons(o, field, evolab::kEntropyRate, rng);
     if (pruned > 0) {
       CHECK(o.neuralAxons.empty());
       CHECK(o.findNode(1)->store.size() == store);  // no content to drain back
@@ -457,8 +463,8 @@ TEST_CASE("grow 5: a loose axon past its grace is pruned: it held no content, so
     CHECK(evolab::stem::ledgerImbalancedNodes(o) == 0);
   }
   CHECK(pruned == 1);
-  // Pruned once its debt passed the grace (4 bytes at rent 1 a tick): on the fifth tick.
-  CHECK(ticks == 5);
+  // Pruned once its debt passed the grace (0.64 bytes; it carries 1): on the first tick.
+  CHECK(ticks == 1);
 }
 
 TEST_CASE("grow 6: an unended axon gene (D102) is read off the body, copied, built and regrows to "
@@ -514,10 +520,12 @@ TEST_CASE("grow 6: an unended axon gene (D102) is read off the body, copied, bui
   int jittered = 0;
   for (int k = 0; k < 200; ++k) {
     evolab::Rng r(static_cast<std::uint64_t>(k) + 900);
-    const evolab::Genome c = evolab::copyGenomeWithEntropy(kite, r, {evolab::kChaosJitterRate, 0.0f});
+    const evolab::Genome c = evolab::copyGenomeWithEntropy(
+        kite, r, {evolab::chaosJitterRate(evolab::kEntropyRate), 0.0f});
     REQUIRE(c.axons.size() == 13);
     CHECK(c.axons[12].dstLocusId == 0u);
-    CHECK(std::fabs(c.axons[12].boneRestLength / reach - 1.0f) <= evolab::kChaosJitterRate * 1.0001f);
+    CHECK(std::fabs(c.axons[12].boneRestLength / reach - 1.0f) <=
+          evolab::chaosJitterRate(evolab::kEntropyRate) * 1.0001f);
     jittered += c.axons[12].boneRestLength != reach ? 1 : 0;
   }
   CHECK(jittered > 190);
@@ -543,14 +551,14 @@ TEST_CASE("grow 7: an unended gene regrows through gestation and the child is bo
   evolab::ParthenogenesisPassOptions options;
   options.forceBudStart = true;
   options.copyRates = evolab::GenomeCopyRates{0.0f, 0.0f};
-  REQUIRE(evolab::initiateBud(parent, C, kCell, 0, rng, options));
+  REQUIRE(evolab::initiateBud(parent, C, kCell, 0, evolab::kEntropyRate, rng, options));
   evolab::Genome& genome = parent.buds.front().genome;
   const float reach = 1.5f * side();
   const std::uint8_t socket = openSocket(genome, M);
   genome.axons.push_back(unendedGene(M, socket, reach));
   endowPlacenta(parent, 2000000);
   int steps = 0;
-  while (evolab::tryBuildStep(parent, 0, rng) && steps < 10) {
+  while (evolab::tryBuildStep(parent, 0, evolab::kEntropyRate, rng) && steps < 10) {
     ++steps;
   }
   REQUIRE(steps == 4);
@@ -617,7 +625,8 @@ TEST_CASE("grow 8: 2,000 gen-0 bud copies: duplicates are seated by the cell alo
   for (int k = 0; k < kCopies; ++k) {
     evolab::Rng rng(static_cast<std::uint64_t>(30000 + k));
     evolab::GenomeCopyReport report;
-    const evolab::Genome c = evolab::copyGenomeWithEntropy(germ, rng, {}, placenta, &report);
+    const evolab::Genome c = evolab::copyGenomeWithEntropy(
+        germ, rng, evolab::worldCopyRates(evolab::kEntropyRate), placenta, &report);
     copiesUnseated += report.lociUnseated > 0 ? 1 : 0;
     // A duplicate: a new locus whose wiring copies a kite cell's (more than one axon).
     for (const evolab::StemLocusSpec& locus : c.morphology.loci) {
@@ -691,11 +700,12 @@ TEST_CASE("grow 9: a copy that cannot seat a new cell (no socket with room, D67)
     evolab::GenomeCopyReport report;
     {
       evolab::Rng same(static_cast<std::uint64_t>(s));  // the copy is the start's first draw
-      evolab::copyGenomeWithEntropy(germ, same, {}, placenta, &report);
+      evolab::copyGenomeWithEntropy(germ, same, evolab::worldCopyRates(evolab::kEntropyRate),
+                                    placenta, &report);
     }
     evolab::Organism m = parent;
     evolab::Rng rng(static_cast<std::uint64_t>(s));
-    REQUIRE(evolab::initiateBud(m, C, kCell, 0, rng, options));
+    REQUIRE(evolab::initiateBud(m, C, kCell, 0, evolab::kEntropyRate, rng, options));
     // The flag follows the copy's report exactly.
     REQUIRE(m.buds.front().unseatedCell == (report.lociUnseated > 0));
     if (report.lociUnseated > 0) {
@@ -733,7 +743,7 @@ TEST_CASE("grow 9: a copy that cannot seat a new cell (no socket with room, D67)
     evolab::Rng rng(static_cast<std::uint64_t>(seed));
     evolab::ParthenogenesisPassOptions exact = options;
     exact.copyRates = evolab::GenomeCopyRates{0.0f, 0.0f};
-    REQUIRE(evolab::initiateBud(m, C, kCell, 0, rng, exact));
+    REQUIRE(evolab::initiateBud(m, C, kCell, 0, evolab::kEntropyRate, rng, exact));
     CHECK_FALSE(m.buds.front().unseatedCell);
   }
 }

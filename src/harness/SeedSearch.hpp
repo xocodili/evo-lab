@@ -5,7 +5,10 @@
 // life-1 and life-2 scores (Stage1.hpp), both maximised; budding blocked by the bud-off fixture.
 // Every evaluation is a fresh, deterministic clean-room run of its own genome (the same spawn
 // seed for every individual: common random numbers, so a score is a function of the genome); the
-// evaluations of a generation run in parallel on std::thread.
+// evaluations of a generation run in parallel on std::thread. The rooms (D135) are resolved once
+// per search: Stage1Params::roomSeeds if given, else room 42 plus roomCount - 1 drawn from the
+// search's seed (drawRoomSeeds); they are recorded in state.txt (room_seeds) and name the per-room
+// CSV columns (s<seed>_...), and a resume must give the same rooms.
 //
 // Output, per generation g, in <out>/gen-<gggg>/:
 //   evaluated.csv   every individual evaluated in the generation (gen 0: the first population;

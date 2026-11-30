@@ -6,10 +6,8 @@ namespace evolab {
 
 // Byte 0 sits at the tail end; byte (remaining-1) at the head end of the segment.
 
-// (The origin-based TTL scales, kEnergonFragmentTtlScale and the legacy cloaca's Distress,
-// Baseline and Mate bands, were removed 2026-11-29, D108: every free string decays alike.)
-// Eviction rank only while airborne — TTL does not decay until the blob lands.
-inline constexpr float kEnergonAirborneTtlSeconds = 120.0f;
+// (The time-to-live clock, its origin-based scales and its wet/dry split were removed 2026-11-29
+// and 2026-11-30, D108, D139: the rot is the only decay, the same for every free string.)
 
 void energonBlobInitPoint(EnergonBlob& blob);
 void energonBlobLayoutSegment(EnergonBlob& blob, float cellSize, float headingRadians);
@@ -25,19 +23,11 @@ std::uint8_t energonByteAt(const EnergonBlob& blob, int index);
 std::uint64_t energonPackBytes(const EnergonBlob& blob, int startIndex, int count);
 std::uint64_t energonPackRawBytes(const std::uint8_t* bytes, int count);
 
-// Grounded TTL (D108: the same for every string, whatever made it) and an optional caller scale.
-float energonWetTtlSeconds(const EnergonBlob& blob, const EnergonConfig& config,
-                           float ttlScale = 1.0f);
-float energonDryTtlSeconds(const EnergonBlob& blob, const EnergonConfig& config,
-                           float ttlScale = 1.0f);
-void energonAssignGroundedTtl(EnergonBlob& blob, const EnergonConfig& config, bool onWet,
-                              float ttlScale = 1.0f);
-
 EnergonBlob makeCornucopiaBlob(float x, float z, std::uint8_t byte = 0x42);
 
 // Wet sunfall blob at (x,z); default fill is one chomp quantum (32 B).
 EnergonBlob makeWetSunfallBlob(float x, float z, int byteCount = kChompFieldBytes,
-                               std::uint8_t fillByte = 0, float ttl = 120.0f);
+                               std::uint8_t fillByte = 0);
 
 // Squared distance from point to segment; tOut is projection in [0, 1] tail→head.
 float energonPointSegmentDistanceSq(float px, float pz, const EnergonBlob& blob, float& tOut);

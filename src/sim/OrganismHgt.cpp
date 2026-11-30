@@ -53,21 +53,22 @@ bool compatibleDockTarget(const NeuralAxon& axon, const Organism& owner,
   return true;
 }
 
-// The insertion is building (D55): the touching cell pays for the inserted axon and its bone from
-// its store, priced by the bone's length like every build (2026-11-27, Paul: the existing
-// kHgtInsertionCostBytes x length / 1.26, whole bytes by stochastic rounding on a stream forked
-// from `rng` by `key`, so no other draw moves; the most it can cost, the fraction rounded up,
-// must be there). Returns the bytes paid in `mass`; the caller books them on the axon as
-// structural mass.
-bool tryPayInsertionCost(Organism& organism, SkeletonNode& node, float length, const Rng& rng,
-                         std::uint64_t key, std::uint32_t& mass) {
-  const float cost = stem::lengthPricedCost(static_cast<float>(kHgtInsertionCostBytes), length);
-  if (static_cast<float>(node.store.size()) < std::ceil(cost)) {
-    return false;
-  }
+// The insertion is building (D55; D145, Paul 2026-11-30: an attachment needs a bone). The bone is
+// built at the moment of contact at the full bone price (D143: stem::lengthBuildCost on its
+// length), in whole bytes by stochastic rounding on a stream forked from `rng` by `key`, so no
+// other draw moves. The receiving cell (the cell touched; for a re-dock, the cell docked into)
+// pays it up front from its store, and that is the bone's structural mass; what it cannot pay
+// becomes its debt by the usual rule (payOrOwe; D3, D134: the debt may kill it, and the graft
+// may fail). No affordability gate. Returns the bytes paid into the bone; the caller books them
+// on the axon as structural mass. (A debt paid later is paid as upkeep is, not into the bone.)
+std::uint32_t payInsertionCost(Organism& organism, SkeletonNode& node, float length,
+                               const Rng& rng, std::uint64_t key) {
   Rng costRng = rng.fork(key);
-  mass = costRng.roundStochastic(cost);
-  return stem::tryBuildFromCell(organism, node, mass);
+  const std::uint32_t price = costRng.roundStochastic(stem::lengthBuildCost(length));
+  const auto paid = static_cast<std::uint32_t>(std::min<std::size_t>(node.store.size(), price));
+  stem::tryBuildFromCell(organism, node, paid);
+  node.debtBytes += price - paid;  // payOrOwe's rule: the store is spent, the rest is owed
+  return paid;
 }
 
 // A docked or grafted axon is an ordinary energy axon, whatever it was before (a former cord, an
@@ -112,7 +113,7 @@ std::uint8_t freeJunctionNearest(const Organism& organism, const SkeletonNode& c
   return nearestFreeSocket(linkToLocalTurn(cellSocketFrame(cell), turn), count, &taken);
 }
 
-enum class RedockOutcome { Docked, NoRoom, Unpaid };
+enum class RedockOutcome { Docked, NoRoom };
 
 // One re-dock event of the open `axon` of `owner` onto `target` (the touched cell, or for an
 // autapse the axon's own live cell), with its open end's tip at (tipX, tipZ).
@@ -143,11 +144,8 @@ RedockOutcome redockOpenEnd(Organism& owner, NeuralAxon& axon, SkeletonNode& tar
   }
   // The insertion is priced by the length the bond is seated with (D84 rule; its stream is a
   // fork of the dock stream by the axon, so no draw of the stream moves).
-  std::uint32_t insertionMass = 0;
-  if (!tryPayInsertionCost(owner, target, stem::axonBoneLength(docked), rng, axon.id,
-                           insertionMass)) {
-    return RedockOutcome::Unpaid;
-  }
+  const std::uint32_t insertionMass =
+      payInsertionCost(owner, target, stem::axonBoneLength(docked), rng, axon.id);  // D145
   (openAtSrc ? axon.srcNodeId : axon.dstNodeId) = target.id;
   (openAtSrc ? axon.srcSocket : axon.dstSocket) = socket;
   axon.boneRestLength = docked.boneRestLength;
@@ -190,7 +188,7 @@ struct GraftRequest {
 
 bool applyGraft(std::vector<Organism>& population, EnergonField& field,
                 const GraftRequest& request, const engine::core::random::WorldRandom& random,
-                float cellSize) {
+                float cellSize, float entropyRate) {
   Organism& donor = population[request.donorIndex];
   Organism& recipient = population[request.recipientIndex];
   if (!donor.alive || !recipient.alive || &donor == &recipient) {
@@ -244,10 +242,8 @@ bool applyGraft(std::vector<Organism>& population, EnergonField& field,
   // insertion's price is drawn on a fork of it, so its draws are unchanged.
   Rng rng = random.stream(engine::core::random::derive(
       (static_cast<std::uint64_t>(recipient.id) << 32) ^ newId, kChaosSaltHgtDock));
-  std::uint32_t insertionMass = 0;
-  if (!tryPayInsertionCost(recipient, *dockNode, restLength, rng, stub->id, insertionMass)) {
-    return false;
-  }
+  const std::uint32_t insertionMass =
+      payInsertionCost(recipient, *dockNode, restLength, rng, stub->id);  // D145
 
   const bool liveEndIsSrc = stub->srcNodeId == liveEndId;
   const NeuralAxon stubCopy = *stub;
@@ -342,7 +338,8 @@ bool applyGraft(std::vector<Organism>& population, EnergonField& field,
   // Entropy of the move: the world rate of the grafted store is lost as entropy.
   SkeletonNode& placed = recipient.nodes.back();
   const auto loss = static_cast<std::uint32_t>(
-      rng.roundStochastic(static_cast<float>(placed.store.size()) * kConversionLossRate));
+      rng.roundStochastic(static_cast<float>(placed.store.size()) *
+                          conversionLossRate(entropyRate)));
   if (loss > 0) {
     stem::trySpendFromCell(recipient, placed, std::min<std::uint32_t>(
                                                   loss, static_cast<std::uint32_t>(placed.store.size())));
@@ -350,30 +347,30 @@ bool applyGraft(std::vector<Organism>& population, EnergonField& field,
 
   // The donor lost a cell, so the organism-death rule applies to it as on any other death path:
   // left with no live functional cell, it is dead and what its nodes still hold goes to the field.
-  stem::settleOrganismDeath(donor, field, rng);
+  stem::settleOrganismDeath(donor, field, entropyRate, rng);
   return true;
 }
 
-float effectiveDockRate(const HgtDockPassOptions& options) {
+float effectiveDockRate(const HgtDockPassOptions& options, float entropyRate) {
   if (options.dockRateOverride >= 0.0f && options.dockRateOverride <= 1.0f) {
     return options.dockRateOverride;
   }
-  return kAxonDockRate;
+  return axonDockRate(entropyRate);
 }
 
 // Re-dock (D76): entropy applies to everything.
-float effectiveRedockRate(const HgtDockPassOptions& options) {
+float effectiveRedockRate(const HgtDockPassOptions& options, float entropyRate) {
   if (options.dockRateOverride >= 0.0f && options.dockRateOverride <= 1.0f) {
     return options.dockRateOverride;
   }
-  return kEntropyRate;
+  return entropyRate;
 }
 
-float effectiveAutapseRate(const HgtDockPassOptions& options) {
+float effectiveAutapseRate(const HgtDockPassOptions& options, float entropyRate) {
   if (options.autapseRateOverride >= 0.0f && options.autapseRateOverride <= 1.0f) {
     return options.autapseRateOverride;
   }
-  return kEntropyRate;
+  return entropyRate;
 }
 
 struct DockCandidate {
@@ -429,12 +426,13 @@ struct DockPairFilter {
 }  // namespace
 
 HgtDockPassReport tickHgtDockPass(std::vector<Organism>& population, EnergonField& field,
-                                  float cellSize, const engine::core::random::WorldRandom& random,
+                                  float cellSize, float entropyRate,
+                                  const engine::core::random::WorldRandom& random,
                                   const HgtDockPassOptions& options) {
   HgtDockPassReport report;
-  const float dockRate = effectiveDockRate(options);
-  const float redockRate = effectiveRedockRate(options);
-  const float autapseRate = effectiveAutapseRate(options);
+  const float dockRate = effectiveDockRate(options, entropyRate);
+  const float redockRate = effectiveRedockRate(options, entropyRate);
+  const float autapseRate = effectiveAutapseRate(options, entropyRate);
 
   // Queued grafts name their stub by axon id: make every id in the pass unique first (axons
   // placed directly, e.g. by a harness, may carry none).
@@ -596,7 +594,7 @@ HgtDockPassReport tickHgtDockPass(std::vector<Organism>& population, EnergonFiel
     }
   }
   for (const GraftRequest& graft : grafts) {
-    report.grafts += applyGraft(population, field, graft, random, cellSize) ? 1 : 0;
+    report.grafts += applyGraft(population, field, graft, random, cellSize, entropyRate) ? 1 : 0;
   }
   return report;
 }

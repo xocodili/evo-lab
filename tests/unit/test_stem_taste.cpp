@@ -52,7 +52,8 @@ constexpr float kHeight = evolab::kTerrainHeightScale;
 // Seed taste radius in world units (gen-0 cells are within the chaos jitter of it).
 constexpr float kTasteRadius = kCell * evolab::kStemTasteRadiusSeedFactor;
 // Largest gen-0 radius (seed plus the gen-0 jitter).
-constexpr float kTasteRadiusMax = kTasteRadius * (1.0f + evolab::kChaosJitterRate);
+constexpr float kTasteRadiusMax =
+    kTasteRadius * (1.0f + evolab::chaosJitterRate(evolab::kEntropyRate));
 // Far enough that nothing at the body's other cells tastes it (the body spans at most 3 bones).
 constexpr float kFar = 3.0f * kTasteRadiusMax + 4.0f * kCell * evolab::kNominalBoneLengthFactor;
 constexpr std::uint8_t kFoodByte = 0xAA;
@@ -68,7 +69,7 @@ evolab::TideConfig stillWater() {
 
 evolab::EnergonConfig noSunfall() {
   evolab::EnergonConfig config;
-  config.spawnRateMax = 0.0f;
+  config.supply = 0.0f;
   return config;
 }
 
@@ -124,8 +125,17 @@ struct Room {
     camperId = population.organisms().front().id;
     camper().disableTideAdvection = true;
   }
-  evolab::Organism& camper() { return *population.findByLineage(camperId); }
-  evolab::SkeletonNode& cell(std::uint32_t id) { return *camper().findNode(id); }
+  // A missing body or cell fails the test (REQUIRE) instead of crashing it.
+  evolab::Organism& camper() {
+    evolab::Organism* o = population.findByLineage(camperId);
+    REQUIRE(o != nullptr);
+    return *o;
+  }
+  evolab::SkeletonNode& cell(std::uint32_t id) {
+    evolab::SkeletonNode* n = camper().findNode(id);
+    REQUIRE(n != nullptr);
+    return *n;
+  }
 };
 
 // A field holding exactly the given food points, ready for spatial queries.
@@ -343,7 +353,7 @@ TEST_CASE("taste 3: the mouth still tastes, and biting does not depend on taste"
     int imbalanced = 0;
     for (int t = 0; t < 600 && room.camper().alive; ++t) {
       room.world.tick();
-      room.energon.tick(room.world, 1.0f, kCell, kHeight, 1);
+      room.energon.tick(room.world, 1.0f, kCell, kHeight);
       feedbag.supply(room.population, room.energon, kCell, room.world.tickCount());
       room.population.tick(room.world, room.energon, kCell, kHeight, 1.0f);
       maxTaste = std::max(maxTaste, room.cell(kCampMouthId).tasteSalience);
@@ -402,7 +412,7 @@ TEST_CASE("taste 4: a non-mouth cell touching food never ingests", "[taste][part
     int placed = 0;
     for (int t = 0; t < 600 && room.camper().alive; ++t) {
       room.world.tick();
-      room.energon.tick(room.world, 1.0f, kCell, kHeight, 1);
+      room.energon.tick(room.world, 1.0f, kCell, kHeight);
       room.energon.prepareSpatialQueries(kCell, halfExtentOf(room.world), room.world);
       for (const std::uint32_t id : {kCampComputerId, kCampActuatorId}) {
         const SkeletonNode& n = room.cell(id);
@@ -446,8 +456,10 @@ TEST_CASE("taste 5: the radius is a per-cell gene seeded at 2/3 of a bone", "[ta
   Organism& o = room.camper();
   // Gen-0 cells carry the seed with the gen-0 jitter, like every other per-cell gene.
   for (const SkeletonNode& n : o.nodes) {
-    CHECK(n.tasteRadiusFactor >= kStemTasteRadiusSeedFactor * (1.0f - kChaosJitterRate) - 1e-6f);
-    CHECK(n.tasteRadiusFactor <= kStemTasteRadiusSeedFactor * (1.0f + kChaosJitterRate) + 1e-6f);
+    CHECK(n.tasteRadiusFactor >=
+          kStemTasteRadiusSeedFactor * (1.0f - chaosJitterRate(kEntropyRate)) - 1e-6f);
+    CHECK(n.tasteRadiusFactor <=
+          kStemTasteRadiusSeedFactor * (1.0f + chaosJitterRate(kEntropyRate)) + 1e-6f);
   }
 
   // The cell's own gene sets its reach: food just inside the radius is tasted, just outside
@@ -502,7 +514,7 @@ TEST_CASE("taste 6: the radius gene is inherited, exactly without entropy, jitte
   }
 
   SECTION("entropy on: multiplicative jitter within the world's rate, and never below 0") {
-    const float r = kChaosJitterRate;
+    const float r = chaosJitterRate(kEntropyRate);
     Genome withZero = germline;
     withZero.loci.front().tasteRadiusFactor = 0.0f;
     int varied = 0;
@@ -569,7 +581,7 @@ TEST_CASE("taste 7: sensing is paid as upkeep, by tasting cells only, booked in 
   const std::uint64_t heatBefore = o.ledgerEntropy;
   Rng rng(11);
   for (int t = 0; t < kTicks; ++t) {
-    stem::payUpkeep(o, room.energon, rng);
+    stem::payUpkeep(o, room.energon, evolab::kEntropyRate, rng);
   }
   CHECK(stem::ledgerImbalancedNodes(o) == 0);
 
@@ -593,7 +605,7 @@ TEST_CASE("taste 7: sensing is paid as upkeep, by tasting cells only, booked in 
     std::uint64_t rentCeil = 0;
     for (const NeuralAxon& a : o.neuralAxons) {
       if (a.dstNodeId == n.id && a.uncappedNodeId == 0) {
-        const float r = stem::axonRentPerTick(a);
+        const float r = stem::axonRentPerTick(a, evolab::kEntropyRate);
         axonRent += r;
         rentFloor += static_cast<std::uint64_t>(std::floor(r));
         rentCeil += static_cast<std::uint64_t>(std::ceil(r));
@@ -601,7 +613,7 @@ TEST_CASE("taste 7: sensing is paid as upkeep, by tasting cells only, booked in 
     }
     // The basal capacities' rent (D125, D126: sockets, D93; the mouth's gape, D112; the
     // actuator's resistance receptor and flagellum): all basal.
-    const float socketRent = capacity::specialtyRentPerTick(n);
+    const float socketRent = capacity::specialtyRentPerTick(n, evolab::kEntropyRate);
     rentFloor += static_cast<std::uint64_t>(std::floor(socketRent));
     rentCeil += static_cast<std::uint64_t>(std::ceil(socketRent));
     const std::uint64_t spent = n.ledgerSpent - spentBefore[n.id];
@@ -624,7 +636,7 @@ TEST_CASE("taste 7: sensing is paid as upkeep, by tasting cells only, booked in 
     stem::spendFromCell(poor, c, static_cast<std::uint32_t>(c.store.size()));  // booked
     REQUIRE(c.store.empty());
     Rng rng2(5);
-    stem::payUpkeep(poor, room.energon, rng2);
+    stem::payUpkeep(poor, room.energon, evolab::kEntropyRate, rng2);
     // Basal + 4 taste owed by the cell (the inbound axons' upkeep is tracked on the axons).
     CHECK(c.debtBytes >= kStemCellBasalCostPerTick + 4u);
     CHECK(stem::ledgerImbalancedNodes(poor) == 0);

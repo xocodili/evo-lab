@@ -6,12 +6,12 @@
 // Passive physics (D12): no cost, the field's byte value is exactly conserved. Joined strings
 // never exceed kEnergonMaxBytesPerBlob. Mouth-anchored, falling and cornucopia strings do not
 // join. Joins resolve in id order, each string joins at most once per tick, and the survivor
-// keeps the lower id and the longer TTL.
+// keeps the lower id.
 //
 // D75a (2026-11-27, settled by Paul): ligation is head to tail only, and origin does not matter
 // (energon is energon): mixed strings join. The joined string takes the origin, and with it the
-// decay rate and mouth stickiness, of the part with more bytes (on a tie, the lower id's, the
-// survivor's), and the longer TTL.
+// mouth stickiness, of the part with more bytes (on a tie, the lower id's, the survivor's). (No
+// decay rate follows origin since D108, and there is no time-to-live since D139, 2026-11-30.)
 
 #include "sim/CellConstants.hpp"
 #include "sim/Energon.hpp"
@@ -38,7 +38,7 @@ constexpr float kPitch = kCell * evolab::kEnergonSegmentUnitFactor;
 
 // A grounded wet string from (tailX, tailZ) along heading (dx, dz), one byte pitch per byte.
 EnergonBlob makeString(std::uint32_t id, float tailX, float tailZ, float dx, float dz,
-                       const std::vector<std::uint8_t>& bytes, float ttl = 20.0f,
+                       const std::vector<std::uint8_t>& bytes,
                        EnergonOrigin origin = EnergonOrigin::Fragment) {
   EnergonBlob blob;
   blob.id = id;
@@ -53,7 +53,6 @@ EnergonBlob makeString(std::uint32_t id, float tailX, float tailZ, float dx, flo
   evolab::energonBlobSyncCenter(blob);
   blob.grounded = true;
   blob.onWet = true;
-  blob.ttl = ttl;
   return blob;
 }
 
@@ -89,7 +88,7 @@ const EnergonBlob* byId(const EnergonField& field, std::uint32_t id) {
 }
 
 using BlobKey = std::tuple<std::uint32_t, std::vector<std::uint8_t>, float, float, float, float,
-                           float, EnergonOrigin>;
+                           EnergonOrigin>;
 
 constexpr EnergonOrigin kOrigins[] = {EnergonOrigin::Sunfall, EnergonOrigin::Signal,
                                       EnergonOrigin::Fragment, EnergonOrigin::Waste,
@@ -99,7 +98,7 @@ std::vector<BlobKey> snapshot(const EnergonField& field) {
   std::vector<BlobKey> keys;
   for (const EnergonBlob& blob : field.blobs()) {
     keys.emplace_back(blob.id, bytesOf(blob), blob.tailX, blob.tailZ, blob.headX, blob.headZ,
-                      blob.ttl, blob.origin);
+                      blob.origin);
   }
   // Ids are unique: order by id alone.
   std::sort(keys.begin(), keys.end(),
@@ -107,7 +106,7 @@ std::vector<BlobKey> snapshot(const EnergonField& field) {
   return keys;
 }
 
-// A dense random scatter of short strings (random bytes, headings, lengths, TTLs, origins).
+// A dense random scatter of short strings (random bytes, headings, lengths, origins).
 // Origins come from their own stream, so the geometry is the same as before D75a.
 std::vector<EnergonBlob> randomScatter(int count, std::uint32_t seed) {
   std::mt19937 rng(seed);
@@ -117,7 +116,6 @@ std::vector<EnergonBlob> randomScatter(int count, std::uint32_t seed) {
   std::uniform_real_distribution<float> angle(0.0f, 6.2831853f);
   std::uniform_int_distribution<int> length(1, 12);
   std::uniform_int_distribution<int> byteDist(1, 255);
-  std::uniform_real_distribution<float> ttl(1.0f, 30.0f);
   std::vector<EnergonBlob> blobs;
   for (int i = 0; i < count; ++i) {
     std::vector<std::uint8_t> bytes(static_cast<std::size_t>(length(rng)));
@@ -126,7 +124,7 @@ std::vector<EnergonBlob> randomScatter(int count, std::uint32_t seed) {
     }
     const float a = angle(rng);
     blobs.push_back(makeString(static_cast<std::uint32_t>(i + 1), pos(rng), pos(rng), std::cos(a),
-                               std::sin(a), bytes, ttl(rng), kOrigins[originDist(originRng)]));
+                               std::sin(a), bytes, kOrigins[originDist(originRng)]));
   }
   return blobs;
 }
@@ -137,8 +135,8 @@ TEST_CASE("ligation 1: a head touching a tail joins, first string's bytes then t
           "[energon][ligation][part][gate1]") {
   EnergonField field(1);
   // A (id 5) tail at 0, head at 4 pitches; B (id 2) starts half a pitch beyond A's head.
-  const EnergonBlob a = makeString(5, 0.0f, 0.0f, 1.0f, 0.0f, run(1, 4), 10.0f);
-  const EnergonBlob b = makeString(2, a.headX + 0.5f * kPitch, 0.0f, 1.0f, 0.0f, run(11, 4), 25.0f);
+  const EnergonBlob a = makeString(5, 0.0f, 0.0f, 1.0f, 0.0f, run(1, 4));
+  const EnergonBlob b = makeString(2, a.headX + 0.5f * kPitch, 0.0f, 1.0f, 0.0f, run(11, 4));
   field.injectBlob(a);
   field.injectBlob(b);
 
@@ -150,7 +148,6 @@ TEST_CASE("ligation 1: a head touching a tail joins, first string's bytes then t
   CHECK(joined.tailX == a.tailX);  // byte 0 stays at the first string's tail
   CHECK(joined.headX == b.headX);  // last byte at the second string's head
   CHECK(joined.x == (joined.tailX + joined.headX) * 0.5f);
-  CHECK(joined.ttl == 25.0f);  // the longer TTL
   CHECK(joined.initialBytes == 8);
   CHECK(field.lastLigationCount() == 1);
   CHECK(field.cumulativeLigations() == 1);
@@ -367,10 +364,10 @@ TEST_CASE("ligation 10: strings of any two origins join (energon is energon)",
   for (const EnergonOrigin tailOrigin : kOrigins) {
     for (const EnergonOrigin headOrigin : kOrigins) {
       EnergonField field(1);
-      const EnergonBlob a = makeString(1, 0.0f, 0.0f, 1.0f, 0.0f, run(1, 4), 10.0f, tailOrigin);
+      const EnergonBlob a = makeString(1, 0.0f, 0.0f, 1.0f, 0.0f, run(1, 4), tailOrigin);
       field.injectBlob(a);
       field.injectBlob(
-          makeString(2, a.headX + 0.5f * kPitch, 0.0f, 1.0f, 0.0f, run(11, 4), 10.0f, headOrigin));
+          makeString(2, a.headX + 0.5f * kPitch, 0.0f, 1.0f, 0.0f, run(11, 4), headOrigin));
       CHECK(field.ligateTouchingStrings(kCell) == 1);
       CHECK(field.activeCount() == 1);
     }
@@ -380,7 +377,7 @@ TEST_CASE("ligation 10: strings of any two origins join (energon is energon)",
 TEST_CASE("ligation 11: the joined string takes origin from the part with more bytes",
           "[energon][ligation][D75a][part][gate1]") {
   // The two geometries x the two id assignments: the larger part is the tail or head part, and
-  // the lower or higher id. The larger part's origin always wins; TTL is always the longer.
+  // the lower or higher id. The larger part's origin always wins.
   struct Case {
     bool largerFirst;     // the larger part supplies the tail (bytes come first)
     bool largerLowerId;   // the larger part has the lower id
@@ -389,21 +386,20 @@ TEST_CASE("ligation 11: the joined string takes origin from the part with more b
     EnergonField field(1);
     const std::uint32_t largeId = c.largerLowerId ? 3 : 8;
     const std::uint32_t smallId = c.largerLowerId ? 8 : 3;
-    // The small part has the longer TTL, so TTL and origin come from different parts.
     const std::vector<std::uint8_t> largeBytes = run(1, 6);
     const std::vector<std::uint8_t> smallBytes = run(101, 2);
     EnergonBlob firstPart;
     EnergonBlob secondPart;
     if (c.largerFirst) {
-      firstPart = makeString(largeId, 0.0f, 0.0f, 1.0f, 0.0f, largeBytes, 5.0f,
+      firstPart = makeString(largeId, 0.0f, 0.0f, 1.0f, 0.0f, largeBytes,
                              EnergonOrigin::Waste);
       secondPart = makeString(smallId, firstPart.headX + 0.5f * kPitch, 0.0f, 1.0f, 0.0f,
-                              smallBytes, 40.0f, EnergonOrigin::Sunfall);
+                              smallBytes, EnergonOrigin::Sunfall);
     } else {
-      firstPart = makeString(smallId, 0.0f, 0.0f, 1.0f, 0.0f, smallBytes, 40.0f,
+      firstPart = makeString(smallId, 0.0f, 0.0f, 1.0f, 0.0f, smallBytes,
                              EnergonOrigin::Sunfall);
       secondPart = makeString(largeId, firstPart.headX + 0.5f * kPitch, 0.0f, 1.0f, 0.0f,
-                              largeBytes, 5.0f, EnergonOrigin::Waste);
+                              largeBytes, EnergonOrigin::Waste);
     }
     field.injectBlob(firstPart);
     field.injectBlob(secondPart);
@@ -415,7 +411,6 @@ TEST_CASE("ligation 11: the joined string takes origin from the part with more b
     CHECK(joined.origin == EnergonOrigin::Waste);  // the 6-byte part
     // (Until 2026-11-29 the decay rate followed origin, checked here; since D108 every string
     // decays at one rate, so there is no rate to inherit.)
-    CHECK(joined.ttl == 40.0f);  // the longer TTL, here the smaller part's
   }
 
   SECTION("a tie takes the lower id's origin, whichever end it supplies") {
@@ -428,30 +423,28 @@ TEST_CASE("ligation 11: the joined string takes origin from the part with more b
       const EnergonOrigin secondOrigin =
           lowerFirst ? EnergonOrigin::Sunfall : EnergonOrigin::Fragment;
       const EnergonBlob f =
-          makeString(firstId, 0.0f, 0.0f, 1.0f, 0.0f, run(1, 4), 12.0f, firstOrigin);
+          makeString(firstId, 0.0f, 0.0f, 1.0f, 0.0f, run(1, 4), firstOrigin);
       const EnergonBlob s = makeString(secondId, f.headX + 0.5f * kPitch, 0.0f, 1.0f, 0.0f,
-                                       run(11, 4), 7.0f, secondOrigin);
+                                       run(11, 4), secondOrigin);
       field.injectBlob(s);
       field.injectBlob(f);
       REQUIRE(field.ligateTouchingStrings(kCell) == 1);
       const EnergonBlob& joined = field.blobs().front();
       CHECK(joined.id == 4);
       CHECK(joined.origin == EnergonOrigin::Fragment);  // id 4's origin in both geometries
-      CHECK(joined.ttl == 12.0f);
     }
   }
 
   SECTION("a sticky larger part makes a sticky string: Sunfall 5 B + Waste 3 B is Sunfall") {
     EnergonField field(1);
-    const EnergonBlob w = makeString(1, 0.0f, 0.0f, 1.0f, 0.0f, run(1, 3), 9.0f,
+    const EnergonBlob w = makeString(1, 0.0f, 0.0f, 1.0f, 0.0f, run(1, 3),
                                      EnergonOrigin::Waste);
     field.injectBlob(w);
-    field.injectBlob(makeString(2, w.headX + 0.5f * kPitch, 0.0f, 1.0f, 0.0f, run(11, 5), 3.0f,
+    field.injectBlob(makeString(2, w.headX + 0.5f * kPitch, 0.0f, 1.0f, 0.0f, run(11, 5),
                                 EnergonOrigin::Sunfall));
     REQUIRE(field.ligateTouchingStrings(kCell) == 1);
     CHECK(field.blobs().front().id == 1);
     CHECK(field.blobs().front().origin == EnergonOrigin::Sunfall);
-    CHECK(field.blobs().front().ttl == 9.0f);
   }
 }
 

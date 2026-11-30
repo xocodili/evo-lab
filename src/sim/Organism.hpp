@@ -108,6 +108,12 @@ struct SkeletonNode {
   // Heritable: the mouth's largest bite in bytes (Genome.hpp: LocusGenes::biteBytes). Read only
   // by a mouth's bite (capacity::biteBytes); inert on every other cell.
   float biteBytesGene = static_cast<float>(kChompFieldBytes);
+  // Heritable (D134; Genome.hpp: LocusGenes::cellGraceGene): the debt the cell may carry is this
+  // gene x its whole upkeep a tick (stem::cellUpkeepPerTick); past it the cell dies. Gen-0 seed 3.
+  float cellGraceGene = 3.0f;
+  // Heritable (D148; Genome.hpp: LocusGenes::selfWeight): the weight of the cell's own state byte,
+  // as a deviation from selfMean, in its activation (stem::computeActivations). Seed 0.
+  float selfWeight = 0.0f;
   // Heritable: the type of each of the cell's sockets (D71, Genome.hpp: SocketType). It decides
   // what a drive on an empty socket does (stem::push). A cell nothing seeded has vents only.
   SocketTypes socketTypes = allVents();
@@ -150,6 +156,11 @@ struct SkeletonNode {
   // Runtime: recent mean of this cell's own per-tick energy change (modulator baseline).
   float energyMean = 0.0f;
   bool energyMeanPrimed = false;
+  // Runtime (D148): recent mean of the cell's own state byte (lastEmittedByte), kept as each
+  // axon keeps its preMean (primed by the first level, a running mean over the organism's
+  // eligibility window); updated where the level is emitted (stem::emitSignals).
+  float selfMean = 0.0f;
+  bool selfMeanPrimed = false;
   // Runtime (D73 ticker tape): where the cell's emission cycle stands, the index into its winning
   // template's 3-byte pattern of the next byte it lays (each tick's tape continues the cycle where
   // the last left off, over every socket and open axon the cell emits from, in its own count).
@@ -262,15 +273,22 @@ struct BudState {
 
 // A bud sac (push v2, D57, 2026-11-26): what a cell has pushed into one of its empty bud sites
 // (socket types, D71, 2026-11-27: the only socket type a sac forms on).
-// It is a store of energy (bytes as delivered, after the hop loss), not a cell: it pays nothing
-// and does nothing. When it holds the placenta's build cost the placenta, its cord axon and the
-// cord bone are built at that socket from it, and the rest becomes the placenta's store. A sac
+// It is placenta tissue being laid down (D146, `built`) and loose bytes (`store`), not a cell yet.
+// When it holds the placenta's build cost the placenta, its cord axon and the cord bone are built
+// at that socket from it, and the rest becomes the placenta's store. A sac
 // left unfed for the organism's forgetting time, or whose socket is no longer empty or whose cell
 // is gone, decays: its contents go to the field less the world entropy rate.
 struct BudSac {
   std::uint32_t cellId = 0;
   std::uint8_t socket = 0;
   std::vector<std::uint8_t> store;
+  // D146 (Paul 2026-11-30): the placenta tissue laid down so far, in units. Bytes pushed in are
+  // laid down as they arrive (less the conversion's entropy share) until it reaches the
+  // placenta's price (placentaBuildBytes); it is structure: it does not leak, and it pays the
+  // placenta's upkeep x the fraction built, first from that tick's inflow into the sac, the rest
+  // from itself (it digests itself; Paul 2026-11-30, B with resorption): the budding cell is not
+  // charged. `store` holds only the loose, unbuilt bytes, which leak (D70).
+  std::uint64_t built = 0;
   std::uint64_t startTick = 0;
   std::uint64_t lastFedTick = 0;
 };
@@ -572,13 +590,14 @@ public:
   bool hasNeuralAxons() const;
 
   // Single spawn hook: developmental axon trust + skeleton jitter (once per parameter).
-  void finalizeSpawn(Rng& rng);
+  // At the world's entropy rate (D138): every jitter of the spawn is chaosJitterRate of it.
+  void finalizeSpawn(float entropyRate, Rng& rng);
   // The gen-0 endowment of structure (D55, D117): the structure a placenta would have booked
   // building the same body (each cell's step cost and gape, each axon's length price, each build
   // step's bone), booked as endowment (Organism.cpp). The last step of
   // finalizeSpawn, and the only one a body spawned from a loaded genome takes (its genes are the
   // genome's; spawnOrganismFromGenome, StemBinding.hpp). No draws.
-  void endowGen0Structure();
+  void endowGen0Structure(float entropyRate);
 
   // Remove neural edges whose trust has degraded fully to zero (structural pruning).
   void pruneNeuralAxons();

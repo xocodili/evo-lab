@@ -7,7 +7,6 @@
 #include "sim/EnergonInformation.hpp"
 #include "sim/EnergonRain.hpp"
 #include "sim/EnergonSpatialIndex.hpp"
-#include "sim/EnergonStats.hpp"
 #include "sim/EnergonString.hpp"
 #include "sim/Organism.hpp"
 #include "sim/TideAdvection.hpp"
@@ -73,38 +72,6 @@ float mouthCoAdvectRadiusFactor(const Organism& organism) {
 
 }  // namespace
 
-int energonEvictionScore(const EnergonBlob& blob) {
-  // Lower score evicts first. Dry grounded blobs are dead weight at cap — shed them
-  // before airborne or wet food regardless of origin.
-  int wetnessRank = 2;
-  if (blob.grounded && !blob.onWet) {
-    wetnessRank = 0;
-  } else if (!blob.grounded) {
-    wetnessRank = 1;
-  }
-
-  int originRank = 0;
-  switch (blob.origin) {
-    case EnergonOrigin::Cloaca:
-      originRank = 0;
-      break;
-    case EnergonOrigin::Waste:
-      originRank = 1;
-      break;
-    case EnergonOrigin::Fragment:
-      originRank = 2;
-      break;
-    case EnergonOrigin::Signal:
-      originRank = 3;
-      break;
-    case EnergonOrigin::Sunfall:
-      originRank = 4;
-      break;
-  }
-  return wetnessRank * 10'000'000 + originRank * 1'000'000 +
-         static_cast<int>(blob.ttl * 1'000.0f);
-}
-
 namespace {
 
 // A string's summed byte value (its energy in field value).
@@ -114,6 +81,17 @@ std::uint64_t blobValue(const EnergonBlob& blob) {
     v += blob.bytes[i];
   }
   return v;
+}
+
+// The blob cap's order (origin blind and place blind, D108; built 2026-11-30): the string of
+// least value leaves first, so the cap takes as little energy as it can; on equal value the older
+// (lower id).
+bool evictsBefore(const EnergonBlob& a, const EnergonBlob& b, std::uint64_t va,
+                  std::uint64_t vb) {
+  if (va != vb) {
+    return va < vb;
+  }
+  return a.id < b.id;
 }
 
 }  // namespace
@@ -150,46 +128,54 @@ int EnergonField::carryFreeEnergonBehind(float x, float z, float dirX, float dir
   return moved;
 }
 
-bool EnergonField::evictOneBlob() {
-  if (blobs_.empty()) {
-    return false;
+void EnergonField::trimToCap() {
+  if (static_cast<int>(blobs_.size()) <= config_.maxBlobs) {
+    return;
   }
-
-  std::size_t evictIndex = 0;
-  int bestScore = energonEvictionScore(blobs_.front());
-  if (blobs_.front().cornucopia) {
-    bestScore = std::numeric_limits<int>::max();
+  purgeDepletedBlobs();  // strings with nothing left are not strings
+  std::vector<std::size_t> order;
+  order.reserve(blobs_.size());
+  for (std::size_t i = 0; i < blobs_.size(); ++i) {
+    if (!blobs_[i].cornucopia) {
+      order.push_back(i);
+    }
   }
-  for (std::size_t i = 1; i < blobs_.size(); ++i) {
-    if (blobs_[i].cornucopia) {
+  const std::size_t excess = std::min(
+      order.size(), static_cast<std::size_t>(std::max(
+                        0, static_cast<int>(blobs_.size()) - config_.maxBlobs)));
+  if (excess == 0) {
+    return;
+  }
+  std::vector<std::uint64_t> value(blobs_.size(), 0);
+  for (const std::size_t i : order) {
+    value[i] = blobValue(blobs_[i]);
+  }
+  const auto before = [&](std::size_t a, std::size_t b) {
+    return evictsBefore(blobs_[a], blobs_[b], value[a], value[b]);
+  };
+  std::nth_element(order.begin(), order.begin() + static_cast<std::ptrdiff_t>(excess - 1),
+                   order.end(), before);
+  std::vector<std::uint8_t> evict(blobs_.size(), 0);
+  for (std::size_t k = 0; k < excess; ++k) {
+    const std::size_t i = order[k];
+    evict[i] = 1;
+    releaseAnchorsForBlob(blobs_[i].id);
+    // Eviction at the cap is decay (the string leaves the world).
+    valueLedger_.decayedOut += value[i];
+    valueLedger_.evictedOut += value[i];
+  }
+  cumulativeEvictions_ += excess;
+  std::size_t write = 0;
+  for (std::size_t i = 0; i < blobs_.size(); ++i) {
+    if (evict[i] != 0) {
       continue;
     }
-    const int score = energonEvictionScore(blobs_[i]);
-    if (score < bestScore) {
-      bestScore = score;
-      evictIndex = i;
+    if (write != i) {
+      blobs_[write] = blobs_[i];
     }
+    ++write;
   }
-
-  if (blobs_[evictIndex].cornucopia) {
-    return false;
-  }
-
-  releaseAnchorsForBlob(blobs_[evictIndex].id);
-  // Eviction at the cap is decay (the string leaves the world).
-  const std::uint64_t lost = blobValue(blobs_[evictIndex]);
-  valueLedger_.decayedOut += lost;
-  valueLedger_.evictedOut += lost;
-  blobs_.erase(blobs_.begin() + static_cast<std::ptrdiff_t>(evictIndex));
-  return true;
-}
-
-void EnergonField::trimToCap() {
-  while (static_cast<int>(blobs_.size()) > config_.maxBlobs) {
-    if (!evictOneBlob()) {
-      break;
-    }
-  }
+  blobs_.resize(write);
 }
 
 EnergonField::EnergonField(std::uint64_t seed, EnergonConfig config)
@@ -210,6 +196,7 @@ void EnergonField::clear() {
   cumulativeLigations_ = 0;
   valueLedger_ = {};
   peakBlobs_ = 0;
+  cumulativeEvictions_ = 0;
   resetSunfallTelemetry();
 }
 
@@ -469,11 +456,6 @@ std::uint32_t EnergonField::injectBlobReturnId(EnergonBlob blob) {
 }
 
 std::uint32_t EnergonField::insertBlob(EnergonBlob blob) {
-  while (static_cast<int>(blobs_.size()) >= config_.maxBlobs) {
-    if (!evictOneBlob()) {
-      return 0;
-    }
-  }
   if (blob.id == 0) {
     blob.id = nextId_++;
   }
@@ -515,7 +497,6 @@ std::uint32_t EnergonField::splitChompRange(EnergonBlob& blob, int startIndex, i
     headPart.y = blob.y;
     headPart.grounded = blob.grounded;
     headPart.onWet = blob.onWet;
-    headPart.ttl = blob.ttl;
     headPart.headX = blob.headX;
     headPart.headZ = blob.headZ;
     headPart.tailX = splitHeadX;
@@ -681,57 +662,9 @@ void EnergonField::forEachBlobNear(float x, float z, float radius,
   spatialIndex_->forEachNear(x, z, radius, blobs_, fn);
 }
 
-void EnergonField::spawnIndifferentSunfall(const BarrenWorld& world, float sunIntensity,
-                                           float half) {
-  lastSunfallStats_.effectiveSunIntensity = std::max(0.0f, sunIntensity);
-  if (sunIntensity <= 0.0f || config_.spawnRateMax <= 0.0f) {
-    return;
-  }
-  // Sunfall draws: this tick's world stream for the sun.
-  Rng rng = world.random().stream(kChaosSaltEnergonSunfall);
-  const float expected = config_.spawnRateMax * sunIntensity;
-  lastSunfallStats_.nominalExpected = expected;
-  lastSunfallStats_.adjustedExpected = expected;
-  lastSunfallStats_.spawnProbability = 1.0f;
-  int spawnCount = static_cast<int>(expected);
-  std::bernoulli_distribution frac(expected - static_cast<float>(spawnCount));
-  if (frac(rng)) {
-    ++spawnCount;
-  }
-  while (spawnCount > 0 && static_cast<int>(blobs_.size()) + spawnCount > config_.maxBlobs) {
-    if (!evictOneBlob()) {
-      break;
-    }
-  }
-  spawnCount = std::min(spawnCount, config_.maxBlobs - static_cast<int>(blobs_.size()));
-  if (spawnCount <= 0) {
-    return;
-  }
-  std::uniform_real_distribution<float> posDist(-half, half);
-  for (int i = 0; i < spawnCount; ++i) {
-    const std::uint8_t bytes = sunfallBlobByteCount();
-    EnergonBlob blob;
-    blob.id = nextId_++;
-    assignRandomSunfallBytes(blob, rng, bytes);
-    blob.initialBytes = bytes;
-    blob.origin = EnergonOrigin::Sunfall;
-    blob.x = posDist(rng);
-    blob.z = posDist(rng);
-    std::uniform_real_distribution<float> skySpread(0.0f, 12.0f);
-    blob.y = chaosJitterFloat(config_.skyY + skySpread(rng), rng);
-    blob.vy = -chaosJitterFloat(config_.fallSpeed, rng);
-    blob.ttl = kEnergonAirborneTtlSeconds;
-    blob.grounded = false;
-    blob.onWet = false;
-    valueLedger_.sunfallIn += blobValue(blob);
-    blobs_.push_back(blob);
-  }
-  lastSunfallStats_.spawnedBlobs = spawnCount;
-  cumulativeSunfallSpawns_ += static_cast<std::uint64_t>(spawnCount);
-}
-
-void EnergonField::spawnSunfall(const BarrenWorld& world, float sunIntensity,
-                                 float cellSize, int liveOrganismCount) {
+void EnergonField::spawnSunfall(const BarrenWorld& world, float sunIntensity, float cellSize) {
+  // D141: the world's supply (field value units a tick at full sun) and the indifferent sun (D8)
+  // alone decide the sunfall: supply x sun in expectation, as strings of today's generator.
   lastSunfallStats_ = {};
 
   const int res = world.heightmap().resolution;
@@ -739,67 +672,23 @@ void EnergonField::spawnSunfall(const BarrenWorld& world, float sunIntensity,
   if (half <= 0.0f) {
     return;
   }
-
-  if (config_.indifferentSun) {
-    spawnIndifferentSunfall(world, sunIntensity, half);
+  if (sunIntensity <= 0.0f || config_.supply <= 0.0f) {
     return;
   }
-
-  const int rainPopulation =
-      effectiveRainPopulation(liveOrganismCount, config_.rainPopulationBaseline);
-  const int wetEdibleBytes = computeEnergonStats(*this).wetEdibleBytes;
-  const float rainSun =
-      effectiveRainSunIntensity(sunIntensity, wetEdibleBytes, rainPopulation);
-  lastSunfallStats_.effectiveSunIntensity = rainSun;
-  lastSunfallStats_.nightFamineRain = sunIntensity <= 0.0f && rainSun > 0.0f;
-  if (rainSun <= 0.0f) {
-    return;
-  }
-
   // Sunfall draws: this tick's world stream for the sun.
   Rng rng = world.random().stream(kChaosSaltEnergonSunfall);
-
-  float expected = 0.0f;
-  const float ambientFloor = config_.spawnRateMax * rainSun;
-  if (config_.populationScaledRain && rainPopulation > 0) {
-    expected = expectedSunfallBlobsPerTick(rainPopulation, rainSun);
-    expected = std::max(expected, ambientFloor);
-  } else {
-    expected = ambientFloor;
-  }
-
-  const float fullness = energonRainGateFullness(
-      wetEdibleBytes, static_cast<int>(blobs_.size()), config_.maxBlobs, rainPopulation);
-  const float spawnProbability = energonSunfallSpawnProbability(fullness);
-  const float nominalExpected = expected;
-  expected *= spawnProbability;
-
-  lastSunfallStats_.fieldFullness = fullness;
-  lastSunfallStats_.spawnProbability = spawnProbability;
-  lastSunfallStats_.nominalExpected = nominalExpected;
-  lastSunfallStats_.adjustedExpected = expected;
-
+  const float expected = expectedSunfallBlobsPerTick(config_.supply, sunIntensity);
+  lastSunfallStats_.expectedBlobs = expected;
   int spawnCount = static_cast<int>(expected);
   std::bernoulli_distribution frac(expected - static_cast<float>(spawnCount));
   if (frac(rng)) {
     ++spawnCount;
   }
 
-  while (spawnCount > 0 && static_cast<int>(blobs_.size()) + spawnCount > config_.maxBlobs) {
-    if (!evictOneBlob()) {
-      spawnCount = std::max(0, config_.maxBlobs - static_cast<int>(blobs_.size()));
-      break;
-    }
-  }
-
-  spawnCount = std::min(spawnCount, config_.maxBlobs - static_cast<int>(blobs_.size()));
   if (spawnCount <= 0) {
-    lastSunfallStats_.spawnedBlobs = 0;
     return;
   }
-
   std::uniform_real_distribution<float> posDist(-half, half);
-
   for (int i = 0; i < spawnCount; ++i) {
     const std::uint8_t bytes = sunfallBlobByteCount();
     EnergonBlob blob;
@@ -810,9 +699,8 @@ void EnergonField::spawnSunfall(const BarrenWorld& world, float sunIntensity,
     blob.x = posDist(rng);
     blob.z = posDist(rng);
     std::uniform_real_distribution<float> skySpread(0.0f, 12.0f);
-    blob.y = chaosJitterFloat(config_.skyY + skySpread(rng), rng);
-    blob.vy = -chaosJitterFloat(config_.fallSpeed, rng);
-    blob.ttl = kEnergonAirborneTtlSeconds;
+    blob.y = chaosJitterFloat(config_.skyY + skySpread(rng), world.entropyRate(), rng);
+    blob.vy = -chaosJitterFloat(config_.fallSpeed, world.entropyRate(), rng);
     blob.grounded = false;
     blob.onWet = false;
     valueLedger_.sunfallIn += blobValue(blob);
@@ -840,10 +728,10 @@ void EnergonField::updateBlob(EnergonBlob& blob, const BarrenWorld& world, float
       blob.vy = 0.0f;
       blob.grounded = true;
       blob.onWet = column.wet;
-      energonAssignGroundedTtl(blob, config_, column.wet);
       Rng rng(mixSeed(seed_, blob.id * 2654435761ULL));
       std::uniform_real_distribution<float> headingDist(0.0f, kTwoPi);
-      energonBlobLayoutSegment(blob, cellSize, chaosJitterHeading(headingDist(rng), rng));
+      energonBlobLayoutSegment(blob, cellSize,
+                               chaosJitterHeading(headingDist(rng), world.entropyRate(), rng));
     }
   } else {
     blob.onWet = column.wet;
@@ -861,40 +749,17 @@ void EnergonField::updateBlob(EnergonBlob& blob, const BarrenWorld& world, float
       blob.tailX += dx;
       blob.tailZ += dz;
     }
-
-    float ttlSeconds = column.wet ? config_.ttlWetSeconds : config_.ttlDrySeconds;
-    if (!column.wet) {
-      ttlSeconds /= kEnergonDryDecayMultiplier;
-    }
-    const float decayPerTick = ttlSeconds * 60.0f;
-    if (blob.cornucopia) {
-      blob.ttl = energonWetTtlSeconds(blob, config_);
-    } else {
-      // One decay rate (D108, 2026-11-29): every free string cools one step every
-      // kSunfallEntropyPeriodTicks in water, whatever made it (sunfall, waste, death, emission);
-      // the string's id staggers the step. On land the dry multiplier's steps every tick (Q25
-      // open). A byte that reaches 0 is gone: splitAtDeadBytes splits the string there.
-      int entropySteps = 1;
-      if (!column.wet) {
-        entropySteps = std::max(1, static_cast<int>(std::lround(kEnergonDryDecayMultiplier)));
-      } else if ((world.tickCount() + blob.id) %
-                     static_cast<std::uint32_t>(kSunfallEntropyPeriodTicks) !=
-                 0) {
-        entropySteps = 0;
-      }
-      if (entropySteps > 0) {
-        const std::uint64_t before = blobValue(blob);
-        energonEntropyDecayBlob(blob, entropySteps);
-        valueLedger_.decayedOut += before - blobValue(blob);
-      }
-      if (decayPerTick > 0.0f) {
-        blob.ttl -= 1.0f / decayPerTick;
-      }
-      if (blob.remaining > 0) {
-        const float mass = energonBlobInformationMass(blob);
-        blob.ttl = std::min(blob.ttl, std::max(1.0f, mass * config_.ttlWetSeconds));
-      }
-    }
+  }
+  // The rot (D139, 2026-11-30): every tick every byte of every free string, in water or on land,
+  // whatever made it, loses max(1, kEntropyRate x its value): one unit at or below 1 / rate, the
+  // share stochastically rounded above it, with the field's own stream for this string this tick
+  // (order independent). A byte that reaches 0 is gone:
+  // splitAtDeadBytes splits the string there. Falling strings (sunfall in the air) and the
+  // cornucopia do not rot.
+  if (blob.grounded && !blob.cornucopia) {
+    Rng rng(engine::core::random::derive(engine::core::random::derive(seed_, world.tickCount()),
+                                         blob.id));
+    valueLedger_.decayedOut += energonRotBlob(blob, world.entropyRate(), rng);
   }
 }
 
@@ -903,7 +768,7 @@ namespace {
 // A free string that may ligate this tick (mouth anchors are checked by the caller).
 bool isLigationCandidate(const EnergonBlob& blob) {
   return blob.grounded && blob.onWet && !blob.cornucopia && blob.remaining > 0 &&
-         static_cast<int>(blob.remaining) < kEnergonMaxBytesPerBlob && blob.ttl > 0.0f;
+         static_cast<int>(blob.remaining) < kEnergonMaxBytesPerBlob;
 }
 
 float endDistanceSq(float ax, float az, float bx, float bz) {
@@ -1078,13 +943,12 @@ int EnergonField::ligateTouchingStrings(float cellSize) {
     joined.headX = second.headX;
     joined.headZ = second.headZ;
     energonBlobSyncCenter(joined);
-    // D75a: decay rate and stickiness follow origin, so the joined string takes the origin of
-    // the part with more bytes; on a tie, that of the lower id (the survivor). TTL: the longer.
+    // D75a: stickiness follows origin (no decay rate does, D108), so the joined string takes the
+    // origin of the part with more bytes; on a tie, that of the lower id (the survivor).
     const EnergonBlob& lower = candidates[survivor];
     const EnergonBlob& higher = candidates[absorbed];
     const EnergonBlob& larger = higher.remaining > lower.remaining ? higher : lower;
     joined.origin = larger.origin;
-    joined.ttl = std::max(first.ttl, second.ttl);
 
     state[survivor] = 2;
     state[absorbed] = 3;
@@ -1128,53 +992,45 @@ void EnergonField::anchorCornucopiaBlob(float x, float z, float y) {
 }
 
 void EnergonField::tick(const BarrenWorld& world, float sunIntensity, float cellSize,
-                         float heightScale, int liveOrganismCount) {
-  blobs_.erase(
-      std::remove_if(blobs_.begin(), blobs_.end(),
-                     [&](EnergonBlob& blob) {
-                       updateBlob(blob, world, cellSize, heightScale);
-                       if (blob.cornucopia) {
-                         return blob.remaining == 0;
-                       }
-                       if (blob.ttl <= 0.0f && blob.remaining > 0) {
-                         // Its time ran out (the TTL clock): it leaves the world, as decay.
-                         const std::uint64_t lost = blobValue(blob);
-                         valueLedger_.decayedOut += lost;
-                         valueLedger_.ttlOut += lost;
-                       }
-                       return blob.ttl <= 0.0f || blob.remaining == 0;
-                     }),
-      blobs_.end());
+                         float heightScale) {
+  blobs_.erase(std::remove_if(blobs_.begin(), blobs_.end(),
+                              [&](EnergonBlob& blob) {
+                                updateBlob(blob, world, cellSize, heightScale);
+                                return blob.remaining == 0;
+                              }),
+               blobs_.end());
   splitAtDeadBytes();
-  trimToCap();
 
   ligateTouchingStrings(cellSize);
 
-  spawnSunfall(world, sunIntensity, cellSize, liveOrganismCount);
+  spawnSunfall(world, sunIntensity, cellSize);
   trimToCap();
   peakBlobs_ = std::max(peakBlobs_, static_cast<int>(blobs_.size()));
 }
 
 void EnergonField::splitAtDeadBytes() {
-  std::vector<std::uint32_t> ids;
-  for (const EnergonBlob& blob : blobs_) {
+  std::vector<std::size_t> slots;
+  for (std::size_t s = 0; s < blobs_.size(); ++s) {
+    const EnergonBlob& blob = blobs_[s];
     if (blob.cornucopia || blob.remaining == 0) {
       continue;
     }
     for (int i = 0; i < blob.remaining; ++i) {
       if (blob.bytes[i] == 0) {
-        ids.push_back(blob.id);
+        slots.push_back(s);
         break;
       }
     }
   }
   bool emptied = false;
-  for (std::uint32_t id : ids) {
+  constexpr std::size_t kNone = std::numeric_limits<std::size_t>::max();
+  for (std::size_t slot : slots) {
     // Each piece in turn (a split leaves no dead byte on the tail side; the head side is the next
-    // piece). Looked up by id every time: an insert may move or evict strings.
-    while (id != 0) {
-      EnergonBlob* blob = findBlob(id);
-      if (blob == nullptr || blob->remaining == 0) {
+    // piece). By slot: an insert appends (nothing is evicted here, trimToCap runs later), so a
+    // string's slot holds while the vector grows; a pointer would not.
+    while (slot != kNone) {
+      EnergonBlob* blob = &blobs_[slot];
+      if (blob->remaining == 0) {
         break;
       }
       const int n = static_cast<int>(blob->remaining);
@@ -1224,10 +1080,11 @@ void EnergonField::splitAtDeadBytes() {
       const std::uint32_t head =
           splitChompRange(*blob, first, run, static_cast<float>(first) / last,
                           static_cast<float>(first + run) / last);
-      if (EnergonBlob* piece = head != 0 ? findBlob(head) : nullptr) {
-        piece->origin = origin;
+      slot = kNone;
+      if (head != 0) {
+        slot = blobs_.size() - 1;  // insertBlob appended it
+        blobs_[slot].origin = origin;
       }
-      id = head;
     }
   }
   if (emptied) {

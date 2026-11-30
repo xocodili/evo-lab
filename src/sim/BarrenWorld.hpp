@@ -4,6 +4,8 @@
 
 
 
+#include "sim/Chaos.hpp"
+
 #include "sim/Heightmap.hpp"
 
 #include "sim/Hydrology.hpp"
@@ -36,7 +38,10 @@ class BarrenWorld {
 
 public:
 
-  BarrenWorld(std::uint64_t seed, int resolution, Tide tide = {});
+  // `entropyRate`: the world's entropy rate (D138), in (0, 1); throws std::invalid_argument
+  // outside it.
+  BarrenWorld(std::uint64_t seed, int resolution, Tide tide = {},
+              float entropyRate = kEntropyRate);
 
 
 
@@ -54,6 +59,10 @@ public:
   void reseedRandom(std::uint64_t seed) { random_.reseed(seed); }
 
   std::uint64_t seed() const { return seed_; }
+  // The world's entropy rate (D138, 2026-11-30): one value for the whole world, read by every
+  // conversion loss, every entropy-priced cost and the chaos of copying and placement. Fixed for
+  // the world's life (regenerate keeps it); swept between worlds, never tuned, never a gene.
+  float entropyRate() const { return entropyRate_; }
 
   const Heightmap& heightmap() const { return heightmap_; }
 
@@ -114,6 +123,7 @@ private:
 
 
   std::uint64_t seed_ = 0;
+  float entropyRate_ = kEntropyRate;
   engine::core::random::WorldRandom random_;
 
   int resolution_ = 0;

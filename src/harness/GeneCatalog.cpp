@@ -229,7 +229,8 @@ struct Walker {
   }
 
   void walk(const std::string& p, LocusGenes& l, const CellContext& cell) {
-    auto& [id, bias, fuel, taste, coneDir, coneHalf, coneRange, reg, types, start, bite] = l;
+    auto& [id, bias, fuel, taste, coneDir, coneHalf, coneRange, reg, types, start, bite,
+           cellGrace, self] = l;
     const std::string cellFixed = cell.placenta ? kWhyBudding : "";
     add(p + ".locusId", GeneKind::Index, CopyRule::Exact, std::to_string(id), false,
         kWhyStructure);
@@ -272,6 +273,11 @@ struct Walker {
              ? ""
              : "inert on this cell (only a cell that bites uses its gape)",
          "the mouth's largest bite (D111), priced like a bone (D112)");
+    real(p + ".cellGraceGene", cellGrace, CopyRule::Scale, 0.0f, kInf, cellFixed,
+         "the debt the cell may carry before it dies, in ticks of its own upkeep (D134)");
+    real(p + ".selfWeight", self, CopyRule::Signed, -1.0f, 1.0f, cellFixed,
+         "weight of the cell's own state byte (against its own recent mean) in its activation "
+         "(D148)");
   }
 
   void walk(const std::string& p, AxonGenes& a, bool planAxon) {
@@ -302,7 +308,8 @@ struct Walker {
     real(p + ".stpFacilitationTicks", stpFacilitation, CopyRule::Scale, 1.0e-2f, kInf, fixed,
          "short-term plasticity: facilitation time");
     real(p + ".upkeepGraceGene", grace, CopyRule::Scale, 0.0f, kInf, fixed,
-         "unpaid rent the axon tolerates before it is pruned (D95)");
+         "unpaid rent the axon tolerates before it is pruned, in ticks of its paying cell's "
+         "upkeep (D95, D133)");
     real(p + ".boneRestLength", boneLength, planAxon ? CopyRule::Scale : CopyRule::Exact, 0.0f,
          kInf, planAxon ? kWhyBone : kWhyBudding, "");
     real(p + ".boneAngle", boneAngle, planAxon ? CopyRule::Angle : CopyRule::Exact, -kInf, kInf,
@@ -417,7 +424,7 @@ std::vector<GeneEntry> catalogGenes(Genome& genome) {
   return std::move(w.out);
 }
 
-std::vector<WorldConstantEntry> stage1WorldConstants() {
+std::vector<WorldConstantEntry> stage1WorldConstants(float entropyRate) {
   const auto n = [](double v) {
     std::ostringstream s;
     s << v;
@@ -429,10 +436,11 @@ std::vector<WorldConstantEntry> stage1WorldConstants() {
        "(being built by another agent): list it as a gene once it is in the genome"},
       {"kStemCellBasalCostPerTick", n(kStemCellBasalCostPerTick),
        "basal rent per cell per tick: physics (what life costs), not a gene"},
-      {"kRegisterSlotUpkeepPerTick", n(kRegisterSlotUpkeepPerTick),
-       "register upkeep per slot: physics"},
-      {"kAxonTransitBasalCostPerTick", n(kAxonTransitBasalCostPerTick),
-       "axon rent: physics"},
+      {"registerSlotUpkeepPerTick (the entropy rate, D138)",
+       n(registerSlotUpkeepPerTick(entropyRate)), "register upkeep per slot: physics"},
+      {"axon rent at nominal length (entropy rate x kStemCellBasalCostPerTick, D132)",
+       n(entropyRate * static_cast<float>(kStemCellBasalCostPerTick)),
+       "axon rent: physics, x length / 1.26 a tick (was kAxonTransitBasalCostPerTick, 1)"},
       {"kAxonChannelCapacity", n(kAxonChannelCapacity), "axon channel size: physics"},
       {"kEnergonMaxBytesPerBlob", n(kEnergonMaxBytesPerBlob),
        "the world's string cap: physics (D110 moves it to 64)"},
@@ -441,8 +449,9 @@ std::vector<WorldConstantEntry> stage1WorldConstants() {
       {"kWalletCapFactorMin / kWalletCapFactorMax",
        n(kWalletCapFactorMin) + " / " + n(kWalletCapFactorMax),
        "the cap factors' guard: physics; the search range of both cap factors"},
-      {"kEntropyRate (kChaosJitterRate, kMisalignmentRate)", n(kEntropyRate),
-       "the world's copy entropy: physics; the search does not use it (its operators are its own)"},
+      {"entropy rate (chaosJitterRate, misalignmentRate; D138)", n(entropyRate),
+       "the world's entropy rate: a per-world setting (default kEntropyRate), never a gene; the "
+       "search's operators are its own"},
       {"kTicksPerDay", n(kTicksPerDay), "the day: physics; sets the life-2 feeding period"},
       {"feed schedule (life 2)", "on kTicksPerDay/2, off kTicksPerDay/2",
        "fixture (method), not physics or a gene: a harness parameter (Paul to confirm)"},
@@ -453,7 +462,7 @@ std::vector<WorldConstantEntry> stage1WorldConstants() {
 }
 
 std::string geneListToJson(const std::vector<GeneEntry>& genes, const std::string& seedGenomePath,
-                           const std::string& note) {
+                           const std::string& note, float entropyRate) {
   std::ostringstream out;
   int searchable = 0;
   for (const GeneEntry& g : genes) {
@@ -486,7 +495,7 @@ std::string geneListToJson(const std::vector<GeneEntry>& genes, const std::strin
         << "\n";
   }
   out << "  ],\n  \"notGenes\": [\n";
-  const std::vector<WorldConstantEntry> constants = stage1WorldConstants();
+  const std::vector<WorldConstantEntry> constants = stage1WorldConstants(entropyRate);
   for (std::size_t i = 0; i < constants.size(); ++i) {
     out << "    {\"name\": " << json::quote(constants[i].name)
         << ", \"value\": " << json::quote(constants[i].value)

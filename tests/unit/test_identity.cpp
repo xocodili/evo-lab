@@ -35,9 +35,9 @@ constexpr float kHeight = evolab::kTerrainHeightScale;
 evolab::Organism gen0Kite(std::uint32_t id, std::uint64_t seed) {
   evolab::Rng rng = evolab::chaosSpawnRng(seed, evolab::kChaosSaltCamper);
   evolab::Organism o = evolab::makeCamperOrganism(
-      id, 0.0f, 0.0f, 0.0f, evolab::chaosInitialStorage(rng), 0,
+      id, 0.0f, 0.0f, 0.0f, evolab::chaosInitialStorage(evolab::kEntropyRate, rng), 0,
       evolab::nominalBoneLength(kCell), evolab::chaosSpawnHeading(rng));
-  o.finalizeSpawn(rng);
+  o.finalizeSpawn(evolab::kEntropyRate, rng);
   o.alive = true;
   evolab::layoutNodesFromSkeletonLinks(o);  // the cells where its bones put them
   return o;
@@ -139,7 +139,8 @@ TEST_CASE("identity 2: a bud's plan is its budding cell's plan's generation + 1 
   parent.findNode(parent.computerNodeId)->store.assign(200000u, evolab::kNeuronConfidenceNeutral);
   evolab::ParthenogenesisPassOptions options;
   evolab::Rng rng(7);
-  REQUIRE(evolab::initiateBud(parent, parent.computerNodeId, kCell, 0, rng, options));
+  REQUIRE(evolab::initiateBud(parent, parent.computerNodeId, kCell, 0, evolab::kEntropyRate, rng,
+                              options));
   const evolab::BudState& bud = parent.buds.front();
   CHECK(bud.genome.lineage.generation == parentPlan->lineage.generation + 1);
   CHECK(bud.genome.lineage.parentPlanId == parentPlan->lineage.planId);
@@ -157,7 +158,8 @@ TEST_CASE("identity 2: a bud's plan is its budding cell's plan's generation + 1 
   evolab::Rng other(8);
   sibling.findNode(sibling.computerNodeId)->store.assign(200000u,
                                                          evolab::kNeuronConfidenceNeutral);
-  REQUIRE(evolab::initiateBud(sibling, sibling.computerNodeId, kCell, 0, other, options));
+  REQUIRE(evolab::initiateBud(sibling, sibling.computerNodeId, kCell, 0, evolab::kEntropyRate,
+                              other, options));
   CHECK(sibling.buds.front().genome.lineage.generation == stamped.genome.lineage.generation);
   CHECK(sibling.buds.front().genome.lineage.parentPlanId ==
         stamped.genome.lineage.parentPlanId);
@@ -172,6 +174,31 @@ TEST_CASE("identity 2: a bud's plan is its budding cell's plan's generation + 1 
   CHECK(back.lineage.generation == stamped.plan->lineage.generation);
   CHECK(back.lineage.planId == stamped.plan->lineage.planId);
   CHECK(back.lineage.parentPlanId == stamped.plan->lineage.parentPlanId);
+  // Plan ids are world-unique (QA 2026-11-29 minor 8; fx 2026-11-30): every body spawned from a
+  // genome that holds a plan id carries a new plan with a fresh id, that id its parent (was: every
+  // such body kept the file's id). Two bodies from one file, in one world.
+  evolab::Genome filed = file;
+  filed.lineage.planId = 7;
+  filed.lineage.generation = 3;
+  const auto planOf = [](const evolab::CellPopulation& p, std::size_t k) {
+    return p.organisms()[k].nodes.front().plan;
+  };
+  evolab::CellPopulation world2;
+  evolab::BarrenWorld w2(42, 128, evolab::makeTideFromConfig(evolab::SimConfig{}));
+  world2.seedGenomes(w2, kCell, evolab::kTerrainHeightScale, 2, filed);
+  REQUIRE(world2.organisms().size() == 2);
+  const auto a = planOf(world2, 0);
+  const auto b = planOf(world2, 1);
+  REQUIRE(a != nullptr);
+  REQUIRE(b != nullptr);
+  CHECK(a->lineage.planId != 0);
+  CHECK(b->lineage.planId != 0);
+  CHECK(a->lineage.planId != b->lineage.planId);
+  CHECK(a->lineage.planId != 7u);
+  CHECK(b->lineage.planId != 7u);
+  CHECK(a->lineage.parentPlanId == 7u);
+  CHECK(b->lineage.parentPlanId == 7u);
+  CHECK(a->lineage.generation == 3u);
 }
 
 TEST_CASE("identity 3: a split ends the old organism: every piece, the root's included, gets a "
@@ -180,7 +207,7 @@ TEST_CASE("identity 3: a split ends the old organism: every piece, the root's in
   evolab::SimConfig config;
   evolab::BarrenWorld world(config.seed, config.resolution, evolab::makeTideFromConfig(config));
   evolab::EnergonConfig energonConfig;
-  energonConfig.spawnRateMax = 0.0f;
+  energonConfig.supply = 0.0f;
   evolab::EnergonField field(42, energonConfig);
   std::vector<evolab::Organism> population{gen0Kite(5, 42)};
   evolab::IdentityCounters counters;
@@ -195,7 +222,7 @@ TEST_CASE("identity 3: a split ends the old organism: every piece, the root's in
   evolab::Rng cut(3);
   for (evolab::NeuralAxon& a : kite.neuralAxons) {
     if (half(a.srcNodeId) != half(a.dstNodeId)) {
-      evolab::stem::releaseAxonStructure(kite, a, field, cut);
+      evolab::stem::releaseAxonStructure(kite, a, field, evolab::kEntropyRate, cut);
     }
   }
   kite.neuralAxons.erase(std::remove_if(kite.neuralAxons.begin(), kite.neuralAxons.end(),
@@ -211,8 +238,9 @@ TEST_CASE("identity 3: a split ends the old organism: every piece, the root's in
   std::uint32_t nextId = 10;
   std::vector<evolab::Organism> pieces;
   evolab::Rng rng(4);
+  evolab::EndedOrganismBooks ended;
   REQUIRE(evolab::splitBodyIntoPieces(kite, pieces, world, kCell, kHeight, 77, nextId, field,
-                                      rng) == 1);
+                                      rng, ended) == 1);
   std::vector<evolab::Organism> after{kite};
   after.insert(after.end(), pieces.begin(), pieces.end());
   REQUIRE(after.size() == 2);

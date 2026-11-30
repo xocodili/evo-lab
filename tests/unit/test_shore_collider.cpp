@@ -4,8 +4,9 @@
 // move is stopped at the waterline and slides along it; the wall never displaces a cell (when
 // the tide goes out over it, it is left where it is, stranded). The current acts on each wet
 // cell and reaches the rest of the body through its bones; a dry cell feels none. Thrust needs
-// water (the actuator's own cell). Motion the water carries is shared by the body's wet cells
-// only, so a half-stranded body moves by its wet share: it can drag itself off, at a cost.
+// water at the flagellum's own socket (D97 (3); fx 2026-11-30: was the actuator's cell, and the
+// thrust was scaled by the body's wet share), so a half-stranded body whose flagellum is in the
+// water can drag itself off, paying its stroke.
 
 #include "engine/core/collision/GridDistanceField.hpp"
 
@@ -145,7 +146,7 @@ evolab::Organism makeKite(const evolab::BarrenWorld& world, float cx, float cz, 
   evolab::Organism organism =
       evolab::makeCamperOrganism(id, cx, cz, 0.0f, 400, world.tickCount(),
                                  evolab::nominalBoneLength(kCell), yaw);
-  organism.finalizeSpawn(rng);
+  organism.finalizeSpawn(evolab::kEntropyRate, rng);
   evolab::initializeArticulatedSpawnPose(organism, world, kCell, kHeight, yaw);
   // Centre the body on (cx, cz).
   float mx = 0.0f;
@@ -480,9 +481,27 @@ TEST_CASE("shore 5: a half-stranded kite drags itself off with its wet cells, at
   const float yaw = std::atan2(hx, hz);
   const float free = freeStrokeTravel(world, site.wallX - site.ux * 8.0f,
                                       site.wallZ - site.uz * 8.0f, yaw);
+  // Its flagellum's socket in the water (D97 (3): thrust only from a wet socket; fx 2026-11-30: was
+  // the actuator's centre, at 0.6 from the wall, where the socket itself was on land): the
+  // nearest spot out from 0.6 with one cell on land and the socket wet.
+  const auto socketWet = [&](evolab::Organism& o) {
+    evolab::SkeletonNode& a = actuatorOf(o);
+    const std::uint8_t s = flagellumSocket(a);
+    float x = 0.0f;
+    float z = 0.0f;
+    evolab::stem::socketPoint(a, evolab::stem::socketWorldYaw(o, a, s), x, z);
+    return world.isWetWorld(x, z, kCell);
+  };
+  float back = 0.6f;
   evolab::Organism kite =
-      makeKite(world, site.wallX - site.ux * 0.6f, site.wallZ - site.uz * 0.6f, yaw);
+      makeKite(world, site.wallX - site.ux * back, site.wallZ - site.uz * back, yaw);
+  while (back < 1.2f && !(dryCells(kite, world) == 1 && socketWet(kite))) {
+    back += 0.02f;
+    kite = makeKite(world, site.wallX - site.ux * back, site.wallZ - site.uz * back, yaw);
+  }
+  INFO("back " << back);
   REQUIRE(dryCells(kite, world) == 1);
+  REQUIRE(socketWet(kite));
   REQUIRE(world.isWetWorld(actuatorOf(kite).worldX, actuatorOf(kite).worldZ, kCell));
   kite.disableTideAdvection = true;
   std::size_t dryIndex = 0;
@@ -491,7 +510,7 @@ TEST_CASE("shore 5: a half-stranded kite drags itself off with its wet cells, at
       dryIndex = i;
     }
   }
-  const float wetShare = 0.75f;
+  float worstShare = 0.0f;
   evolab::Rng rng = evolab::chaosSpawnRng(11, 1);
   int ticksHalfStranded = 0;
   int freedAt = -1;
@@ -504,9 +523,12 @@ TEST_CASE("shore 5: a half-stranded kite drags itself off with its wet cells, at
     const float step = std::hypot(mouthOf(kite).worldX - x0, mouthOf(kite).worldZ - z0);
     if (dry == 1) {
       ++ticksHalfStranded;
-      // Hard work: the same stroke goes only the wet share as far.
-      CHECK(step <= wetShare * free + kTol);
-      CHECK(kite.lastStrokePaid);
+      // No gain from the shore: the same stroke goes no farther than in open water. (fx 2026-11-30:
+      // was "goes only the wet share as far", step <= 0.75 x free, the wet-share glide of the
+      // flagellum's thrust, which D97 (3) does not have; QA 2026-11-29 minor 2.)
+      worstShare = std::max(worstShare, step / free);
+      CHECK(step <= free + kTol);
+      CHECK(kite.lastStrokePaid == socketWet(kite));
     }
     // The dry cell is dragged by the bones, never deeper onto land.
     const evolab::SkeletonNode& d = kite.nodes[dryIndex];
@@ -518,7 +540,8 @@ TEST_CASE("shore 5: a half-stranded kite drags itself off with its wet cells, at
     }
   }
   std::cout << "[shore 5] halfStrandedTicks=" << ticksHalfStranded << " freedAt=" << freedAt
-            << " freeStroke=" << free << '\n';
+            << " freeStroke=" << free << " back=" << back << " maxStepShare=" << worstShare
+            << '\n';
   CHECK(ticksHalfStranded > 0);
   CHECK(freedAt >= 0);  // it pulled itself off
 }
@@ -690,8 +713,7 @@ TEST_CASE("shore 8: a world with the shore: ledger drift 0 every tick, the same 
     evolab::CellPopulation cells;
     static evolab::EnergonConfig energonConfig() {
       evolab::EnergonConfig e;
-      e.indifferentSun = true;
-      e.spawnRateMax = 10.0f;
+      e.supply = evolab::kSunfallSupplySeed;
       e.maxBlobs = 4000;
       return e;
     }
@@ -704,7 +726,7 @@ TEST_CASE("shore 8: a world with the shore: ledger drift 0 every tick, the same 
     void step() {
       world.tick();
       const float sun = dayCycle.sunIntensity(world.tickCount());
-      energon.tick(world, sun, kCell, kHeight, cells.liveCamperCount());
+      energon.tick(world, sun, kCell, kHeight);
       cells.tick(world, energon, kCell, kHeight, sun);
     }
   };

@@ -22,11 +22,10 @@ void endowCampNodes(Organism& organism, std::size_t storageBytes);
 
 // --- Stem morphogenesis bind (world socket grammar + inherited records) -----
 
+// The gen-0 assembly binds without entropy (the dead stem-bind entropy path, requireEntropy and
+// its rate, was deleted 2026-11-30; no code turned it on), and pays nothing here: the dead payment
+// flag requirePayment and its cost were deleted the same day (D140; gen-0 is endowed as if born, D117).
 struct StemBindAttempt {
-  bool requireEntropy = false;
-  bool requirePayment = false;
-  float bindRateOverride = -1.0f;
-  std::uint32_t bindCostBytes = kStemBindCostBytesDefault;
 };
 
 struct StemBindResult {

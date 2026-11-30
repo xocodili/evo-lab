@@ -15,7 +15,6 @@ inline constexpr int kEnergonHopCoolSpan = 32;
 
 // Information-as-energy mass for one palette byte in [0, 1].
 float energonInformationValue(std::uint8_t byte);
-float energonBlobInformationMass(const EnergonBlob& blob);
 
 // Cool→warm rainbow RGB in [0, 1] (violet/blue at 0, red/orange at 255).
 void energonPaletteRgb(std::uint8_t byte, float& r, float& g, float& b);
@@ -33,9 +32,11 @@ inline constexpr std::uint8_t kEnergonPaletteMate = 240u;
 std::uint8_t energonRandomSunfallByte(Rng& rng);
 
 void energonSetByteAt(EnergonBlob& blob, int index, std::uint8_t value);
-// Cool every byte of the string by `steps` (a byte stops at 0). A byte that reaches 0 no longer
-// exists (D108): the string is not compacted here; the field splits it there
-// (EnergonField::splitAtDeadBytes).
-void energonEntropyDecayBlob(EnergonBlob& blob, int steps);
+// The rot (D139, 2026-11-30, amended the same day): every byte of the string loses
+// max(1, rate x its value): at or below 1 / rate exactly 1 (no draw), above it the share
+// stochastically rounded (Rng::roundStochastic, one draw per such byte, tail to head). A byte
+// stops at 0. Returns the value lost. A byte that reaches 0 no longer exists (D108): the string is not compacted here;
+// the field splits it there (EnergonField::splitAtDeadBytes). The cornucopia does not rot.
+std::uint64_t energonRotBlob(EnergonBlob& blob, float rate, Rng& rng);
 
 }  // namespace evolab

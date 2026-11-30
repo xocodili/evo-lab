@@ -104,8 +104,8 @@ Both load the gen-0 kite from `data/genomes/gen0-kite.json` (D59: the genome fil
 
 | Gate | Runs | When | Size (times on the shared 2-core machine) |
 |---|---|---|---|
-| `[gate1]` | Parts and the fast law tests | Every agent, on every change | 292 cases on 2026-11-29 (248 on 2026-11-28), about 15–30 s |
-| `[gate2]` | Life categories 1–5 (clean room), and the clean-room part tests that run a body for thousands of ticks or through a gestation | The integrator, once per wave of merges | 23 cases on 2026-11-29, about 25 s |
+| `[gate1]` | Parts and the fast law tests | Every agent, on every change | 301 cases on 2026-11-30 afternoon (248 on 2026-11-28), about 15–30 s |
+| `[gate2]` | Life categories 1–5 (clean room), and the clean-room part tests that run a body for thousands of ticks or through a gestation | The integrator, once per wave of merges | 23 cases on 2026-11-30, about 25 s |
 | `[gate3]` | Life category 6 and the world-scale law tests | Before Paul's end-of-day commit | 5 cases, about 60–200 s |
 | `[.measure]` | Category 7 and long measurement runs (hidden) | On request: `evo-lab-tests "[measure]"` | 7 cases (+ `law 5b`, the within-body residue, 2026-11-28 (i)) |
 
@@ -116,6 +116,10 @@ Hidden in `[.measure]`: `push 14` (2 × 20,000 clean-room ticks), `single camper
 In `[gate3]`: `I1/I3` (12 campers, 2,400 ticks), `deletion 8` (the world ledger over thousands of ticks) and `law 1b` (determinism over 2,000 world ticks).
 
 ## Where we stand (2026-11-29: rungs 1, 2 and 4 have tests)
+
+**2026-11-30 afternoon (D137-D150 merged).** gate1 301 cases, 2 failing (spawn pose, steric 8); gate2 23 cases, 10 failing (budding 1, budding 2, continuity 1, growth 2, hand 5, life 1, life 2, life 4, push 8, socket 6); gate3 5 pass. Under the new rot (D139) gen-0 still lives fed (0.87) but dies in the fasts (0.35); ind1578 0.9999 / 0.46; the stage-1 pass-4 search rebuilt the floor (life 1 1.0, life 2 0.9999). Reproduction: a fed parent's placenta forms and builds 3 of the child's 4 cells (D146); no birth yet. The same ten names fail as this morning, but not all the same way: spawn pose stops at its setup, push 8's premise fails, life 2 also fails all-alive, budding 2's drift of 5 is a test count (research log 2026-11-30 (b)).
+
+**2026-11-30 (merged tree with D132-D136).** gate1 293 cases, 3 failing (spawn pose, steric 5, steric 8); gate2 23 cases, 10 failing (budding 1, budding 2, continuity 1, growth 2, hand 5, life 1, life 2, life 4, push 8, socket 6); gate3 5 pass. Life 1 and life 2 still test the gen-0 kite, which is alive but not regulated (0.81 / 0.76). The stage-1 search's best, `data/genomes/library/stage1-pass3-ind1578.json`, scores 0.99993 / 0.99943 over seven random rooms with every cell alive and its store flat or rising in 13 of 14 runs; it misses the strict bar below by 0.01-0.15% of rent. Homeostasis is now defined by the store's trend within the physics' viable range (D137, research log 2026-11-30 (a)); the bar below changes to match when that is built. The rows below are from 2026-11-29.
 
 | # | Status |
 |---|---|

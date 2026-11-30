@@ -81,7 +81,7 @@ bool trySampleWetSpawnSite(const BarrenWorld& world, float cellSize, float heigh
   }
 
   const WaterColumn column = sampleWaterColumn(world, wx, wz, cellSize, heightScale);
-  wy = column.surfaceY + chaosJitterFloat(kSpawnSurfaceYOffset, rng);
+  wy = column.surfaceY + chaosJitterFloat(kSpawnSurfaceYOffset, world.entropyRate(), rng);
   return true;
 }
 
@@ -161,7 +161,7 @@ void CellPopulation::seedOnWetTerrain(
 
     Organism organism = build(wx, wz, wy, rng);
     if (gen0Seeds) {
-      organism.finalizeSpawn(rng);
+      organism.finalizeSpawn(world.entropyRate(), rng);
     }
     if (afterFinalize) {
       afterFinalize(organism, rng);
@@ -195,7 +195,8 @@ void CellPopulation::seedStemCells(const BarrenWorld& world, float cellSize, flo
   seedOnWetTerrain(
       world, cellSize, heightScale, count, kChaosSaltStemCell, true, 40,
       [this, &world](float wx, float wz, float wy, Rng& rng) {
-        return makeUndifferentiatedOrganism(nextId_++, wx, wz, wy, chaosInitialStorage(rng),
+        return makeUndifferentiatedOrganism(nextId_++, wx, wz, wy,
+                                            chaosInitialStorage(world.entropyRate(), rng),
                                             world.tickCount());
       });
 }
@@ -213,7 +214,8 @@ void CellPopulation::seedMouthOrganisms(const BarrenWorld& world, float cellSize
                                                   Rng& rng) {
         const float spawnYaw = chaosSpawnHeading(rng);
         Organism organism = makeStarMouthOrganism(
-            nextId_++, wx, wz, wy, chaosInitialStorage(rng), world.tickCount(), mouthsPerOrganism,
+            nextId_++, wx, wz, wy, chaosInitialStorage(world.entropyRate(), rng), world.tickCount(),
+            mouthsPerOrganism,
             nominalBoneLength(cellSize));
         organism.heading = spawnYaw;
         return organism;
@@ -234,7 +236,8 @@ void CellPopulation::seedActuatorOrganisms(const BarrenWorld& world, float cellS
       [this, &world, cellSize](float wx, float wz, float wy, Rng& rng) {
         const float spawnYaw = chaosSpawnHeading(rng);
         Organism organism =
-            makeActuatorOrganism(nextId_++, wx, wz, wy, chaosInitialStorage(rng), world.tickCount());
+            makeActuatorOrganism(nextId_++, wx, wz, wy,
+                                 chaosInitialStorage(world.entropyRate(), rng), world.tickCount());
         organism.heading = spawnYaw;
         return organism;
       },
@@ -253,7 +256,8 @@ void CellPopulation::seedCampers(const BarrenWorld& world, float cellSize, float
       world, cellSize, heightScale, count, kChaosSaltCamper, true, 100,
       [this, &world, cellSize](float wx, float wz, float wy, Rng& rng) {
         const float spawnYaw = chaosSpawnHeading(rng);
-        return makeCamperOrganism(nextId_++, wx, wz, wy, chaosInitialStorage(rng),
+        return makeCamperOrganism(nextId_++, wx, wz, wy,
+                                  chaosInitialStorage(world.entropyRate(), rng),
                                    world.tickCount(), nominalBoneLength(cellSize), spawnYaw);
       },
       [&world, cellSize, heightScale](Organism& organism, Rng& rng) {
@@ -269,20 +273,20 @@ namespace {
 // The draws of one gen-0 spawn at a site, after the site: the height above the surface, the
 // heading, the store; then the gen-0 body and its seeds (finalizeSpawn).
 Organism spawnGen0Camper(Rng& rng, std::uint32_t id, float wx, float wz, float surfaceY,
-                         std::uint64_t tick, float cellSize) {
-  const float wy = surfaceY + chaosJitterFloat(kSpawnSurfaceYOffset, rng);
+                         std::uint64_t tick, float cellSize, float entropyRate) {
+  const float wy = surfaceY + chaosJitterFloat(kSpawnSurfaceYOffset, entropyRate, rng);
   const float spawnYaw = chaosSpawnHeading(rng);
-  Organism organism = makeCamperOrganism(id, wx, wz, wy, chaosInitialStorage(rng), tick,
-                                         nominalBoneLength(cellSize), spawnYaw);
-  organism.finalizeSpawn(rng);
+  Organism organism = makeCamperOrganism(id, wx, wz, wy, chaosInitialStorage(entropyRate, rng),
+                                         tick, nominalBoneLength(cellSize), spawnYaw);
+  organism.finalizeSpawn(entropyRate, rng);
   return organism;
 }
 
 }  // namespace
 
-Genome gen0SpawnGenome(std::uint64_t seed, float cellSize) {
+Genome gen0SpawnGenome(std::uint64_t seed, float cellSize, float entropyRate) {
   Rng rng = chaosSpawnRng(seed, kChaosSaltCamper);
-  const Organism organism = spawnGen0Camper(rng, 1, 0.0f, 0.0f, 0.0f, 0, cellSize);
+  const Organism organism = spawnGen0Camper(rng, 1, 0.0f, 0.0f, 0.0f, 0, cellSize, entropyRate);
   return extractGenome(organism);
 }
 
@@ -294,7 +298,8 @@ bool CellPopulation::seedCamperAt(const BarrenWorld& world, float cellSize, floa
   Rng rng = chaosSpawnRng(seed, kChaosSaltCamper);
   const WaterColumn column = sampleWaterColumn(world, wx, wz, cellSize, heightScale);
   Organism organism =
-      spawnGen0Camper(rng, nextId_++, wx, wz, column.surfaceY, world.tickCount(), cellSize);
+      spawnGen0Camper(rng, nextId_++, wx, wz, column.surfaceY, world.tickCount(), cellSize,
+                      world.entropyRate());
   initializeArticulatedSpawnPose(organism, world, cellSize, heightScale, organism.heading);
   organism.landAdjacent =
       organismLandAdjacent(world, organism.rootWorldX(), organism.rootWorldZ(), cellSize);
@@ -312,10 +317,12 @@ bool CellPopulation::seedGenomeAt(const BarrenWorld& world, float cellSize, floa
   // genome's, unseeded and unjittered (spawnOrganismFromGenome).
   Rng rng = chaosSpawnRng(seed, kChaosSaltCamper);
   const WaterColumn column = sampleWaterColumn(world, wx, wz, cellSize, heightScale);
-  const float wy = column.surfaceY + chaosJitterFloat(kSpawnSurfaceYOffset, rng);
+  const float wy =
+      column.surfaceY + chaosJitterFloat(kSpawnSurfaceYOffset, world.entropyRate(), rng);
   const float spawnYaw = chaosSpawnHeading(rng);
-  Organism organism = spawnOrganismFromGenome(genome, nextId_++, wx, wz, wy,
-                                              chaosInitialStorage(rng), world.tickCount(), spawnYaw);
+  Organism organism = spawnOrganismFromGenome(
+      genome, nextId_++, wx, wz, wy, chaosInitialStorage(world.entropyRate(), rng),
+      world.tickCount(), spawnYaw, world.entropyRate());
   initializeArticulatedSpawnPose(organism, world, cellSize, heightScale, organism.heading);
   organism.landAdjacent =
       organismLandAdjacent(world, organism.rootWorldX(), organism.rootWorldZ(), cellSize);
@@ -331,8 +338,9 @@ void CellPopulation::seedGenomes(const BarrenWorld& world, float cellSize, float
       world, cellSize, heightScale, count, kChaosSaltCamper, true, 100,
       [this, &world, &genome](float wx, float wz, float wy, Rng& rng) {
         const float spawnYaw = chaosSpawnHeading(rng);
-        return spawnOrganismFromGenome(genome, nextId_++, wx, wz, wy, chaosInitialStorage(rng),
-                                       world.tickCount(), spawnYaw);
+        return spawnOrganismFromGenome(genome, nextId_++, wx, wz, wy,
+                                       chaosInitialStorage(world.entropyRate(), rng),
+                                       world.tickCount(), spawnYaw, world.entropyRate());
       },
       [&world, cellSize, heightScale](Organism& organism, Rng& rng) {
         (void)rng;
@@ -343,17 +351,11 @@ void CellPopulation::seedGenomes(const BarrenWorld& world, float cellSize, float
       false);
 }
 
-namespace {
-// The emission phase's own stream per organism (a stream key, not a tunable; D11).
-constexpr std::uint64_t kSaltEmission = 0xE3155105ULL;
-// The shear pass's own stream per organism (D124), forked per axon by its id.
-constexpr std::uint64_t kSaltShear = 0x5E4A2B0EULL;
-}  // namespace
-
 void CellPopulation::tick(const BarrenWorld& world, EnergonField& energon, float cellSize,
                           float heightScale, float sunIntensity) {
   const float halfExtent = worldHalfExtent(world, cellSize);
   const std::uint64_t simTick = world.tickCount();
+  const float entropyRate = world.entropyRate();  // the world's (D138), one value for every pass
   energon.prepareSpatialQueries(cellSize, halfExtent, world);
 
   // No pass may depend on where an organism sits in the vector (law 2: population order is a
@@ -399,7 +401,7 @@ void CellPopulation::tick(const BarrenWorld& world, EnergonField& energon, float
     Organism& organism = organisms_[i];
     if (organism.alive) {
       capacity::runIngestion(organism, energon, cellSize, streams[i]);
-      stem::emitSignals(organism, simTick, streams[i]);
+      stem::emitSignals(organism, simTick, entropyRate, streams[i]);
       capacity::runLocomotion(organism, world, cellSize, heightScale, halfExtent, streams[i],
                               &shore_, &nonFinite_);
     }
@@ -430,7 +432,8 @@ void CellPopulation::tick(const BarrenWorld& world, EnergonField& energon, float
   energon.pruneMouthAnchors(organisms_, cellSize);
 
   // Shearing (D124): once every body has moved (its own bone solve and the shore's; the shove is
-  // rigid and stretches no bone), every bone under tension breaks with chance kEntropyRate x its
+  // rigid and stretches no bone), every bone under tension breaks with chance the world's entropy
+  // rate x its
   // strain, on a stream per axon (the body's shear stream forked by the axon's id). A broken axon
   // goes before the push and its holdings go into the water; a body left in pieces is split by
   // the dead-tissue pass at the end of the tick (D55's split).
@@ -439,8 +442,8 @@ void CellPopulation::tick(const BarrenWorld& world, EnergonField& energon, float
     Organism& organism = organisms_[i];
     if (organism.alive) {
       const Rng shearBase =
-          world.random().stream(engine::core::random::derive(organism.id, kSaltShear));
-      const stem::ShearReport sheared = stem::shearBones(organism, energon, shearBase);
+          world.random().stream(engine::core::random::derive(organism.id, kChaosSaltShear));
+      const stem::ShearReport sheared = stem::shearBones(organism, energon, entropyRate, shearBase);
       lastShear_.bonesBroken += sheared.bonesBroken;
       lastShear_.bodiesSheared += sheared.bonesBroken > 0 ? 1 : 0;
       lastShear_.structureReleased += sheared.structureReleased;
@@ -450,17 +453,17 @@ void CellPopulation::tick(const BarrenWorld& world, EnergonField& energon, float
   for (const std::size_t i : byId) {
     Organism& organism = organisms_[i];
     if (organism.alive) {
-      stem::push(organism, simTick, streams[i]);  // register push v2 (D57)
+      stem::push(organism, simTick, entropyRate, streams[i]);  // register push v2 (D57)
       // The emission phase (D70, D73, D74, D101-D103, D107): what the push sent into the water
       // (vent tapes, open-tip bleeds, sac leaks) goes there, and a flagellum's thrust is queued
       // for the next body step; on the body's own stream for it, so no other draw moves.
       Rng emissionRng = world.random().stream(
-          engine::core::random::derive(organism.id, kSaltEmission));
+          engine::core::random::derive(organism.id, kChaosSaltEmission));
       stem::releaseEmissions(organism, world, energon, emissionRng);
-      stem::payUpkeep(organism, energon, streams[i]);
+      stem::payUpkeep(organism, energon, entropyRate, streams[i]);
     }
     if (organism.alive) {
-      stem::learn(organism, streams[i]);
+      stem::learn(organism, entropyRate, streams[i]);
     }
   }
   // The passes below take the population as a whole and resolve it in vector order (buds and
@@ -477,7 +480,7 @@ void CellPopulation::tick(const BarrenWorld& world, EnergonField& energon, float
                                               simTick, nextId_, reproductionOptions_);
   nonFinite_.checkAll(organisms_, simTick, "reproduction");
   energon.purgeDepletedBlobs();
-  lastHgt_ = tickHgtDockPass(organisms_, energon, cellSize, world.random());
+  lastHgt_ = tickHgtDockPass(organisms_, energon, cellSize, entropyRate, world.random());
   nonFinite_.checkAll(organisms_, simTick, "dock (HGT)");
   // Dead cells are deleted on the tick they die (D55, 2026-11-26), after every pass that can
   // kill a cell this tick (upkeep, bud release, a graft's placeholder): each recycled its store
@@ -487,6 +490,9 @@ void CellPopulation::tick(const BarrenWorld& world, EnergonField& energon, float
   lastDisposal_ = disposeDeadTissuePass(organisms_, energon, world, cellSize, heightScale, simTick,
                                         nextId_);
   nonFinite_.checkAll(organisms_, simTick, "dead-tissue disposal");
+  // The books of organisms a split ended stay in the world ledger (D129), as a dead one's do.
+  retired_.add(lastReproduction_.endedBooks);
+  retired_.add(lastDisposal_.endedBooks);
 
   for (Organism& organism : organisms_) {
     for (SkeletonNode& node : organism.nodes) {
@@ -519,6 +525,13 @@ void PopulationEnergyAudit::add(const Organism& organism) {
   fromField += organism.ledgerFromField;
   entropy += organism.ledgerEntropy;
   toField += organism.ledgerReleasedToField;
+}
+
+void PopulationEnergyAudit::add(const EndedOrganismBooks& ended) {
+  endowment += ended.endowment;
+  fromField += ended.fromField;
+  entropy += ended.entropy;
+  toField += ended.toField;
 }
 
 void PopulationEnergyAudit::add(const PopulationEnergyAudit& other) {

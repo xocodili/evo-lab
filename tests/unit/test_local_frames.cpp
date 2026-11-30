@@ -113,7 +113,7 @@ evolab::TideConfig stillWater() {
 
 evolab::EnergonConfig noSunfall() {
   evolab::EnergonConfig config;
-  config.spawnRateMax = 0.0f;
+  config.supply = 0.0f;
   return config;
 }
 
@@ -181,20 +181,22 @@ struct Room {
     // seedCamperAt's draws, with the genome's hand.
     evolab::Rng rng = evolab::chaosSpawnRng(42, evolab::kChaosSaltCamper);
     const evolab::WaterColumn column = evolab::sampleWaterColumn(world, x, z, kCell, kHeight);
-    const float wy = column.surfaceY + evolab::chaosJitterFloat(evolab::kSpawnSurfaceYOffset, rng);
+    const float wy = column.surfaceY + evolab::chaosJitterFloat(evolab::kSpawnSurfaceYOffset,
+                                                                evolab::kEntropyRate, rng);
     const float yaw = evolab::chaosSpawnHeading(rng);
     Genome kite = evolab::gen0KiteGenome(evolab::nominalBoneLength(kCell));
     kite.organism.handedness = hand;
     evolab::Organism o = evolab::assembleOrganismFromGenome(
-        kite, 1, x, z, wy, evolab::chaosInitialStorage(rng), world.tickCount(), yaw);
-    o.finalizeSpawn(rng);
+        kite, 1, x, z, wy, evolab::chaosInitialStorage(evolab::kEntropyRate, rng),
+        world.tickCount(), yaw);
+    o.finalizeSpawn(evolab::kEntropyRate, rng);
     evolab::initializeArticulatedSpawnPose(o, world, kCell, kHeight, o.heading);
     return o;
   }
   evolab::Organism* camper() { return population.findByLineage(camperId); }
   void step() {
     world.tick();
-    energon.tick(world, 1.0f, kCell, kHeight, 1);
+    energon.tick(world, 1.0f, kCell, kHeight);
     feedbag.supply(population, energon, kCell, world.tickCount());
     population.tick(world, energon, kCell, kHeight, 1.0f);
   }
@@ -293,12 +295,13 @@ void requireKiteOfHand(const evolab::Organism& o, const Genome& kite, float mirr
         const std::uint8_t seed = evolab::testsupport::gen0EmissionSeedDrive(cell, s);
         const bool emission = seed > 0;
         if (emission) {
-          // A valve is a level (D116): the seed 0.066 is level 4, and the spawn jitter (x 1 +- 3%,
-          // rounded to the nearest level) cannot move a level 4 (3.88 .. 4.12).
-          CHECK(seed == evolab::valveLevel(evolab::kPushFlagellumDriveSeed));
-          CHECK(t.drive[s] == seed);
+          // A valve is a level (D116): the seed 0.066 is level 4, and the spawn jitter is the
+          // copy's (fx 2026-11-30: one level at the dial; was x 1 +- 3% rounded, which could not
+          // move a level 4).
+          CHECK(seed == 4);  // the authored seed level (0.066 rounded once)
+          CHECK(std::abs(static_cast<int>(t.drive[s]) - static_cast<int>(seed)) <= 1);
         } else {
-          CHECK(t.drive[s] == 0.0f);
+          CHECK(t.drive[s] <= 1);  // a sealed vent's 0, opened one level by a rare event
         }
       }
     }
@@ -512,7 +515,7 @@ TEST_CASE("frames 4: a copy that flips the hand builds the mirror-image child",
     };
     while (!evolab::budPlanComplete(mother.buds.front())) {
       feed();
-      REQUIRE(evolab::tryBuildStep(mother, 0, rng));
+      REQUIRE(evolab::tryBuildStep(mother, 0, evolab::kEntropyRate, rng));
     }
     const evolab::BudState& bud = mother.buds.front();
     const evolab::SkeletonNode& placenta = *mother.findNode(bud.placentaNodeId);
@@ -536,17 +539,18 @@ TEST_CASE("frames 4: a copy that flips the hand builds the mirror-image child",
   exact.copyRates = evolab::GenomeCopyRates{0.0f, 0.0f};
   evolab::Organism same = parent;
   evolab::Rng rng0(1);
-  REQUIRE(evolab::initiateBud(same, C, kCell, 0, rng0, exact));
+  REQUIRE(evolab::initiateBud(same, C, kCell, 0, evolab::kEntropyRate, rng0, exact));
   REQUIRE(same.buds.front().genome.organism.handedness == Handedness::Right);
   const std::map<std::uint32_t, Pos> r = build(same);
 
   evolab::ParthenogenesisPassOptions flipping = exact;
-  flipping.copyRates = evolab::GenomeCopyRates{0.0f, evolab::kMisalignmentRate};
+  flipping.copyRates =
+      evolab::GenomeCopyRates{0.0f, evolab::misalignmentRate(evolab::kEntropyRate)};
   bool found = false;
   for (std::uint64_t seed = 1; seed < 20000 && !found; ++seed) {
     evolab::Organism mother = parent;
     evolab::Rng rng(seed);
-    REQUIRE(evolab::initiateBud(mother, C, kCell, 0, rng, flipping));
+    REQUIRE(evolab::initiateBud(mother, C, kCell, 0, evolab::kEntropyRate, rng, flipping));
     const Genome& g = mother.buds.front().genome;
     bool onlyHand = g.organism.handedness == Handedness::Left &&
                     g.loci.size() == germ.loci.size() && g.axons.size() == germ.axons.size() &&
@@ -642,11 +646,11 @@ TEST_CASE("frames 5: reading a genome off its body is exact; re-anchoring keeps 
       evolab::ParthenogenesisPassOptions exact;
       exact.forceBudStart = true;
       exact.copyRates = evolab::GenomeCopyRates{0.0f, 0.0f};
-      REQUIRE(evolab::initiateBud(mother, C, kCell, 0, rng, exact));
+      REQUIRE(evolab::initiateBud(mother, C, kCell, 0, evolab::kEntropyRate, rng, exact));
       while (!evolab::budPlanComplete(mother.buds.front())) {
         mother.findNode(mother.buds.front().placentaNodeId)
             ->store.assign(2000000, evolab::kNeuronConfidenceNeutral);
-        REQUIRE(evolab::tryBuildStep(mother, 0, rng));
+        REQUIRE(evolab::tryBuildStep(mother, 0, evolab::kEntropyRate, rng));
       }
       const Genome bud = mother.buds.front().genome;
       std::vector<evolab::Organism> newborns;

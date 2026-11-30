@@ -157,6 +157,8 @@ inline constexpr int kGeneDecimalPlaces = 6;  // Paul's ruling (D121), not a tun
 // The text "[-]i.dddddd" of round(|x| x 10^6) (ties away from zero), the sign kept (-0 too);
 // for |x| >= 2^23 (a whole number already) its "%.6f" text. Finite x only.
 std::string geneDecimalText(float x);
+// The float nearest a decimal text (std::from_chars, round to nearest; no locale).
+float geneTextToFloat(const std::string& text);
 // The float nearest geneDecimalText(x) (x itself if not finite). Idempotent.
 float geneDecimal(float x);
 
@@ -245,6 +247,21 @@ struct LocusGenes {
   // small dial still moves it; the bite takes the rounded value. Not priced yet (Paul is
   // deciding: capacity::biteRentPerTick).
   float biteBytes = static_cast<float>(kChompFieldBytes);
+  // Cell grace (D134, Paul 2026-11-29): the cell dies when its debt passes this gene x its whole
+  // upkeep a tick (stem::cellUpkeepPerTick); the axons' rule (D133). Gen-0 seed 3 (a made-up
+  // seed, D68-style, that search and evolution move), jittered at spawn. Copy: multiplicative
+  // jitter at the dial, appended after every other draw of the copy (the loci in genome order,
+  // then the placenta's cell), so no other gene's draw moved. Positive (floor 0).
+  float cellGraceGene = 3.0f;
+  // Self weight (D148, Paul 2026-11-30): the weight of the cell's own state byte in its activation
+  // (stem::computeActivations), a duplication of its interoception: the level it already secretes
+  // on its axons and reads in its register's own slot (D57), read as a deviation from its own
+  // recent mean (by the logic each inbound axon's byte is read with). Every cell type alike (D5).
+  // Seed 0 on every cell (gen-0 and files written before it: activation as before); no spawn
+  // jitter. Copy: signed, additive jitter at the dial like believeWeightGene, kept on [-1, 1],
+  // appended after every other draw of the copy. Heritable only: no lifetime learning (D7's rule
+  // needs per-axon rule genes and a trace a cell's own byte does not have).
+  float selfWeight = 0.0f;
 };
 // The bite gene's range (bytes): one byte to the world's string cap.
 inline constexpr float kBiteBytesMin = 1.0f;
@@ -271,9 +288,10 @@ struct AxonGenes {
   float stpUse = 0.0f;
   float stpRecoveryTicks = 0.0f;
   float stpFacilitationTicks = 0.0f;
-  // Grace (D95, 2026-11-27): how much unpaid rent this axon tolerates before it is pruned, as a
-  // multiple of its length-scaled grace amount (stem::axonGraceBytes). Positive; seed 1 (the
-  // grace every axon had before). Copied with multiplicative jitter, drawn after every other draw
+  // Grace (D95, D133): how much unpaid rent this axon tolerates before it is pruned, in ticks of
+  // its paying cell's whole upkeep, length-scaled (stem::axonGraceBytes). Positive; gen-0 seed 3
+  // (axonGenesAtSeed: three ticks of its cell's spending); this default (1) is only for
+  // axons built without genes. Copied with multiplicative jitter, drawn after every other draw
   // of the copy.
   float upkeepGraceGene = 1.0f;
   // Bone genes. Rest length (world units); direction src -> dst at the source cell, as a turn
@@ -386,13 +404,21 @@ struct Genome {
   PlanLineage lineage;
 };
 
-// Entropy of the copy. Defaults are the world's rates; tests may pass zero (no entropy).
+// Entropy of the copy: the world's rates (worldCopyRates, D138); tests may pass zero (no
+// entropy). No default: a copy's rates are always given (a world's, or a test's).
 struct GenomeCopyRates {
-  float jitter = kChaosJitterRate;       // multiplicative ±rate; additive ±rate for signed genes
+  GenomeCopyRates(float jitterRate, float structuralRate)
+      : jitter(jitterRate), structural(structuralRate) {}
+  float jitter;      // multiplicative ±rate; additive ±rate for signed genes
   // Per record: duplication / deletion / insertion. Per copy: one transposition of two adjacent
   // build steps, and one shift of the cord's exit socket.
-  float structural = kMisalignmentRate;
+  float structural;
 };
+// A copy's rates in a world of entropy rate `entropyRate`: jitter chaosJitterRate, structural
+// misalignmentRate (both the world's rate, D138).
+inline GenomeCopyRates worldCopyRates(float entropyRate) {
+  return GenomeCopyRates(chaosJitterRate(entropyRate), misalignmentRate(entropyRate));
+}
 
 // Make the build order a permutation of the genome's loci: ids not in the morphology (deleted)
 // are dropped, repeats keep their first place, loci missing from it (new, or never ordered) are
@@ -409,7 +435,7 @@ void normaliseSocketTypes(Genome& genome);
 // D121: every real gene of the genome held to kGeneDecimalPlaces (geneDecimal). The genes it
 // touches: per cell (the loci and the placenta's cell) activationBias, stemStateFuelWeight,
 // tasteRadiusFactor, senseConeDirection, senseConeHalfAngle, senseConeRangeFactor, startingStore,
-// biteBytes, and per register template every expected value, its width and its three emission
+// biteBytes, cellGraceGene, selfWeight, and per register template every expected value, its width and its three emission
 // bytes; per axon gene (the loci's, the cord's, the placenta's feed axon) believeWeightGene,
 // believeLearnRate, ruleA..ruleD, feedWeightGene, feedLearnRate, stpUse, stpRecoveryTicks,
 // stpFacilitationTicks, upkeepGraceGene, boneRestLength, boneAngle; the organism genes
@@ -477,9 +503,10 @@ struct GenomeCopyReport {
 // the fruiting genes; then, appended last, one draw per socket per cell for its type (the
 // genome's loci in order, then the placenta's cell), at the structural rate; the grace genes;
 // then, appended last, the socket-count errors (D92: per socket per cell, the loci in genome
-// order, then the placenta's cell). No draw at rate 0. After the type draws, a planned bond whose
+// order, then the placenta's cell); the cell grace genes (D134); then the self weights (D148: one
+// draw per cell, the loci in genome order, then the placenta's cell). No draw at rate 0. After the type draws, a planned bond whose
 // socket is no longer a junction re-seats (no draws).
-Genome copyGenomeWithEntropy(const Genome& source, Rng& rng, const GenomeCopyRates& rates = {},
+Genome copyGenomeWithEntropy(const Genome& source, Rng& rng, const GenomeCopyRates& rates,
                              const PlacentaPlan& placenta = {}, GenomeCopyReport* report = nullptr);
 // One structural copy error, as the copy applies it (exposed for tests): a duplication of
 // `sourceId` / an insertion of a new locus off `sourceId`, each seated by geometry at the nearest
@@ -554,7 +581,8 @@ NeuralAxon buildAxon(const AxonGenes& genes, std::uint32_t srcNodeId, std::uint3
 // register; the first and last depend on its type, and the register's routing on which cell types
 // sit in which of its sockets), jittered. Called where gen-0 campers are spawned, once the axons'
 // sockets are seated; not in the stem core.
-void seedGen0CellGenes(const Organism& organism, SkeletonNode& node, Rng& rng);
+void seedGen0CellGenes(const Organism& organism, SkeletonNode& node, float entropyRate,
+                       Rng& rng);
 // Gen-0 seed of a cell's sense-cone direction (D94), unjittered: the direction from the cell to
 // where its placenta is built (one bond forward of the mouth), from the body's bone geometry, as a
 // turn in the cell's local frame (D98: from its socket 0, counted in its hand). No draws.

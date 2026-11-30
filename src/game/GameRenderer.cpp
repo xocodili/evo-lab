@@ -67,7 +67,7 @@ void appendBlobStreak(std::vector<EnergonVertex>& verts, const EnergonBlob& blob
   float g = (tg + hg) * 0.5f;
   float b = (tb + hb) * 0.5f;
 
-  float alpha = std::min(1.0f, std::max(0.08f, blob.ttl / 50.0f));
+  float alpha = 1.0f;  // (faded by the retired time-to-live clock until 2026-11-30, D139)
   // Colour is worth only (Paul, 2026-11-29: energon is energon): no tint by origin.
   if (blob.grounded && !blob.onWet) {
     const float grey = 0.35f + 0.15f * byteNorm;

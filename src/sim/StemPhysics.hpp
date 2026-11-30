@@ -39,38 +39,55 @@ namespace evolab::stem {
 float axonBoneLength(const NeuralAxon& axon);
 // length / nominalBoneLength(kWorldCellSize).
 float boneLengthRatio(float length);
-// A flat price `base` for a thing of nominal length, scaled to `length`: base x length / 1.26.
-float lengthPricedCost(float base, float length);
-// D84: what a placed thing with a length costs to build (a bone, an axon, the cord):
-// kParthenogenesisStepBasalCost x length / 1.26. A cell itself costs the flat step cost. (An HGT
-// insertion: lengthPricedCost(kHgtInsertionCostBytes, length).)
+// D143 (2026-11-30; supersedes D84's 8 x length / 1.26): what a placed thing with a length costs
+// to build (a bone, an axon, the cord, a grafted or re-docked axon's bone), by its volume against
+// a cell's (2D: area): kParthenogenesisStepBasalCost x capsule area (2 r L + pi r^2, r =
+// kBoneColliderRadius) / cell disc area (pi R^2, R = cellColliderRadius(kWorldCellSize)); about
+// 14% of a cell at the nominal 1.26, 20% on a 1.78 diagonal. A cell itself costs the flat step
+// cost. The one bone price: every caller that builds a bone uses it.
 float lengthBuildCost(float length);
-// D86 (a): an axon's rent, kAxonTransitBasalCostPerTick x length / 1.26 per tick.
-float axonRentPerTick(const NeuralAxon& axon);
-// D95: the unpaid rent an axon tolerates before it is pruned: the old threshold
-// (kNeuronBasalGraceTicks x kAxonTransitBasalCostPerTick) x length / 1.26 x its grace gene.
-float axonGraceBytes(const NeuralAxon& axon);
+// D143, D147: a frame's volume against a cell's (2D: area): a capsule of radius
+// kBoneColliderRadius around `length` over a cell's disc (radius cellColliderRadius(
+// kWorldCellSize)); 0.144 at 1.26. The one share for a bone's, an axon's and the gape's build
+// (x kParthenogenesisStepBasalCost) and rent (x the entropy rate x kStemCellBasalCostPerTick).
+float frameVolumeShare(float length);
+// D147 (2026-11-30; supersedes D132's formula): an axon's rent, the structure rule, the world's
+// entropy rate (D138) x kStemCellBasalCostPerTick x frameVolumeShare(length) per tick (about
+// 0.0043 at the nominal length and the default rate; was 0.03 x length / 1.26). Its use is paid
+// as hop loss (D86 b, unchanged).
+float axonRentPerTick(const NeuralAxon& axon, float entropyRate);
+// (axonGraceBytes and cellUpkeepPerTick, D133, are declared with meanUpkeepPerTick below.)
 // D86 (b): the fraction of the bytes lost as entropy on one hop along a wire of this length,
 // kConversionLossRate x length / 1.26 (at most 1). 1 - this is the hop's efficiency.
-float hopLossRate(float length);
+float hopLossRate(float length, float entropyRate);
 // D93: a cell's membrane rent, kEntropyRate per socket per tick, wired or sealed (every socket
 // the cell has; socket count will become heritable, D92).
-float socketRentPerTick(const SkeletonNode& node);
+float socketRentPerTick(const SkeletonNode& node, float entropyRate);
 // D96: a cell's basal metabolic cost per tick: kStemCellBasalCostPerTick plus its socket rent
 // (structural, paid by the cell as basal). Everything that treats basal (the due and its debt,
-// the death threshold of kNeuronBasalGraceTicks of basal, the push's one-tick reserve) uses this.
-float cellBasalPerTick(const SkeletonNode& node);
+// the push's one-tick reserve) uses this. Death past the cell's grace (D134) uses the whole
+// upkeep, cellUpkeepPerTick.
+float cellBasalPerTick(const SkeletonNode& node, float entropyRate);
 // The mean upkeep payUpkeep charges a body per tick: every live cell's basal (with socket rent),
 // register and sensing upkeep (taste, or the perceptor's cone: capacity::senseCostPerTick), and
 // every axon's rent that a live cell pays. Activity costs (stroke, plasticity, bites) are not
 // upkeep and are left out. For telemetry (the inspector).
-float meanUpkeepPerTick(const Organism& organism);
+float meanUpkeepPerTick(const Organism& organism, float entropyRate);
+// One live cell's share of that: what payUpkeep charges it every tick (its basal with its
+// specialties and sockets, its register, its sensing, and the rent of every axon it pays: a
+// capped axon's receiver, an open one's live end). 0 for a dead cell. Activity costs are left out.
+float cellUpkeepPerTick(const Organism& organism, const SkeletonNode& node, float entropyRate);
+// D133 (Paul 2026-11-29; refines D95): the debt in whole bytes an axon may carry before it is
+// pruned: its grace gene x its paying cell's whole upkeep a tick (cellUpkeepPerTick) x length /
+// 1.26. At the gen-0 seed gene (3), three ticks of its cell's spending. 0 with no live
+// payer.
+float axonGraceBytes(const Organism& organism, const NeuralAxon& axon, float entropyRate);
 
 // --- Genes ----------------------------------------------------------------------------------
 // Gen-0 seed: write seed values (jittered) into every gene of a freshly built camper.
-void seedGenes(Organism& organism, Rng& rng);
+void seedGenes(Organism& organism, float entropyRate, Rng& rng);
 // Seed one axon's genes (jittered gen-0 seeds), learned state at the gene values.
-void seedAxonGenes(NeuralAxon& axon, Rng& rng);
+void seedAxonGenes(NeuralAxon& axon, float entropyRate, Rng& rng);
 
 // --- Endowment ------------------------------------------------------------------------------
 // Pour `units` into the organism's live cells, water-filling by capacity (every cell rises to
@@ -96,7 +113,8 @@ std::uint32_t maxUnitsFromFieldByte(std::uint8_t value);
 // --- Tick phases (called by CellPopulation for campers) -------------------------------------
 void beginTick(Organism& organism);
 // Activation = bias + sum(weight * deviation of the delivered byte from the axon's own recent
-// mean); sets capacity drives (e.g. stroke bytes).
+// mean) + selfWeight * deviation of the cell's own last level from its own recent mean (D148,
+// the same reading); sets capacity drives (e.g. stroke bytes).
 void computeActivations(Organism& organism, Rng& rng);
 // The level a cell secretes (0..kSignalLevelMax, 64 levels, D60/D69): its own fill and receptor
 // reading, mixed by a heritable weight.
@@ -104,8 +122,8 @@ std::uint8_t stemStateByte(const Organism& organism, const SkeletonNode& node);
 // Every live cell emits its stem state on every outbound axon (same phase for all). Each
 // transmission arrives with the 3% signal loss (jitterSignalLevel, NeuronSignal.hpp), drawn on a
 // stream per axon keyed by its id. Records the bits the cell's level flipped (the price of change,
-// paid in payUpkeep).
-void emitSignals(Organism& organism, std::uint64_t simTick, Rng& rng);
+// paid in payUpkeep) and folds the level into the cell's recent mean of it (D148, selfMean).
+void emitSignals(Organism& organism, std::uint64_t simTick, float entropyRate, Rng& rng);
 // Bytes an axon can carry this tick: its learned feed weight times the channel capacity, never
 // below one byte (an idle axon narrows but never closes).
 int axonFeedBandwidth(const NeuralAxon& axon);
@@ -139,7 +157,7 @@ int bestTemplate(const EnergyRegister& reg, const RegisterInputs& inputs, float*
 std::size_t valveBitsFlipped(const EnergyRegister& reg, int fromTemplate, int toTemplate,
                              std::size_t sockets);
 // This tick's price of change for the cell: (level bits + valve bits flipped) x kEntropyRate.
-float changeCostThisTick(const SkeletonNode& node);
+float changeCostThisTick(const SkeletonNode& node, float entropyRate);
 // Power-up (D120, 2026-11-29, Paul): a cell built by a placenta switches on from dark (level 0)
 // and closed (every valve 0, no winner yet), so its first level and first valves are a change it
 // pays for once, per bit, from its own store (as built). A gen-0 body is spawned, not built: it
@@ -155,6 +173,9 @@ std::size_t registerSlotCount(const Organism& organism, const SkeletonNode& node
 // Bytes a drive of 1 pushes into a bud sac per tick: the bandwidth of the cord the sac becomes
 // (the organism's cord axon feed-weight gene, D33), max(1, floor(feedWeight x channel capacity)).
 int sacFeedBandwidth(const Organism& organism);
+// The same for a sac on `cell`, by the cord axon feed-weight gene of the cell's own plan (D123;
+// cellFruitingGenes): what the push uses.
+int sacFeedBandwidth(const Organism& organism, const SkeletonNode& cell);
 // The push (replaces gradient conveyance). Every live cell's best template sets its routing
 // vector (each valve's drive, level / 63, D116); every capped axon to a live cell (cords included) carries drive[its socket at the
 // sender] x its own bandwidth (twins each their own bandwidth, from the socket's one drive), the
@@ -177,34 +198,36 @@ int sacFeedBandwidth(const Organism& organism);
 // releaseEmissions. Then every sac leaks kEntropyRate of its contents at its socket (D70; an
 // empty sac is gone). Hebbian feed-weight learning updates every axon's bandwidth from what it
 // carried.
-void push(Organism& organism, std::uint64_t simTick, Rng& rng);
+void push(Organism& organism, std::uint64_t simTick, float entropyRate, Rng& rng);
 // Units held in the organism's bud sacs.
 std::uint64_t organismSacStore(const Organism& organism);
 // A sac is dissolved (its cell or socket gone; an unfed sac leaks away instead, D70): its
 // contents go into the water at its cell less the world entropy rate (as a shell does). Removes
 // the sac. Returns the units released (before entropy).
-std::uint64_t releaseSac(Organism& organism, std::size_t sacIndex, EnergonField& field, Rng& rng);
+std::uint64_t releaseSac(Organism& organism, std::size_t sacIndex, EnergonField& field,
+                         float entropyRate, Rng& rng);
 
 // Basal + socket rent (D93) + register (per template per wired socket) + sensing + the price of
 // change (D62/D69) + inbound-axon rent (length-scaled, D86), with debt. Kills cells / prunes axons past the grace amount.
-void payUpkeep(Organism& organism, EnergonField& field, Rng& rng);
+void payUpkeep(Organism& organism, EnergonField& field, float entropyRate, Rng& rng);
 // Three-factor plasticity on every axon's believe weight; costs the receiving cell energy.
-void learn(Organism& organism, Rng& rng);
+void learn(Organism& organism, float entropyRate, Rng& rng);
 
 // Kill one cell (every death path goes through here or killCells). Its last act (D35): pass its
 // store to live neighbours over its connected axons (either direction; per axon at most the
 // axon's bandwidth and the receiver's room; shared proportionally; hop loss is entropy; booked as
 // axon out / axon in). Only what cannot be passed is released to the field at the exchange rate
 // (value is energy). Then its axons are detached by the ordinary death rules.
-void killCell(Organism& organism, SkeletonNode& node, EnergonField& field, Rng& rng);
+void killCell(Organism& organism, SkeletonNode& node, EnergonField& field, float entropyRate,
+              Rng& rng);
 // Kill several cells in one simultaneous death: each passes only to live cells outside the set.
 void killCells(Organism& organism, const std::vector<std::uint32_t>& nodeIds, EnergonField& field,
-               Rng& rng);
+               float entropyRate, Rng& rng);
 
 // The organism-death rule, shared by every path that removes a cell (killCells, a graft that
 // moves a cell away): an organism left with no live functional cell is dead, and what its nodes
 // still hold is released to the field. Returns true if the organism is dead by this rule.
-bool settleOrganismDeath(Organism& organism, EnergonField& field, Rng& rng);
+bool settleOrganismDeath(Organism& organism, EnergonField& field, float entropyRate, Rng& rng);
 
 // Ledger check: store == ingested + axonIn + birthIn + graftIn - axonOut - spent - released
 // - birthOut - graftOut - discarded - builtOut, and structuralMass == structureIn - structureOut,
@@ -224,14 +247,15 @@ void bookCellStructure(SkeletonNode& cell, std::uint32_t units);
 // Release `units` of structural mass at a point: kEntropyRate of it (stochastic rounding) is
 // entropy, the rest goes to the field as every release does. Returns units.
 std::uint64_t releaseStructureAt(Organism& organism, float x, float y, float z,
-                                 std::uint64_t units, EnergonField& field, Rng& rng);
+                                 std::uint64_t units, EnergonField& field, float entropyRate,
+                                 Rng& rng);
 // Release a cell's structural mass (plus `extraUnits` already taken off removed axons, released
 // with it in one batch) at the cell; booked ledgerStructureOut. Returns units released.
 std::uint64_t releaseNodeStructure(Organism& organism, SkeletonNode& node, EnergonField& field,
-                                   Rng& rng, std::uint64_t extraUnits = 0);
+                                   float entropyRate, Rng& rng, std::uint64_t extraUnits = 0);
 // Release an axon's structural mass at its live end (or any end still in the body).
 std::uint64_t releaseAxonStructure(Organism& organism, NeuralAxon& axon, EnergonField& field,
-                                   Rng& rng);
+                                   float entropyRate, Rng& rng);
 // Every cell's and axon's structural mass.
 std::uint64_t organismStructuralMass(const Organism& organism);
 // Stores (bud sacs included) + structural mass + emissions on their way to the water + cumulative
@@ -242,7 +266,7 @@ std::int64_t organismEnergy(const Organism& organism);
 // population those cancel).
 std::int64_t organismLedgerDrift(const Organism& organism);
 // Prune every axon marked for pruning (unpaid upkeep), releasing its structural mass.
-int pruneAxons(Organism& organism, EnergonField& field, Rng& rng);
+int pruneAxons(Organism& organism, EnergonField& field, float entropyRate, Rng& rng);
 
 // Dead-cell deletion (D55, 2026-11-26). Every dead cell is removed from the body: what its store
 // still holds goes to the field (it holds none: it recycled at death, D35), its structural mass
@@ -254,9 +278,10 @@ struct DisposalReport {
   int cellsRemoved = 0;
   int axonsFreed = 0;    // became (or stayed) dangling with a free stick
   int axonsRemoved = 0;  // no live end left
-  std::uint64_t structureReleased = 0;  // units, before the entropy rate
+  std::uint64_t structureReleased = 0;  // units, all into the water
 };
-DisposalReport disposeDeadCells(Organism& organism, EnergonField& field, Rng& rng);
+DisposalReport disposeDeadCells(Organism& organism, EnergonField& field, float entropyRate,
+                                Rng& rng);
 
 // --- Shearing (D124, 2026-11-29, Paul) ------------------------------------------------------
 // Bones under tension break. Every axon is a bone (D56); after the body's motion of the tick (its
@@ -278,25 +303,26 @@ float axonBoneStrain(const Organism& organism, const NeuralAxon& axon);
 // Release a broken axon's holdings into the water, nothing to its cells: its content (an axon holds
 // none between phases: the push moves bytes store to store within the phase, D11, and what an open
 // axon bleeds waits in Organism::emissions, which is empty outside the push and emission phases;
-// so 0 in this model) and its structure (its booked structural mass, D55), the structure less the
-// world entropy rate as every release of structure (releaseStructureAt), the rest packed as every
-// release packs (hot bytes, 255, and one partial byte; the rounding remainder is entropy) and laid
+// so 0 in this model) and its structure (its booked structural mass, D55), all of it (D124:
+// everything it holds and its structure go into the water; no entropy-rate cut), packed as every
+// hot release packs (hot bytes, 255, and one partial byte, carrying unitsToFieldValue) and laid
 // as compact pellets (D110, D118) from its source cell's surface along the bone toward its
-// destination cell (where the bone was). Draws only on `rng` (the stochastic rounding of the
-// entropy). Its unpaid upkeep debt goes with it (as a pruned axon's). Returns the units released
-// (before entropy). The axon is left in the body with nothing booked; the caller removes it.
+// destination cell (where the bone was). Draws only on `rng` (the value's stochastic rounding and
+// the pellets' layout). Its unpaid upkeep debt goes with it (as a pruned axon's). Returns the units
+// released. The axon is left in the body with nothing booked; the caller removes it.
 std::uint64_t releaseBrokenAxon(Organism& organism, NeuralAxon& axon, EnergonField& field,
                                 Rng& rng);
 struct ShearReport {
   int bonesBroken = 0;
-  std::uint64_t structureReleased = 0;  // units, before the entropy rate
+  std::uint64_t structureReleased = 0;  // units, all into the water
 };
 // The shear pass for one body: every axon draws on its own stream, `base.fork(axon id)` (D11,
 // D105: order-independent; no other draw moves): one chance draw if its strain is above 0, then
 // its release's draws if it breaks. Every strain is read from the same pose before anything is
 // removed. Broken axons are released (releaseBrokenAxon) and erased; the body's kinematic state is
 // then taken from where its cells are at the next body step (its bone graph changed).
-ShearReport shearBones(Organism& organism, EnergonField& field, const Rng& base);
+ShearReport shearBones(Organism& organism, EnergonField& field, float entropyRate,
+                       const Rng& base);
 
 // --- Emission (D70, D71, D73, D74, D101-D103, D107; 2026-11-29) ------------------------------
 // The world direction out of a cell's socket: its turn in the cell's own count (socketLinkTurn,
@@ -308,8 +334,12 @@ void socketPoint(const SkeletonNode& node, float yaw, float& x, float& z);
 const RegisterTemplate* winningTemplate(const SkeletonNode& node);
 // Byte i of a template's emission pattern (cyclic), on 1..255 (1 for no template).
 std::uint8_t emissionPatternByte(const RegisterTemplate* t, std::size_t i);
-// D73, D107: `units` of energy as tape. Their value (units x kStorageUnitFieldValue, a whole
-// number by stochastic rounding) laid as the pattern's bytes from the cell's emission phase,
+// The one units-to-value rule of every release into the field (vent, bleed, leak, death, prune,
+// shear): units x kStorageUnitFieldValue, a whole number of field value by stochastic rounding
+// (one draw on `rng`; 0 units draw nothing). Every unit is booked released (no rounding entropy at
+// the bridge); the value is exact in the mean.
+std::uint64_t unitsToFieldValue(std::uint64_t units, Rng& rng);
+// D73, D107: `units` of energy as tape. Their value (unitsToFieldValue) laid as the pattern's bytes from the cell's emission phase,
 // cyclically (advancing it); the last byte holds what is left of the value, so the bytes' sum is
 // the value exactly. No floor per byte; gen-0's (1, 1, 1) lays about 14 bytes per unit.
 std::vector<std::uint8_t> layTape(SkeletonNode& node, const RegisterTemplate* t,
@@ -321,10 +351,10 @@ std::uint64_t organismEmissionUnits(const Organism& organism);
 // of up to kEnergonMaxBytesPerBlob bytes, each one byte pitch long whatever its byte count, the
 // first at the socket point and each further one a pitch further out along the socket's
 // direction; an open axon's the same at its tip, along the axon; a sac's leak as the bytes every
-// release packs (hot 255s and one partial byte, the rounding remainder entropy), as pellets from
-// its socket outward. A flagellum's stroke (D74, D103): while its cell is wet,
-// an impulse of its units x kActuatorThrustPerStrokeByte x kFlagellumThrustEfficiency x the
-// body's wet share, away from the socket, queued for the next body step
+// release packs (hot 255s and one partial byte, carrying unitsToFieldValue), as pellets from
+// its socket outward. A flagellum's stroke (D74, D97 (3), D103): while its socket's own point
+// is wet, an impulse of its units x kActuatorThrustPerStrokeByte x kFlagellumThrustEfficiency,
+// away from the socket, queued for the next body step
 // (Organism::queuedImpulses); the water takes the equal and opposite impulse in a parcel of one
 // cell: the free strings within one cell radius behind the socket move nodes x the body's move
 // along the socket's direction. Its units were entropy at the push; nothing is released for it.

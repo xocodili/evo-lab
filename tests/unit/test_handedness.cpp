@@ -214,7 +214,9 @@ TEST_CASE("hand 1: the handedness gene is organism-wide, right at gen-0, copied 
       int flipped = 0;
       for (int k = 0; k < kCopies; ++k) {
         evolab::Rng rng(static_cast<std::uint64_t>(50000 + k));
-        flipped += evolab::copyGenomeWithEntropy(source, rng).organism.handedness != hand;
+        flipped +=
+            evolab::copyGenomeWithEntropy(source, rng, evolab::worldCopyRates(evolab::kEntropyRate))
+                .organism.handedness != hand;
       }
       const double fraction = static_cast<double>(flipped) / kCopies;
       std::cout << "[hand 1] from " << (hand == Handedness::Right ? "right" : "left")
@@ -238,8 +240,10 @@ TEST_CASE("hand 1: the handedness gene is organism-wide, right at gen-0, copied 
     for (int k = 0; k < 300; ++k) {
       evolab::Rng r1(static_cast<std::uint64_t>(900 + k));
       evolab::Rng r2(static_cast<std::uint64_t>(900 + k));
-      const Genome a = evolab::copyGenomeWithEntropy(withHand(germ, Handedness::Right), r1);
-      const Genome b = evolab::copyGenomeWithEntropy(withHand(germ, Handedness::Left), r2);
+      const Genome a = evolab::copyGenomeWithEntropy(withHand(germ, Handedness::Right), r1,
+                                                     evolab::worldCopyRates(evolab::kEntropyRate));
+      const Genome b = evolab::copyGenomeWithEntropy(withHand(germ, Handedness::Left), r2,
+                                                     evolab::worldCopyRates(evolab::kEntropyRate));
       // One flip draw, shared: either both flipped or neither.
       CHECK((a.organism.handedness != Handedness::Right) ==
             (b.organism.handedness != Handedness::Left));
@@ -606,7 +610,8 @@ TEST_CASE("hand 5: 2,000 gen-0 bud copies: every added locus has room in the chi
       // The same copy as the start makes (the copy is its first draw), with its report.
       evolab::Rng same(static_cast<std::uint64_t>(seed));
       evolab::GenomeCopyReport report;
-      evolab::copyGenomeWithEntropy(germ, same, {}, placenta, &report);
+      evolab::copyGenomeWithEntropy(germ, same, evolab::worldCopyRates(evolab::kEntropyRate),
+                                    placenta, &report);
       failedBond = report.bondsFailed > 0;
       // A limb swung by a socket-count change (D100, 2026-11-28) is the same kind of change.
       swungLimb = report.limbsSwung > 0 || report.limbsSwungByCount > 0;
@@ -615,7 +620,7 @@ TEST_CASE("hand 5: 2,000 gen-0 bud copies: every added locus has room in the chi
       bondsFailed += report.bondsFailed;
       copiesWithFailedBond += report.bondsFailed > 0 ? 1 : 0;
     }
-    REQUIRE(evolab::initiateBud(m, m.computerNodeId, kCell, 0, rng, options));
+    REQUIRE(evolab::initiateBud(m, m.computerNodeId, kCell, 0, evolab::kEntropyRate, rng, options));
     REQUIRE(m.buds.front().hubNodeId == m.computerNodeId);
     REQUIRE(m.findNeuralAxonById(m.buds.front().cordAxonId)->srcSocket == placenta.hubSocket);
     const Genome g = m.buds.front().genome;
@@ -689,7 +694,7 @@ TEST_CASE("hand 5: 2,000 gen-0 bud copies: every added locus has room in the chi
     bool blocked = false;
     while (!evolab::budPlanComplete(m.buds.front())) {
       m.findNode(placentaId)->store.assign(2000000, evolab::kNeuronConfidenceNeutral);
-      if (!evolab::tryBuildStep(m, 0, rng, &blocked)) {
+      if (!evolab::tryBuildStep(m, 0, evolab::kEntropyRate, rng, &blocked)) {
         break;
       }
     }

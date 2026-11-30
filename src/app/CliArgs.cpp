@@ -49,6 +49,18 @@ float parsePositiveFloat(std::string_view value, const char* name) {
   }
 }
 
+float parseNonNegativeFloat(std::string_view value, const char* name) {
+  try {
+    const float n = std::stof(std::string(value));
+    if (!(n >= 0.0f)) {
+      throw std::invalid_argument("negative");
+    }
+    return n;
+  } catch (...) {
+    throw std::runtime_error(std::string("Invalid value for ") + name + ": " + std::string(value));
+  }
+}
+
 std::uint64_t parseSeed(std::string_view value) {
   try {
     return std::stoull(std::string(value));
@@ -65,11 +77,13 @@ SimConfig simConfigFromCli(const CliArgs& args) {
   config.resolution = args.resolution;
   config.archetype = args.archetype;
   config.camperCount = args.camperCount;
+  config.supply = args.supply;
   config.tidePeriodTicks = args.tidePeriodTicks;
   config.designWidth = args.designWidth;
   config.designHeight = args.designHeight;
   config.fixedSimHz = args.fixedSimHz;
   config.visualMaxFps = args.visualMaxFps;
+  config.entropyRate = args.entropyRate;
   return config;
 }
 
@@ -110,6 +124,11 @@ CliArgs parseCliArgs(int argc, char** argv) {
         throw std::runtime_error("Missing value for --camper-count");
       }
       args.camperCount = parsePositiveInt(argv[++i], "--camper-count");
+    } else if (arg == "--supply") {
+      if (i + 1 >= argc) {
+        throw std::runtime_error("Missing value for --supply");
+      }
+      args.supply = parseNonNegativeFloat(argv[++i], "--supply");
     } else if (arg == "--tide-period") {
       if (i + 1 >= argc) {
         throw std::runtime_error("Missing value for --tide-period");
@@ -135,6 +154,11 @@ CliArgs parseCliArgs(int argc, char** argv) {
         throw std::runtime_error("Missing value for --max-fps");
       }
       args.visualMaxFps = parsePositiveFloat(argv[++i], "--max-fps");
+    } else if (arg == "--entropy-rate") {
+      if (i + 1 >= argc) {
+        throw std::runtime_error("Missing value for --entropy-rate");
+      }
+      args.entropyRate = parseEntropyRate(argv[++i]);
     } else if (arg == "--debug") {
       if (i + 1 >= argc) {
         throw std::runtime_error("Missing value for --debug");
@@ -177,11 +201,14 @@ void printHelp() {
             << "  --resolution N       Heightmap resolution (default: 128)\n"
             << "  --archetype NAME     camper | stem | actuator (default: camper)\n"
             << "  --camper-count N     Organisms to seed (default: 60)\n"
+            << "  --supply X           Sunfall supply: energon value a tick at full sun\n"
+            << "                       (default: " << kSunfallSupplySeed << "; 0 = no sunfall)\n"
             << "  --tide-period N      Tide period in ticks (default: engine default)\n"
             << "  --design-width N     Design resolution width (default: 1280)\n"
             << "  --design-height N    Design resolution height (default: 720)\n"
             << "  --sim-hz N           Fixed simulation rate (default: 60)\n"
             << "  --max-fps N          Cap visual frame rate (default: 60; 0 = uncapped)\n"
+            << "  --entropy-rate X     The world's entropy rate, in (0, 1) (default: 0.03, D138)\n"
             << "  --debug MS           Session debug log interval (evo-lab.session.log)\n"
             << "  --feedbag            Feedbag harness: keep food at the first camper's mouth\n"
             << "  --render-debug       Billboards-only campers; cap energon draw for clarity\n"

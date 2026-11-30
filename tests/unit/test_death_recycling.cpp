@@ -22,6 +22,7 @@
 #include "sim/StemPhysics.hpp"
 #include "sim/Tide.hpp"
 #include "sim/WorldConstants.hpp"
+#include "support/BuildProvision.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -37,7 +38,7 @@ using evolab::NeuronType;
 
 evolab::EnergonConfig noSunfall() {
   evolab::EnergonConfig config;
-  config.spawnRateMax = 0.0f;
+  config.supply = 0.0f;
   return config;
 }
 
@@ -52,7 +53,7 @@ evolab::TideConfig stillWater() {
 evolab::Organism makeCamper(std::uint32_t id, std::uint64_t seed, float boneLength = 1.0f) {
   evolab::Organism organism = evolab::makeCamperOrganism(id, 0.0f, 0.0f, 1.0f, 0, 0, boneLength);
   evolab::Rng rng(seed);
-  organism.finalizeSpawn(rng);
+  organism.finalizeSpawn(evolab::kEntropyRate, rng);
   organism.alive = true;
   return organism;
 }
@@ -177,7 +178,7 @@ TEST_CASE("recycle a: a dying peripheral passes its store to live neighbours, th
   const std::size_t blobsBefore = field.blobs().size();
 
   evolab::Rng rng(99);
-  evolab::stem::killCell(camper, *dying, field, rng);
+  evolab::stem::killCell(camper, *dying, field, evolab::kEntropyRate, rng);
   Snapshot after = snap(camper);
 
   REQUIRE_FALSE(dying->alive);
@@ -251,7 +252,7 @@ TEST_CASE("recycle b: a dying cell with no live neighbour (or no room) releases 
     // P, M and A die first (they recycle into the hub while it lives).
     for (std::uint32_t id :
          {evolab::kCampPerceptorId, evolab::kCampMouthId, evolab::kCampActuatorId}) {
-      evolab::stem::killCell(camper, *camper.findNode(id), field, rng);
+      evolab::stem::killCell(camper, *camper.findNode(id), field, evolab::kEntropyRate, rng);
     }
     REQUIRE(camper.alive);
     evolab::SkeletonNode* hub = camper.findNode(evolab::kCampComputerId);
@@ -267,7 +268,7 @@ TEST_CASE("recycle b: a dying cell with no live neighbour (or no room) releases 
     const std::uint64_t structure = evolab::stem::organismStructuralMass(camper);
     // At least the hub's own step cost (D117: gen-0 holds its build price, cells and axons).
     REQUIRE(structure >= evolab::kParthenogenesisStepBasalCost);
-    evolab::stem::killCell(camper, *hub, field, rng);
+    evolab::stem::killCell(camper, *hub, field, evolab::kEntropyRate, rng);
     std::cout << "[recycle b ghost] store=" << store
               << " toField=" << camper.ledgerReleasedToField - fieldBefore
               << " heat=" << camper.ledgerEntropy - heatBefore << '\n';
@@ -288,7 +289,7 @@ TEST_CASE("recycle b: a dying cell with no live neighbour (or no room) releases 
     evolab::SkeletonNode* dying = camper.findNode(evolab::kCampPerceptorId);
     const std::size_t store = dying->store.size();
     const std::int64_t energyBefore = organismEnergy(camper);
-    evolab::stem::killCell(camper, *dying, field, rng);
+    evolab::stem::killCell(camper, *dying, field, evolab::kEntropyRate, rng);
     CHECK(dying->ledgerAxonOut == 0);
     CHECK(dying->ledgerReleased == store);
     CHECK(evolab::stem::ledgerImbalancedNodes(camper) == 0);
@@ -303,7 +304,8 @@ TEST_CASE("recycle b: a dying cell with no live neighbour (or no room) releases 
                          : 0);
     }
     const std::int64_t energyBefore = organismEnergy(camper);
-    evolab::stem::killCells(camper, {evolab::kCampPerceptorId, evolab::kCampMouthId}, field, rng);
+    evolab::stem::killCells(camper, {evolab::kCampPerceptorId, evolab::kCampMouthId}, field,
+                            evolab::kEntropyRate, rng);
     const evolab::SkeletonNode* p = camper.findNode(evolab::kCampPerceptorId);
     const evolab::SkeletonNode* m = camper.findNode(evolab::kCampMouthId);
     CHECK(p->ledgerAxonIn == 0);
@@ -336,16 +338,18 @@ TEST_CASE("recycle c: a bud aborting while attached recycles into the parent, no
   evolab::Rng rng(31);
   evolab::ParthenogenesisPassOptions options;
   options.copyRates = evolab::GenomeCopyRates{0.0f, 0.0f};
-  REQUIRE(evolab::initiateBud(parent, parent.computerNodeId, 1.0f, 0, rng, options));
+  REQUIRE(evolab::initiateBud(parent, parent.computerNodeId, 1.0f, 0, evolab::kEntropyRate, rng,
+                              options));
   evolab::BudState& bud = parent.buds.front();
   evolab::SkeletonNode* placenta = parent.findNode(bud.placentaNodeId);
   REQUIRE(placenta != nullptr);
-  placenta->store.assign(evolab::kParthenogenesisChildEndowmentBytes + 10000u,
-                         evolab::kNeuronConfidenceNeutral);
+  placenta->store.assign(evolab::kParthenogenesisChildEndowmentBytes +
+      evolab::testsupport::provisionForBuild(parent),
+      evolab::kNeuronConfidenceNeutral);
   placenta->ledgerBirthIn += placenta->store.size();
   // Two of the plan's four cells built: the bud is mid-gestation (not viable if released now).
-  REQUIRE(evolab::tryBuildStep(parent, 0, rng));
-  REQUIRE(evolab::tryBuildStep(parent, 0, rng));
+  REQUIRE(evolab::tryBuildStep(parent, 0, evolab::kEntropyRate, rng));
+  REQUIRE(evolab::tryBuildStep(parent, 0, evolab::kEntropyRate, rng));
   REQUIRE(!evolab::budPlanComplete(parent.buds.front()));
   REQUIRE(evolab::stem::ledgerImbalancedNodes(parent) == 0);
 
@@ -375,7 +379,7 @@ TEST_CASE("recycle c: a bud aborting while attached recycles into the parent, no
     evolab::EnergonField scratch(43, noSunfall());
     evolab::Rng stageRng(32);
     const std::int64_t stageBefore = organismEnergy(stage);
-    evolab::stem::killCells(stage, budCells, scratch, stageRng);
+    evolab::stem::killCells(stage, budCells, scratch, evolab::kEntropyRate, stageRng);
     const evolab::SkeletonNode* p = stage.findNode(placentaId);
     std::uint64_t budOut = 0;
     for (std::uint32_t id : budCells) {

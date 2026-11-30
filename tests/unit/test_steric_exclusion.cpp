@@ -26,6 +26,7 @@
 #include "sim/Tide.hpp"
 #include "sim/WorldConstants.hpp"
 #include "harness/FeedbagHarness.hpp"
+#include "support/BuildProvision.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -101,7 +102,7 @@ evolab::TideConfig stillWater() {
 
 evolab::EnergonConfig noSunfall() {
   evolab::EnergonConfig config;
-  config.spawnRateMax = 0.0f;
+  config.supply = 0.0f;
   return config;
 }
 
@@ -156,7 +157,7 @@ struct StillTank {
 
   void step() {
     world.tick();
-    energon.tick(world, 1.0f, kCell, kHeight, 1);
+    energon.tick(world, 1.0f, kCell, kHeight);
     feedbag.supply(population, energon, kCell, world.tickCount());
     population.tick(world, energon, kCell, kHeight, 1.0f);
   }
@@ -476,10 +477,12 @@ TEST_CASE("steric 5: the mouth still bites food it touches", "[steric][kinematic
   tank.seedAt(tank.siteX + 0.6f, tank.siteZ - 0.4f, 43);
   tank.feedbag.attach(id);
   int biteTicks = 0;
-  std::uint64_t ingestedBefore = 0;
-  for (const evolab::SkeletonNode& node : tank.population.findById(id)->nodes) {
-    ingestedBefore += node.ledgerIngested;
-  }
+  // What its mouth took from the field (the organism's world ledger, D55): it outlives the mouth.
+  // (fx 2026-11-30: was the sum of the cells' ledgerIngested at the end, which loses the mouth's
+  // when the mouth dies and is deleted: since the merge of 2026-11-29 the mouth here bites a
+  // string of cold vent pellets, value-1 bytes from the vents, at kBiteCost a byte, which puts it
+  // past its grace in one tick, about tick 15.)
+  const std::uint64_t ingestedBefore = tank.population.findById(id)->ledgerFromField;
   for (int t = 0; t < 200; ++t) {
     tank.step();
     const evolab::Organism* camper = tank.population.findById(id);
@@ -491,12 +494,13 @@ TEST_CASE("steric 5: the mouth still bites food it touches", "[steric][kinematic
       }
     }
   }
-  std::uint64_t ingestedAfter = 0;
-  for (const evolab::SkeletonNode& node : tank.population.findById(id)->nodes) {
-    ingestedAfter += node.ledgerIngested;
-  }
+  const evolab::Organism& after = *tank.population.findById(id);
+  const std::uint64_t ingestedAfter = after.ledgerFromField;
+  const bool mouthAlive = std::any_of(after.nodes.begin(), after.nodes.end(), [](const auto& n) {
+    return n.alive && n.neuron == evolab::NeuronType::Mouth;
+  });
   std::cout << "[steric 5] biteTicks=" << biteTicks << " ingested=" << (ingestedAfter - ingestedBefore)
-            << '\n';
+            << " mouthAlive=" << mouthAlive << '\n';
   CHECK(biteTicks > 0);
   CHECK(ingestedAfter > ingestedBefore);
 }
@@ -511,16 +515,18 @@ TEST_CASE("steric 6: through gestation the parent drags its bud and they never o
     // Start a bud and build every step but the last (test_budding's fixture pattern), so the bud
     // stays attached on its cord while the parent moves.
     evolab::Rng rng = evolab::chaosSpawnRng(7, 99);
-    REQUIRE(evolab::initiateBud(parent, parent.computerNodeId, kCell, 1, rng, {}));
+    REQUIRE(evolab::initiateBud(parent, parent.computerNodeId, kCell, 1, evolab::kEntropyRate, rng,
+                                {}));
     evolab::SkeletonNode* placenta = parent.findNode(parent.buds.front().placentaNodeId);
     REQUIRE(placenta != nullptr);
-    placenta->store.assign(evolab::kParthenogenesisChildEndowmentBytes + 10000u,
-                           evolab::kNeuronConfidenceNeutral);
+    placenta->store.assign(evolab::kParthenogenesisChildEndowmentBytes +
+        evolab::testsupport::provisionForBuild(parent),
+        evolab::kNeuronConfidenceNeutral);
     placenta->ledgerBirthIn += placenta->store.size();
     const std::size_t steps = parent.buds.front().genome.fruiting.buildOrder.size();
     REQUIRE(steps >= 2);
     while (parent.buds.front().nextStep + 1 < steps) {
-      REQUIRE(evolab::tryBuildStep(parent, 0, rng));
+      REQUIRE(evolab::tryBuildStep(parent, 0, evolab::kEntropyRate, rng));
     }
     REQUIRE(!evolab::budPlanComplete(parent.buds.front()));
     const std::uint32_t placentaId = parent.buds.front().placentaNodeId;
@@ -837,7 +843,7 @@ TEST_CASE("steric 10: three bodies in a mutual contact resolve identically under
         ids[k], x, z, 1.0f, 100000, 0, evolab::nominalBoneLength(kCell), yaw);
     organism.alive = true;
     evolab::Rng rng(5 + k);
-    organism.finalizeSpawn(rng);
+    organism.finalizeSpawn(evolab::kEntropyRate, rng);
     evolab::initializeArticulatedSpawnPose(organism, tank.world, kCell, kHeight, yaw);
     bodies.push_back({organism, -std::sin(angle), -std::cos(angle)});
   }

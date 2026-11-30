@@ -19,11 +19,15 @@ struct CliArgs {
 
   SeedArchetype archetype = SeedArchetype::Camper;
   int camperCount = 60;
+  // --supply X (D141): the world's supply, value units a tick at full sun (default: the seed).
+  float supply = kSunfallSupplySeed;
   float tidePeriodTicks = 0.0f;
   int designWidth = 1280;
   int designHeight = 720;
   float fixedSimHz = 60.0f;
   float visualMaxFps = 60.0f;
+  // The world's entropy rate (D138, --entropy-rate): a per-world setting in (0, 1).
+  float entropyRate = kEntropyRate;
 
   // Session debug log interval in milliseconds (0 = disabled). Writes evo-lab.session.log.
   int debugIntervalMs = 0;

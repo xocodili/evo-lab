@@ -111,7 +111,7 @@ evolab::Organism makeKite(const evolab::BarrenWorld& world, float cx, float cz, 
   evolab::Organism organism =
       evolab::makeCamperOrganism(1, cx, cz, 0.0f, 400, world.tickCount(),
                                  evolab::nominalBoneLength(kCell), yaw);
-  organism.finalizeSpawn(rng);
+  organism.finalizeSpawn(evolab::kEntropyRate, rng);
   evolab::initializeArticulatedSpawnPose(organism, world, kCell, kHeight, yaw);
   float mx = 0.0f;
   float mz = 0.0f;
@@ -154,8 +154,6 @@ struct DebugWorld {
   evolab::harness::FeedbagHarness feedbag;
   static evolab::EnergonConfig energonConfig(const evolab::SimConfig& config) {
     evolab::EnergonConfig e;
-    e.populationScaledRain = true;
-    e.rainPopulationBaseline = config.camperCount;
     e.maxBlobs = std::max(4000, config.camperCount * 100);
     return e;
   }
@@ -169,7 +167,7 @@ struct DebugWorld {
   void step() {
     world.tick();
     const float sun = dayCycle.sunIntensity(world.tickCount());
-    energon.tick(world, sun, kCell, kHeight, static_cast<int>(cells.organisms().size()));
+    energon.tick(world, sun, kCell, kHeight);
     feedbag.supply(cells, energon, kCell, world.tickCount());
     cells.tick(world, energon, kCell, kHeight, sun);
   }
@@ -327,7 +325,7 @@ TEST_CASE("integrity 3: the population reports the first non-finite cell positio
   REQUIRE(cells.organisms().size() >= 2);
   for (int t = 0; t < 5; ++t) {
     world.tick();
-    energon.tick(world, 1.0f, kCell, kHeight, static_cast<int>(cells.organisms().size()));
+    energon.tick(world, 1.0f, kCell, kHeight);
     cells.tick(world, energon, kCell, kHeight, 1.0f);
   }
   CHECK_FALSE(cells.nonFiniteWatch().first().found);
@@ -339,7 +337,7 @@ TEST_CASE("integrity 3: the population reports the first non-finite cell positio
   victim->nodes.back().worldX = std::numeric_limits<float>::quiet_NaN();
   for (int t = 0; t < 20; ++t) {
     world.tick();
-    energon.tick(world, 1.0f, kCell, kHeight, static_cast<int>(cells.organisms().size()));
+    energon.tick(world, 1.0f, kCell, kHeight);
     cells.tick(world, energon, kCell, kHeight, 1.0f);
   }
   const evolab::NonFiniteReport& first = cells.nonFiniteWatch().first();

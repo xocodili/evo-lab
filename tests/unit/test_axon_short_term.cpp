@@ -81,7 +81,7 @@ TEST_CASE("short-term genes are jittered and state is reset", "[axon][stp][part]
   std::uint64_t tick = 0;
   sendFor(axon, evolab::kSignalLevelMax, tick, 100);
   evolab::Rng rng(7);
-  evolab::jitterAxonShortTermGenes(axon, rng);
+  evolab::jitterAxonShortTermGenes(axon, evolab::kEntropyRate, rng);
   REQUIRE(axon.stpResource == 1.0f);
   REQUIRE_FALSE(axon.stpPrimed);
   REQUIRE(axon.stpUse > 0.0f);

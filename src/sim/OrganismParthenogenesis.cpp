@@ -66,8 +66,8 @@ int freeHubSocket(const Organism& organism, std::uint32_t hubId, std::uint8_t fi
 
 // The placenta's build cost: one build step (a cell, a bone and the cord axon), held as
 // structural mass (D55): the flat step cost in the placenta; the cord axon and its bone, each
-// priced by the cord's length (D84, 2026-11-27: kParthenogenesisStepBasalCost x length / 1.26;
-// 16 at the nominal 1.26), in the cord axon.
+// priced by the cord's length (D143, 2026-11-30: stem::lengthBuildCost, each about 14% of a
+// cell's build at the nominal 1.26), in the cord axon.
 float cordBuildCost(float cordLength) {
   return 2.0f * stem::lengthBuildCost(cordLength);
 }
@@ -91,6 +91,8 @@ SkeletonNode placentaCell(const FruitingGenes& factory) {
   placenta.senseConeHalfAngle = factory.placenta.cell.senseConeHalfAngle;
   placenta.senseConeRangeFactor = factory.placenta.cell.senseConeRangeFactor;
   placenta.biteBytesGene = factory.placenta.cell.biteBytes;  // carried, inert (not a mouth)
+  placenta.cellGraceGene = factory.placenta.cell.cellGraceGene;  // D134: its own debt tolerance
+  placenta.selfWeight = factory.placenta.cell.selfWeight;  // D148: every cell alike (D5)
   placenta.energyRegister = factory.placenta.cell.energyRegister;
   // Its socket types (D71): the genome's placenta genes, and the build plan's junctions: the
   // socket its cord ends in and the socket toward the child's first cell, the only cell it feeds
@@ -111,21 +113,21 @@ SkeletonNode placentaCell(const FruitingGenes& factory) {
 // every other cell): kParthenogenesisStepBasalCost x their size (capacity::specialtySize: its
 // sockets, its taste disc, its register slots on the one bond its plan wires, its feed), on top of
 // its step cost and the cord, held as its structure.
-float placentaCapacityCost(const FruitingGenes& factory) {
+float placentaCapacityCost(const FruitingGenes& factory, float entropyRate) {
   const SkeletonNode placenta = placentaCell(factory);
   Genome plan;
   plan.fruiting = factory;
-  return capacity::specialtyBuildCost(placenta,
-                                      capacity::plannedRegisterSlots(plan, 0, placenta));
+  return capacity::specialtyBuildCost(placenta, capacity::plannedRegisterSlots(plan, 0, placenta),
+                                      entropyRate);
 }
 
 // The most the placenta can cost in whole bytes (each fraction rounded up): what must be there
 // before it is built, so the draws of the fractions never decide whether it is built. Its step
 // cost, the cord (by its length) and its capacities (D128).
-std::uint32_t placentaBuildCeiling(const FruitingGenes& factory) {
+std::uint32_t placentaBuildCeiling(const FruitingGenes& factory, float entropyRate) {
   return kParthenogenesisStepBasalCost +
          static_cast<std::uint32_t>(std::ceil(cordBuildCost(factoryCordLength(factory)))) +
-         static_cast<std::uint32_t>(std::ceil(placentaCapacityCost(factory)));
+         static_cast<std::uint32_t>(std::ceil(placentaCapacityCost(factory, entropyRate)));
 }
 // The cord's and the placenta's capacities' structural mass in whole bytes: each cost by
 // stochastic rounding (exact mean), on a stream forked from the pass's by the site, the cord's
@@ -133,13 +135,16 @@ std::uint32_t placentaBuildCeiling(const FruitingGenes& factory) {
 struct PlacentaMass {
   std::uint32_t cord = 0;
   std::uint32_t capacities = 0;
+  // D146: tissue the sac laid down beyond the drawn price (its ceiling's rounding, or a copy that
+  // came out cheaper than the body's own factory genes), held by the placenta as structure.
+  std::uint32_t surplus = 0;
 };
 PlacentaMass drawPlacentaMass(const FruitingGenes& factory, const Rng& rng, std::uint32_t cellId,
-                              std::uint8_t socket) {
+                              std::uint8_t socket, float entropyRate) {
   Rng costRng = rng.fork((static_cast<std::uint64_t>(cellId) << 8) | socket);
   PlacentaMass mass;
   mass.cord = costRng.roundStochastic(cordBuildCost(factoryCordLength(factory)));
-  const float capacities = placentaCapacityCost(factory);
+  const float capacities = placentaCapacityCost(factory, entropyRate);
   mass.capacities = capacities > 0.0f ? costRng.roundStochastic(capacities) : 0u;
   return mass;
 }
@@ -205,8 +210,8 @@ std::uint32_t builtNodeForLocus(const BudState& bud, std::uint32_t locusId) {
 // Move `units` bytes from one cell's store to another's, as a birth transfer: one hop along a
 // wire of `length`, so that wire's hop loss (D86) is lost as entropy on the way.
 std::uint32_t birthTransfer(Organism& organism, SkeletonNode& from, std::vector<std::uint8_t>& to,
-                            std::uint32_t units, float length, Rng& rng) {
-  const float eta = 1.0f - stem::hopLossRate(length);
+                            std::uint32_t units, float length, float entropyRate, Rng& rng) {
+  const float eta = 1.0f - stem::hopLossRate(length, entropyRate);
   units = std::min<std::uint32_t>(units, static_cast<std::uint32_t>(from.store.size()));
   std::vector<std::uint8_t> payload;
   payload.reserve(units);
@@ -299,7 +304,7 @@ struct StepPlan {
 };
 
 // What each plan axon costs to build (D84), a fraction of bytes, for axon bone lengths
-// `lengths`: kParthenogenesisStepBasalCost x length / 1.26, and the bone carrier the step's bone
+// `lengths`: stem::lengthBuildCost (D143), and the bone carrier the step's bone
 // (the plan's rest length) on top. Held as that axon's structural mass once drawn in whole bytes.
 std::vector<float> stepAxonCosts(const StepPlan& plan, const std::vector<float>& lengths) {
   std::vector<float> costs(plan.axons.size(), 0.0f);
@@ -323,7 +328,7 @@ std::uint32_t stepCostCeiling(const std::vector<float>& costs) {
   return total;
 }
 
-StepPlan planNextStep(const Organism& organism, const BudState& bud) {
+StepPlan planNextStep(const Organism& organism, const BudState& bud, float entropyRate) {
   StepPlan plan;
   const StemLocusSpec* next = nextStepLocus(bud);
   if (next == nullptr) {
@@ -424,7 +429,7 @@ StepPlan planNextStep(const Organism& organism, const BudState& bud) {
   {
     const SkeletonNode probe = buildCell(bud.genome, locus, locus.nodeId);
     plan.cost += static_cast<std::uint32_t>(std::ceil(capacity::specialtyBuildCost(
-        probe, capacity::plannedRegisterSlots(bud.genome, locus.nodeId, probe))));
+        probe, capacity::plannedRegisterSlots(bud.genome, locus.nodeId, probe), entropyRate)));
   }
   plan.share = genes != nullptr ? static_cast<std::uint32_t>(
                                       std::lround(std::max(0.0f, genes->startingStore)))
@@ -472,30 +477,31 @@ void resetLedger(SkeletonNode& node) {
 // child's own wiring); their mass moves with them.
 template <typename KeptNode, typename KeptAxon>
 void releaseRemovedTissue(Organism& organism, const std::unordered_set<std::uint32_t>& ids,
-                          KeptNode kept, KeptAxon keptAxon, EnergonField& field, Rng& rng) {
+                          KeptNode kept, KeptAxon keptAxon, EnergonField& field, float entropyRate,
+                          Rng& rng) {
   for (NeuralAxon& axon : organism.neuralAxons) {
     if ((ids.count(axon.srcNodeId) != 0 || ids.count(axon.dstNodeId) != 0) && !keptAxon(axon)) {
-      stem::releaseAxonStructure(organism, axon, field, rng);
+      stem::releaseAxonStructure(organism, axon, field, entropyRate, rng);
     }
   }
   for (SkeletonNode& node : organism.nodes) {
     if (ids.count(node.id) != 0 && !kept(node)) {
-      stem::releaseNodeStructure(organism, node, field, rng);
+      stem::releaseNodeStructure(organism, node, field, entropyRate, rng);
     }
   }
 }
 
 void releaseRemovedTissue(Organism& organism, const std::unordered_set<std::uint32_t>& ids,
-                          EnergonField& field, Rng& rng) {
+                          EnergonField& field, float entropyRate, Rng& rng) {
   releaseRemovedTissue(
       organism, ids, [](const SkeletonNode&) { return false; },
-      [](const NeuralAxon&) { return false; }, field, rng);
+      [](const NeuralAxon&) { return false; }, field, entropyRate, rng);
 }
 
 // The child: its live cells (with their stores, under their locus ids), the plan's bones among
 // them, the bud's axons among them, its own genes and root.
 Organism makeChild(const Organism& parent, const BudState& bud, std::uint32_t childId,
-                   std::uint64_t simTick, Rng& rng) {
+                   std::uint64_t simTick, float entropyRate, Rng& rng) {
   Organism child;
   child.id = childId;
   child.createdAtTick = simTick;
@@ -545,7 +551,7 @@ Organism makeChild(const Organism& parent, const BudState& bud, std::uint32_t ch
   const float frameTurn = childFrameTurn(parent, bud);
   const float yawSource =
       parent.kinematicsBirthApplied_ ? parent.bodyDynamics.rootWorldYaw : parent.heading;
-  child.heading = chaosJitterHeading(normalizeAngle(yawSource + frameTurn), rng);
+  child.heading = chaosJitterHeading(normalizeAngle(yawSource + frameTurn), entropyRate, rng);
   child.linkFrameYaw = normalizeAngle(child.heading);
   // The child's bones are its axons (moved below with their bone genes: each is written in its
   // source cell's local frame, D98, so it moves unchanged; only the cells' frames are re-based).
@@ -616,8 +622,19 @@ Organism makeChild(const Organism& parent, const BudState& bud, std::uint32_t ch
 
 }  // namespace
 
-std::uint32_t placentaBuildBytes(const FruitingGenes& factory) {
-  return placentaBuildCeiling(factory);
+std::uint32_t placentaBuildBytes(const FruitingGenes& factory, float entropyRate) {
+  return placentaBuildCeiling(factory, entropyRate);
+}
+
+float placentaUpkeepPerTick(const FruitingGenes& factory, float entropyRate) {
+  // The placenta cell as its factory genes build it, priced as every cell is (D125, D128): its
+  // basal with its specialties' rent, its sense, and the register its plan wires.
+  const SkeletonNode placenta = placentaCell(factory);
+  Genome plan;
+  plan.fruiting = factory;
+  const std::size_t slots = capacity::plannedRegisterSlots(plan, 0, placenta);
+  return stem::cellBasalPerTick(placenta, entropyRate) + capacity::senseCostPerTick(placenta) +
+         static_cast<float>(slots) * registerSlotUpkeepPerTick(entropyRate);
 }
 
 // --- Legacy validity checks -----------------------------------------------------------------
@@ -748,7 +765,7 @@ bool budSiteEligible(const Organism& organism, const SkeletonNode& cell, std::ui
 // layout (2026-11-27 (e), point 5b).
 // A new cell the copy could not seat (no socket with room, D67) dooms the bud (D99, Q24):
 // `unseated` is set and the bud, once built, dies in the next pass (tickParthenogenesisPass).
-Genome budGenome(Organism& organism, std::uint32_t cellId, Rng& rng,
+Genome budGenome(Organism& organism, std::uint32_t cellId, float entropyRate, Rng& rng,
                  const ParthenogenesisPassOptions& options, const PlacentaPlan& placenta,
                  bool& unseated) {
   SkeletonNode* cell = organism.findNode(cellId);
@@ -768,7 +785,10 @@ Genome budGenome(Organism& organism, std::uint32_t cellId, Rng& rng,
   // The budding cell's own plan (D123), not the organism's: a grafted cell buds its donor's.
   GenomeCopyReport report;
   const Genome& source = *organism.findNode(cellId)->plan;
-  Genome genome = copyGenomeWithEntropy(source, rng, options.copyRates, placenta, &report);
+  // The copy's entropy: the world's (D138), unless a test overrides it.
+  const GenomeCopyRates rates =
+      options.copyRates.has_value() ? *options.copyRates : worldCopyRates(entropyRate);
+  Genome genome = copyGenomeWithEntropy(source, rng, rates, placenta, &report);
   // Its lineage (D129): one generation on from the budding cell's plan, that plan its parent; its
   // own world id is given by the world's identity pass (Identity.hpp).
   genome.lineage = PlanLineage{source.lineage.generation + 1, 0, source.lineage.planId};
@@ -806,7 +826,8 @@ void placeBudAt(Organism& organism, std::uint32_t hubId, std::uint8_t socket, Ge
   SkeletonNode placenta = placentaCell(factory);
   placenta.id = organism.freshNodeId();
   // Its step cost and its capacities (D128), held as its structural mass (D55).
-  stem::bookCellStructure(placenta, kParthenogenesisStepBasalCost + mass.capacities);
+  stem::bookCellStructure(placenta,
+                          kParthenogenesisStepBasalCost + mass.capacities + mass.surplus);  // D146
   placenta.plan = bud.plan;  // built from the bud's plan, it carries it (D123)
   // It counts from its cord (D98): its socket 0 faces the hub, back along the cord, in the bud
   // genome's hand. So the plan's sockets (cord 0, the feed socket its plan gives, D122) are its
@@ -867,7 +888,8 @@ bool budInitiationEligible(const Organism& organism, const SkeletonNode& compute
 }
 
 bool initiateBud(Organism& organism, std::uint32_t computerId, float cellSize,
-                 std::uint64_t simTick, Rng& rng, const ParthenogenesisPassOptions& options) {
+                 std::uint64_t simTick, float entropyRate, Rng& rng,
+                 const ParthenogenesisPassOptions& options) {
   SkeletonNode* hub = organism.findNode(computerId);
   if (!liveCell(hub) || organism.nodes.size() + 1 >= kOrganismCellCeiling) {
     return false;
@@ -882,7 +904,7 @@ bool initiateBud(Organism& organism, std::uint32_t computerId, float cellSize,
     return false;
   }
   bool unseated = false;
-  Genome genome = budGenome(organism, computerId, rng, options,
+  Genome genome = budGenome(organism, computerId, entropyRate, rng, options,
                             PlacentaPlan{true, static_cast<std::uint8_t>(slot)}, unseated);
   if (genome.morphology.loci.empty()) {
     return false;
@@ -897,11 +919,12 @@ bool initiateBud(Organism& organism, std::uint32_t computerId, float cellSize,
   // Test-only start: the hub pays the build cost directly, held as structural mass (D55), priced
   // by the bud genome's cord length (D84) and its placenta's capacities (D128); the most it can
   // cost must be there.
-  if (hub->store.size() < placentaBuildCeiling(genome.fruiting)) {
+  if (hub->store.size() < placentaBuildCeiling(genome.fruiting, entropyRate)) {
     return false;
   }
   const PlacentaMass mass =
-      drawPlacentaMass(genome.fruiting, rng, computerId, static_cast<std::uint8_t>(slot));
+      drawPlacentaMass(genome.fruiting, rng, computerId, static_cast<std::uint8_t>(slot),
+                       entropyRate);
   if (!stem::tryBuildFromCell(organism, *hub,
                               kParthenogenesisStepBasalCost + mass.cord + mass.capacities)) {
     return false;
@@ -914,22 +937,27 @@ bool initiateBud(Organism& organism, std::uint32_t computerId, float cellSize,
 bool tryBuildPlacentaFromSac(Organism& organism, std::size_t sacIndex, const BarrenWorld& world,
                              float cellSize, std::uint64_t simTick, Rng& rng,
                              const ParthenogenesisPassOptions& options) {
+  const float entropyRate = world.entropyRate();  // the world's (D138)
   if (sacIndex >= organism.sacs.size()) {
     return false;
   }
   const BudSac& sac = organism.sacs[sacIndex];
   const SkeletonNode* cell = organism.findNode(sac.cellId);
-  // The most the placenta can cost by the body's factory genes (D84: its cord length; D128: its
-  // capacities) must be in the sac; the bud genome's own are priced below, after the copy.
-  if (sac.store.size() < placentaBuildCeiling(organism.fruiting) || !liveCell(cell) ||
+  // The most the placenta can cost by the budding cell's own factory genes (D123: its plan's; D84:
+  // its cord length; D128: its capacities) must be in the sac, as tissue laid down and loose bytes
+  // (D146); the bud genome's own are priced below, after the copy.
+  const std::uint64_t held = sac.built + sac.store.size();
+  if (!liveCell(cell) ||
+      held < placentaBuildCeiling(cellFruitingGenes(organism, *cell), entropyRate) ||
       organism.nodes.size() + 1 >= kOrganismCellCeiling ||
       !budSiteEligible(organism, *cell, sac.socket, world, cellSize,
-                       placentaBoneLength(organism))) {
+                       placentaBoneLength(organism, *cell))) {
     return false;
   }
   bool unseated = false;
   Genome genome =
-      budGenome(organism, sac.cellId, rng, options, PlacentaPlan{true, sac.socket}, unseated);
+      budGenome(organism, sac.cellId, entropyRate, rng, options, PlacentaPlan{true, sac.socket},
+                unseated);
   if (genome.morphology.loci.empty()) {
     return false;
   }
@@ -942,24 +970,29 @@ bool tryBuildPlacentaFromSac(Organism& organism, std::size_t sacIndex, const Bar
     return false;
   }
   // Priced by that cord length (D84) and the placenta's capacities (D128): the most it can cost
-  // must be in the sac.
-  if (sac.store.size() < placentaBuildCeiling(genome.fruiting)) {
+  // must be in the sac (tissue and loose bytes, D146).
+  if (held < placentaBuildCeiling(genome.fruiting, entropyRate)) {
     return false;
   }
-  const PlacentaMass mass = drawPlacentaMass(genome.fruiting, rng, sac.cellId, sac.socket);
-  const std::size_t buildCost = kParthenogenesisStepBasalCost + mass.cord + mass.capacities;
-  // The sac's build cost becomes the placenta's and the cord's structure; the rest is the
-  // placenta's store.
+  PlacentaMass mass =
+      drawPlacentaMass(genome.fruiting, rng, sac.cellId, sac.socket, entropyRate);
+  const std::uint64_t buildCost = kParthenogenesisStepBasalCost + mass.cord + mass.capacities;
+  // D146: the tissue the sac laid down is the placenta and its cord; loose bytes make up any
+  // shortfall, and tissue beyond the price stays the placenta's structure. The rest of the loose
+  // bytes is the placenta's store.
   BudSac taken = std::move(organism.sacs[sacIndex]);
   organism.sacs.erase(organism.sacs.begin() + static_cast<std::ptrdiff_t>(sacIndex));
-  std::vector<std::uint8_t> rest(taken.store.begin() + static_cast<std::ptrdiff_t>(buildCost),
+  const std::uint64_t fromStore = buildCost > taken.built ? buildCost - taken.built : 0;
+  mass.surplus = static_cast<std::uint32_t>(taken.built > buildCost ? taken.built - buildCost : 0);
+  std::vector<std::uint8_t> rest(taken.store.begin() + static_cast<std::ptrdiff_t>(fromStore),
                                  taken.store.end());
   placeBudAt(organism, taken.cellId, taken.socket, std::move(genome), cellSize, simTick,
              std::move(rest), mass, unseated);
   return true;
 }
 
-int settleBudSacs(Organism& organism, EnergonField& field, std::uint64_t simTick, Rng& rng) {
+int settleBudSacs(Organism& organism, EnergonField& field, std::uint64_t simTick,
+                  float entropyRate, Rng& rng) {
   // An unfed sac no longer decays by a rule of its own (forgetTicks): it leaks away (D70,
   // stem::push). Only a sac whose cell or socket is gone is dissolved here.
   (void)simTick;
@@ -970,7 +1003,7 @@ int settleBudSacs(Organism& organism, EnergonField& field, std::uint64_t simTick
     const bool gone = !liveCell(cell) || !socketEmpty(organism, sac.cellId, sac.socket) ||
                       cell->socketTypes[sac.socket] != SocketType::BudSite;
     if (gone) {
-      stem::releaseSac(organism, i, field, rng);
+      stem::releaseSac(organism, i, field, entropyRate, rng);
       ++released;
     }
   }
@@ -983,12 +1016,14 @@ int settleBudSacs(Organism& organism, EnergonField& field, std::uint64_t simTick
 
 // --- 3. Provisioning and build --------------------------------------------------------------
 
-std::uint32_t nextBuildStepNeed(const Organism& organism, const BudState& bud) {
-  const StepPlan plan = planNextStep(organism, bud);
+std::uint32_t nextBuildStepNeed(const Organism& organism, const BudState& bud,
+                                float entropyRate) {
+  const StepPlan plan = planNextStep(organism, bud, entropyRate);
   return plan.valid ? plan.cost + plan.share : 0;
 }
 
-bool tryBuildStep(Organism& organism, std::size_t budIndex, Rng& rng, bool* blocked) {
+bool tryBuildStep(Organism& organism, std::size_t budIndex, float entropyRate, Rng& rng,
+                  bool* blocked) {
   if (blocked != nullptr) {
     *blocked = false;
   }
@@ -1000,7 +1035,7 @@ bool tryBuildStep(Organism& organism, std::size_t budIndex, Rng& rng, bool* bloc
   if (!liveCell(placenta)) {
     return false;
   }
-  const StepPlan plan = planNextStep(organism, bud);
+  const StepPlan plan = planNextStep(organism, bud, entropyRate);
   if (!plan.valid || placenta->store.size() < plan.cost + plan.share ||
       organism.nodes.size() + 1 >= kOrganismCellCeiling ||
       organism.neuralAxons.size() + plan.axons.size() > kOrganismAxonCeiling) {
@@ -1196,7 +1231,7 @@ bool tryBuildStep(Organism& organism, std::size_t budIndex, Rng& rng, bool* bloc
   // size (capacity::specialtySize, the register the plan wires), on top of the cell's own step
   // cost.
   const float capacityCost = capacity::specialtyBuildCost(
-      cell, capacity::plannedRegisterSlots(bud.genome, locus.nodeId, cell));
+      cell, capacity::plannedRegisterSlots(bud.genome, locus.nodeId, cell), entropyRate);
   if (placenta->store.size() <
       stepCostCeiling(axonCosts) + static_cast<std::uint32_t>(std::ceil(capacityCost)) + plan.share) {
     return false;
@@ -1220,7 +1255,8 @@ bool tryBuildStep(Organism& organism, std::size_t budIndex, Rng& rng, bool* bloc
   stem::tryBuildFromCell(organism, *placenta, cost);
   // The cell and its capacities (D125), held as its structural mass (D55).
   stem::bookCellStructure(cell, kParthenogenesisStepBasalCost + capacityMass);
-  cell.ledgerBirthIn = birthTransfer(organism, *placenta, cell.store, plan.share, feedLength, rng);
+  cell.ledgerBirthIn =
+      birthTransfer(organism, *placenta, cell.store, plan.share, feedLength, entropyRate, rng);
   cell.storeBytesPriorTick = cell.store.size();
   // The step as the trial grew it, in plan order (each axon a fresh id of this body; its
   // structural mass the cost it was priced at).
@@ -1244,6 +1280,7 @@ BudReleaseResult releaseBud(Organism& parent, std::size_t budIndex, std::vector<
                             EnergonField& field, const BarrenWorld& world, float cellSize,
                             float heightScale, std::uint64_t simTick,
                             std::uint32_t& nextOrganismId, Rng& rng, Rng* tissueRng) {
+  const float entropyRate = world.entropyRate();  // the world's (D138)
   BudReleaseResult result;
   // Structural mass released here draws on its own stream when the pass gives one, so the bud's
   // own draws (heading, cut) are those it had before structure was booked.
@@ -1266,9 +1303,9 @@ BudReleaseResult releaseBud(Organism& parent, std::size_t budIndex, std::vector<
   const bool viable = planComplete && placentaAlive && hasFourTypes(parent, &budCells, nullptr);
 
   if (viable) {
-    Organism child = makeChild(parent, bud, nextOrganismId, simTick, rng);
+    Organism child = makeChild(parent, bud, nextOrganismId, simTick, entropyRate, rng);
     // The cut between the parent and the placenta: passive, fails at the world entropy rate.
-    result.cutFailed = rng.chance(kAbscissionFailRate);
+    result.cutFailed = rng.chance(abscissionFailRate(entropyRate));
     if (result.cutFailed) {
       // Failed cut: a colony (2026-11-26, Paul; supersedes D28's dead-placenta outcome). Nothing
       // is released. The placenta stays alive as living tissue, the cord stays a one-way
@@ -1304,9 +1341,9 @@ BudReleaseResult releaseBud(Organism& parent, std::size_t budIndex, std::vector<
     // (its live neighbour is the hub). The cut below then only removes a dead placenta.
     std::vector<std::uint32_t> dying(budCells.begin(), budCells.end());
     std::sort(dying.begin(), dying.end());
-    stem::killCells(parent, dying, field, rng);
+    stem::killCells(parent, dying, field, entropyRate, rng);
     if (SkeletonNode* placenta = parent.findNode(bud.placentaNodeId); liveCell(placenta)) {
-      stem::killCell(parent, *placenta, field, rng);
+      stem::killCell(parent, *placenta, field, entropyRate, rng);
     }
   }
   // The bud's cells (moved or dead) leave the parent with every axon and bone on them, including
@@ -1325,14 +1362,14 @@ BudReleaseResult releaseBud(Organism& parent, std::size_t budIndex, std::vector<
              (loose || (axon.uncappedNodeId == 0 && budCells.count(axon.srcNodeId) != 0 &&
                         budCells.count(axon.dstNodeId) != 0 && liveCell(src) && liveCell(dst)));
     };
-    releaseRemovedTissue(parent, budCells, movedCell, movedAxon, field, tissue);
+    releaseRemovedTissue(parent, budCells, movedCell, movedAxon, field, entropyRate, tissue);
   }
   eraseNodesAndEdges(parent, budCells);
 
   // The cut between the parent and the placenta: passive, fails at the world entropy rate (a
   // viable bud drew it above). With no live child the outcome is the same either way.
   if (!viable) {
-    result.cutFailed = rng.chance(kAbscissionFailRate);
+    result.cutFailed = rng.chance(abscissionFailRate(entropyRate));
   }
   std::unordered_set<std::uint32_t> placentaOnly{bud.placentaNodeId};
   if (viable || !result.cutFailed) {
@@ -1340,7 +1377,7 @@ BudReleaseResult releaseBud(Organism& parent, std::size_t budIndex, std::vector<
     // neighbour, so its whole store bursts into the field as food).
     for (NeuralAxon& axon : parent.neuralAxons) {
       if (axon.srcNodeId == bud.placentaNodeId || axon.dstNodeId == bud.placentaNodeId) {
-        stem::releaseAxonStructure(parent, axon, field, tissue);
+        stem::releaseAxonStructure(parent, axon, field, entropyRate, tissue);
       }
     }
     parent.neuralAxons.erase(
@@ -1351,7 +1388,7 @@ BudReleaseResult releaseBud(Organism& parent, std::size_t budIndex, std::vector<
                        }),
         parent.neuralAxons.end());
     if (SkeletonNode* placenta = parent.findNode(bud.placentaNodeId); liveCell(placenta)) {
-      stem::killCell(parent, *placenta, field, rng);
+      stem::killCell(parent, *placenta, field, entropyRate, rng);
     }
   }
   // No dead placenta is left on the parent (D45): the host reabsorbs it (node, cord bone and
@@ -1359,7 +1396,7 @@ BudReleaseResult releaseBud(Organism& parent, std::size_t budIndex, std::vector<
   // died before this call (starved, or killed above with a non-viable bud) already passed what
   // it could up the cord (D35 death recycling) when it died. Its structural mass and its cord's
   // go into the water (D55).
-  releaseRemovedTissue(parent, placentaOnly, field, tissue);
+  releaseRemovedTissue(parent, placentaOnly, field, entropyRate, tissue);
   eraseNodesAndEdges(parent, placentaOnly);
   parent.kinematicsSkeletonScratchValid_ = false;
   return result;
@@ -1431,10 +1468,29 @@ void assignRootAndComputer(Organism& organism) {
 
 }  // namespace
 
+void EndedOrganismBooks::takeFrom(Organism& organism) {
+  entropy += organism.ledgerEntropy;
+  toField += organism.ledgerReleasedToField;
+  endowment += organism.ledgerEndowment;
+  fromField += organism.ledgerFromField;
+  organism.ledgerEntropy = 0;
+  organism.ledgerReleasedToField = 0;
+  organism.ledgerEndowment = 0;
+  organism.ledgerFromField = 0;
+}
+
+void EndedOrganismBooks::add(const EndedOrganismBooks& other) {
+  entropy += other.entropy;
+  toField += other.toField;
+  endowment += other.endowment;
+  fromField += other.fromField;
+}
+
 int reabsorbDeadColonyPlacentas(Organism& organism, std::vector<Organism>& newborns,
                                 const BarrenWorld& world, float cellSize, float heightScale,
                                 std::uint64_t simTick, std::uint32_t& nextOrganismId,
-                                EnergonField& field, Rng& rng) {
+                                EnergonField& field, Rng& rng, EndedOrganismBooks& ended) {
+  const float entropyRate = world.entropyRate();  // the world's (D138)
   // A colony placenta: an undifferentiated cell at the end of a cord that is no bud's. Dead, it
   // already passed what it could to its live neighbours (D35) when it died; the host now removes
   // it with its bones and axons (D45).
@@ -1451,11 +1507,11 @@ int reabsorbDeadColonyPlacentas(Organism& organism, std::vector<Organism>& newbo
   if (dead.empty()) {
     return 0;
   }
-  releaseRemovedTissue(organism, dead, field, rng);
+  releaseRemovedTissue(organism, dead, field, entropyRate, rng);
   eraseNodesAndEdges(organism, dead);
   // The placenta held the two bodies together.
   const int split = splitBodyIntoPieces(organism, newborns, world, cellSize, heightScale, simTick,
-                                        nextOrganismId, field, rng,
+                                        nextOrganismId, field, rng, ended,
                                         OrganismOrigin::ColonySeparation);
   organism.kinematicStateStale_ = true;
   assignRootAndComputer(organism);
@@ -1466,7 +1522,9 @@ int reabsorbDeadColonyPlacentas(Organism& organism, std::vector<Organism>& newbo
 int splitBodyIntoPieces(Organism& organism, std::vector<Organism>& newborns,
                         const BarrenWorld& world, float cellSize, float heightScale,
                         std::uint64_t simTick, std::uint32_t& nextOrganismId,
-                        EnergonField& field, Rng& rng, OrganismOrigin kind) {
+                        EnergonField& field, Rng& rng, EndedOrganismBooks& ended,
+                        OrganismOrigin kind) {
+  const float entropyRate = world.entropyRate();  // the world's (D138)
   // A body in two pieces is two bodies: every piece without the root leaves as an organism of
   // its own, with the cells (stores, ledgers, genes), bones and axons it holds and the organism
   // genes of the body. Axons between pieces (none: an axon is a bone, so it would join them)
@@ -1474,7 +1532,9 @@ int splitBodyIntoPieces(Organism& organism, std::vector<Organism>& newborns,
   // discarded (its stores went with its deaths).
   // Any split ends the old organism (D129, Paul 2026-11-29): every piece that goes on, the root's
   // included, is a new organism with a new id, in piece order (no piece privileged), recording
-  // the organism it came from, how and when. A body that only sheds dead tissue goes on as itself.
+  // the organism it came from, how and when, and starting its own books (its createdAtTick, the
+  // cumulative ledgers, its offspring count; the old organism's books go to `ended`, the world
+  // ledger's). A body that only sheds dead tissue goes on as itself.
   int split = 0;
   const std::vector<std::vector<std::uint32_t>> pieces = bodyPieces(organism);
   if (pieces.size() <= 1) {
@@ -1528,7 +1588,7 @@ int splitBodyIntoPieces(Organism& organism, std::vector<Organism>& newborns,
         part.sacs.clear();
         for (std::size_t i = organism.sacs.size(); i-- > 0;) {
           if (ids.count(organism.sacs[i].cellId) != 0) {
-            stem::releaseSac(organism, i, field, rng);
+            stem::releaseSac(organism, i, field, entropyRate, rng);
           }
         }
       }
@@ -1540,7 +1600,7 @@ int splitBodyIntoPieces(Organism& organism, std::vector<Organism>& newborns,
         // Dead tissue only: nothing leaves, and its structural mass goes into the water (D55).
         // Since dead cells are deleted the tick they die this is only a colony's piece cut off
         // in the tick its cells died.
-        releaseRemovedTissue(organism, ids, field, rng);
+        releaseRemovedTissue(organism, ids, field, entropyRate, rng);
       }
       eraseNodesAndEdges(organism, ids);
       if (!anyLive) {
@@ -1564,6 +1624,10 @@ int splitBodyIntoPieces(Organism& organism, std::vector<Organism>& newborns,
     organism.parentOrganismId = oldId;
     organism.origin = kind;
     organism.originTick = simTick;
+    // Reset alike (D129: no piece privileged), as every other piece above.
+    organism.createdAtTick = simTick;
+    organism.offspringSpawnedCount = 0;
+    ended.takeFrom(organism);
   }
   assignRootAndComputer(organism);
   organism.kinematicsSkeletonScratchValid_ = false;
@@ -1579,6 +1643,7 @@ ReproductionPassReport tickParthenogenesisPass(std::vector<Organism>& population
                                                std::uint64_t simTick,
                                                std::uint32_t& nextOrganismId,
                                                const ParthenogenesisPassOptions& options) {
+  const float entropyRate = world.entropyRate();  // the world's (D138)
   ReproductionPassReport report;
   std::int64_t energyBefore = 0;
   for (const Organism& organism : population) {
@@ -1609,7 +1674,7 @@ ReproductionPassReport tickParthenogenesisPass(std::vector<Organism>& population
         continue;
       }
       bool stepBlocked = false;
-      report.buildSteps += tryBuildStep(organism, b, rng, &stepBlocked) ? 1 : 0;
+      report.buildSteps += tryBuildStep(organism, b, entropyRate, rng, &stepBlocked) ? 1 : 0;
       report.buildStepsBlocked += stepBlocked ? 1 : 0;
       if (budPlanComplete(organism.buds[b])) {
         const BudReleaseResult released = releaseBud(organism, b, newborns, field, world, cellSize,
@@ -1630,12 +1695,12 @@ ReproductionPassReport tickParthenogenesisPass(std::vector<Organism>& population
     // in pieces, each piece without the root leaves as an organism.
     report.coloniesSplit += reabsorbDeadColonyPlacentas(organism, newborns, world, cellSize,
                                                         heightScale, simTick, nextOrganismId,
-                                                        field, tissueRng);
+                                                        field, tissueRng, report.endedBooks);
 
     // Bud sacs (push v2): a sac whose socket is no longer empty or whose cell is gone is dissolved
     // (an unfed one leaks away, D70, stem::push); a sac that holds the placenta's build cost at an
     // eligible site builds the placenta there.
-    report.sacsDecayed += settleBudSacs(organism, field, simTick, tissueRng);
+    report.sacsDecayed += settleBudSacs(organism, field, simTick, entropyRate, tissueRng);
     {
       Rng initRng = world.random().stream(engine::core::random::derive(
           engine::core::random::derive(organism.id, kChaosSaltParthenogenesis), kSaltInitiation));
@@ -1655,7 +1720,8 @@ ReproductionPassReport tickParthenogenesisPass(std::vector<Organism>& population
         }
       }
       for (std::uint32_t id : starters) {
-        report.budsStarted += initiateBud(organism, id, cellSize, simTick, initRng, options) ? 1 : 0;
+        report.budsStarted +=
+            initiateBud(organism, id, cellSize, simTick, entropyRate, initRng, options) ? 1 : 0;
       }
     }
     for (const NeuralAxon& axon : organism.neuralAxons) {
@@ -1664,7 +1730,7 @@ ReproductionPassReport tickParthenogenesisPass(std::vector<Organism>& population
       }
     }
     for (const BudSac& sac : organism.sacs) {
-      report.sacUnits += sac.store.size();
+      report.sacUnits += sac.store.size() + sac.built;  // with its tissue (D146)
     }
   }
 
@@ -1675,6 +1741,7 @@ ReproductionPassReport tickParthenogenesisPass(std::vector<Organism>& population
   for (const Organism& child : newborns) {
     energyAfter += organismEnergy(child);
   }
+  energyAfter += report.endedBooks.energy();
   report.energyDrift = energyAfter - energyBefore;
 
   for (Organism& child : newborns) {
@@ -1696,6 +1763,7 @@ TissueDisposalPassReport disposeDeadTissuePass(std::vector<Organism>& population
                                                std::uint64_t simTick,
                                                std::uint32_t& nextOrganismId) {
   TissueDisposalPassReport report;
+  const float entropyRate = world.entropyRate();  // the world's (D138)
   std::int64_t energyBefore = 0;
   for (const Organism& organism : population) {
     energyBefore += organismEnergy(organism);
@@ -1706,8 +1774,8 @@ TissueDisposalPassReport disposeDeadTissuePass(std::vector<Organism>& population
       continue;
     }
     Rng rng = world.random().stream(engine::core::random::derive(organism.id, kSaltTissueDisposal));
-    report.axonsPruned += stem::pruneAxons(organism, field, rng);
-    const stem::DisposalReport disposed = stem::disposeDeadCells(organism, field, rng);
+    report.axonsPruned += stem::pruneAxons(organism, field, entropyRate, rng);
+    const stem::DisposalReport disposed = stem::disposeDeadCells(organism, field, entropyRate, rng);
     report.cellsRemoved += disposed.cellsRemoved;
     report.axonsFreed += disposed.axonsFreed;
     report.axonsRemoved += disposed.axonsRemoved;
@@ -1719,7 +1787,8 @@ TissueDisposalPassReport disposeDeadTissuePass(std::vector<Organism>& population
     }
     if (organism.nodes.size() > 1) {
       report.piecesSplit += splitBodyIntoPieces(organism, pieces, world, cellSize, heightScale,
-                                                simTick, nextOrganismId, field, rng);
+                                                simTick, nextOrganismId, field, rng,
+                                                report.endedBooks);
     }
   }
   std::int64_t energyAfter = 0;
@@ -1730,6 +1799,7 @@ TissueDisposalPassReport disposeDeadTissuePass(std::vector<Organism>& population
     energyAfter += organismEnergy(piece);
     population.push_back(std::move(piece));
   }
+  energyAfter += report.endedBooks.energy();
   report.energyDrift = energyAfter - energyBefore;
   return report;
 }

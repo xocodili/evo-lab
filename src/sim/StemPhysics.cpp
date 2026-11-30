@@ -8,6 +8,7 @@
 #include "sim/NeuralAxon.hpp"
 #include "sim/Capacities.hpp"
 #include "sim/NeuronSignal.hpp"
+#include "sim/OrganismParthenogenesis.hpp"
 #include "sim/StemPhysicsConstants.hpp"
 #include "sim/AxonBones.hpp"
 #include "sim/GrowthPlacement.hpp"
@@ -18,6 +19,7 @@
 #include <array>
 #include <cmath>
 #include <limits>
+#include <numbers>
 #include <vector>
 
 namespace evolab::stem {
@@ -32,35 +34,42 @@ float boneLengthRatio(float length) {
   return std::max(0.0f, length) / nominalBoneLength(kWorldCellSize);
 }
 
-float lengthPricedCost(float base, float length) {
-  return base * boneLengthRatio(length);
+float frameVolumeShare(float length) {
+  // D143, D147: a bone or axon is a capsule of radius kBoneColliderRadius around its length,
+  // 2 r L + pi r^2; a cell a disc of radius cellColliderRadius(kWorldCellSize), pi R^2
+  // (CollisionRules.hpp). 2D volume is area.
+  const float r = kBoneColliderRadius;
+  const float cellRadius = cellColliderRadius(kWorldCellSize);
+  const float pi = std::numbers::pi_v<float>;
+  const float capsule = 2.0f * r * std::max(0.0f, length) + pi * r * r;
+  return capsule / (pi * cellRadius * cellRadius);
 }
 
 float lengthBuildCost(float length) {
-  return lengthPricedCost(static_cast<float>(kParthenogenesisStepBasalCost), length);
+  // D143: volume for volume against a cell's build.
+  return static_cast<float>(kParthenogenesisStepBasalCost) * frameVolumeShare(length);
 }
 
-float axonRentPerTick(const NeuralAxon& axon) {
-  return static_cast<float>(kAxonTransitBasalCostPerTick) * boneLengthRatio(axonBoneLength(axon));
+float axonRentPerTick(const NeuralAxon& axon, float entropyRate) {
+  // D147: the structure rule, the entropy dial's share of a cell's basal per cell's worth of
+  // volume (was D132's entropy rate x basal x length / 1.26); the world's rate (D138).
+  return entropyRate * static_cast<float>(kStemCellBasalCostPerTick) *
+         frameVolumeShare(axonBoneLength(axon));
 }
 
-float axonGraceBytes(const NeuralAxon& axon) {
-  return static_cast<float>(kNeuronBasalGraceTicks) * axonRentPerTick(axon) *
-         std::max(0.0f, axon.upkeepGraceGene);
+float hopLossRate(float length, float entropyRate) {
+  return std::min(1.0f, conversionLossRate(entropyRate) * boneLengthRatio(length));
 }
 
-float hopLossRate(float length) {
-  return std::min(1.0f, kConversionLossRate * boneLengthRatio(length));
+float socketRentPerTick(const SkeletonNode& node, float entropyRate) {
+  return static_cast<float>(node.socketTypes.size()) * entropyRate;
 }
 
-float socketRentPerTick(const SkeletonNode& node) {
-  return static_cast<float>(node.socketTypes.size()) * kEntropyRate;
-}
-
-float cellBasalPerTick(const SkeletonNode& node) {
+float cellBasalPerTick(const SkeletonNode& node, float entropyRate) {
   // With the rent of its capacities that are basal (D125, D126: its sockets, gape, resistance
   // receptor, flagella; capacity::specialtyRentPerTick, which alone decides what a cell has).
-  return static_cast<float>(kStemCellBasalCostPerTick) + capacity::specialtyRentPerTick(node);
+  return static_cast<float>(kStemCellBasalCostPerTick) +
+         capacity::specialtyRentPerTick(node, entropyRate);
 }
 
 namespace {
@@ -73,15 +82,27 @@ bool isCell(const SkeletonNode& node) {
 
 float clamp01f(float v) { return std::clamp(v, 0.0f, 1.0f); }
 
-float jitterSigned(float value, Rng& rng) {
-  return value + rng.range(-kSignedGeneJitter, kSignedGeneJitter);
+float jitterSigned(float value, float entropyRate, Rng& rng) {
+  const float jitter = signedGeneJitter(entropyRate);
+  return value + rng.range(-jitter, jitter);
 }
 
-// The delivered byte relative to the axon's own recent mean (no fixed decode centre).
-float signalDeviation(const NeuralAxon& axon) {
-  const auto byte = static_cast<float>(axon.lastReceived.byte);
-  const float baseline = axon.preMeanPrimed ? axon.preMean : byte;
+// A level relative to its own recent mean (no fixed decode centre); no mean yet reads 0.
+float levelDeviation(std::uint8_t level, float recentMean, bool primed) {
+  const auto byte = static_cast<float>(level);
+  const float baseline = primed ? recentMean : byte;
   return (byte - baseline) / static_cast<float>(kSignalLevelMax);
+}
+
+// The delivered byte relative to the axon's own recent mean.
+float signalDeviation(const NeuralAxon& axon) {
+  return levelDeviation(axon.lastReceived.byte, axon.preMean, axon.preMeanPrimed);
+}
+
+// D148: the cell's own state byte (the level it last emitted) relative to its own recent mean,
+// read exactly as a receiver reads an axon's delivered byte.
+float ownLevelDeviation(const SkeletonNode& node) {
+  return levelDeviation(node.lastEmittedByte, node.selfMean, node.selfMeanPrimed);
 }
 
 // Both ends of a capped axon, if both are live cells.
@@ -98,11 +119,11 @@ bool axonConnected(Organism& organism, const NeuralAxon& axon, SkeletonNode*& sr
 // Fixed per-tick upkeep the cell must pay: its own basal (with its socket rent, D96) plus every
 // inbound connected axon's rent (length-scaled, D86; their means, the whole bytes are drawn in
 // payUpkeep).
-float fixedUpkeepPerTick(const Organism& organism, const SkeletonNode& node) {
-  float upkeep = cellBasalPerTick(node);
+float fixedUpkeepPerTick(const Organism& organism, const SkeletonNode& node, float entropyRate) {
+  float upkeep = cellBasalPerTick(node, entropyRate);
   for (const NeuralAxon& axon : organism.neuralAxons) {
     if (axon.dstNodeId == node.id && axon.uncappedNodeId == 0) {
-      upkeep += axonRentPerTick(axon);
+      upkeep += axonRentPerTick(axon, entropyRate);
     }
   }
   return upkeep;
@@ -135,23 +156,33 @@ void resetAxonLearned(NeuralAxon& axon) {
   axon.transitArrearsTicks = 0;
 }
 
+namespace {
+
+// `units` as the bytes every hot release packs: hot bytes (255) and one partial byte, carrying
+// the units' value (unitsToFieldValue) exactly.
+std::vector<std::uint8_t> hotBytesOfUnits(std::uint64_t units, Rng& rng) {
+  std::uint64_t value = unitsToFieldValue(units, rng);
+  std::vector<std::uint8_t> bytes;
+  while (value >= 255u) {
+    bytes.push_back(255);
+    value -= 255u;
+  }
+  if (value > 0u) {
+    bytes.push_back(static_cast<std::uint8_t>(value));
+  }
+  return bytes;
+}
+
+}  // namespace
+
 void releaseUnitsToFieldAt(Organism& organism, float x, float y, float z, EnergonField& field,
                            std::uint64_t units, Rng& rng) {
   if (units == 0) {
     return;
   }
-  // Value is energy: units carry kStorageUnitFieldValue each. Pack into hot bytes (255) with
-  // one partial byte; the rounding remainder is entropy.
-  const double totalValue = static_cast<double>(units) * kStorageUnitFieldValue;
-  std::vector<std::uint8_t> bytes;
-  double remaining = totalValue;
-  while (remaining >= 255.0) {
-    bytes.push_back(255);
-    remaining -= 255.0;
-  }
-  if (remaining >= 1.0) {
-    bytes.push_back(static_cast<std::uint8_t>(std::floor(remaining)));
-  }
+  // Value is energy: units carry kStorageUnitFieldValue each (unitsToFieldValue), packed into
+  // hot bytes (255) with one partial byte.
+  const std::vector<std::uint8_t> bytes = hotBytesOfUnits(units, rng);
   std::size_t offset = 0;
   while (offset < bytes.size()) {
     const int chunk =
@@ -165,7 +196,6 @@ void releaseUnitsToFieldAt(Organism& organism, float x, float y, float z, Energo
     blob.y = y;
     blob.grounded = true;
     blob.onWet = true;
-    energonAssignGroundedTtl(blob, field.config(), true, 1.0f);
     if (chunk > 1) {
       energonBlobLayoutSegment(blob, kWorldCellSize, rng.range(0.0f, kTwoPi));
     } else {
@@ -174,14 +204,7 @@ void releaseUnitsToFieldAt(Organism& organism, float x, float y, float z, Energo
     field.injectBlob(blob);
     offset += static_cast<std::size_t>(chunk);
   }
-  double releasedValue = 0.0;
-  for (std::uint8_t b : bytes) {
-    releasedValue += b;
-  }
-  const auto releasedUnits = std::min<std::uint64_t>(
-      units, static_cast<std::uint64_t>(std::floor(releasedValue / kStorageUnitFieldValue)));
-  organism.ledgerEntropy += units - releasedUnits;
-  organism.ledgerReleasedToField += releasedUnits;
+  organism.ledgerReleasedToField += units;
 }
 
 void releaseUnitsToField(Organism& organism, SkeletonNode& node, EnergonField& field,
@@ -218,7 +241,8 @@ void axonReleasePoint(const Organism& organism, const NeuralAxon& axon, float& x
 // proportion to its bandwidth until its own bandwidth, its sender's store or its receiver's
 // room runs out, and the others keep rising; so no neighbour gets first claim and only what
 // truly cannot be passed is left for the field. Each passed byte pays the hop loss as entropy.
-void recycleDyingStores(Organism& organism, const std::vector<SkeletonNode*>& dying, Rng& rng) {
+void recycleDyingStores(Organism& organism, const std::vector<SkeletonNode*>& dying,
+                        float entropyRate, Rng& rng) {
   const auto isDying = [&](const SkeletonNode* node) {
     return std::find(dying.begin(), dying.end(), node) != dying.end();
   };
@@ -401,7 +425,7 @@ void recycleDyingStores(Organism& organism, const std::vector<SkeletonNode*>& dy
     }
     SkeletonNode& to = *toOf[k];
     // The hop loss of this wire's length (D86).
-    const float eta = 1.0f - hopLossRate(axonBoneLength(organism.neuralAxons[k]));
+    const float eta = 1.0f - hopLossRate(axonBoneLength(organism.neuralAxons[k]), entropyRate);
     const std::uint32_t delivered = std::min<std::uint32_t>(
         carried, rng.roundStochastic(static_cast<float>(carried) * eta));
     organism.ledgerEntropy += carried - delivered;
@@ -417,27 +441,29 @@ void recycleDyingStores(Organism& organism, const std::vector<SkeletonNode*>& dy
 
 // --- Genes ----------------------------------------------------------------------------------
 
-void seedGenes(Organism& organism, Rng& rng) {
-  organism.eligibilityTicks = chaosJitterFloat(kEligibilityTicksSeed, rng);
-  organism.forgetTicks = chaosJitterFloat(kForgetTicksSeed, rng);
+void seedGenes(Organism& organism, float entropyRate, Rng& rng) {
+  organism.eligibilityTicks = chaosJitterFloat(kEligibilityTicksSeed, entropyRate, rng);
+  organism.forgetTicks = chaosJitterFloat(kForgetTicksSeed, entropyRate, rng);
   for (SkeletonNode& node : organism.nodes) {
-    node.activationBias = clamp01f(jitterSigned(activationBiasSeed(node), rng));
+    node.activationBias = clamp01f(jitterSigned(activationBiasSeed(node), entropyRate, rng));
   }
   for (NeuralAxon& axon : organism.neuralAxons) {
-    seedAxonGenes(axon, rng);
+    seedAxonGenes(axon, entropyRate, rng);
   }
 }
 
-void seedAxonGenes(NeuralAxon& axon, Rng& rng) {
-  seedAxonPhysicalGenes(axon, rng);
-  axon.believeWeightGene = std::clamp(jitterSigned(kBelieveWeightSeed, rng), -1.0f, 1.0f);
-  axon.believeLearnRate = chaosJitterFloat(kBelieveLearnRateSeed, rng);
-  axon.ruleA = jitterSigned(kRuleASeed, rng);
-  axon.ruleB = jitterSigned(kRuleBSeed, rng);
-  axon.ruleC = jitterSigned(kRuleCSeed, rng);
-  axon.ruleD = jitterSigned(kRuleDSeed, rng);
-  axon.feedWeightGene = std::clamp(chaosJitterFloat(kFeedWeightSeed, rng), 0.01f, 1.0f);
-  axon.feedLearnRate = chaosJitterFloat(kFeedLearnRateSeed, rng);
+void seedAxonGenes(NeuralAxon& axon, float entropyRate, Rng& rng) {
+  seedAxonPhysicalGenes(axon, entropyRate, rng);
+  axon.believeWeightGene =
+      std::clamp(jitterSigned(kBelieveWeightSeed, entropyRate, rng), -1.0f, 1.0f);
+  axon.believeLearnRate = chaosJitterFloat(kBelieveLearnRateSeed, entropyRate, rng);
+  axon.ruleA = jitterSigned(kRuleASeed, entropyRate, rng);
+  axon.ruleB = jitterSigned(kRuleBSeed, entropyRate, rng);
+  axon.ruleC = jitterSigned(kRuleCSeed, entropyRate, rng);
+  axon.ruleD = jitterSigned(kRuleDSeed, entropyRate, rng);
+  axon.feedWeightGene =
+      std::clamp(chaosJitterFloat(kFeedWeightSeed, entropyRate, rng), 0.01f, 1.0f);
+  axon.feedLearnRate = chaosJitterFloat(kFeedLearnRateSeed, entropyRate, rng);
   resetAxonLearned(axon);
 }
 
@@ -550,6 +576,11 @@ void computeActivations(Organism& organism, Rng& rng) {
       }
       drive += axon.believeWeight * signalDeviation(axon);
     }
+    // D148: the cell's own state byte, through its heritable self weight (a weight of 0 adds
+    // nothing, and is skipped so the drive stays bit for bit what it was, a -0 bias included).
+    if (node.selfWeight != 0.0f) {
+      drive += node.selfWeight * ownLevelDeviation(node);
+    }
     node.activation = clamp01f(drive);
   }
   // (The actuator's stroke size, the one typed capacity line here, was retired with the
@@ -569,7 +600,7 @@ std::uint8_t stemStateByte(const Organism& organism, const SkeletonNode& node) {
   return static_cast<std::uint8_t>(std::lround(state * static_cast<float>(kSignalLevelMax)));
 }
 
-void emitSignals(Organism& organism, std::uint64_t simTick, Rng& rng) {
+void emitSignals(Organism& organism, std::uint64_t simTick, float entropyRate, Rng& rng) {
   // The signal loss draws on one stream per axon, keyed by its id (D11: no draw depends on where
   // the axon sits in the list), from one seed taken off the organism's tick stream.
   const Rng lossBase(rng());
@@ -583,7 +614,7 @@ void emitSignals(Organism& organism, std::uint64_t simTick, Rng& rng) {
       SkeletonNode* dst = nullptr;
       if (axon.srcNodeId == node.id && axonConnected(organism, axon, src, dst)) {
         Rng lossRng = lossBase.fork(axon.id);
-        transmitSignalLevel(axon, byte, simTick, lossRng);
+        transmitSignalLevel(axon, byte, simTick, entropyRate, lossRng);
       }
     }
     // The price of change (D62/D69): the bits this level flips against the last one (a cell born
@@ -591,6 +622,15 @@ void emitSignals(Organism& organism, std::uint64_t simTick, Rng& rng) {
     // payUpkeep.
     node.levelBitsFlipped = static_cast<std::uint8_t>(signalBitsFlipped(node.lastEmittedByte, byte));
     node.lastEmittedByte = byte;
+    // D148: the recent mean of the cell's own level, kept as each axon keeps its preMean in learn
+    // (primed by the first level, then a running mean over the organism's eligibility window), so
+    // next tick's activation reads this level against it as a receiver reads the axon's byte.
+    const auto level = static_cast<float>(byte);
+    if (!node.selfMeanPrimed) {
+      node.selfMean = level;
+      node.selfMeanPrimed = true;
+    }
+    node.selfMean += (level - node.selfMean) / std::max(1.0f, organism.eligibilityTicks);
   }
 }
 
@@ -743,10 +783,10 @@ void switchOnAtSpawn(Organism& organism) {
   }
 }
 
-float changeCostThisTick(const SkeletonNode& node) {
+float changeCostThisTick(const SkeletonNode& node, float entropyRate) {
   return static_cast<float>(static_cast<unsigned>(node.levelBitsFlipped) +
                             static_cast<unsigned>(node.valveBitsFlipped)) *
-         kEntropyRate;
+         entropyRate;
 }
 
 namespace {
@@ -776,26 +816,35 @@ std::size_t registerSlotCount(const Organism& organism, const SkeletonNode& node
   return node.energyRegister.templates.size() * sockets;
 }
 
-int sacFeedBandwidth(const Organism& organism) {
-  return std::max(1, static_cast<int>(std::floor(clamp01f(organism.fruiting.cord.axon.feedWeightGene) *
+namespace {
+int cordFeedBandwidth(const FruitingGenes& fruiting) {
+  return std::max(1, static_cast<int>(std::floor(clamp01f(fruiting.cord.axon.feedWeightGene) *
                                                  static_cast<float>(kAxonChannelCapacity))));
+}
+}  // namespace
+
+int sacFeedBandwidth(const Organism& organism) { return cordFeedBandwidth(organism.fruiting); }
+
+int sacFeedBandwidth(const Organism& organism, const SkeletonNode& cell) {
+  return cordFeedBandwidth(cellFruitingGenes(organism, cell));
 }
 
 std::uint64_t organismSacStore(const Organism& organism) {
   std::uint64_t total = 0;
   for (const BudSac& sac : organism.sacs) {
-    total += sac.store.size();
+    total += sac.store.size() + sac.built;  // its loose bytes and its tissue (D146)
   }
   return total;
 }
 
-std::uint64_t releaseSac(Organism& organism, std::size_t sacIndex, EnergonField& field, Rng& rng) {
+std::uint64_t releaseSac(Organism& organism, std::size_t sacIndex, EnergonField& field,
+                         float entropyRate, Rng& rng) {
   if (sacIndex >= organism.sacs.size()) {
     return 0;
   }
   const BudSac sac = std::move(organism.sacs[sacIndex]);
   organism.sacs.erase(organism.sacs.begin() + static_cast<std::ptrdiff_t>(sacIndex));
-  const std::uint64_t units = sac.store.size();
+  const std::uint64_t units = sac.store.size() + sac.built;  // loose bytes and tissue (D146)
   if (units == 0) {
     return 0;
   }
@@ -807,7 +856,7 @@ std::uint64_t releaseSac(Organism& organism, std::size_t sacIndex, EnergonField&
     y = cell->worldY;
     z = cell->worldZ;
   }
-  return releaseStructureAt(organism, x, y, z, units, field, rng);
+  return releaseStructureAt(organism, x, y, z, units, field, entropyRate, rng);
 }
 
 // --- Emission (D70, D71, D73, D74, D101-D103, D107; 2026-11-29) ------------------------------
@@ -844,15 +893,14 @@ std::uint8_t emissionPatternByte(const RegisterTemplate* t, std::size_t i) {
 
 std::vector<std::uint8_t> layTape(SkeletonNode& node, const RegisterTemplate* t,
                                   std::uint64_t units, Rng& rng) {
-  // The units' value, a whole number of field value by stochastic rounding (as at ingestion), laid
+  // The units' value, a whole number of field value (unitsToFieldValue, as every release), laid
   // as the pattern's bytes from where the cell's cycle stands; the last byte holds what is left of
   // the value (at most its pattern byte), so the bytes carry the value exactly.
   std::vector<std::uint8_t> tape;
   if (units == 0) {
     return tape;
   }
-  std::uint64_t value = rng.roundStochastic(
-      static_cast<float>(static_cast<double>(units) * kStorageUnitFieldValue));
+  std::uint64_t value = unitsToFieldValue(units, rng);
   while (value > 0) {
     const std::uint8_t p = emissionPatternByte(t, node.emissionPhase);
     const auto b = static_cast<std::uint8_t>(std::min<std::uint64_t>(p, value));
@@ -872,7 +920,7 @@ std::uint64_t organismEmissionUnits(const Organism& organism) {
   return total;
 }
 
-void push(Organism& organism, std::uint64_t simTick, Rng& rng) {
+void push(Organism& organism, std::uint64_t simTick, float entropyRate, Rng& rng) {
   const std::size_t nodeCount = organism.nodes.size();
   const auto indexOf = [&](const SkeletonNode* node) {
     return static_cast<std::size_t>(node - organism.nodes.data());
@@ -975,7 +1023,6 @@ void push(Organism& organism, std::uint64_t simTick, Rng& rng) {
                        axon.id, FlowKind::Bleed});
     }
   }
-  const int sacBandwidth = sacFeedBandwidth(organism);
   // A drive on an empty socket fills a sac only where a placenta would fit (GrowthPlacement.hpp,
   // 2026-11-27): an empty socket with no room is not somewhere a cell can grow, so the drive
   // there delivers nothing and the energy stays with the sender. A sac already there then leaks
@@ -988,7 +1035,6 @@ void push(Organism& organism, std::uint64_t simTick, Rng& rng) {
   // junction with no axon (a planned neighbour not built yet, a broken bond) moves nothing: the
   // energy stays with the sender. (An axon in a socket carries the drive whatever the type, above.)
   // A vent or flagellum has no wire: its bandwidth is one axon channel's, kAxonChannelCapacity.
-  const float placentaBone = placentaBoneLength(organism);
   const auto socketKey = [](const SkeletonNode& node, std::uint8_t s) {
     return (1ULL << 63) | (static_cast<std::uint64_t>(node.id) << 8) | s;
   };
@@ -1005,7 +1051,10 @@ void push(Organism& organism, std::uint64_t simTick, Rng& rng) {
       }
       switch (node.socketTypes[s]) {
         case SocketType::BudSite:
-          if (socketAvailableForGrowth(organism, node.id, s, placentaBone, kWorldCellSize)) {
+          // Judged and fed by the cell's own plan (D123): its cord length and cord bandwidth.
+          if (socketAvailableForGrowth(organism, node.id, s, placentaBoneLength(organism, node),
+                                       kWorldCellSize)) {
+            const int sacBandwidth = sacFeedBandwidth(organism, node);
             flows.push_back({&node, nullptr, static_cast<std::size_t>(-1), s, sacBandwidth,
                              static_cast<double>(drive) * static_cast<double>(sacBandwidth), 0,
                              socketKey(node, s), FlowKind::Sac});
@@ -1066,7 +1115,9 @@ void push(Organism& organism, std::uint64_t simTick, Rng& rng) {
   };
   scale([](const Flow& a, const Flow& b) { return a.from == b.from; },
         [&](const Flow& f) {
-          const double reserve = fixedUpkeepPerTick(organism, *f.from);
+          // The one-tick reserve is the cell's whole upkeep a tick (Paul 2026-11-30), the same
+          // measure as its grace (D133, D134).
+          const double reserve = cellUpkeepPerTick(organism, *f.from, entropyRate);
           const double held = static_cast<double>(f.from->store.size());
           return held - reserve;
         });
@@ -1155,6 +1206,28 @@ void push(Organism& organism, std::uint64_t simTick, Rng& rng) {
   // 5. Take every payload first (from start-of-phase stores), then deliver. Each hop pays its
   //    wire's hop loss as entropy (the world entropy rate per nominal bone of length, D86); the
   //    sender paid for the bytes that left it.
+  //
+  //    D146 (Paul 2026-11-30, B with resorption): a sac's tissue is structure and pays the
+  //    placenta's upkeep x the fraction built (D125) this tick, on the tissue as it stood at the
+  //    start of the tick, stochastically rounded on the sac's own keyed stream. It is paid FIRST
+  //    from this tick's inflow into the sac, before any more tissue is laid down; what the inflow
+  //    does not cover the tissue pays from itself in step 7 (it digests itself). Spent upkeep is
+  //    entropy, as every cell's. The budding cell's store is not charged.
+  std::vector<std::uint32_t> sacDue(organism.sacs.size(), 0);
+  for (std::size_t i = 0; i < organism.sacs.size(); ++i) {
+    const BudSac& sac = organism.sacs[i];
+    const SkeletonNode* cell = organism.findNode(sac.cellId);
+    if (sac.built == 0 || cell == nullptr) {
+      continue;  // no tissue; or its cell is gone (released by the reproduction pass)
+    }
+    const FruitingGenes& factory = cellFruitingGenes(organism, *cell);
+    const double price = std::max<double>(1.0, placentaBuildBytes(factory, entropyRate));
+    const double fraction = std::min(1.0, static_cast<double>(sac.built) / price);
+    Rng upkeepRng =
+        base.fork((1ULL << 61) | (static_cast<std::uint64_t>(sac.cellId) << 8) | sac.socket);
+    sacDue[i] = upkeepRng.roundStochastic(
+        static_cast<float>(fraction) * placentaUpkeepPerTick(factory, entropyRate));
+  }
   std::vector<std::vector<std::uint8_t>> payloads(flows.size());
   for (std::size_t f = 0; f < flows.size(); ++f) {
     Flow& flow = flows[f];
@@ -1187,7 +1260,8 @@ void push(Organism& organism, std::uint64_t simTick, Rng& rng) {
     // sac becomes.
     const float eta = 1.0f - hopLossRate(flow.axon < axonCount
                                              ? axonBoneLength(organism.neuralAxons[flow.axon])
-                                             : placentaBone);
+                                             : placentaBoneLength(organism, *flow.from),
+                                         entropyRate);
     const std::uint32_t delivered = std::min<std::uint32_t>(
         carried, flowRng[f].roundStochastic(static_cast<float>(carried) * eta));
     organism.ledgerEntropy += carried - delivered;
@@ -1195,6 +1269,8 @@ void push(Organism& organism, std::uint64_t simTick, Rng& rng) {
       organism.neuralAxons[flow.axon].lastDeliveredBytes = delivered;
     }
     std::vector<std::uint8_t>* into = nullptr;
+    std::uint32_t upkeep = 0;  // bytes spent on the sac tissue's upkeep, first (D146)
+    std::uint32_t laid = 0;    // bytes laid down as a sac's tissue (D146)
     if (flow.to != nullptr) {
       into = &flow.to->store;
       flow.to->ledgerAxonIn += delivered;
@@ -1211,8 +1287,32 @@ void push(Organism& organism, std::uint64_t simTick, Rng& rng) {
       }
       sac->lastFedTick = simTick;
       into = &sac->store;
+      // D146 (Paul 2026-11-30, B with resorption): the tissue's upkeep is paid first from this
+      // inflow (spent, entropy).
+      const auto sacIndex = static_cast<std::size_t>(sac - organism.sacs.data());
+      if (sacIndex < sacDue.size()) {
+        upkeep = std::min(delivered, sacDue[sacIndex]);
+        sacDue[sacIndex] -= upkeep;
+        organism.ledgerEntropy += upkeep;
+      }
+      // Then the bytes are laid down as placenta tissue as they arrive, until the tissue reaches
+      // the placenta's price; building is a conversion and pays the entropy share. Bytes beyond
+      // that stay loose.
+      // The price is the budding cell's own plan's (cellFruitingGenes), at the world's rate (D138).
+      const std::uint64_t price =
+          placentaBuildBytes(cellFruitingGenes(organism, *flow.from), entropyRate);
+      if (sac->built < price) {
+        const double bytesNeeded =
+            std::ceil(static_cast<double>(price - sac->built) / (1.0 - entropyRate));
+        laid = static_cast<std::uint32_t>(
+            std::min<double>(static_cast<double>(delivered - upkeep), bytesNeeded));
+        const std::uint32_t heat = std::min<std::uint32_t>(
+            laid, flowRng[f].roundStochastic(static_cast<float>(laid) * entropyRate));
+        organism.ledgerEntropy += heat;
+        sac->built += laid - heat;
+      }
     }
-    for (std::uint32_t b = 0; b < delivered; ++b) {
+    for (std::uint32_t b = upkeep + laid; b < delivered; ++b) {
       into->push_back(energonHopCoolByte(payloads[f][b], eta));
     }
   }
@@ -1252,7 +1352,7 @@ void push(Organism& organism, std::uint64_t simTick, Rng& rng) {
     std::uint32_t arrived = carried;
     if (flow.kind == FlowKind::Bleed) {
       const NeuralAxon& axon = organism.neuralAxons[flow.axon];
-      const float eta = 1.0f - hopLossRate(axonBoneLength(axon));
+      const float eta = 1.0f - hopLossRate(axonBoneLength(axon), entropyRate);
       arrived = std::min<std::uint32_t>(
           carried, flowRng[f].roundStochastic(static_cast<float>(carried) * eta));
       organism.ledgerEntropy += carried - arrived;
@@ -1279,7 +1379,7 @@ void push(Organism& organism, std::uint64_t simTick, Rng& rng) {
     }
     // The emission's own entropy (D107: every operation, emission included).
     const std::uint32_t dial = std::min<std::uint32_t>(
-        arrived, flowRng[f].roundStochastic(static_cast<float>(arrived) * kEntropyRate));
+        arrived, flowRng[f].roundStochastic(static_cast<float>(arrived) * entropyRate));
     organism.ledgerEntropy += dial;
     parcel.units = arrived - dial;
     parcel.tape = layTape(from, winningTemplate(from), parcel.units, flowRng[f]);
@@ -1288,22 +1388,31 @@ void push(Organism& organism, std::uint64_t simTick, Rng& rng) {
     }
   }
 
-  // 7. The leaky sac (D70): a sac has no wall and loses kEntropyRate of its contents per tick into
-  //    the water at its socket (stochastic rounding on the sac's own keyed stream). A trickle
-  //    settles where the leak matches it; an empty sac is gone.
+  // 7. The leaky sac (D70): a sac has no wall and loses kEntropyRate of its loose bytes per tick
+  //    into the water at its socket (stochastic rounding on the sac's own keyed stream). Its
+  //    tissue (D146) does not leak: it is structure. What of its upkeep this tick's inflow did
+  //    not pay (step 5) it takes from itself: the tissue digests itself and the unpaid upkeep
+  //    leaves as entropy (Paul 2026-11-30, B with resorption). A weak push shrinks back to the
+  //    tissue its inflow can keep (inflow = fraction x upkeep); with no push the tissue wastes
+  //    away. An empty sac with no tissue is gone.
   organism.lastSacLeakUnits = 0;
   for (std::size_t i = organism.sacs.size(); i-- > 0;) {
     BudSac& sac = organism.sacs[i];
-    const SkeletonNode* cell = organism.findNode(sac.cellId);
+    SkeletonNode* cell = organism.findNode(sac.cellId);
     if (cell == nullptr) {
       continue;  // dissolved by the reproduction pass (settleBudSacs)
+    }
+    if (i < sacDue.size() && sacDue[i] > 0) {
+      const std::uint64_t digested = std::min<std::uint64_t>(sac.built, sacDue[i]);
+      sac.built -= digested;
+      organism.ledgerEntropy += digested;
     }
     if (!sac.store.empty()) {
       Rng leakRng = base.fork((1ULL << 62) | (static_cast<std::uint64_t>(sac.cellId) << 8) |
                               sac.socket);
       const std::uint32_t leak = std::min<std::uint32_t>(
           static_cast<std::uint32_t>(sac.store.size()),
-          leakRng.roundStochastic(static_cast<float>(sac.store.size()) * kEntropyRate));
+          leakRng.roundStochastic(static_cast<float>(sac.store.size()) * entropyRate));
       if (leak > 0) {
         sac.store.erase(sac.store.end() - static_cast<std::ptrdiff_t>(leak), sac.store.end());
         EmissionParcel parcel;
@@ -1318,7 +1427,7 @@ void push(Organism& organism, std::uint64_t simTick, Rng& rng) {
         organism.lastSacLeakUnits += leak;
       }
     }
-    if (sac.store.empty()) {
+    if (sac.store.empty() && sac.built == 0) {
       organism.sacs.erase(organism.sacs.begin() + static_cast<std::ptrdiff_t>(i));
     }
   }
@@ -1355,27 +1464,58 @@ std::uint32_t axonRentPayerId(const Organism& organism, const NeuralAxon& axon, 
 
 }  // namespace
 
-float meanUpkeepPerTick(const Organism& organism) {
+float cellUpkeepPerTick(const Organism& organism, const SkeletonNode& node,
+                        float entropyRate) {
+  if (!isCell(node)) {
+    return 0.0f;
+  }
+  float upkeep = cellBasalPerTick(node, entropyRate) +
+                 static_cast<float>(registerSlotCount(organism, node)) *
+                     registerSlotUpkeepPerTick(entropyRate) +
+                 capacity::senseCostPerTick(node);
+  for (const NeuralAxon& axon : organism.neuralAxons) {
+    bool free = false;
+    if (axonRentPayerId(organism, axon, free) == node.id && !free) {
+      upkeep += axonRentPerTick(axon, entropyRate);
+    }
+  }
+  return upkeep;
+}
+
+float axonGraceBytes(const Organism& organism, const NeuralAxon& axon, float entropyRate) {
+  // D133: one tick of its paying cell's whole upkeep x its grace gene, scaled by its length
+  // (D95). No payer (dead tissue, or a dead receiver): no grace.
+  bool free = false;
+  const SkeletonNode* payer = organism.findNode(axonRentPayerId(organism, axon, free));
+  if (free || payer == nullptr) {
+    return 0.0f;
+  }
+  return std::max(0.0f, axon.upkeepGraceGene) * cellUpkeepPerTick(organism, *payer, entropyRate) *
+         boneLengthRatio(axonBoneLength(axon));
+}
+
+float meanUpkeepPerTick(const Organism& organism, float entropyRate) {
   float upkeep = 0.0f;
   for (const SkeletonNode& node : organism.nodes) {
     if (!isCell(node)) {
       continue;
     }
-    upkeep += cellBasalPerTick(node) +
-              static_cast<float>(registerSlotCount(organism, node)) * kRegisterSlotUpkeepPerTick +
+    upkeep += cellBasalPerTick(node, entropyRate) +
+              static_cast<float>(registerSlotCount(organism, node)) *
+                  registerSlotUpkeepPerTick(entropyRate) +
               capacity::senseCostPerTick(node);
   }
   for (const NeuralAxon& axon : organism.neuralAxons) {
     bool free = false;
     const SkeletonNode* payer = organism.findNode(axonRentPayerId(organism, axon, free));
     if (!free && payer != nullptr && isCell(*payer)) {
-      upkeep += axonRentPerTick(axon);
+      upkeep += axonRentPerTick(axon, entropyRate);
     }
   }
   return upkeep;
 }
 
-void payUpkeep(Organism& organism, EnergonField& field, Rng& rng) {
+void payUpkeep(Organism& organism, EnergonField& field, float entropyRate, Rng& rng) {
   // Basal first (cell life; with its socket rent, D93/D96: every socket, wired or sealed, is
   // structural basal), then the register's upkeep (per template per wired socket) and the cell's
   // sensing upkeep (D42 taste; D94 the perceptor's cone, at the same price per area); then each
@@ -1390,13 +1530,13 @@ void payUpkeep(Organism& organism, EnergonField& field, Rng& rng) {
   std::vector<std::uint32_t> changeDue(organism.nodes.size(), 0);
   bool anyChange = false;
   for (const SkeletonNode& node : organism.nodes) {
-    anyChange = anyChange || (isCell(node) && changeCostThisTick(node) > 0.0f);
+    anyChange = anyChange || (isCell(node) && changeCostThisTick(node, entropyRate) > 0.0f);
   }
   if (anyChange) {
     const Rng changeBase(rng());
     for (std::size_t i = 0; i < organism.nodes.size(); ++i) {
       const SkeletonNode& node = organism.nodes[i];
-      const float cost = isCell(node) ? changeCostThisTick(node) : 0.0f;
+      const float cost = isCell(node) ? changeCostThisTick(node, entropyRate) : 0.0f;
       if (cost > 0.0f) {
         Rng changeRng = changeBase.fork(node.id);
         changeDue[i] = changeRng.roundStochastic(cost);
@@ -1410,10 +1550,11 @@ void payUpkeep(Organism& organism, EnergonField& field, Rng& rng) {
     if (!isCell(node)) {
       continue;
     }
-    const std::uint32_t basalDue = rng.roundStochastic(cellBasalPerTick(node));
+    const std::uint32_t basalDue = rng.roundStochastic(cellBasalPerTick(node, entropyRate));
     const std::size_t slots = registerSlotCount(organism, node);
     const std::uint32_t registerDue =
-        slots > 0 ? rng.roundStochastic(static_cast<float>(slots) * kRegisterSlotUpkeepPerTick) : 0;
+        slots > 0 ? rng.roundStochastic(static_cast<float>(slots) *
+                                              registerSlotUpkeepPerTick(entropyRate)) : 0;
     const float senseCost = capacity::senseCostPerTick(node);
     const std::uint32_t tasteDue = senseCost > 0.0f ? rng.roundStochastic(senseCost) : 0;
     const std::uint32_t due = node.debtBytes + basalDue + registerDue + tasteDue + changeDue[i];
@@ -1446,28 +1587,31 @@ void payUpkeep(Organism& organism, EnergonField& field, Rng& rng) {
       axon.transitArrearsTicks = static_cast<std::uint16_t>(kNeuronBasalGraceTicks);
       continue;
     }
-    // Its rent scales with its length (D86); so does the debt it tolerates, times its grace
-    // gene (D95).
-    const std::uint32_t due = axon.upkeepDebtBytes + rng.roundStochastic(axonRentPerTick(axon));
+    // Its rent scales with its length (D86); the debt it tolerates is one tick of its payer's
+    // whole upkeep x its length ratio x its grace gene (D133, D95).
+    const std::uint32_t due =
+        axon.upkeepDebtBytes + rng.roundStochastic(axonRentPerTick(axon, entropyRate));
     const std::uint32_t paid = spendFromCell(organism, *payer, due);
     axon.upkeepDebtBytes = due - paid;
-    if (static_cast<float>(axon.upkeepDebtBytes) > axonGraceBytes(axon)) {
+    if (axon.upkeepDebtBytes > 0 &&
+        static_cast<float>(axon.upkeepDebtBytes) > axonGraceBytes(organism, axon, entropyRate)) {
       axon.transitArrearsTicks = static_cast<std::uint16_t>(kNeuronBasalGraceTicks);
     }
   }
-  // Every cell past the grace amount (kNeuronBasalGraceTicks of its basal, socket rent included,
-  // D96) dies in the same phase (one simultaneous death).
+  // Every cell past its grace (D134: its cell grace gene x its whole upkeep a tick,
+  // cellUpkeepPerTick; the axons' rule, D133) dies in the same phase (one simultaneous death).
   std::vector<std::uint32_t> dying;
   for (const SkeletonNode& node : organism.nodes) {
-    if (isCell(node) && static_cast<float>(node.debtBytes) >
-                            static_cast<float>(kNeuronBasalGraceTicks) * cellBasalPerTick(node)) {
+    if (isCell(node) && node.debtBytes > 0 &&
+        static_cast<float>(node.debtBytes) >
+            std::max(0.0f, node.cellGraceGene) * cellUpkeepPerTick(organism, node, entropyRate)) {
       dying.push_back(node.id);
     }
   }
-  killCells(organism, dying, field, rng);
+  killCells(organism, dying, field, entropyRate, rng);
 }
 
-void learn(Organism& organism, Rng& rng) {
+void learn(Organism& organism, float entropyRate, Rng& rng) {
   const float window = std::max(1.0f, organism.eligibilityTicks);
   const float traceDecay = std::exp(-1.0f / window);
   const float forget = 1.0f / std::max(1.0f, organism.forgetTicks);
@@ -1487,7 +1631,7 @@ void learn(Organism& organism, Rng& rng) {
       node.energyMeanPrimed = true;  // first tick: no baseline yet, no learning signal
       continue;
     }
-    const float scale = static_cast<float>(fixedUpkeepPerTick(organism, node));
+    const float scale = static_cast<float>(fixedUpkeepPerTick(organism, node, entropyRate));
     modulator[i] = std::tanh((delta - node.energyMean) / std::max(1.0f, scale));
     node.energyMean += (delta - node.energyMean) / window;
   }
@@ -1528,12 +1672,13 @@ void learn(Organism& organism, Rng& rng) {
   }
 }
 
-void killCell(Organism& organism, SkeletonNode& node, EnergonField& field, Rng& rng) {
-  killCells(organism, std::vector<std::uint32_t>{node.id}, field, rng);
+void killCell(Organism& organism, SkeletonNode& node, EnergonField& field, float entropyRate,
+              Rng& rng) {
+  killCells(organism, std::vector<std::uint32_t>{node.id}, field, entropyRate, rng);
 }
 
 void killCells(Organism& organism, const std::vector<std::uint32_t>& nodeIds, EnergonField& field,
-               Rng& rng) {
+               float entropyRate, Rng& rng) {
   std::vector<SkeletonNode*> dying;
   for (std::uint32_t id : nodeIds) {
     SkeletonNode* node = organism.findNode(id);
@@ -1546,7 +1691,7 @@ void killCells(Organism& organism, const std::vector<std::uint32_t>& nodeIds, En
     return;
   }
   // Last act, before any axon is detached: pass the store to live neighbours (D35).
-  recycleDyingStores(organism, dying, rng);
+  recycleDyingStores(organism, dying, entropyRate, rng);
   for (SkeletonNode* node : dying) {
     // What could not be passed bursts into the field.
     const std::uint64_t units = node->store.size();
@@ -1561,10 +1706,10 @@ void killCells(Organism& organism, const std::vector<std::uint32_t>& nodeIds, En
     node->debtBytes = 0;
   }
 
-  settleOrganismDeath(organism, field, rng);
+  settleOrganismDeath(organism, field, entropyRate, rng);
 }
 
-bool settleOrganismDeath(Organism& organism, EnergonField& field, Rng& rng) {
+bool settleOrganismDeath(Organism& organism, EnergonField& field, float entropyRate, Rng& rng) {
   if (organism.hasLiveFunctionalNeurons()) {
     return false;
   }
@@ -1578,15 +1723,15 @@ bool settleOrganismDeath(Organism& organism, EnergonField& field, Rng& rng) {
   }
   // Its bud sacs decay with it (push v2).
   while (!organism.sacs.empty()) {
-    releaseSac(organism, organism.sacs.size() - 1, field, rng);
+    releaseSac(organism, organism.sacs.size() - 1, field, entropyRate, rng);
   }
   // The whole body is tissue that leaves the world of the living (D55): every cell's and every
   // axon's structural mass goes into the water, less the world entropy rate.
   for (SkeletonNode& other : organism.nodes) {
-    releaseNodeStructure(organism, other, field, rng);
+    releaseNodeStructure(organism, other, field, entropyRate, rng);
   }
   for (NeuralAxon& axon : organism.neuralAxons) {
-    releaseAxonStructure(organism, axon, field, rng);
+    releaseAxonStructure(organism, axon, field, entropyRate, rng);
   }
   organism.alive = false;
   return true;
@@ -1629,29 +1774,31 @@ void bookCellStructure(SkeletonNode& cell, std::uint32_t units) {
 }
 
 std::uint64_t releaseStructureAt(Organism& organism, float x, float y, float z,
-                                 std::uint64_t units, EnergonField& field, Rng& rng) {
+                                 std::uint64_t units, EnergonField& field, float entropyRate,
+                                 Rng& rng) {
   if (units == 0) {
     return 0;
   }
   // The shell goes into the water as raw energon at its build cost, less the world entropy
-  // rate (entropy). The field conversion then rounds as every release does (releaseUnitsToField).
+  // rate (entropy). The field conversion then rounds as every release does (unitsToFieldValue).
   const std::uint64_t entropy = std::min<std::uint64_t>(
-      units, rng.roundStochastic(static_cast<float>(units) * kEntropyRate));
+      units, rng.roundStochastic(static_cast<float>(units) * entropyRate));
   organism.ledgerEntropy += entropy;
   releaseUnitsToFieldAt(organism, x, y, z, field, units - entropy, rng);
   return units;
 }
 
 std::uint64_t releaseNodeStructure(Organism& organism, SkeletonNode& node, EnergonField& field,
-                                   Rng& rng, std::uint64_t extraUnits) {
+                                   float entropyRate, Rng& rng, std::uint64_t extraUnits) {
   const std::uint64_t units = node.structuralMass + extraUnits;
   node.ledgerStructureOut += node.structuralMass;
   node.structuralMass = 0;
-  return releaseStructureAt(organism, node.worldX, node.worldY, node.worldZ, units, field, rng);
+  return releaseStructureAt(organism, node.worldX, node.worldY, node.worldZ, units, field,
+                            entropyRate, rng);
 }
 
 std::uint64_t releaseAxonStructure(Organism& organism, NeuralAxon& axon, EnergonField& field,
-                                   Rng& rng) {
+                                   float entropyRate, Rng& rng) {
   const std::uint64_t units = axon.structuralMass;
   axon.structuralMass = 0;
   if (units == 0) {
@@ -1661,7 +1808,7 @@ std::uint64_t releaseAxonStructure(Organism& organism, NeuralAxon& axon, Energon
   float y = 0.0f;
   float z = 0.0f;
   axonReleasePoint(organism, axon, x, y, z);
-  return releaseStructureAt(organism, x, y, z, units, field, rng);
+  return releaseStructureAt(organism, x, y, z, units, field, entropyRate, rng);
 }
 
 std::uint64_t organismStructuralMass(const Organism& organism) {
@@ -1692,11 +1839,11 @@ std::int64_t organismLedgerDrift(const Organism& organism) {
          static_cast<std::int64_t>(organism.ledgerFromField);
 }
 
-int pruneAxons(Organism& organism, EnergonField& field, Rng& rng) {
+int pruneAxons(Organism& organism, EnergonField& field, float entropyRate, Rng& rng) {
   int pruned = 0;
   for (NeuralAxon& axon : organism.neuralAxons) {
     if (axonMarkedForPruning(axon)) {
-      releaseAxonStructure(organism, axon, field, rng);
+      releaseAxonStructure(organism, axon, field, entropyRate, rng);
       ++pruned;
     }
   }
@@ -1706,7 +1853,8 @@ int pruneAxons(Organism& organism, EnergonField& field, Rng& rng) {
   return pruned;
 }
 
-DisposalReport disposeDeadCells(Organism& organism, EnergonField& field, Rng& rng) {
+DisposalReport disposeDeadCells(Organism& organism, EnergonField& field, float entropyRate,
+                                Rng& rng) {
   DisposalReport report;
   std::vector<std::uint32_t> dead;
   for (const SkeletonNode& node : organism.nodes) {
@@ -1723,7 +1871,7 @@ DisposalReport disposeDeadCells(Organism& organism, EnergonField& field, Rng& rn
   // A removed cell's bud sacs decay with it (push v2).
   for (std::size_t i = organism.sacs.size(); i-- > 0;) {
     if (isDead(organism.sacs[i].cellId)) {
-      releaseSac(organism, i, field, rng);
+      releaseSac(organism, i, field, entropyRate, rng);
     }
   }
   // Each axon on a removed cell: with a live end left it becomes dangling, open at the removed
@@ -1778,7 +1926,7 @@ DisposalReport disposeDeadCells(Organism& organism, EnergonField& field, Rng& rn
       releaseUnitsToField(organism, *node, field, rest, rng);
     }
     report.structureReleased += node->structuralMass;
-    releaseNodeStructure(organism, *node, field, rng, extra[i]);
+    releaseNodeStructure(organism, *node, field, entropyRate, rng, extra[i]);
     ++report.cellsRemoved;
   }
   std::size_t k = 0;
@@ -1835,7 +1983,6 @@ void injectTapeAt(float x, float y, float z, float yaw, EnergonField& field,
     blob.y = y;
     blob.grounded = true;
     blob.onWet = true;
-    energonAssignGroundedTtl(blob, field.config(), true, 1.0f);
     float length = 0.0f;
     if (compact) {
       length = pitch;
@@ -1864,45 +2011,16 @@ void injectTapeAt(float x, float y, float z, float yaw, EnergonField& field,
   }
 }
 
-// `units` as the bytes every release packs (hot bytes, 255, and one partial byte; the rounding
-// remainder is entropy, as releaseUnitsToFieldAt books it), laid as compact pellets from (x, z)
-// along `yaw` (injectTapeAt). A sac's leak (D70, D118) and a broken bone's holdings (D124).
+// `units` as the bytes every hot release packs (hot bytes, 255, and one partial byte, carrying
+// unitsToFieldValue exactly, as releaseUnitsToFieldAt), laid as compact pellets from (x, z) along
+// `yaw` (injectTapeAt). A sac's leak (D70, D118) and a broken bone's holdings (D124).
 void releaseUnitsAsPelletsAt(Organism& organism, float x, float y, float z, float yaw,
-                             EnergonField& field, std::uint64_t units) {
+                             EnergonField& field, std::uint64_t units, Rng& rng) {
   if (units == 0) {
     return;
   }
-  const double totalValue = static_cast<double>(units) * kStorageUnitFieldValue;
-  std::vector<std::uint8_t> bytes;
-  double remaining = totalValue;
-  while (remaining >= 255.0) {
-    bytes.push_back(255);
-    remaining -= 255.0;
-  }
-  if (remaining >= 1.0) {
-    bytes.push_back(static_cast<std::uint8_t>(std::floor(remaining)));
-  }
-  injectTapeAt(x, y, z, yaw, field, bytes, true);
-  double releasedValue = 0.0;
-  for (std::uint8_t b : bytes) {
-    releasedValue += b;
-  }
-  const auto releasedUnits = std::min<std::uint64_t>(
-      units, static_cast<std::uint64_t>(std::floor(releasedValue / kStorageUnitFieldValue)));
-  organism.ledgerEntropy += units - releasedUnits;
-  organism.ledgerReleasedToField += releasedUnits;
-}
-
-// The body's wet share (D97): the share of its cells in water.
-float bodyWetShare(const Organism& organism, const BarrenWorld& world) {
-  if (organism.nodes.empty()) {
-    return 0.0f;
-  }
-  int wet = 0;
-  for (const SkeletonNode& node : organism.nodes) {
-    wet += world.isWetWorld(node.worldX, node.worldZ, kWorldCellSize) ? 1 : 0;
-  }
-  return static_cast<float>(wet) / static_cast<float>(organism.nodes.size());
+  injectTapeAt(x, y, z, yaw, field, hotBytesOfUnits(units, rng), true);
+  organism.ledgerReleasedToField += units;
 }
 
 }  // namespace
@@ -1925,15 +2043,14 @@ void releaseEmissions(Organism& organism, const BarrenWorld& world, EnergonField
   const std::vector<EmissionParcel> parcels = std::move(organism.emissions);
   organism.emissions.clear();
   const float radius = cellColliderRadius(kWorldCellSize);
-  float wetShare = -1.0f;  // computed on first use
   for (const EmissionParcel& parcel : parcels) {
     switch (parcel.kind) {
       case EmissionKind::SacLeak: {
-        // The bytes every release packs (hot bytes, 255, and one partial byte; the rounding
-        // remainder is entropy, as releaseUnitsToFieldAt books it), laid as pellets from the
-        // socket outward (Paul 2026-11-29: the shape only; the values and rates are unchanged).
+        // The bytes every hot release packs (hot bytes, 255, and one partial byte, carrying the
+        // units' value, unitsToFieldValue), laid as pellets from the socket outward (Paul
+        // 2026-11-29: the shape only; the values and rates are unchanged).
         releaseUnitsAsPelletsAt(organism, parcel.x, parcel.y, parcel.z, parcel.yaw, field,
-                                parcel.units);
+                                parcel.units, rng);
         break;
       }
       case EmissionKind::Tape:
@@ -1946,9 +2063,10 @@ void releaseEmissions(Organism& organism, const BarrenWorld& world, EnergonField
             parcel.units;
         break;
       case EmissionKind::Flagellum: {
-        // The stroke (D74): its units were spent as work (entropy, at the push). While its cell is
-        // wet, kFlagellumThrustEfficiency of them is thrust away from the socket, glided by the
-        // body's wet share (D97), queued for the next body step. Equal and opposite (D103): the
+        // The stroke (D74): its units were spent as work (entropy, at the push). While its socket
+        // is wet (D97 (3): thrust only from a wet socket; the socket's own point, where the stroke
+        // meets the water), kFlagellumThrustEfficiency of them is thrust away from the socket,
+        // queued for the next body step. Equal and opposite (D103): the
         // water takes the same impulse in a wake parcel, one cell of water just behind the socket,
         // which under neutral buoyancy weighs one cell, so a body of n cells that moves d sends
         // the parcel n d backwards, and the free energon within one cell radius behind the socket
@@ -1957,16 +2075,12 @@ void releaseEmissions(Organism& organism, const BarrenWorld& world, EnergonField
         organism.lastStrokeBytesPaid += static_cast<std::uint32_t>(parcel.work);
         const float dirX = std::sin(parcel.yaw);
         const float dirZ = std::cos(parcel.yaw);
-        const SkeletonNode* cell = organism.findNode(parcel.nodeId);
-        const bool wet = cell != nullptr && world.isWetWorld(cell->worldX, cell->worldZ, kWorldCellSize);
+        const bool wet = world.isWetWorld(parcel.x, parcel.z, kWorldCellSize);
         if (!wet || organism.disableNurseryLocomotion || parcel.work == 0) {
           break;
         }
-        if (wetShare < 0.0f) {
-          wetShare = bodyWetShare(organism, world);
-        }
         const float gross = static_cast<float>(parcel.work) * kActuatorThrustPerStrokeByte;
-        const float impulse = gross * kFlagellumThrustEfficiency * wetShare;
+        const float impulse = gross * kFlagellumThrustEfficiency;
         organism.queuedImpulses.push_back({parcel.nodeId, -dirX * impulse, -dirZ * impulse});
         const float bodyMove = impulse * kBodyInvMass;
         const float parcelMove = static_cast<float>(organism.nodes.size()) * bodyMove;
@@ -2003,8 +2117,9 @@ float axonBoneStrain(const Organism& organism, const NeuralAxon& axon) {
 
 std::uint64_t releaseBrokenAxon(Organism& organism, NeuralAxon& axon, EnergonField& field,
                                 Rng& rng) {
-  // Its content: none (see StemPhysics.hpp). Its structure: as every release of structure, less
-  // the world entropy rate (releaseStructureAt), laid as pellets where the bone was.
+  // Its content: none (see StemPhysics.hpp). Its structure: all of it into the water (D124:
+  // everything it holds and its structure go into the water as energon), laid as pellets where
+  // the bone was.
   const std::uint64_t units = axon.structuralMass;
   axon.structuralMass = 0;
   axon.upkeepDebtBytes = 0;
@@ -2024,14 +2139,12 @@ std::uint64_t releaseBrokenAxon(Organism& organism, NeuralAxon& axon, EnergonFie
   } else {
     axonReleasePoint(organism, axon, x, y, z);
   }
-  const std::uint64_t entropy = std::min<std::uint64_t>(
-      units, rng.roundStochastic(static_cast<float>(units) * kEntropyRate));
-  organism.ledgerEntropy += entropy;
-  releaseUnitsAsPelletsAt(organism, x, y, z, yaw, field, units - entropy);
+  releaseUnitsAsPelletsAt(organism, x, y, z, yaw, field, units, rng);
   return units;
 }
 
-ShearReport shearBones(Organism& organism, EnergonField& field, const Rng& base) {
+ShearReport shearBones(Organism& organism, EnergonField& field, float entropyRate,
+                       const Rng& base) {
   ShearReport report;
   const std::size_t count = organism.neuralAxons.size();
   if (count == 0) {
@@ -2046,7 +2159,7 @@ ShearReport shearBones(Organism& organism, EnergonField& field, const Rng& base)
     const NeuralAxon& axon = organism.neuralAxons[k];
     streams.push_back(base.fork(axon.id));
     const float strain = axonBoneStrain(organism, axon);
-    if (strain > 0.0f && streams.back().chance(kEntropyRate * strain)) {
+    if (strain > 0.0f && streams.back().chance(entropyRate * strain)) {
       broken[k] = true;
       any = true;
     }
@@ -2078,6 +2191,18 @@ ShearReport shearBones(Organism& organism, EnergonField& field, const Rng& base)
   organism.kinematicsSkeletonScratchValid_ = false;
   organism.kinematicStateStale_ = true;
   return report;
+}
+
+std::uint64_t unitsToFieldValue(std::uint64_t units, Rng& rng) {
+  // The one units-to-value rule of every release (vent, bleed, leak, death, prune, shear; the
+  // inverse of ingestion's, which rounds the same way): units x kStorageUnitFieldValue, a whole
+  // number of field value by stochastic rounding. Every unit is booked released; nothing is entropy
+  // at the bridge, and the value is exact in the mean.
+  if (units == 0) {
+    return 0;
+  }
+  return rng.roundStochastic(
+      static_cast<float>(static_cast<double>(units) * kStorageUnitFieldValue));
 }
 
 }  // namespace evolab::stem

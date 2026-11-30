@@ -32,7 +32,7 @@ inline TideConfig stillWaterTide() {
 
 inline EnergonConfig noSunfallEnergon() {
   EnergonConfig config;
-  config.spawnRateMax = 0.0f;
+  config.supply = 0.0f;
   return config;
 }
 
@@ -97,7 +97,7 @@ struct CleanTank {
 
   void step() {
     world.tick();
-    energon.tick(world, 1.0f, kWorldCellSize, kTerrainHeightScale, 1);
+    energon.tick(world, 1.0f, kWorldCellSize, kTerrainHeightScale);
     feedbag.supply(population, energon, kWorldCellSize, world.tickCount());
     population.tick(world, energon, kWorldCellSize, kTerrainHeightScale, 1.0f);
     const std::int64_t drift = population.energyAudit().drift();

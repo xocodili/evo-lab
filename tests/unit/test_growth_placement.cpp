@@ -37,6 +37,7 @@
 #include "support/GenomeDerived.hpp"
 
 #include "engine/core/kinematics/Math.hpp"
+#include "support/BuildProvision.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -85,7 +86,7 @@ evolab::TideConfig stillWater() {
 
 evolab::EnergonConfig noSunfall() {
   evolab::EnergonConfig config;
-  config.spawnRateMax = 0.0f;
+  config.supply = 0.0f;
   return config;
 }
 
@@ -145,7 +146,7 @@ struct Room {
   evolab::Organism* camper() { return population.findByLineage(camperId); }
   void step() {
     world.tick();
-    energon.tick(world, 1.0f, kCell, kHeight, 1);
+    energon.tick(world, 1.0f, kCell, kHeight);
     feedbag.supply(population, energon, kCell, world.tickCount());
     population.tick(world, energon, kCell, kHeight, 1.0f);
     if (holdContraction) {
@@ -367,7 +368,7 @@ TEST_CASE("growth 1: a socket without room is never used for a placenta, and a d
     options.forceBudStart = true;
     REQUIRE(evolab::budInitiationEligible(mother, *mother.findNode(C), room.world, kCell, 0,
                                           options));
-    REQUIRE(evolab::initiateBud(mother, C, kCell, 0, rng, options));
+    REQUIRE(evolab::initiateBud(mother, C, kCell, 0, evolab::kEntropyRate, rng, options));
     const evolab::NeuralAxon* cordAxon = mother.findNeuralAxonById(mother.buds.front().cordAxonId);
     REQUIRE(cordAxon != nullptr);
     const float degrees =
@@ -527,7 +528,7 @@ TEST_CASE("growth 3: a graft seats the grafted cell clear of the recipient, at i
   evolab::HgtDockPassOptions options;
   options.dockRateOverride = 1.0f;
   evolab::EnergonField field(42);
-  evolab::tickHgtDockPass(population, field, kCell, random, options);
+  evolab::tickHgtDockPass(population, field, kCell, evolab::kEntropyRate, random, options);
   evolab::Organism& recipient = population[1];
   REQUIRE(recipient.nodes.size() == nodesBefore + 1);
   const evolab::SkeletonNode& grafted = recipient.nodes.back();
@@ -589,7 +590,7 @@ TEST_CASE("growth 3b: a graft with no room for the cell does not happen that tic
   options.dockRateOverride = 1.0f;
   evolab::EnergonField field(42);
   const evolab::HgtDockPassReport report =
-      evolab::tickHgtDockPass(population, field, kCell, random, options);
+      evolab::tickHgtDockPass(population, field, kCell, evolab::kEntropyRate, random, options);
   CHECK(report.grafts == 0);
   CHECK(population[1].nodes.size() == 4u);
   CHECK(population[1].findNode(M)->store.size() == storeBefore);  // no insertion paid
@@ -678,10 +679,11 @@ TEST_CASE("growth 5: a build step whose spot is blocked waits, then builds once 
   evolab::ParthenogenesisPassOptions options;
   options.forceBudStart = true;
   options.copyRates = evolab::GenomeCopyRates{0.0f, 0.0f};
-  REQUIRE(evolab::initiateBud(mother, C, kCell, 0, rng, options));
+  REQUIRE(evolab::initiateBud(mother, C, kCell, 0, evolab::kEntropyRate, rng, options));
   evolab::SkeletonNode& placenta = *mother.findNode(mother.buds.front().placentaNodeId);
-  placenta.store.assign(evolab::kParthenogenesisChildEndowmentBytes + 10000u,
-                        evolab::kNeuronConfidenceNeutral);
+  placenta.store.assign(evolab::kParthenogenesisChildEndowmentBytes +
+      evolab::testsupport::provisionForBuild(mother),
+      evolab::kNeuronConfidenceNeutral);
   placenta.ledgerBirthIn += placenta.store.size();
   // The first step hangs P off the placenta, one nominal bone further along the cord.
   const evolab::NeuralAxon& cord = *mother.findNeuralAxonById(mother.buds.front().cordAxonId);
@@ -702,7 +704,7 @@ TEST_CASE("growth 5: a build step whose spot is blocked waits, then builds once 
   const std::size_t nodesBefore = mother.nodes.size();
   for (int t = 0; t < 5; ++t) {
     bool blocked = false;
-    CHECK_FALSE(evolab::tryBuildStep(mother, 0, rng, &blocked));
+    CHECK_FALSE(evolab::tryBuildStep(mother, 0, evolab::kEntropyRate, rng, &blocked));
     CHECK(blocked);
   }
   CHECK(mother.nodes.size() == nodesBefore);
@@ -711,7 +713,7 @@ TEST_CASE("growth 5: a build step whose spot is blocked waits, then builds once 
   // The spot clears (the obstacle moves off): the step builds there.
   mother.findNode(900)->worldX = spotX + 5.0f;
   bool blocked = true;
-  REQUIRE(evolab::tryBuildStep(mother, 0, rng, &blocked));
+  REQUIRE(evolab::tryBuildStep(mother, 0, evolab::kEntropyRate, rng, &blocked));
   CHECK_FALSE(blocked);
   const evolab::SkeletonNode& built = mother.nodes.back();
   CHECK(std::hypot(built.worldX - spotX, built.worldZ - spotZ) < 1.0e-4f);

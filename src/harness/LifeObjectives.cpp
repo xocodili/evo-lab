@@ -362,7 +362,8 @@ const char* reproStageName(ReproStage stage) {
   return "?";
 }
 
-void ReproRecorder::sample(const CellPopulation& population, std::uint64_t tick) {
+void ReproRecorder::sample(const CellPopulation& population, std::uint64_t tick,
+                           float entropyRate) {
   ReproTick row = running_;
   row.tick = tick;
   const ReproductionPassReport& report = population.lastReproductionReport();
@@ -379,9 +380,10 @@ void ReproRecorder::sample(const CellPopulation& population, std::uint64_t tick)
   const Organism* parent = population.findByLineage(parentId_);
   row.parentAlive = parent != nullptr && parent->alive;
   if (row.parentAlive) {
-    row.sacNeed = placentaBuildBytes(parent->fruiting);
+    row.sacNeed = placentaBuildBytes(parent->fruiting, entropyRate);
     for (const BudSac& sac : parent->sacs) {
-      row.sacBytes = std::max(row.sacBytes, static_cast<std::uint32_t>(sac.store.size()));
+      row.sacBytes = std::max(row.sacBytes,
+                              static_cast<std::uint32_t>(sac.store.size() + sac.built));  // D146
     }
     if (!parent->buds.empty()) {
       const BudState& bud = parent->buds.front();
@@ -389,7 +391,7 @@ void ReproRecorder::sample(const CellPopulation& population, std::uint64_t tick)
       if (const SkeletonNode* placenta = parent->findNode(bud.placentaNodeId)) {
         row.placentaStore = static_cast<std::uint32_t>(placenta->store.size());
       }
-      row.stepNeed = nextBuildStepNeed(*parent, bud);
+      row.stepNeed = nextBuildStepNeed(*parent, bud, entropyRate);
       row.stepsDone = static_cast<std::uint32_t>(bud.nextStep);
       row.stepsTotal = static_cast<std::uint32_t>(bud.genome.fruiting.buildOrder.size());
       for (const std::uint32_t id : bud.builtNodeIds) {

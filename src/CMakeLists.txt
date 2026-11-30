@@ -90,6 +90,9 @@ add_executable(evo-lab
   app/VisualApp.cpp
 )
 target_link_libraries(evo-lab PRIVATE evolab_harness evolab_sim evolab_game engine::core evolab_platform)
+# The smoke's world state hash (app/SmokeTest.cpp) is the tests' (tests/support/WorldStateHash.hpp,
+# header only).
+target_include_directories(evo-lab PRIVATE ${CMAKE_SOURCE_DIR}/tests)
 
 add_custom_command(
   TARGET evo-lab POST_BUILD

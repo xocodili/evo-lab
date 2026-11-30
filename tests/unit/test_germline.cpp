@@ -72,7 +72,8 @@ bool passedOn(evolab::Organism body, const evolab::GenomeCopyRates& rates, std::
   evolab::ParthenogenesisPassOptions options;
   options.copyRates = rates;
   evolab::Rng rng(seed);
-  if (!evolab::initiateBud(body, body.computerNodeId, kCell, 0, rng, options)) {
+  if (!evolab::initiateBud(body, body.computerNodeId, kCell, 0, evolab::kEntropyRate, rng,
+                           options)) {
     return false;
   }
   out = body.buds.back().genome;
@@ -106,7 +107,7 @@ const evolab::GenomeCopyRates kExact{0.0f, 0.0f};
 TEST_CASE("law 6: germline: a body whose growth diverged from its plan passes on the plan, not "
           "the body (D53, QA B-1)",
           "[law][gate1][genome][inheritance]") {
-  const evolab::Genome g0 = evolab::gen0SpawnGenome(42, kCell);
+  const evolab::Genome g0 = evolab::gen0SpawnGenome(42, kCell, evolab::kEntropyRate);
 
   SECTION("a planned bond that grew loose, a cell that died and a pruned axon stay somatic") {
     // Turn one planned bond (not a seat) away from its target: its ray meets nothing and it
@@ -171,7 +172,8 @@ TEST_CASE("law 6: germline: a body whose growth diverged from its plan passes on
     int mismatches = 0;
     for (int i = 0; i < 300; ++i) {
       evolab::Rng rng(500 + static_cast<std::uint64_t>(i));
-      evolab::Genome plan = evolab::copyGenomeWithEntropy(g0, rng);
+      evolab::Genome plan =
+          evolab::copyGenomeWithEntropy(g0, rng, evolab::worldCopyRates(evolab::kEntropyRate));
       evolab::normaliseBuildOrder(plan);
       std::vector<evolab::AxonGrowthResult> growth;
       const evolab::Organism body = evolab::growGenomeAtPlan(plan, &growth);
@@ -197,7 +199,8 @@ TEST_CASE("law 6: germline: a body whose growth diverged from its plan passes on
     evolab::Genome start;
     for (int i = 0; i < 400; ++i) {
       evolab::Rng rng(500 + static_cast<std::uint64_t>(i));
-      evolab::Genome plan = evolab::copyGenomeWithEntropy(g0, rng);
+      evolab::Genome plan =
+          evolab::copyGenomeWithEntropy(g0, rng, evolab::worldCopyRates(evolab::kEntropyRate));
       evolab::normaliseBuildOrder(plan);
       std::vector<evolab::AxonGrowthResult> growth;
       (void)evolab::growGenomeAtPlan(plan, &growth);
@@ -208,7 +211,7 @@ TEST_CASE("law 6: germline: a body whose growth diverged from its plan passes on
     }
     REQUIRE(!start.axons.empty());
     for (const evolab::GenomeCopyRates rates :
-         {kExact, evolab::GenomeCopyRates{evolab::kChaosJitterRate, 0.0f}}) {
+         {kExact, evolab::GenomeCopyRates{evolab::chaosJitterRate(evolab::kEntropyRate), 0.0f}}) {
       INFO("jitter " << rates.jitter);
       evolab::Genome plan = start;
       for (int generation = 1; generation <= 30; ++generation) {
@@ -238,7 +241,7 @@ TEST_CASE("law 6: germline: a body whose growth diverged from its plan passes on
 TEST_CASE("feed 1: the placenta's feed socket is in the plan (D122): through socket-count changes "
           "it keeps its seeded drive, and the child's first cell hangs off it",
           "[part][gate1][genome][budding]") {
-  const evolab::Genome g0 = evolab::gen0SpawnGenome(42, kCell);
+  const evolab::Genome g0 = evolab::gen0SpawnGenome(42, kCell, evolab::kEntropyRate);
   evolab::PlacentaSockets seeded;
   REQUIRE(evolab::plannedPlacentaSockets(g0, seeded));
   CHECK(seeded.cord == 0);
@@ -250,7 +253,8 @@ TEST_CASE("feed 1: the placenta's feed socket is in the plan (D122): through soc
   for (int i = 0; i < 2000; ++i) {
     evolab::Rng rng(1000 + static_cast<std::uint64_t>(i));
     const evolab::PlacentaPlan site{true, 3};
-    const evolab::Genome c = evolab::copyGenomeWithEntropy(g0, rng, {}, site);
+    const evolab::Genome c =
+        evolab::copyGenomeWithEntropy(g0, rng, evolab::worldCopyRates(evolab::kEntropyRate), site);
     const evolab::LocusGenes& cell = c.fruiting.placenta.cell;
     const std::size_t n = evolab::socketCount(cell);
     countChanged += n != evolab::socketCount(g0.fruiting.placenta.cell) ? 1 : 0;

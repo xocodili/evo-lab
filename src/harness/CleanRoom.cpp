@@ -22,20 +22,22 @@ TideConfig stillWaterTide() {
 
 EnergonConfig noSunfallEnergon() {
   EnergonConfig config;
-  config.spawnRateMax = 0.0f;
+  config.supply = 0.0f;  // D19: no sunfall
   return config;
 }
 
-SimConfig roomConfig(std::uint64_t terrainSeed) {
+SimConfig roomConfig(std::uint64_t terrainSeed, float entropyRate) {
   SimConfig config;
   config.seed = terrainSeed;
+  config.entropyRate = entropyRate;
   return config;
 }
 
 // The drives the bud-off fixture zeroed for one tick, to put back after it. The cell is found
 // again by its world-unique id (D129), wherever it is after the tick (a split may move it into a
 // piece that is not the root's; QA 2026-11-29 minor 9); a cell with no id yet (before the first
-// identity pass) by its body's lineage and its node id.
+// identity pass) by its node id in its body or in any piece a split of that body made this tick
+// (every piece records the old organism as its parent, and keeps its cells' node ids).
 struct ForcedDrive {
   std::uint32_t organismId = 0;
   std::uint32_t nodeId = 0;
@@ -57,16 +59,24 @@ SkeletonNode* findForcedNode(CellPopulation& population, const ForcedDrive& f) {
     }
     return nullptr;
   }
-  Organism* organism = population.findByLineage(f.organismId);  // through splits (D129)
-  return organism != nullptr ? organism->findNode(f.nodeId) : nullptr;
+  for (const Organism& o : population.organisms()) {
+    if (o.id != f.organismId && o.parentOrganismId != f.organismId) {
+      continue;
+    }
+    Organism* organism = population.findById(o.id);
+    if (SkeletonNode* node = organism->findNode(f.nodeId); node != nullptr) {
+      return node;
+    }
+  }
+  return nullptr;
 }
 
 }  // namespace
 
-CleanRoom::CleanRoom(std::uint64_t seed, std::uint64_t terrainSeed)
+CleanRoom::CleanRoom(std::uint64_t seed, std::uint64_t terrainSeed, float entropyRate)
     : roomSeed(seed),
-      config(roomConfig(terrainSeed)),
-      world(config.seed, config.resolution, Tide(stillWaterTide())),
+      config(roomConfig(terrainSeed, entropyRate)),
+      world(config.seed, config.resolution, Tide(stillWaterTide()), config.entropyRate),
       energon(seed, noSunfallEnergon()) {
   world.reseedRandom(seed);  // the room's luck on the tank's terrain (D130 (1))
   // The open-water site with the most clearance (tests/support/CleanTank.hpp's search).
@@ -112,7 +122,7 @@ std::uint32_t CleanRoom::seedGenome(const Genome& genome, std::uint64_t seed) {
 
 void CleanRoom::step() {
   world.tick();
-  energon.tick(world, 1.0f, kWorldCellSize, kTerrainHeightScale, 1);
+  energon.tick(world, 1.0f, kWorldCellSize, kTerrainHeightScale);
   feedbag.supply(population, energon, kWorldCellSize, world.tickCount());
   std::vector<ForcedDrive> forced;
   if (blockBudding) {
@@ -151,19 +161,20 @@ void CleanRoom::step() {
   for (const Organism& organism : population.organisms()) {
     ledgerBadCellTicks += static_cast<std::uint64_t>(stem::ledgerImbalancedNodes(organism));
     for (const BudSac& sac : organism.sacs) {
-      sacByteTicks += sac.store.size();
+      sacByteTicks += sac.store.size() + sac.built;  // with its tissue (D146)
     }
   }
   budsEver += static_cast<std::uint64_t>(population.lastReproductionReport().budsStarted);
 }
 
 LifeRun runLife(const Genome& genome, const LifeConfig& config) {
-  CleanRoom room(config.roomSeed, config.terrainSeed);
+  CleanRoom room(config.roomSeed, config.terrainSeed, config.entropyRate);
   room.blockBudding = config.blockBudding;
   room.feedbag.setSchedule(config.schedule);
   LifeRun run;
   run.roomSeed = config.roomSeed;
   run.terrainSeed = config.terrainSeed;
+  run.entropyRate = config.entropyRate;
   run.organismId = room.seedGenome(genome, config.roomSeed);
   if (run.organismId == 0) {
     return run;

@@ -85,7 +85,7 @@ evolab::TideConfig stillWater() {
 
 evolab::EnergonConfig noSunfall() {
   evolab::EnergonConfig config;
-  config.spawnRateMax = 0.0f;
+  config.supply = 0.0f;
   return config;
 }
 
@@ -135,7 +135,7 @@ struct Room {
   evolab::Organism* camper() { return population.findByLineage(camperId); }
   void step() {
     world.tick();
-    energon.tick(world, 1.0f, kCell, kHeight, 1);
+    energon.tick(world, 1.0f, kCell, kHeight);
     feedbag.supply(population, energon, kCell, world.tickCount());
     population.tick(world, energon, kCell, kHeight, 1.0f);
   }
@@ -310,7 +310,7 @@ TEST_CASE("sockets 2: duplication, insertion and deletion of a socket: each at t
           "dial with the structural mix, exact at rate 0; socket 0 and held sockets are never "
           "deleted",
           "[socket-count][genome][part][gate1]") {
-  const float s = evolab::kMisalignmentRate;
+  const float s = evolab::misalignmentRate(evolab::kEntropyRate);
   REQUIRE(s == evolab::kEntropyRate);
   Room room;
   const Genome germ = evolab::extractGenome(*room.camper());
@@ -321,7 +321,8 @@ TEST_CASE("sockets 2: duplication, insertion and deletion of a socket: each at t
       evolab::GenomeCopyReport report;
       // (Jitter on: read in the germ's frames, D98, since a jittered side may re-count P or C.)
       const Genome c = evolab::testsupport::inSourceFrames(
-          evolab::copyGenomeWithEntropy(germ, rng, {evolab::kChaosJitterRate, 0.0f}, {}, &report),
+          evolab::copyGenomeWithEntropy(
+              germ, rng, {evolab::chaosJitterRate(evolab::kEntropyRate), 0.0f}, {}, &report),
           germ);
       CHECK(report.socketListsChanged.empty());
       for (const evolab::LocusGenes& l : germ.loci) {
@@ -540,10 +541,11 @@ TEST_CASE("sockets 3: every socket pays the entropy rate a tick, so the rent sca
   for (std::size_t n = 1; n <= 16; ++n) {
     evolab::SkeletonNode cell;
     cell.socketTypes = evolab::allVents(n);
-    CHECK(evolab::stem::socketRentPerTick(cell) ==
+    CHECK(evolab::stem::socketRentPerTick(cell, evolab::kEntropyRate) ==
           Catch::Approx(static_cast<double>(n) * evolab::kEntropyRate));
-    CHECK(evolab::stem::cellBasalPerTick(cell) ==
-          Catch::Approx(evolab::kStemCellBasalCostPerTick + static_cast<double>(n) * evolab::kEntropyRate));
+    CHECK(evolab::stem::cellBasalPerTick(cell, evolab::kEntropyRate) ==
+          Catch::Approx(evolab::kStemCellBasalCostPerTick +
+                        static_cast<double>(n) * evolab::kEntropyRate));
   }
   // Paid, by a lone plain cell (no axon, no register, no taste), as rent 5 measures the base.
   for (const std::size_t n : {std::size_t{5}, std::size_t{12}}) {
@@ -566,7 +568,7 @@ TEST_CASE("sockets 3: every socket pays the entropy rate a tick, so the rent sca
     constexpr int kTicks = 40000;
     int bad = 0;
     for (int t = 0; t < kTicks; ++t) {
-      evolab::stem::payUpkeep(o, field, rng);
+      evolab::stem::payUpkeep(o, field, evolab::kEntropyRate, rng);
       bad += evolab::stem::ledgerImbalancedNodes(o);
     }
     const double perTick =
@@ -580,9 +582,9 @@ TEST_CASE("sockets 3: every socket pays the entropy rate a tick, so the rent sca
   Genome g = evolab::gen0KiteGenome();
   setCount(g, C, 11);
   const evolab::Organism body = evolab::buildBodyFromGenome(g);
-  CHECK(evolab::stem::socketRentPerTick(*body.findNode(C)) ==
+  CHECK(evolab::stem::socketRentPerTick(*body.findNode(C), evolab::kEntropyRate) ==
         Catch::Approx(11.0 * evolab::kEntropyRate));
-  CHECK(evolab::stem::socketRentPerTick(*body.findNode(M)) ==
+  CHECK(evolab::stem::socketRentPerTick(*body.findNode(M), evolab::kEntropyRate) ==
         Catch::Approx(8.0 * evolab::kEntropyRate));
 }
 
@@ -604,13 +606,13 @@ Gestation gestate(const evolab::Organism& parent, const Genome& genome, std::uin
   evolab::ParthenogenesisPassOptions options;
   options.forceBudStart = true;
   options.copyRates = evolab::GenomeCopyRates{0.0f, 0.0f};
-  REQUIRE(evolab::initiateBud(out.mother, C, kCell, 0, rng, options));
+  REQUIRE(evolab::initiateBud(out.mother, C, kCell, 0, evolab::kEntropyRate, rng, options));
   out.mother.buds.front().genome = genome;
   const std::uint32_t placentaId = out.mother.buds.front().placentaNodeId;
   while (!evolab::budPlanComplete(out.mother.buds.front())) {
     out.mother.findNode(placentaId)->store.assign(2000000, evolab::kNeuronConfidenceNeutral);
     bool blocked = false;
-    if (!evolab::tryBuildStep(out.mother, 0, rng, &blocked)) {
+    if (!evolab::tryBuildStep(out.mother, 0, evolab::kEntropyRate, rng, &blocked)) {
       out.blocked = blocked;
       break;
     }
@@ -761,7 +763,8 @@ TEST_CASE("sockets 5: gen-0 is unchanged: 8 sockets per cell, the same kite",
   for (int k = 0; k < 400; ++k) {
     evolab::Rng rng(static_cast<std::uint64_t>(k) + 77);
     evolab::GenomeCopyReport report;
-    const Genome c = evolab::copyGenomeWithEntropy(germ, rng, {}, {}, &report);
+    const Genome c = evolab::copyGenomeWithEntropy(
+        germ, rng, evolab::worldCopyRates(evolab::kEntropyRate), {}, &report);
     checkSized(c);
     if (!report.socketListsChanged.empty()) {
       continue;
@@ -777,7 +780,7 @@ TEST_CASE("sockets 5: gen-0 is unchanged: 8 sockets per cell, the same kite",
 
 TEST_CASE("sockets 6: a body with other counts keeps its ledger and is deterministic; a child with "
           "them is born with energy conserved",
-          "[socket-count][budding][law][part][gate1]") {
+          "[socket-count][budding][part][gate1]") {
   SECTION("born: M at 7 sockets, C at 9; the child's cells carry the genome's counts") {
     Room room;
     const evolab::Organism parent = *room.camper();
@@ -859,7 +862,7 @@ TEST_CASE("sockets 6: a body with other counts keeps its ledger and is determini
               << driftMoved << ", diverged " << diverged << '\n';
     CHECK(camper->alive);
     CHECK(evolab::socketCount(*camper->findNode(P)) == 12);
-    CHECK(evolab::stem::socketRentPerTick(*camper->findNode(P)) ==
+    CHECK(evolab::stem::socketRentPerTick(*camper->findNode(P), evolab::kEntropyRate) ==
           Catch::Approx(12.0 * evolab::kEntropyRate));
     CHECK(driftMoved == 0);
     CHECK(diverged == 0);
@@ -898,9 +901,10 @@ TEST_CASE("sockets 7: 2,000 gen-0 bud copies: how many children have a socket co
     evolab::GenomeCopyReport report;
     {
       evolab::Rng same(static_cast<std::uint64_t>(seed));
-      evolab::copyGenomeWithEntropy(germ, same, {}, placenta, &report);
+      evolab::copyGenomeWithEntropy(germ, same, evolab::worldCopyRates(evolab::kEntropyRate),
+                                    placenta, &report);
     }
-    REQUIRE(evolab::initiateBud(m, m.computerNodeId, kCell, 0, rng, options));
+    REQUIRE(evolab::initiateBud(m, m.computerNodeId, kCell, 0, evolab::kEntropyRate, rng, options));
     const Genome g = m.buds.front().genome;
     checkSized(g);
     bool other = g.fruiting.placenta.cell.socketTypes.size() != kBase;
@@ -917,7 +921,7 @@ TEST_CASE("sockets 7: 2,000 gen-0 bud copies: how many children have a socket co
     bool blocked = false;
     while (!evolab::budPlanComplete(m.buds.front())) {
       m.findNode(placentaId)->store.assign(2000000, evolab::kNeuronConfidenceNeutral);
-      if (!evolab::tryBuildStep(m, 0, rng, &blocked)) {
+      if (!evolab::tryBuildStep(m, 0, evolab::kEntropyRate, rng, &blocked)) {
         break;
       }
     }

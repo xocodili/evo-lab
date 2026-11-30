@@ -213,7 +213,8 @@ class ReproRecorder {
 public:
   ReproRecorder(std::uint32_t parentId, std::uint64_t childHorizonTicks)
       : parentId_(parentId), childHorizon_(childHorizonTicks) {}
-  void sample(const CellPopulation& population, std::uint64_t tick);
+  // `entropyRate`: the world's (D138), which prices the placenta and the build steps.
+  void sample(const CellPopulation& population, std::uint64_t tick, float entropyRate);
   const std::vector<ReproTick>& ticks() const { return ticks_; }
   bool writeCsv(const std::string& path) const;
   std::uint32_t childId() const { return childId_; }

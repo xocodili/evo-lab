@@ -89,12 +89,15 @@ inline void hashNode(StateHasher& h, const SkeletonNode& n) {
   h.f(n.senseConeHalfAngle);
   h.f(n.senseConeRangeFactor);
   h.f(n.biteBytesGene);
+  h.f(n.cellGraceGene);
   h.f(n.socketFrameTurn);
   h.f(n.startingStoreGene);
   h.f(n.tasteSalience);
   h.f(n.perceptIntensity);
   h.f(n.actuatorResistance);
   h.f(n.energyMean);
+  h.f(n.selfWeight);  // D148: the gene, and the recent mean of the cell's own level
+  h.f(n.selfMean);
   h.vec<SocketType>(n.socketTypes);
   h.value(n.stemStoreCapacity);
   h.value(n.debtBytes);

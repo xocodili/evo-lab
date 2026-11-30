@@ -196,6 +196,15 @@ float placentaBoneLength(const Organism& organism) {
   return length > 0.0f ? length : nominalBoneLength(kWorldCellSize);
 }
 
+const FruitingGenes& cellFruitingGenes(const Organism& organism, const SkeletonNode& cell) {
+  return cell.plan != nullptr ? cell.plan->fruiting : organism.fruiting;
+}
+
+float placentaBoneLength(const Organism& organism, const SkeletonNode& cell) {
+  const float length = cellFruitingGenes(organism, cell).cord.restLength;
+  return length > 0.0f ? length : nominalBoneLength(kWorldCellSize);
+}
+
 bool plannedLayout(const Genome& genome, std::uint32_t anchorId, Organism& out,
                    const PlacentaPlan& placenta) {
   if (genomeLocus(genome, anchorId) == nullptr) {

@@ -75,6 +75,14 @@ bool socketAvailableForGrowth(const Organism& organism, std::uint32_t cellId, st
 // The bone a placenta would grow on from a socket: the body's own cord length gene (nominal if
 // unset). A push into an empty socket judges the socket by it.
 float placentaBoneLength(const Organism& organism);
+// The factory genes a cell fruits by (D123: no organism-wide genome): its own plan's; a cell never
+// given a plan (a body assembled by hand, tests) the body's, as budGenome reads its plan from the
+// body.
+const FruitingGenes& cellFruitingGenes(const Organism& organism, const SkeletonNode& cell);
+// The bone a placenta would grow on from a socket of `cell`: its own plan's cord length gene
+// (cellFruitingGenes; nominal if unset). The push into its empty bud site and the sac's pre-check
+// judge the socket by it.
+float placentaBoneLength(const Organism& organism, const SkeletonNode& cell);
 
 // The planned layout of a genome (D67, 2026-11-27): the body the genome describes
 // (buildBodyFromGenome), laid out at rest along its kinematic tree (each tree edge at its mean

@@ -7,7 +7,9 @@
 
 namespace evolab::game {
 
-std::string formatOrganismArchitectureLabel(const Organism& organism, std::uint64_t simTick = 0);
-std::string formatOrganismHoverSummary(const Organism& organism);
+// Prices at the world's entropy rate (D138).
+std::string formatOrganismArchitectureLabel(const Organism& organism, std::uint64_t simTick,
+                                            float entropyRate);
+std::string formatOrganismHoverSummary(const Organism& organism, float entropyRate);
 
 }  // namespace evolab::game

@@ -93,10 +93,12 @@ void resetAxonShortTermState(NeuralAxon& axon) {
   axon.stpPrimed = false;
 }
 
-void jitterAxonShortTermGenes(NeuralAxon& axon, Rng& rng) {
-  axon.stpUse = std::clamp(chaosJitterFloat(axon.stpUse, rng), 1.0e-4f, 1.0f);
-  axon.stpRecoveryTicks = std::max(chaosJitterFloat(axon.stpRecoveryTicks, rng), 1.0e-2f);
-  axon.stpFacilitationTicks = std::max(chaosJitterFloat(axon.stpFacilitationTicks, rng), 1.0e-2f);
+void jitterAxonShortTermGenes(NeuralAxon& axon, float entropyRate, Rng& rng) {
+  axon.stpUse = std::clamp(chaosJitterFloat(axon.stpUse, entropyRate, rng), 1.0e-4f, 1.0f);
+  axon.stpRecoveryTicks =
+      std::max(chaosJitterFloat(axon.stpRecoveryTicks, entropyRate, rng), 1.0e-2f);
+  axon.stpFacilitationTicks =
+      std::max(chaosJitterFloat(axon.stpFacilitationTicks, entropyRate, rng), 1.0e-2f);
   resetAxonShortTermState(axon);
 }
 
@@ -127,11 +129,11 @@ std::uint8_t transmitThroughShortTermPlasticity(NeuralAxon& axon, std::uint8_t s
   return static_cast<std::uint8_t>(std::lround(delivered));
 }
 
-void seedAxonPhysicalGenes(NeuralAxon& axon, Rng& rng) {
+void seedAxonPhysicalGenes(NeuralAxon& axon, float entropyRate, Rng& rng) {
   axon.stpUse = kAxonStpUseSeed;
   axon.stpRecoveryTicks = kAxonStpRecoveryTicksSeed;
   axon.stpFacilitationTicks = kAxonStpFacilitationTicksSeed;
-  jitterAxonShortTermGenes(axon, rng);
+  jitterAxonShortTermGenes(axon, entropyRate, rng);
 }
 
 }  // namespace evolab

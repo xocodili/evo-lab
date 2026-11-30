@@ -104,7 +104,7 @@ struct KiteTank {
   evolab::testsupport::CleanTank tank;
   std::uint32_t id = 0;
   KiteTank() {
-    id = tank.seedGenome(evolab::gen0SpawnGenome(42, kCell), 42);
+    id = tank.seedGenome(evolab::gen0SpawnGenome(42, kCell, evolab::kEntropyRate), 42);
     REQUIRE(id != 0);
   }
   Organism& kite() { return *tank.population.findByLineage(id); }
@@ -594,7 +594,8 @@ TEST_CASE("law 5: a body's own order: reversing its cells and axons gives the id
     }
     REQUIRE(found);
     REQUIRE(tank.population.seedGenomeAt(tank.world, kCell, kHeight, sx, sz,
-                                         evolab::gen0SpawnGenome(42, kCell), 42));
+                                         evolab::gen0SpawnGenome(42, kCell, evolab::kEntropyRate),
+                                         42));
     Organism a = tank.population.organisms().back();
     a.disableTideAdvection = true;
     Organism b = a;

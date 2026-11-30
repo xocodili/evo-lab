@@ -11,7 +11,9 @@
 // axons in their body ids' order, so the ids do not depend on the population's list order or on
 // any pass's order (the order-independence law). A cell or axon made during a tick has uid 0 until
 // that pass; a plan made during a tick has plan id 0 until then (a bud started this tick records
-// its parent plan's id already). A plan loaded with an id keeps it (the counter moves past it).
+// its parent plan's id already). A body spawned from a genome (a file) carries a new plan with no
+// id, the genome's id as its parent (spawnOrganismFromGenome), so every body gets its own; a plan
+// that already holds an id keeps it (the counter moves past it).
 // Dead cells are not given an id (a graft's placeholder, a cell that died before the pass).
 
 #include <cstdint>

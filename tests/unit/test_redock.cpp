@@ -17,6 +17,7 @@
 
 #include "engine/core/kinematics/Math.hpp"
 #include "engine/core/random/Random.hpp"
+#include "sim/Capacities.hpp"
 #include "sim/LocalFrames.hpp"
 #include "sim/StemBinding.hpp"
 #include "sim/AxonBones.hpp"
@@ -57,7 +58,7 @@ constexpr std::uint32_t A = evolab::kCampActuatorId;
 
 evolab::EnergonConfig noSunfall() {
   evolab::EnergonConfig config;
-  config.spawnRateMax = 0.0f;
+  config.supply = 0.0f;
   return config;
 }
 
@@ -81,7 +82,7 @@ Fixture makeFixture(bool loseDiagonal, evolab::Handedness hand = evolab::Handedn
                                                           0.0f);  // makeCamperOrganism's path
   o.alive = true;
   evolab::Rng rng(5);
-  o.finalizeSpawn(rng);
+  o.finalizeSpawn(evolab::kEntropyRate, rng);
   evolab::initializeArticulatedSpawnPose(o, world(), kCell, kHeight, 0.0f);
   const evolab::NeuralAxon* diagonal = o.findNeuralAxon(M, A);
   REQUIRE(diagonal != nullptr);
@@ -93,7 +94,7 @@ Fixture makeFixture(bool loseDiagonal, evolab::Handedness hand = evolab::Handedn
     evolab::Rng releaseRng(7);  // its own stream: the fixture's other draws do not move
     for (evolab::NeuralAxon& a : o.neuralAxons) {
       if ((a.srcNodeId == M && a.dstNodeId == A) || (a.srcNodeId == A && a.dstNodeId == M)) {
-        evolab::stem::releaseAxonStructure(o, a, field, releaseRng);
+        evolab::stem::releaseAxonStructure(o, a, field, evolab::kEntropyRate, releaseRng);
       }
     }
     o.neuralAxons.erase(std::remove_if(o.neuralAxons.begin(), o.neuralAxons.end(),
@@ -104,8 +105,8 @@ Fixture makeFixture(bool loseDiagonal, evolab::Handedness hand = evolab::Handedn
                         o.neuralAxons.end());
     o.kinematicsSkeletonScratchValid_ = false;
   }
-  evolab::stem::killCell(o, *o.findNode(P), field, rng);
-  evolab::stem::disposeDeadCells(o, field, rng);
+  evolab::stem::killCell(o, *o.findNode(P), field, evolab::kEntropyRate, rng);
+  evolab::stem::disposeDeadCells(o, field, evolab::kEntropyRate, rng);
   REQUIRE(o.findNode(P) == nullptr);
   o.ensureUniqueAxonIds();
   Fixture f;
@@ -131,7 +132,7 @@ evolab::HgtDockPassReport pass(evolab::Organism& body, std::uint64_t seed, std::
   options.autapseRateOverride = autapseRate;
   evolab::EnergonField field(seed, noSunfall());
   const evolab::HgtDockPassReport report =
-      evolab::tickHgtDockPass(population, field, kCell, random, options);
+      evolab::tickHgtDockPass(population, field, kCell, evolab::kEntropyRate, random, options);
   body = population[0];
   return report;
 }
@@ -201,6 +202,7 @@ TEST_CASE("redock 2: a re-dock goes into the free junction nearest the tip, pays
   evolab::Organism& o = f.body;
   const std::uint8_t expected = freeJunctions(o, A).front();
   const std::uint64_t aStore = o.findNode(A)->store.size();
+  const std::uint32_t aDebt = o.findNode(A)->debtBytes;
   const std::int64_t energy = evolab::stem::organismEnergy(o);
   const std::size_t axons = o.neuralAxons.size();
   const std::size_t pairs = o.bonePairs().size();
@@ -226,14 +228,16 @@ TEST_CASE("redock 2: a re-dock goes into the free junction nearest the tip, pays
             measured)) < 1.0e-3f);
   CHECK_FALSE(axon.boneMuscle);
   CHECK(o.bonePairs().size() == pairs + 1);  // the M - A pair is back
-  // The insertion: A paid it, the axon holds it (D55); nothing made or lost. Its price is
-  // kHgtInsertionCostBytes x the seated length / 1.26 (2026-11-27, by length like every build),
-  // whole bytes by stochastic rounding: the fraction's floor or ceiling.
-  const float price = evolab::stem::lengthPricedCost(
-      static_cast<float>(evolab::kHgtInsertionCostBytes), axon.boneRestLength);
+  // The insertion: A paid it, the axon holds it (D55); nothing made or lost. Its price is the
+  // bone price on the seated length (D143, 2026-11-30: stem::lengthBuildCost; was
+  // kHgtInsertionCostBytes x length / 1.26), whole bytes by stochastic rounding: the fraction's
+  // floor or ceiling. D145: paid up front from A's store, into the bone; the rest is A's debt.
+  const float price = evolab::stem::lengthBuildCost(axon.boneRestLength);
   const std::uint64_t paid = aStore - o.findNode(A)->store.size();
-  CHECK(static_cast<float>(paid) >= std::floor(price));
-  CHECK(static_cast<float>(paid) <= std::ceil(price));
+  const std::uint64_t owed = o.findNode(A)->debtBytes - aDebt;
+  CHECK(static_cast<float>(paid + owed) >= std::floor(price));
+  CHECK(static_cast<float>(paid + owed) <= std::ceil(price));
+  CHECK((owed == 0 || o.findNode(A)->store.empty()));  // owes only what its store could not pay
   CHECK(axon.structuralMass >= paid);
   CHECK(evolab::stem::organismEnergy(o) == energy);
   CHECK(evolab::stem::ledgerImbalancedNodes(o) == 0);
@@ -368,8 +372,9 @@ TEST_CASE("redock 6: an autapse: onto the axon's own live cell, same socket rule
   const std::uint8_t expected = freeJunctions(o, M).front();
   const evolab::NeuralAxon before = *o.findNeuralAxonById(f.stickId);
   const std::uint64_t mStore = o.findNode(M)->store.size();
+  const std::uint32_t mDebt = o.findNode(M)->debtBytes;
   const std::size_t pairs = o.bonePairs().size();
-  const std::int64_t energy = evolab::stem::organismEnergy(o);
+  std::int64_t energy = evolab::stem::organismEnergy(o);
   const evolab::HgtDockPassReport report = pass(o, 3, 1, 1.0f, 1.0f);
   CHECK(report.internalDocks == 1);
   CHECK(report.autapses == 1);
@@ -385,10 +390,25 @@ TEST_CASE("redock 6: an autapse: onto the axon's own live cell, same socket rule
   CHECK(o.bonePairs().size() == pairs);
   CHECK(axon.boneRestLength == before.boneRestLength);
   CHECK(axon.boneAngle == before.boneAngle);
-  // M paid the insertion.
-  CHECK(o.findNode(M)->store.size() == mStore - evolab::kHgtInsertionCostBytes);
+  // M paid the insertion: the bone price on its length (D143; was kHgtInsertionCostBytes, 4 at
+  // the nominal length), its floor or ceiling; D145: up front from its store, the rest its debt.
+  const float price = evolab::stem::lengthBuildCost(evolab::stem::axonBoneLength(before));
+  const auto paid = static_cast<float>(mStore - o.findNode(M)->store.size());
+  const auto owed = static_cast<float>(o.findNode(M)->debtBytes - mDebt);
+  CHECK(paid + owed >= std::floor(price));
+  CHECK(paid + owed <= std::ceil(price));
   CHECK(evolab::stem::organismEnergy(o) == energy);
   CHECK(evolab::stem::ledgerImbalancedNodes(o) == 0);
+  // The insertion emptied M and left it the rest as debt (D145): give it store again for the
+  // wire below, half its room (booked as an endowment, so the ledgers balance).
+  {
+    evolab::SkeletonNode& mCell = *o.findNode(M);
+    const auto topUp = static_cast<std::uint32_t>(evolab::capacity::storeCapacity(o, mCell) / 2);
+    mCell.store.insert(mCell.store.end(), topUp, evolab::kNeuronConfidenceNeutral);
+    mCell.ledgerBirthIn += topUp;
+    o.ledgerEndowment += topUp;
+    energy = evolab::stem::organismEnergy(o);
+  }
 
   // The autapse is an ordinary wire: M driving its socket pushes its own store round the loop,
   // paying the hop's heat; every ledger balances.
@@ -398,10 +418,10 @@ TEST_CASE("redock 6: an autapse: onto the axon's own live cell, same socket rule
   }
   evolab::Rng rng(11);
   REQUIRE(o.findNode(M)->store.size() > 0);
-  evolab::stem::push(o, 2, rng);
+  evolab::stem::push(o, 2, evolab::kEntropyRate, rng);
   CHECK(o.findNeuralAxonById(f.stickId)->lastCarriedBytes > 0);
   for (int t = 1; t < 20; ++t) {
-    evolab::stem::push(o, 2 + t, rng);
+    evolab::stem::push(o, 2 + t, evolab::kEntropyRate, rng);
   }
   CHECK(evolab::stem::organismEnergy(o) == energy);
   CHECK(evolab::stem::ledgerImbalancedNodes(o) == 0);
@@ -485,7 +505,7 @@ TEST_CASE("redock 9: deterministic under the same seed; the ledger holds every t
     for (std::uint64_t tick = 1; tick <= 400; ++tick) {
       random.beginTick(tick);
       const evolab::HgtDockPassReport r =
-          evolab::tickHgtDockPass(population, field, kCell, random);
+          evolab::tickHgtDockPass(population, field, kCell, evolab::kEntropyRate, random);
       if (r.internalDocks > 0) {
         docksAt.push_back(static_cast<int>(tick));
       }

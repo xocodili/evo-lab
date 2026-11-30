@@ -16,8 +16,7 @@ const char* kHudSizeTemplate =
     "Tide: +99.9  Falling  [-99..+99]\n"
     "Energon: 9999 blobs  99999999 bytes\n"
     "  wet 9999  dry 9999  falling 9999\n"
-    "  food 999999 / 999999 B  gate 999%%  rain 999%%\n"
-    "  sunfall 999%%  night-famine 9\n"
+    "  food 999999 B  supply 9999999/tick  sunfall 999\n"
     "  max blobs 9999 / 9999\n"
     "Cells: 999 CAMP campers (999 degraded, 999 stem)\n"
     "Hover: Camper #99999 CAMP\n"
@@ -48,8 +47,7 @@ std::string formatDiagnosticsText(const SimDiagnostics& stats) {
       "Tide: %+.1f  %s  [%.0f..%.0f]\n"
       "Energon: %d blobs  %llu bytes\n"
       "  wet %d  dry %d  falling %d\n"
-      "  food %d / %d B  gate %.0f%%  rain %.0f%%\n"
-      "  sunfall %.0f%%  night-famine %d\n"
+      "  food %d B  supply %.0f/tick  sunfall %d\n"
       "  max blobs %d / %d\n"
       "Cells: %d CAMP campers (%d degraded, %d stem)\n"
       "%s\n"
@@ -71,9 +69,7 @@ std::string formatDiagnosticsText(const SimDiagnostics& stats) {
       stats.waterLevel, stats.tidePhase, stats.tideMin, stats.tideMax, stats.energon.blobCount,
       static_cast<unsigned long long>(stats.energon.totalBytes), stats.energon.groundedWet,
       stats.energon.groundedDry, stats.energon.falling, stats.energon.wetEdibleBytes,
-      stats.rainFoodQuotaBytes, stats.rainGateFullness * 100.0f,
-      stats.rainSpawnProbability * 100.0f, stats.rainEffectiveSun * 100.0f,
-      stats.rainNightFamine ? 1 : 0, stats.energon.blobCount, stats.energonCap,
+      stats.sunfallSupply, stats.sunfallBlobs, stats.energon.blobCount, stats.energonCap,
       stats.camperOrganisms, stats.degradedCamperOrganisms, stats.stemCells, hoverLine,
       static_cast<unsigned long long>(stats.simTick),
       static_cast<unsigned long long>(stats.seed), stats.paused ? "[Paused]" : "");

@@ -1,12 +1,14 @@
 // What a body pays for its wiring and membrane (2026-11-27, Paul: D84, D86, D93).
 //
-//   - D84: a bone costs in proportion to its length. Every placed thing with a length (each bone,
-//     each axon, which carries its bone, and the cord) costs kParthenogenesisStepBasalCost x
-//     length / nominalBoneLength(kWorldCellSize) (8 at 1.26, ~11.3 at 1.78); the cell itself
-//     stays the flat 8. Held as structural mass (D55) and released at death.
-//   - D86: an axon's running costs scale with its length like a resistor: rent
-//     kAxonTransitBasalCostPerTick x length / 1.26 per tick, hop loss kEntropyRate x length / 1.26
-//     per hop.
+//   - D84, priced by D143 (2026-11-30): every placed thing with a length (each bone, each axon,
+//     which carries its bone, and the cord) costs stem::lengthBuildCost, a cell's build
+//     (kParthenogenesisStepBasalCost, kDebStructureBuildDays of its basal) x its capsule's area /
+//     a cell's disc area (about 14% at 1.26, 20% at 1.78); the cell itself costs the flat step
+//     cost. Held as structural mass (D55) and released at death.
+//   - D86: an axon's running costs scale with its length like a resistor: rent (D132,
+//     2026-11-29: cheap to run) kEntropyRate x kStemCellBasalCostPerTick x length / 1.26 per tick
+//     (0.03 nominal; was kAxonTransitBasalCostPerTick x length / 1.26, 1 nominal), hop loss
+//     kEntropyRate x length / 1.26 per hop.
 //   - D93: every socket pays kEntropyRate per tick, wired or sealed (8 sockets: 0.24).
 //
 // Fractions are paid in whole bytes by stochastic rounding on the caller's keyed stream (as the
@@ -35,6 +37,7 @@
 #include <cmath>
 #include <cstdint>
 #include <iostream>
+#include <tuple>
 #include <unordered_set>
 #include <vector>
 
@@ -92,7 +95,7 @@ evolab::TideConfig stillWater() {
 
 evolab::EnergonConfig noSunfall() {
   evolab::EnergonConfig config;
-  config.spawnRateMax = 0.0f;
+  config.supply = 0.0f;
   return config;
 }
 
@@ -143,7 +146,7 @@ struct Room {
   evolab::Organism* camper() { return population.findByLineage(camperId); }
   void step() {
     world.tick();
-    energon.tick(world, 1.0f, kCell, kHeight, 1);
+    energon.tick(world, 1.0f, kCell, kHeight);
     feedbag.supply(population, energon, kCell, world.tickCount());
     population.tick(world, energon, kCell, kHeight, 1.0f);
   }
@@ -169,36 +172,63 @@ float capacityPrice(const evolab::Organism& o, const evolab::SkeletonNode& cell)
     }
   }
   return evolab::capacity::specialtyBuildCost(
-      cell, evolab::capacity::plannedRegisterSlots(bud.genome, locus, cell));
+      cell, evolab::capacity::plannedRegisterSlots(bud.genome, locus, cell), evolab::kEntropyRate);
 }
 
 }  // namespace
 
 TEST_CASE("rent 1: prices derive from existing constants and the bone's length", "[rent][cost][part][gate1]") {
   using namespace evolab;
-  // D84: 8 for a nominal bone, 8 x sqrt 2 for the kite's diagonal; the cell stays 8.
-  CHECK(stem::lengthBuildCost(side()) == static_cast<float>(kParthenogenesisStepBasalCost));
-  CHECK(stem::lengthBuildCost(diagonal()) == Catch::Approx(8.0 * std::sqrt(2.0)).epsilon(1e-6));
-  CHECK(stem::lengthBuildCost(diagonal()) == Catch::Approx(11.31).margin(0.01));
-  // D86: rent 1 and hop loss 3% on a nominal wire; 1.41 and 4.24% on the diagonal.
+  // D143 (2026-11-30): a cell costs kDebStructureBuildDays of its basal; a bone is priced by its
+  // capsule's area (radius kBoneColliderRadius) against a cell's disc (radius half a world cell),
+  // derived here from the constants (about 14% of a cell at 1.26, 20% on the diagonal).
+  const double step = static_cast<double>(kDebStructureBuildDays) * kTicksPerDay *
+                      kStemCellBasalCostPerTick;
+  CHECK(static_cast<double>(kParthenogenesisStepBasalCost) == Catch::Approx(step).margin(0.5));
+  const double pi = 3.14159265358979323846;
+  const double r = kBoneColliderRadius;
+  const double cellR = 0.5 * kWorldCellSize;
+  const auto capsuleShare = [&](double length) {
+    return (2.0 * r * length + pi * r * r) / (pi * cellR * cellR);
+  };
+  const double cellBuild = kParthenogenesisStepBasalCost;
+  CHECK(stem::lengthBuildCost(side()) == Catch::Approx(cellBuild * capsuleShare(side())).epsilon(1e-5));
+  CHECK(stem::lengthBuildCost(diagonal()) ==
+        Catch::Approx(cellBuild * capsuleShare(diagonal())).epsilon(1e-5));
+  // Linear in length beyond the two end caps; no length still costs the caps.
+  CHECK(stem::lengthBuildCost(0.0f) == Catch::Approx(cellBuild * capsuleShare(0.0)).epsilon(1e-5));
+  CHECK(stem::lengthBuildCost(2.0f * side()) - stem::lengthBuildCost(side()) ==
+        Catch::Approx(stem::lengthBuildCost(side()) - stem::lengthBuildCost(0.0f)).epsilon(1e-4));
+  // Less than a cell at both kite lengths (a bone is thinner than a cell).
+  CHECK(stem::lengthBuildCost(diagonal()) < static_cast<float>(kParthenogenesisStepBasalCost));
+  // D147: rent by the structure rule, kEntropyRate of a cell's basal per cell's worth of volume
+  // (the build's capsule share; about 0.0043 nominal, was 0.03); D86: hop loss 3% on a nominal
+  // wire, 4.24% on the diagonal (unchanged).
+  CHECK(stem::frameVolumeShare(side()) == Catch::Approx(capsuleShare(side())).epsilon(1e-5));
   NeuralAxon nominal;
   nominal.boneRestLength = side();
   NeuralAxon diag;
   diag.boneRestLength = diagonal();
-  CHECK(stem::axonRentPerTick(nominal) == static_cast<float>(kAxonTransitBasalCostPerTick));
-  CHECK(stem::axonRentPerTick(diag) == Catch::Approx(std::sqrt(2.0)).epsilon(1e-6));
-  CHECK(stem::hopLossRate(side()) == kEntropyRate);
-  CHECK(stem::hopLossRate(diagonal()) == Catch::Approx(0.03 * std::sqrt(2.0)).epsilon(1e-6));
+  const double rentUnit = static_cast<double>(kEntropyRate) * kStemCellBasalCostPerTick;
+  const auto nominalRent = static_cast<float>(rentUnit * capsuleShare(side()));
+  CHECK(stem::axonRentPerTick(nominal, evolab::kEntropyRate) ==
+        Catch::Approx(nominalRent).epsilon(1e-5));
+  CHECK(stem::axonRentPerTick(diag, evolab::kEntropyRate) ==
+        Catch::Approx(rentUnit * capsuleShare(diagonal())).epsilon(1e-5));
+  CHECK(stem::hopLossRate(side(), evolab::kEntropyRate) == kEntropyRate);
+  CHECK(stem::hopLossRate(diagonal(), evolab::kEntropyRate) ==
+        Catch::Approx(0.03 * std::sqrt(2.0)).epsilon(1e-6));
   // An axon not seated yet is priced at the nominal bone.
   NeuralAxon unseated;
   CHECK(unseated.boneRestLength < 0.0f);
-  CHECK(stem::axonRentPerTick(unseated) == static_cast<float>(kAxonTransitBasalCostPerTick));
+  CHECK(stem::axonRentPerTick(unseated, evolab::kEntropyRate) ==
+        Catch::Approx(nominalRent).epsilon(1e-5));
   // D93: kEntropyRate per socket the cell has (today kRegisterSocketCount = 8): 0.24.
   SkeletonNode cell;
   CHECK(cell.socketTypes.size() == kRegisterSocketCount);
-  CHECK(stem::socketRentPerTick(cell) ==
+  CHECK(stem::socketRentPerTick(cell, evolab::kEntropyRate) ==
         Catch::Approx(static_cast<double>(kRegisterSocketCount) * kEntropyRate));
-  CHECK(stem::socketRentPerTick(cell) == Catch::Approx(0.24).margin(1e-6));
+  CHECK(stem::socketRentPerTick(cell, evolab::kEntropyRate) == Catch::Approx(0.24).margin(1e-6));
 }
 
 TEST_CASE("rent 2: a build step pays 8 for its cell and 8 x length / 1.26 for each bone and axon; "
@@ -212,7 +242,7 @@ TEST_CASE("rent 2: a build step pays 8 for its cell and 8 x length / 1.26 for ea
   evolab::ParthenogenesisPassOptions options;
   options.forceBudStart = true;
   options.copyRates = evolab::GenomeCopyRates{0.0f, 0.0f};
-  REQUIRE(evolab::initiateBud(mother, C, kCell, 0, rng, options));
+  REQUIRE(evolab::initiateBud(mother, C, kCell, 0, evolab::kEntropyRate, rng, options));
   const std::uint32_t placentaId = mother.buds.front().placentaNodeId;
   {
     // The placenta and its cord (D84): the placenta cell 8 and its capacities (D128: its sockets,
@@ -223,8 +253,8 @@ TEST_CASE("rent 2: a build step pays 8 for its cell and 8 x length / 1.26 for ea
     REQUIRE(placenta != nullptr);
     REQUIRE(cord != nullptr);
     const float capacities = evolab::capacity::specialtyBuildCost(
-        *placenta,
-        evolab::capacity::plannedRegisterSlots(mother.buds.front().genome, 0, *placenta));
+        *placenta, evolab::capacity::plannedRegisterSlots(mother.buds.front().genome, 0, *placenta),
+        evolab::kEntropyRate);
     CHECK(capacities > 0.0f);
     CHECK(static_cast<float>(placenta->structuralMass) >=
           static_cast<float>(evolab::kParthenogenesisStepBasalCost) + std::floor(capacities));
@@ -248,7 +278,7 @@ TEST_CASE("rent 2: a build step pays 8 for its cell and 8 x length / 1.26 for ea
     evolab::SkeletonNode* placenta = o.findNode(o.buds.front().placentaNodeId);
     const std::uint64_t builtOut = placenta->ledgerBuiltOut;
     const std::size_t axonsBefore = o.neuralAxons.size();
-    REQUIRE(evolab::tryBuildStep(o, 0, r));
+    REQUIRE(evolab::tryBuildStep(o, 0, evolab::kEntropyRate, r));
     paid = o.findNode(o.buds.front().placentaNodeId)->ledgerBuiltOut - builtOut;
     const evolab::SkeletonNode& cell = o.nodes.back();
     // The cell: flat, and its capacities on top (D125, D126, 2026-11-29: kParthenogenesisStepBasalCost
@@ -268,7 +298,7 @@ TEST_CASE("rent 2: a build step pays 8 for its cell and 8 x length / 1.26 for ea
     CHECK(held == paid);  // every byte paid is held where it was placed
   };
 
-  SECTION("step 1: M off the placenta, every bone 1.26: 8 per item, as before") {
+  SECTION("step 1: M off the placenta, every bone 1.26: the bone price per item") {
     std::vector<Placed> placed;
     std::uint64_t paid = 0;
     buildOne(mother, rng, placed, paid);
@@ -277,13 +307,15 @@ TEST_CASE("rent 2: a build step pays 8 for its cell and 8 x length / 1.26 for ea
     for (const Placed& p : placed) {
       CHECK(p.length == side());
     }
-    // The feed axon carries the step's bone: 8 + 8; the cell 8, and its capacities (D125, D126:
-    // the mouth's sockets, gape, taste disc and register; D112 priced the gape alone, and before
-    // it the step was 24 in all).
-    CHECK(placed[0].mass == 16u);
+    // The feed axon carries the step's bone: twice the bone price at 1.26 (D143; was 8 + 8), in
+    // whole units by stochastic rounding; the cell its step cost, and its capacities (D125, D126:
+    // the mouth's sockets, gape, taste disc and register).
+    const float feedPrice = 2.0f * evolab::stem::lengthBuildCost(side());
+    CHECK(static_cast<float>(placed[0].mass) >= std::floor(feedPrice));
+    CHECK(static_cast<float>(placed[0].mass) <= std::ceil(feedPrice));
     const std::uint32_t capacityMass =
         mother.nodes.back().structuralMass - evolab::kParthenogenesisStepBasalCost;
-    CHECK(paid == 24u + capacityMass);
+    CHECK(paid == evolab::kParthenogenesisStepBasalCost + placed[0].mass + capacityMass);
     CHECK(static_cast<float>(capacityMass) >=
           std::floor(capacityPrice(mother, mother.nodes.back())));
     CHECK(static_cast<float>(capacityMass) <=
@@ -293,7 +325,7 @@ TEST_CASE("rent 2: a build step pays 8 for its cell and 8 x length / 1.26 for ea
   }
 
   SECTION("step 2: A off M by the diagonal: its axons ~11.3 each (exact in the mean), the bone too") {
-    REQUIRE(evolab::tryBuildStep(mother, 0, rng));  // step 1 (M)
+    REQUIRE(evolab::tryBuildStep(mother, 0, evolab::kEntropyRate, rng));  // step 1 (M)
     const evolab::Organism afterStep1 = mother;
     // Over many streams: each axon's mass is its cost rounded stochastically, never further.
     constexpr int kRuns = 4000;
@@ -331,7 +363,9 @@ TEST_CASE("rent 2: a build step pays 8 for its cell and 8 x length / 1.26 for ea
         CHECK(evolab::stem::ledgerImbalancedNodes(o) == 0);
         CHECK(evolab::stem::organismLedgerDrift(o) == driftBefore);
         // The diagonal is the kite's 1.78 (one gen-0 jitter).
-        CHECK(placed[0].length == Catch::Approx(diagonal()).epsilon(evolab::kChaosJitterRate * 1.01));
+        CHECK(placed[0].length ==
+              Catch::Approx(diagonal())
+                  .epsilon(evolab::chaosJitterRate(evolab::kEntropyRate) * 1.01));
         std::cout << "[rent 2] step 2 (A off M): bone " << placed[0].length << " -> axon cost "
                   << evolab::stem::lengthBuildCost(placed[0].length) << " (1.26 -> 8); paid "
                   << paid << " (flat rule: 32)\n";
@@ -347,8 +381,8 @@ TEST_CASE("rent 2: a build step pays 8 for its cell and 8 x length / 1.26 for ea
   }
 
   SECTION("round trip: the bud's tissue dies; every byte its build booked is released, no more") {
-    REQUIRE(evolab::tryBuildStep(mother, 0, rng));  // M
-    REQUIRE(evolab::tryBuildStep(mother, 0, rng));  // A, by the diagonal
+    REQUIRE(evolab::tryBuildStep(mother, 0, evolab::kEntropyRate, rng));  // M
+    REQUIRE(evolab::tryBuildStep(mother, 0, evolab::kEntropyRate, rng));  // A, by the diagonal
     const evolab::BudState bud = mother.buds.front();
     std::unordered_set<std::uint32_t> dying{placentaId};
     for (std::uint32_t id : bud.builtNodeIds) {
@@ -382,11 +416,12 @@ TEST_CASE("rent 2: a build step pays 8 for its cell and 8 x length / 1.26 for ea
     evolab::Rng deathRng(9);
     const std::uint64_t structureBefore = evolab::stem::organismStructuralMass(mother);
     evolab::stem::killCells(mother, std::vector<std::uint32_t>(dying.begin(), dying.end()), field,
-                            deathRng);
+                            evolab::kEntropyRate, deathRng);
     CHECK(evolab::stem::organismStructuralMass(mother) == structureBefore);  // held until deletion
     const std::uint64_t heatBefore = mother.ledgerEntropy;
     const std::uint64_t fieldBefore = mother.ledgerReleasedToField;
-    const evolab::stem::DisposalReport report = evolab::stem::disposeDeadCells(mother, field, deathRng);
+    const evolab::stem::DisposalReport report =
+        evolab::stem::disposeDeadCells(mother, field, evolab::kEntropyRate, deathRng);
     CHECK(report.cellsRemoved == 3);
     CHECK(report.structureReleased == booked);
     CHECK(evolab::stem::organismStructuralMass(mother) == structureBefore - booked);
@@ -398,7 +433,8 @@ TEST_CASE("rent 2: a build step pays 8 for its cell and 8 x length / 1.26 for ea
   }
 }
 
-TEST_CASE("rent 3: an axon's rent is 1 x length / 1.26 a tick in the mean (1.41 on the diagonal), "
+TEST_CASE("rent 3: an axon's rent is 0.03 x length / 1.26 a tick in the mean (0.042 on the "
+          "diagonal; D132), "
           "paid by its receiver, the ledger balanced",
           "[rent][upkeep][part][gate1]") {
   // Cell 2 receives one axon from cell 1; cell 1 receives none. Both pay basal and socket rent
@@ -414,7 +450,7 @@ TEST_CASE("rent 3: an axon's rent is 1 x length / 1.26 a tick in the mean (1.41 
     int bad = 0;
     std::int64_t drift = 0;
     for (int t = 0; t < ticks; ++t) {
-      evolab::stem::payUpkeep(o, field, rng);
+      evolab::stem::payUpkeep(o, field, evolab::kEntropyRate, rng);
       bad += evolab::stem::ledgerImbalancedNodes(o);
       drift += std::abs(evolab::stem::organismEnergy(o) - energyBefore);
     }
@@ -429,27 +465,36 @@ TEST_CASE("rent 3: an axon's rent is 1 x length / 1.26 a tick in the mean (1.41 
     return std::pair<double, float>{rent, evolab::stem::axonBoneLength(o.neuralAxons.front())};
   };
 
-  SECTION("a nominal axon pays exactly 1 a tick, as before") {
-    const auto [rent, length] = measure(0.0f, side(), 2000, 5);
+  // The two cells' basal draws (0.24 fractions each) add noise of about 0.6 / sqrt(ticks) to the
+  // difference, so the means are measured over 40,000 ticks (sd about 0.003).
+  SECTION("a nominal axon pays its structure rent a tick in the mean (D147; D132 0.03; was 1)") {
+    const auto [rent, length] = measure(0.0f, side(), 40000, 5);
     CHECK(length == Catch::Approx(side()).epsilon(1e-6));
-    CHECK(rent == Catch::Approx(1.0).margin(0.03));
+    evolab::NeuralAxon a;
+    a.boneRestLength = length;
+    const double exact = evolab::stem::axonRentPerTick(a, evolab::kEntropyRate);
+    std::cout << "[rent 3] axon length " << length << " rent/tick " << rent << " (exact " << exact
+              << ")\n";
+    CHECK(rent == Catch::Approx(exact).margin(0.01));
   }
-  SECTION("the kite's diagonal (1.78) pays 1.41 a tick in the mean") {
+  SECTION("the kite's diagonal (1.78) pays 0.0424 a tick in the mean") {
     const float d = side();  // (1.26, 1.26) away: 1.78
     const auto [rent, length] = measure(d, d, 40000, 7);
     CHECK(length == Catch::Approx(diagonal()).epsilon(1e-5));
-    std::cout << "[rent 3] axon length " << length << " rent/tick " << rent << " (exact "
-              << length / side() << ")\n";
-    CHECK(rent == Catch::Approx(length / side()).margin(0.02));
-    CHECK(rent == Catch::Approx(1.414).margin(0.02));
+    evolab::NeuralAxon a;
+    a.boneRestLength = length;
+    const double exact = evolab::stem::axonRentPerTick(a, evolab::kEntropyRate);
+    std::cout << "[rent 3] axon length " << length << " rent/tick " << rent << " (exact " << exact
+              << ")\n";
+    CHECK(rent == Catch::Approx(exact).margin(0.01));
   }
   SECTION("unpaid rent becomes debt on the axon by the existing rule") {
     evolab::Organism o = body({plainCell(1, 0, 0, 0), plainCell(2, side(), side(), 0)}, {{1, 2}});
     evolab::EnergonField field(42);
     evolab::Rng rng(13);
-    evolab::stem::payUpkeep(o, field, rng);
+    evolab::stem::payUpkeep(o, field, evolab::kEntropyRate, rng);
     const std::uint32_t debt = o.neuralAxons.front().upkeepDebtBytes;
-    CHECK((debt == 1u || debt == 2u));  // 1.41 rounded stochastically
+    CHECK(debt <= 1u);  // 0.0424 rounded stochastically
     CHECK(evolab::stem::ledgerImbalancedNodes(o) == 0);
   }
 }
@@ -476,7 +521,7 @@ TEST_CASE("rent 4: the hop loss is 3% x length / 1.26 in the mean: 3% on a 1.26 
       evolab::Rng r(static_cast<std::uint64_t>(tick) * 31u + 1u);
       const std::int64_t before = evolab::stem::organismEnergy(c);
       const std::uint64_t heatBefore = c.ledgerEntropy;
-      evolab::stem::push(c, static_cast<std::uint64_t>(tick), r);
+      evolab::stem::push(c, static_cast<std::uint64_t>(tick), evolab::kEntropyRate, r);
       const std::uint64_t sent = c.neuralAxons.front().lastCarriedBytes;
       const std::uint64_t got = c.findNode(2)->ledgerAxonIn;
       CHECK(c.ledgerEntropy - heatBefore == sent - got);  // the loss is heat
@@ -497,7 +542,8 @@ TEST_CASE("rent 4: the hop loss is 3% x length / 1.26 in the mean: 3% on a 1.26 
   std::cout << "[rent 4] hop loss: " << nominalLength << " -> " << nominalLoss << ", " << diagLength
             << " -> " << diagLoss << '\n';
   CHECK(nominalLoss == Catch::Approx(evolab::kEntropyRate).margin(5.0e-4));
-  CHECK(diagLoss == Catch::Approx(evolab::stem::hopLossRate(diagLength)).margin(5.0e-4));
+  CHECK(diagLoss ==
+        Catch::Approx(evolab::stem::hopLossRate(diagLength, evolab::kEntropyRate)).margin(5.0e-4));
   CHECK(diagLoss == Catch::Approx(0.0424).margin(6.0e-4));
 }
 
@@ -511,7 +557,7 @@ TEST_CASE("rent 5: every socket pays 0.03 a tick, wired or sealed: 0.24 for 8 so
   const std::uint64_t spentBefore = o.findNode(1)->ledgerSpent;
   int bad = 0;
   for (int t = 0; t < kTicks; ++t) {
-    evolab::stem::payUpkeep(o, field, rng);
+    evolab::stem::payUpkeep(o, field, evolab::kEntropyRate, rng);
     bad += evolab::stem::ledgerImbalancedNodes(o);
   }
   const double perTick =
@@ -526,7 +572,8 @@ TEST_CASE("rent 5: every socket pays 0.03 a tick, wired or sealed: 0.24 for 8 so
                                 {{1, 2}, {2, 1}});
   for (evolab::SkeletonNode& n : wired.nodes) {
     n.socketTypes.fill(evolab::SocketType::Junction);
-    CHECK(evolab::stem::socketRentPerTick(n) == evolab::stem::socketRentPerTick(o.nodes.front()));
+    CHECK(evolab::stem::socketRentPerTick(n, evolab::kEntropyRate) ==
+          evolab::stem::socketRentPerTick(o.nodes.front(), evolab::kEntropyRate));
   }
 }
 
@@ -542,32 +589,40 @@ TEST_CASE("rent 6: the gen-0 kite's rent by cell, and the world ledger drift 0 e
     for (const evolab::NeuralAxon& a : kite.neuralAxons) {
       if (a.dstNodeId == n.id && a.uncappedNodeId == 0) {
         ++inbound;
-        axonRent += evolab::stem::axonRentPerTick(a);
+        axonRent += evolab::stem::axonRentPerTick(a, evolab::kEntropyRate);
       }
     }
     const double reg = static_cast<double>(evolab::stem::registerSlotCount(kite, n)) *
-                       evolab::kRegisterSlotUpkeepPerTick;
+                       evolab::registerSlotUpkeepPerTick(evolab::kEntropyRate);
     // Sensing upkeep: taste (D42) or the perceptor's own cone (D94), one price per area.
     const double taste = evolab::capacity::senseCostPerTick(n);
     const double basal = evolab::kStemCellBasalCostPerTick;
     const double before = basal + reg + taste + inbound * 1.0;
     // The basal capacities' rent (D125, D126, 2026-11-29: sockets, the mouth's gape, D112, the
     // actuator's resistance receptor and flagellum; was the sockets and the gape) is basal too.
-    const double after = basal + reg + taste + axonRent + evolab::capacity::specialtyRentPerTick(n);
+    const double after = basal + reg + taste + axonRent +
+                         evolab::capacity::specialtyRentPerTick(n, evolab::kEntropyRate);
     bodyBefore += before;
     bodyAfter += after;
     std::cout << "[rent 6] cell " << n.id << " (" << static_cast<int>(n.neuron) << "): basal "
               << basal << " register " << reg << " taste " << taste << " axons " << inbound
-              << " -> " << axonRent << " sockets " << evolab::stem::socketRentPerTick(n)
-              << " | before " << before << " after " << after << '\n';
-    // Every kite cell receives two sides and one diagonal: 2 + sqrt 2 (one gen-0 jitter).
+              << " -> " << axonRent << " sockets "
+              << evolab::stem::socketRentPerTick(n, evolab::kEntropyRate) << " | before " << before
+              << " after " << after << '\n';
+    // Every kite cell receives two sides and one diagonal, each at the structure rule (D147; one
+    // gen-0 jitter).
     CHECK(inbound == 3);
-    CHECK(axonRent == Catch::Approx(2.0 + std::sqrt(2.0)).epsilon(evolab::kChaosJitterRate * 1.01));
+    const double side1 = evolab::stem::frameVolumeShare(side());
+    const double diag1 = evolab::stem::frameVolumeShare(diagonal());
+    CHECK(axonRent == Catch::Approx(evolab::kEntropyRate * evolab::kStemCellBasalCostPerTick *
+                                    (2.0 * side1 + diag1))
+                          .epsilon(evolab::chaosJitterRate(evolab::kEntropyRate) * 1.01));
   }
   std::cout << "[rent 6] kite body rent per tick: before " << bodyBefore << " after " << bodyAfter
             << '\n';
   // The inspector's "days of energon" reads this sim function (the same rules).
-  CHECK(evolab::stem::meanUpkeepPerTick(kite) == Catch::Approx(bodyAfter).epsilon(1e-5));
+  CHECK(evolab::stem::meanUpkeepPerTick(kite, evolab::kEntropyRate) ==
+        Catch::Approx(bodyAfter).epsilon(1e-5));
 
   std::int64_t worstDrift = 0;
   int ledgerBad = 0;
@@ -587,48 +642,103 @@ TEST_CASE("rent 6: the gen-0 kite's rent by cell, and the world ledger drift 0 e
   CHECK(worstDrift == 0);
 }
 
-TEST_CASE("rent 7: an axon's grace scales with its length and a heritable gene (D95)",
+TEST_CASE("rent 7: an axon's grace is one tick of its paying cell's upkeep, scaled by its length "
+          "and a heritable gene (D95, D133)",
           "[rent][upkeep][genome][part][gate1]") {
   using namespace evolab;
-  // The debt an axon tolerates: 8 (the old threshold) x length / 1.26 x its grace gene.
-  NeuralAxon nominal;
-  nominal.boneRestLength = side();
-  CHECK(nominal.upkeepGraceGene == 1.0f);
-  CHECK(stem::axonGraceBytes(nominal) ==
-        static_cast<float>(kNeuronBasalGraceTicks * kAxonTransitBasalCostPerTick));
-  NeuralAxon diag;
-  diag.boneRestLength = diagonal();
-  CHECK(stem::axonGraceBytes(diag) == Catch::Approx(8.0 * std::sqrt(2.0)).epsilon(1e-6));
-  NeuralAxon doubled = nominal;
-  doubled.upkeepGraceGene = 2.0f;
-  CHECK(stem::axonGraceBytes(doubled) == Catch::Approx(16.0).epsilon(1e-6));
+  // D133: the debt an axon tolerates is its grace gene x its payer's whole upkeep a tick
+  // (stem::cellUpkeepPerTick) x length / 1.26. Cell 2 (a plain cell: basal 1, 8 sockets 0.24, no
+  // register or sense) pays the axon's rent too: 1.24 + its structure rent (D147).
+  const auto pair = [](float dx, float dz, float gene) {
+    Organism o = body({plainCell(1, 0, 0, 0), plainCell(2, dx, dz, 0)}, {{1, 2}});
+    o.neuralAxons.front().upkeepGraceGene = gene;
+    return o;
+  };
+  {
+    const Organism o = pair(0.0f, side(), 1.0f);
+    const NeuralAxon& a = o.neuralAxons.front();
+    CHECK(a.upkeepGraceGene == 1.0f);
+    CHECK(stem::axonBoneLength(a) == Catch::Approx(side()).epsilon(1e-6));
+    const double upkeep = stem::cellUpkeepPerTick(o, *o.findNode(2), evolab::kEntropyRate);
+    CHECK(upkeep == Catch::Approx(kStemCellBasalCostPerTick +
+                                  stem::socketRentPerTick(*o.findNode(2), evolab::kEntropyRate) +
+                                  stem::axonRentPerTick(a, evolab::kEntropyRate))
+                        .epsilon(1e-6));
+    CHECK(upkeep ==
+          Catch::Approx(1.24 + stem::axonRentPerTick(a, evolab::kEntropyRate)).epsilon(1e-5));
+    CHECK(stem::cellUpkeepPerTick(o, *o.findNode(1), evolab::kEntropyRate) ==
+          Catch::Approx(1.24).epsilon(1e-5));
+    CHECK(stem::axonGraceBytes(o, a, evolab::kEntropyRate) == Catch::Approx(upkeep).epsilon(1e-6));
+  }
+  {
+    const Organism o = pair(side(), side(), 1.0f);
+    const NeuralAxon& a = o.neuralAxons.front();
+    CHECK(stem::axonBoneLength(a) == Catch::Approx(diagonal()).epsilon(1e-5));
+    const double upkeep = stem::cellUpkeepPerTick(o, *o.findNode(2), evolab::kEntropyRate);
+    CHECK(upkeep ==
+          Catch::Approx(1.24 + stem::axonRentPerTick(a, evolab::kEntropyRate)).epsilon(1e-5));
+    CHECK(stem::axonGraceBytes(o, a, evolab::kEntropyRate) ==
+          Catch::Approx(upkeep * std::sqrt(2.0)).epsilon(1e-5));
+  }
+  {
+    const Organism o = pair(0.0f, side(), 2.0f);
+    CHECK(stem::axonGraceBytes(o, o.neuralAxons.front(), evolab::kEntropyRate) ==
+          Catch::Approx(2.0 * stem::cellUpkeepPerTick(o, *o.findNode(2), evolab::kEntropyRate))
+              .epsilon(1e-5));
+  }
+  {
+    // No live payer, no grace.
+    Organism o = pair(0.0f, side(), 1.0f);
+    o.findNode(2)->alive = false;
+    CHECK(stem::axonGraceBytes(o, o.neuralAxons.front(), evolab::kEntropyRate) == 0.0f);
+  }
+  {
+    // The gen-0 kite: the cells' upkeep sums to the body's (the inspector's figure).
+    Room room;
+    const Organism& kite = *room.camper();
+    double sum = 0.0;
+    for (const SkeletonNode& n : kite.nodes) {
+      sum += stem::cellUpkeepPerTick(kite, n, evolab::kEntropyRate);
+    }
+    CHECK(sum == Catch::Approx(stem::meanUpkeepPerTick(kite, evolab::kEntropyRate)).epsilon(1e-5));
+    for (const NeuralAxon& a : kite.neuralAxons) {
+      std::cout << "[rent 7] kite axon " << a.srcNodeId << ">" << a.dstNodeId << " length "
+                << stem::axonBoneLength(a) << " payer upkeep "
+                << stem::cellUpkeepPerTick(kite, *kite.findNode(a.dstNodeId), evolab::kEntropyRate)
+                << " grace " << stem::axonGraceBytes(kite, a, evolab::kEntropyRate) << '\n';
+    }
+  }
 
-  // Behaviour: the receiver holds nothing, so the rent becomes the axon's debt; it is marked for
-  // pruning on the tick its debt passes its grace.
-  const auto marked = [](float dz, float dx, float gene, std::uint32_t debtBefore,
-                         std::uint64_t seed) {
-    evolab::Organism o = body({plainCell(1, 0, 0, 0), plainCell(2, dx, dz, 0)}, {{1, 2}});
+  // Behaviour: the receiver holds nothing, so the rent becomes the axon's debt (0 or 1 byte more
+  // a tick); it is marked for pruning on the tick its debt passes its grace.
+  const auto marked = [&](float dz, float dx, float gene, std::uint32_t debtBefore,
+                          std::uint64_t seed) {
+    evolab::Organism o = pair(dx, dz, gene);
     evolab::NeuralAxon& axon = o.neuralAxons.front();
-    axon.upkeepGraceGene = gene;
     axon.upkeepDebtBytes = debtBefore;
     evolab::EnergonField field(42);
     evolab::Rng rng(seed);
-    evolab::stem::payUpkeep(o, field, rng);
+    evolab::stem::payUpkeep(o, field, evolab::kEntropyRate, rng);
     REQUIRE(o.findNode(2)->alive);  // the payer itself is still within its own grace
     return std::pair<bool, std::uint32_t>{evolab::axonMarkedForPruning(o.neuralAxons.front()),
                                           o.neuralAxons.front().upkeepDebtBytes};
   };
   for (std::uint64_t seed = 1; seed <= 20; ++seed) {
     INFO("seed " << seed);
-    // A nominal axon: the old threshold, exactly (rent 1 a tick, no fraction).
-    CHECK(marked(side(), 0.0f, 1.0f, 7, seed) == std::pair<bool, std::uint32_t>{false, 8u});
-    CHECK(marked(side(), 0.0f, 1.0f, 8, seed) == std::pair<bool, std::uint32_t>{true, 9u});
-    // The diagonal: x 1.41 (11.3): a debt of 10-11 is tolerated (the old rule pruned it), 12+ not.
-    CHECK_FALSE(marked(side(), side(), 1.0f, 9, seed).first);
-    CHECK(marked(side(), side(), 1.0f, 11, seed).first);
-    // A gene of 2 doubles it: 16.
-    CHECK(marked(side(), 0.0f, 2.0f, 15, seed) == std::pair<bool, std::uint32_t>{false, 16u});
-    CHECK(marked(side(), 0.0f, 2.0f, 16, seed) == std::pair<bool, std::uint32_t>{true, 17u});
+    // Nominal, seed gene: grace 1.27 bytes: 0 (+0..1) is tolerated, 2 (+0..1) is not.
+    const auto fresh = marked(side(), 0.0f, 1.0f, 0, seed);
+    CHECK_FALSE(fresh.first);
+    CHECK(fresh.second <= 1u);
+    CHECK(marked(side(), 0.0f, 1.0f, 2, seed).first);
+    // A gene of 2: 2.54: 1 (+0..1) is tolerated, 3 (+0..1) is not.
+    CHECK_FALSE(marked(side(), 0.0f, 2.0f, 1, seed).first);
+    CHECK(marked(side(), 0.0f, 2.0f, 3, seed).first);
+    // A gene of 10: 12.7 nominal (11 tolerated, 13 not); 18.1 on the diagonal (16, which the
+    // nominal wire would not tolerate, is; 19 is not).
+    CHECK_FALSE(marked(side(), 0.0f, 10.0f, 11, seed).first);
+    CHECK(marked(side(), 0.0f, 10.0f, 13, seed).first);
+    CHECK_FALSE(marked(side(), side(), 10.0f, 16, seed).first);
+    CHECK(marked(side(), side(), 10.0f, 19, seed).first);
   }
 }
 
@@ -636,15 +746,21 @@ TEST_CASE("rent 8: the grace gene is seeded, built, extracted, copied with jitte
           "round-trips (D95)",
           "[rent][genome][part][gate1]") {
   using namespace evolab;
-  // Gen-0: seed 1, jittered like the other positive axon genes.
+  // Gen-0: seed 3 (D133: three ticks of the paying cell's upkeep; was 1), jittered like the
+  // other positive axon genes. The placenta's plan axons (cord, feed) take the same gene seed.
+  CHECK(axonGenesAtSeed().upkeepGraceGene == 3.0f);
   Room room;
   const Organism& kite = *room.camper();
   REQUIRE(kite.neuralAxons.size() == 12);
   bool moved = false;
   for (const NeuralAxon& a : kite.neuralAxons) {
-    CHECK(a.upkeepGraceGene >= 1.0f - kChaosJitterRate - 1e-6f);
-    CHECK(a.upkeepGraceGene <= 1.0f + kChaosJitterRate + 1e-6f);
-    moved = moved || a.upkeepGraceGene != 1.0f;
+    CHECK(a.upkeepGraceGene >= 3.0f * (1.0f - chaosJitterRate(kEntropyRate)) - 1e-5f);
+    CHECK(a.upkeepGraceGene <= 3.0f * (1.0f + chaosJitterRate(kEntropyRate)) + 1e-5f);
+    moved = moved || a.upkeepGraceGene != 3.0f;
+  }
+  for (const AxonGenes* g : {&kite.fruiting.cord.axon, &kite.fruiting.placenta.feedAxon}) {
+    CHECK(g->upkeepGraceGene >= 3.0f * (1.0f - chaosJitterRate(kEntropyRate)) - 1e-5f);
+    CHECK(g->upkeepGraceGene <= 3.0f * (1.0f + chaosJitterRate(kEntropyRate)) + 1e-5f);
   }
   CHECK(moved);
   // Body -> genome -> body: the gene goes with each axon.
@@ -681,7 +797,7 @@ TEST_CASE("rent 8: the grace gene is seeded, built, extracted, copied with jitte
     for (std::uint64_t seed = 1; seed <= 300; ++seed) {
       Rng rng(seed);
       const Genome copy =
-          copyGenomeWithEntropy(source, rng, GenomeCopyRates{kChaosJitterRate, 0.0f});
+          copyGenomeWithEntropy(source, rng, GenomeCopyRates{chaosJitterRate(kEntropyRate), 0.0f});
       std::vector<float> genes;
       for (const AxonGenes& g : copy.axons) {
         genes.push_back(g.upkeepGraceGene);
@@ -689,8 +805,8 @@ TEST_CASE("rent 8: the grace gene is seeded, built, extracted, copied with jitte
       genes.push_back(copy.fruiting.cord.axon.upkeepGraceGene);
       genes.push_back(copy.fruiting.placenta.feedAxon.upkeepGraceGene);
       for (float g : genes) {
-        CHECK(g >= 2.0f * (1.0f - kChaosJitterRate) - 1e-5f);
-        CHECK(g <= 2.0f * (1.0f + kChaosJitterRate) + 1e-5f);
+        CHECK(g >= 2.0f * (1.0f - chaosJitterRate(kEntropyRate)) - 1e-5f);
+        CHECK(g <= 2.0f * (1.0f + chaosJitterRate(kEntropyRate)) + 1e-5f);
         sum += g;
         ++n;
       }
@@ -700,27 +816,40 @@ TEST_CASE("rent 8: the grace gene is seeded, built, extracted, copied with jitte
   }
 }
 
-TEST_CASE("rent 9: socket rent is basal (D96): debt, death and the one-tick reserve count it",
+TEST_CASE("rent 9: socket rent is basal (D96): debt, death (D134) and the one-tick reserve count it",
           "[rent][upkeep][part][gate1]") {
   using namespace evolab;
   SkeletonNode cell;
-  CHECK(stem::cellBasalPerTick(cell) ==
-        Catch::Approx(kStemCellBasalCostPerTick + stem::socketRentPerTick(cell)));
-  // Death: a cell dies past kNeuronBasalGraceTicks of its basal, now 8 x 1.24 = 9.92.
+  CHECK(stem::cellBasalPerTick(cell, evolab::kEntropyRate) ==
+        Catch::Approx(kStemCellBasalCostPerTick +
+                      stem::socketRentPerTick(cell, evolab::kEntropyRate)));
+  // Death (D134): a cell dies past its cell grace gene x its whole upkeep a tick
+  // (cellUpkeepPerTick, socket rent included): at the seed 3, 3 x 1.24 = 3.72; with a gene of 10,
+  // 12.4 (was kNeuronBasalGraceTicks x its basal, 8 x 1.24 = 9.92, for every cell).
+  CHECK(cell.cellGraceGene == 3.0f);
+  CHECK(LocusGenes{}.cellGraceGene == 3.0f);
   for (std::uint64_t seed = 1; seed <= 20; ++seed) {
     INFO("seed " << seed);
-    for (const auto& [debt, dies] : {std::pair<std::uint32_t, bool>{7, false}, {9, true}}) {
+    for (const auto& [gene, debt, dies] :
+         {std::tuple<float, std::uint32_t, bool>{3.0f, 1, false}, {3.0f, 3, true},
+          {10.0f, 10, false}, {10.0f, 12, true}}) {
+      INFO("gene " << gene << " debt " << debt);
       Organism o = body({plainCell(1, 0, 0, 0), plainCell(2, 0, side(), 200000)}, {});
       o.findNode(1)->debtBytes = debt;
+      o.findNode(1)->cellGraceGene = gene;
+      CHECK(stem::cellUpkeepPerTick(o, *o.findNode(1), evolab::kEntropyRate) ==
+            Catch::Approx(1.24).epsilon(1e-5));
       EnergonField field(42);
       Rng rng(seed);
-      stem::payUpkeep(o, field, rng);
-      // 7 + 1..2 = 8..9 survives (the old 8-byte rule killed a 9); 9 + 1..2 dies.
+      stem::payUpkeep(o, field, evolab::kEntropyRate, rng);
+      // Gene 3: 1 + 1..2 = 2..3 survives, 3 + 1..2 = 4..5 dies; gene 10: 10 + 1..2 = 11..12
+      // survives, 12 + 1..2 = 13..14 dies.
       CHECK(o.findNode(1)->alive == !dies);
       CHECK(stem::ledgerImbalancedNodes(o) == 0);
     }
   }
-  // The push's one-tick reserve: a sender holding 10 with no inbound axon can spend 10 - 1.24.
+  // The push's one-tick reserve is the cell's whole upkeep a tick (D150, cellUpkeepPerTick, socket
+  // rent included): a sender holding 10 with no inbound axon can spend 10 less that.
   Organism o = body({plainCell(1, 0, 0, 10), plainCell(2, 0, side(), 0), plainCell(3, side(), 0, 0)},
                     {{1, 2}, {1, 3}});
   RegisterTemplate t;
@@ -736,10 +865,12 @@ TEST_CASE("rent 9: socket rent is basal (D96): debt, death and the one-tick rese
   for (int run = 0; run < kRuns; ++run) {
     Organism c = o;
     Rng r(static_cast<std::uint64_t>(run) + 3);
-    stem::push(c, 1, r);
+    stem::push(c, 1, evolab::kEntropyRate, r);
     sum += c.findNode(1)->ledgerAxonOut;
   }
   const double spent = static_cast<double>(sum) / kRuns;
-  std::cout << "[rent 9] spendable of 10: " << spent << '\n';
-  CHECK(spent == Catch::Approx(10.0 - stem::cellBasalPerTick(*o.findNode(1))).margin(0.03));
+  const double reserve = stem::cellUpkeepPerTick(o, *o.findNode(1), evolab::kEntropyRate);
+  std::cout << "[rent 9] spendable of 10: " << spent << " (reserve " << reserve << ")\n";
+  CHECK(reserve >= stem::cellBasalPerTick(*o.findNode(1), evolab::kEntropyRate));  // rent counted
+  CHECK(spent == Catch::Approx(10.0 - reserve).margin(0.03));
 }

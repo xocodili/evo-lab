@@ -57,11 +57,12 @@ struct WorldConstantEntry {
   std::string value;
   std::string reason;
 };
-std::vector<WorldConstantEntry> stage1WorldConstants();
+// At the world's entropy rate (D138): the entropy-priced entries are its values.
+std::vector<WorldConstantEntry> stage1WorldConstants(float entropyRate);
 
 // The draft gene list as JSON ("evolab.search-genes/1").
 std::string geneListToJson(const std::vector<GeneEntry>& genes, const std::string& seedGenomePath,
-                           const std::string& note);
+                           const std::string& note, float entropyRate);
 
 // --- The search space read back from a gene list -------------------------------------------
 

@@ -229,8 +229,9 @@ SkeletonNode* firstLiveActuator(Organism& organism) {
 // The hand-built stroke and the tumble are retired (D74, D107, 2026-11-29): the actuator swims by
 // its flagellum socket, which its templates drive (stem::push, stem::releaseEmissions), and the
 // thrust the emission phase queues is applied in the body step. The tumble (a random turn of the
-// body at the heritable tumbleRateFactor x kActuatorTumbleRate per tick, by up to
-// kActuatorTumbleTurn, paid by nothing and driven by no drive) was a hand-authored reflex; its
+// body at the heritable tumbleRateFactor x a tumble rate (0.07) per tick, by up to a turn of 0.85
+// (both constants deleted unused, 2026-11-30), paid by nothing and driven by no drive) was a
+// hand-authored reflex; its
 // genes stay in the genome, inert.
 
 // The current acts on each wet cell (D97): a drag toward the flow where that cell is
@@ -352,14 +353,22 @@ float gapeRatio(const SkeletonNode& node) {
   return static_cast<float>(biteBytes(node)) / static_cast<float>(kChompFieldBytes);
 }
 
+// D147: a gape is a bone of cartilage, the seed (32) one nominal bone, scaled by gape / 32, in
+// cell-equivalents (SpecialtySize::gape; no entropy-priced part).
+float gapeSize(const SkeletonNode& node) {
+  return gapeRatio(node) * stem::frameVolumeShare(nominalBoneLength(kWorldCellSize));
+}
+
 }  // namespace
 
-float biteRentPerTick(const SkeletonNode& node) {
-  return static_cast<float>(kAxonTransitBasalCostPerTick) * gapeRatio(node);
+float biteRentPerTick(const SkeletonNode& node, float entropyRate) {
+  // D147: a frame, by the structure rule (SpecialtySize::basal), at the world's rate (D138).
+  return static_cast<float>(kStemCellBasalCostPerTick) * entropyRate * gapeSize(node);
 }
 
 float biteBuildCost(const SkeletonNode& node) {
-  return static_cast<float>(kParthenogenesisStepBasalCost) * gapeRatio(node);
+  // D147: one nominal bone's build x gape / 32.
+  return static_cast<float>(kParthenogenesisStepBasalCost) * gapeSize(node);
 }
 
 float senseCostPerTick(const SkeletonNode& node) {
@@ -369,14 +378,19 @@ float senseCostPerTick(const SkeletonNode& node) {
   if (node.alive && node.neuron == NeuronType::Perceptor) {
     return senseAreaCostPerTick(node.senseConeRangeFactor, node.senseConeHalfAngle);
   }
-  return 0.0f;  // the actuator's resistance reading is free (it reads its own stroke)
+  // The actuator's resistance receptor is priced as a seed sense (D125) but charged in its basal
+  // (specialtySize: resistance; specialtyRentPerTick), not here.
+  return 0.0f;
 }
 
-SpecialtySize specialtySize(const SkeletonNode& node, std::size_t registerSlots) {
+SpecialtySize specialtySize(const SkeletonNode& node, std::size_t registerSlots,
+                            float entropyRate) {
   SpecialtySize size;
-  const auto rentUnit = static_cast<float>(kAxonTransitBasalCostPerTick);
-  size.sockets = static_cast<float>(node.socketTypes.size()) * kEntropyRate / rentUnit;
-  size.gape = gapeRatio(node);
+  // The unit is the cell (D125): its basal a tick.
+  const auto rentUnit = static_cast<float>(kStemCellBasalCostPerTick);
+  size.sockets = static_cast<float>(node.socketTypes.size()) * entropyRate / rentUnit;
+  // D147: a gape is a bone of cartilage, the seed (32) one nominal bone, scaled by gape / 32.
+  size.gape = gapeSize(node);
   size.sense = senseCostPerTick(node) / kTasteBaseCostPerTick;
   if (node.neuron == NeuronType::Actuator) {
     // A seed sense: the taste disc at its seed radius.
@@ -384,21 +398,26 @@ SpecialtySize specialtySize(const SkeletonNode& node, std::size_t registerSlots)
   }
   const auto flagella = std::count(node.socketTypes.begin(), node.socketTypes.end(),
                                    SocketType::Flagellum);
-  // A bone at nominal length (D84: lengthBuildCost / the step cost).
-  size.flagella = static_cast<float>(flagella) *
-                  stem::lengthBuildCost(nominalBoneLength(kWorldCellSize)) /
-                  static_cast<float>(kParthenogenesisStepBasalCost);
-  size.registers = static_cast<float>(registerSlots) * kRegisterSlotUpkeepPerTick / rentUnit;
+  // D136 (Paul 2026-11-29): a flagellum is an axon-like machine, cheap to build and cheap to keep;
+  // its real cost is the energy it burns while swimming (its thrust, paid by the flow that drives
+  // it, stem::push / releaseEmissions). Each flagellum socket is the entropy dial's share of a
+  // cell (S = kEntropyRate, like a socket or a register slot): build kEntropyRate x
+  // kParthenogenesisStepBasalCost (198, D143), upkeep kEntropyRate x kStemCellBasalCostPerTick
+  // (0.03, an axon's at nominal under D132). Was a bone at nominal (S = 1, D125: build 8, upkeep 1).
+  size.flagella = static_cast<float>(flagella) * entropyRate;
+  size.registers =
+      static_cast<float>(registerSlots) * registerSlotUpkeepPerTick(entropyRate) / rentUnit;
   return size;
 }
 
-float specialtyBuildCost(const SkeletonNode& node, std::size_t registerSlots) {
+float specialtyBuildCost(const SkeletonNode& node, std::size_t registerSlots, float entropyRate) {
   return static_cast<float>(kParthenogenesisStepBasalCost) *
-         specialtySize(node, registerSlots).total();
+         specialtySize(node, registerSlots, entropyRate).total();
 }
 
-float specialtyRentPerTick(const SkeletonNode& node) {
-  return static_cast<float>(kAxonTransitBasalCostPerTick) * specialtySize(node, 0).basal();
+float specialtyRentPerTick(const SkeletonNode& node, float entropyRate) {
+  return static_cast<float>(kStemCellBasalCostPerTick) *
+         specialtySize(node, 0, entropyRate).basal(entropyRate);
 }
 
 std::size_t plannedRegisterSlots(const Genome& plan, std::uint32_t locusId,

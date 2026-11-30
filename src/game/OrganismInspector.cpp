@@ -33,12 +33,12 @@ const char* cellTypeLabel(NeuronType type) {
 // Upkeep per tick, by the sim's own rules (stem::meanUpkeepPerTick): every live cell's basal
 // with its socket rent, register and taste upkeep, and every paid axon's length-scaled rent; the
 // mean of what payUpkeep charges. Activity costs (scan, stroke, plasticity) are not upkeep.
-float upkeepPerTick(const Organism& organism) {
-  return stem::meanUpkeepPerTick(organism);
+float upkeepPerTick(const Organism& organism, float entropyRate) {
+  return stem::meanUpkeepPerTick(organism, entropyRate);
 }
 
-float daysOfEnergon(const Organism& organism) {
-  const float upkeep = upkeepPerTick(organism);
+float daysOfEnergon(const Organism& organism, float entropyRate) {
+  const float upkeep = upkeepPerTick(organism, entropyRate);
   if (upkeep <= 0.0f) {
     return 0.0f;
   }
@@ -49,14 +49,16 @@ float daysOfEnergon(const Organism& organism) {
 }  // namespace
 
 // Type-blind inspector: every cell and axon is shown the same way.
-std::string formatOrganismArchitectureLabel(const Organism& organism, std::uint64_t simTick) {
+std::string formatOrganismArchitectureLabel(const Organism& organism, std::uint64_t simTick,
+                                            float entropyRate) {
   std::ostringstream out;
   char line[256];
   const std::uint64_t age = simTick > organism.createdAtTick ? simTick - organism.createdAtTick : 0;
   std::snprintf(line, sizeof(line),
                 "Camper #%u  age %llu ticks  fuel %zu (%.1f days at %.2f/tick)  entropy %llu\n",
                 organism.id, static_cast<unsigned long long>(age), organism.totalFuelBytes(),
-                daysOfEnergon(organism), static_cast<double>(upkeepPerTick(organism)),
+                daysOfEnergon(organism, entropyRate),
+                static_cast<double>(upkeepPerTick(organism, entropyRate)),
                 static_cast<unsigned long long>(organism.ledgerEntropy));
   out << line;
   // Its origin and generation (D129).
@@ -77,7 +79,7 @@ std::string formatOrganismArchitectureLabel(const Organism& organism, std::uint6
     }
     // Its capacities in cell-equivalents (D125, D126; capacity::specialtySize).
     const float size =
-        capacity::specialtySize(node, stem::registerSlotCount(organism, node)).total();
+        capacity::specialtySize(node, stem::registerSlotCount(organism, node), entropyRate).total();
     std::snprintf(line, sizeof(line),
                   "  %u u%llu %s %zu/%zu  a=%.2f  debt=%u  level=%u/%u  change=%llu  S=%.2f%s\n",
                   node.id, static_cast<unsigned long long>(node.uid), cellTypeLabel(node.neuron),
@@ -105,10 +107,10 @@ std::string formatOrganismArchitectureLabel(const Organism& organism, std::uint6
   return out.str();
 }
 
-std::string formatOrganismHoverSummary(const Organism& organism) {
+std::string formatOrganismHoverSummary(const Organism& organism, float entropyRate) {
   char line[128];
   std::snprintf(line, sizeof(line), "#%u fuel %zu (%.1f d)", organism.id,
-                organism.totalFuelBytes(), daysOfEnergon(organism));
+                organism.totalFuelBytes(), daysOfEnergon(organism, entropyRate));
   return line;
 }
 

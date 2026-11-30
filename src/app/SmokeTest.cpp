@@ -7,14 +7,16 @@
 #include "sim/CellPopulation.hpp"
 #include "sim/DayCycle.hpp"
 #include "sim/Energon.hpp"
-#include "sim/EnergonRain.hpp"
 #include "sim/Genome.hpp"
 #include "sim/GenomeIO.hpp"
 #include "sim/OrganismParthenogenesis.hpp"
 #include "sim/SimConfig.hpp"
 #include "sim/WorldConstants.hpp"
 
+#include "support/WorldStateHash.hpp"
+
 #include <algorithm>
+#include <cstdio>
 #include <filesystem>
 #include <iostream>
 
@@ -42,10 +44,34 @@ void seedPopulation(CellPopulation& cells, const SimConfig& config, const Barren
   }
 }
 
+// The smoke's world (QA 2026-11-29 minor 19: the checksum covers the world state, not only the
+// terrain): the debug session's world for the flags (its terrain, tide, sunfall, seeded
+// population), run `frames` ticks; its state hash (tests/support/WorldStateHash: every
+// organism's cells, axons, body, buds and sacs, every energon string, the world ledger).
+std::uint64_t smokeWorldStateHash(const CliArgs& args) {
+  const SimConfig config = simConfigFromCli(args);
+  BarrenWorld world(config.seed, config.resolution, makeTideFromConfig(config),
+                    config.entropyRate);
+  DayCycle dayCycle(kTicksPerDay);
+  EnergonConfig energonConfig;
+  energonConfig.supply = config.supply;
+  energonConfig.maxBlobs = std::max(4000, config.camperCount * 100);
+  EnergonField energon(config.seed, energonConfig);
+  CellPopulation cells;
+  seedPopulation(cells, config, world, kWorldCellSize, kTerrainHeightScale, nullptr);
+  for (int frame = 0; frame < args.frames; ++frame) {
+    world.tick();
+    const float sun = dayCycle.sunIntensity(world.tickCount());
+    energon.tick(world, sun, kWorldCellSize, kTerrainHeightScale);
+    cells.tick(world, energon, kWorldCellSize, kTerrainHeightScale, sun);
+  }
+  return testsupport::worldStateHash(cells, energon);
+}
+
 }  // namespace
 
 int runHeadlessSmoke(const CliArgs& args) {
-  BarrenWorld world(args.seed, args.resolution);
+  BarrenWorld world(args.seed, args.resolution, Tide{}, args.entropyRate);
 
   const WetnessStats startStats = world.wetnessStats();
   if (startStats.wetCells == 0 || startStats.dryCells == 0) {
@@ -73,25 +99,34 @@ int runHeadlessSmoke(const CliArgs& args) {
 
   const WetnessStats endStats = world.wetnessStats();
 
-  BarrenWorld world2(args.seed, args.resolution);
+  BarrenWorld world2(args.seed, args.resolution, Tide{}, args.entropyRate);
   if (world2.heightChecksum() != checksum0) {
     std::cerr << "smoke fail: heightmap not deterministic for seed " << args.seed << '\n';
     return 1;
   }
 
+  // The world state, twice from the same seed: the same bits, or the run is not deterministic.
+  const std::uint64_t state = smokeWorldStateHash(args);
+  if (smokeWorldStateHash(args) != state) {
+    std::cerr << "smoke fail: world state not deterministic for seed " << args.seed << '\n';
+    return 1;
+  }
+  char stateText[24];
+  std::snprintf(stateText, sizeof stateText, "%016llx", static_cast<unsigned long long>(state));
+
   std::cout << "smoke ok: seed=" << args.seed << " frames=" << args.frames << " resolution="
             << args.resolution << " wet=" << endStats.wetCells << " dry=" << endStats.dryCells
-            << " checksum=" << checksum0 << '\n';
+            << " checksum=" << checksum0 << " state=" << stateText << '\n';
   return 0;
 }
 
 int runHeadlessDebugSession(const CliArgs& args) {
   const SimConfig config = simConfigFromCli(args);
-  BarrenWorld world(config.seed, config.resolution, makeTideFromConfig(config));
+  BarrenWorld world(config.seed, config.resolution, makeTideFromConfig(config),
+                    config.entropyRate);
   DayCycle dayCycle(kTicksPerDay);
   EnergonConfig energonConfig;
-  energonConfig.populationScaledRain = true;
-  energonConfig.rainPopulationBaseline = config.camperCount;
+  energonConfig.supply = config.supply;
   energonConfig.maxBlobs = std::max(4000, config.camperCount * 100);
   EnergonField energon(config.seed, energonConfig);
   CellPopulation cells;
@@ -126,8 +161,7 @@ int runHeadlessDebugSession(const CliArgs& args) {
   for (int frame = 0; frame < args.frames; ++frame) {
     world.tick();
     const float sun = dayCycle.sunIntensity(world.tickCount());
-    const int rainPopulation = static_cast<int>(cells.organisms().size());
-    energon.tick(world, sun, kWorldCellSize, kTerrainHeightScale, rainPopulation);
+    energon.tick(world, sun, kWorldCellSize, kTerrainHeightScale);
     feedbag.supply(cells, energon, kWorldCellSize, world.tickCount());
     cells.tick(world, energon, kWorldCellSize, kTerrainHeightScale, sun);
 
@@ -185,7 +219,7 @@ int runHeadlessDebugSession(const CliArgs& args) {
 }
 
 int writeGen0Genome(const CliArgs& args) {
-  const Genome genome = gen0SpawnGenome(args.seed, kWorldCellSize);
+  const Genome genome = gen0SpawnGenome(args.seed, kWorldCellSize, args.entropyRate);
   const std::string note =
       "The gen-0 kite (D79) as seedCamperAt spawns it with spawn seed " + std::to_string(args.seed) +
       " (its seeds and spawn jitter drawn on that stream). Sockets, bone angles and cone "

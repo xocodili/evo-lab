@@ -24,11 +24,8 @@ struct SimDiagnostics {
   bool paused = false;
   int energonCap = 0;
   EnergonStats energon{};
-  float rainGateFullness = 0.0f;
-  float rainSpawnProbability = 0.0f;
-  float rainEffectiveSun = 0.0f;
-  bool rainNightFamine = false;
-  int rainFoodQuotaBytes = 0;
+  float sunfallSupply = 0.0f;  // the world's supply (D141), value units a tick at full sun
+  int sunfallBlobs = 0;        // strings the last tick's sunfall delivered
   int liveCells = 0;
   int organisms = 0;
   int stemCells = 0;

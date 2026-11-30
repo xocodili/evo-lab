@@ -161,7 +161,7 @@ bool runPass(std::vector<evolab::Organism>& population, evolab::EnergonField& fi
   evolab::HgtDockPassOptions options;
   options.dockRateOverride = rate;
   const std::size_t before = population[1].nodes.size();
-  evolab::tickHgtDockPass(population, field, 1.0f, random, options);
+  evolab::tickHgtDockPass(population, field, 1.0f, evolab::kEntropyRate, random, options);
   return population[1].nodes.size() > before;
 }
 
@@ -186,7 +186,7 @@ const evolab::NeuralAxon* joiningAxon(const evolab::Organism& organism, std::uin
 void seedRegisters(evolab::Organism& organism, std::uint64_t seed) {
   evolab::Rng rng(seed);
   for (evolab::SkeletonNode& node : organism.nodes) {
-    evolab::seedGen0CellGenes(organism, node, rng);
+    evolab::seedGen0CellGenes(organism, node, evolab::kEntropyRate, rng);
   }
 }
 
@@ -219,7 +219,7 @@ std::uint32_t pushOnce(evolab::Organism& organism, const evolab::NeuralAxon& axo
                               static_cast<std::uint32_t>(receiver->store.size()));
   REQUIRE(organism.findNode(src)->store.size() > 0);
   evolab::Rng rng(seed);
-  evolab::stem::push(organism, 1, rng);
+  evolab::stem::push(organism, 1, evolab::kEntropyRate, rng);
   const evolab::NeuralAxon* after = organism.findNeuralAxon(src, dst);
   if (after == nullptr) {
     after = joiningAxon(organism, src, dst);
@@ -269,7 +269,8 @@ TEST_CASE("HGT graft: brushing a dying computer grafts it, with its store",
   const evolab::SkeletonNode& grafted = recipientAfter.nodes.back();
   CHECK(grafted.neuron == NeuronType::Computer);
   CHECK(grafted.alive);
-  const double expected = static_cast<double>(ghostHubStore) * (1.0 - evolab::kConversionLossRate);
+  const double expected =
+      static_cast<double>(ghostHubStore) * (1.0 - evolab::conversionLossRate(evolab::kEntropyRate));
   CHECK(std::abs(static_cast<double>(grafted.store.size()) - expected) <= 1.0);
   CHECK(grafted.ledgerGraftIn == ghostHubStore);
 
@@ -314,16 +315,25 @@ TEST_CASE("HGT graft: brushing a dying computer grafts it, with its store",
   CHECK(storeBefore + structureBefore == storeAfter + structureAfter + (heatAfter - heatBefore) +
                                              (releasedAfter - releasedBefore));
   // The insertion is held as the joining axon's structural mass (D55; it was heat), priced by
-  // the joining bone's length (2026-11-27: kHgtInsertionCostBytes x length / 1.26, whole bytes
-  // by stochastic rounding; was a flat 4), and the move's entropy is heat.
+  // the joining bone's length (D143, 2026-11-30: the bone price, stem::lengthBuildCost; was
+  // kHgtInsertionCostBytes x length / 1.26), whole bytes by stochastic rounding, and the move's
+  // entropy is heat. D145: the touched cell pays it up front from its store, into the bone; what
+  // it cannot pay is its debt.
+  const auto totalDebt = [](const evolab::Organism& o) {
+    std::uint64_t d = 0;
+    for (const evolab::SkeletonNode& n : o.nodes) {
+      d += n.debtBytes;
+    }
+    return d;
+  };
+  const std::uint64_t owed = totalDebt(recipientAfter) - totalDebt(recipient);
   int joining = 0;
   for (const evolab::NeuralAxon& axon : recipientAfter.neuralAxons) {
     if (axon.srcNodeId == grafted.id || axon.dstNodeId == grafted.id) {
       ++joining;
-      const float cost = evolab::stem::lengthPricedCost(
-          static_cast<float>(evolab::kHgtInsertionCostBytes), evolab::stem::axonBoneLength(axon));
-      CHECK(static_cast<float>(axon.structuralMass) >= std::floor(cost));
-      CHECK(static_cast<float>(axon.structuralMass) <= std::ceil(cost));
+      const float cost = evolab::stem::lengthBuildCost(evolab::stem::axonBoneLength(axon));
+      CHECK(static_cast<float>(axon.structuralMass + owed) >= std::floor(cost));
+      CHECK(static_cast<float>(axon.structuralMass + owed) <= std::ceil(cost));
       CHECK(structureAfter - structureBefore == axon.structuralMass);
     }
   }
@@ -396,6 +406,14 @@ TEST_CASE("HGT graft: a grafted or re-docked cord stub is an ordinary energy axo
     // sender's register drives there: nothing at a drive of 0, energy at a drive of 1.
     const evolab::NeuralAxon joinCopy = *join;
     CHECK(seatedInSocket(joinCopy));
+    // The insertion emptied the touched cell (D145): give its sender store again for the wire
+    // (booked as a birth credit and an endowment, so the ledgers balance).
+    {
+      evolab::SkeletonNode& sender = *recipient.findNode(joinCopy.srcNodeId);
+      sender.store.insert(sender.store.end(), 200, evolab::kNeuronConfidenceNeutral);
+      sender.ledgerBirthIn += 200;
+      recipient.ledgerEndowment += 200;
+    }
     {
       evolab::Organism still = recipient;
       CHECK(pushOnce(still, joinCopy, 0.0f, 5) == 0);
@@ -450,9 +468,9 @@ TEST_CASE("HGT graft: a grafted or re-docked cord stub is an ordinary energy axo
     {
       evolab::Rng deathRng(9);
       evolab::stem::killCell(organism, *organism.findNode(evolab::kCampActuatorId), deathField,
-                             deathRng);
+                             evolab::kEntropyRate, deathRng);
       const evolab::stem::DisposalReport disposed =
-          evolab::stem::disposeDeadCells(organism, deathField, deathRng);
+          evolab::stem::disposeDeadCells(organism, deathField, evolab::kEntropyRate, deathRng);
       REQUIRE(disposed.cellsRemoved == 1);
     }
     REQUIRE(organism.findNode(evolab::kCampActuatorId) == nullptr);
@@ -490,7 +508,7 @@ TEST_CASE("HGT graft: a grafted or re-docked cord stub is an ordinary energy axo
     options.dockRateOverride = 1.0f;
     options.autapseRateOverride = 0.0f;  // D76: no autapse share here (redock 6 tests it)
     evolab::EnergonField field(42);
-    evolab::tickHgtDockPass(population, field, 1.0f, random, options);
+    evolab::tickHgtDockPass(population, field, 1.0f, evolab::kEntropyRate, random, options);
     evolab::Organism& docked = population[0];
     REQUIRE(docked.neuralAxons.size() == axonsBefore);
     REQUIRE(evolab::countDanglingAxons(docked) < cords);  // at least one stub re-docked
@@ -569,7 +587,7 @@ TEST_CASE("HGT graft: an internal re-dock can create a twin, which carries energ
   options.dockRateOverride = 1.0f;
   options.autapseRateOverride = 0.0f;  // D76: no autapse share here (redock 6 tests it)
   evolab::EnergonField field(42);
-  evolab::tickHgtDockPass(population, field, 1.0f, random, options);
+  evolab::tickHgtDockPass(population, field, 1.0f, evolab::kEntropyRate, random, options);
   evolab::Organism& docked = population[0];
   CHECK(countEdge(docked, P, M) == 2);
   CHECK(countEdge(docked, M, P) == 2);
@@ -605,7 +623,7 @@ TEST_CASE("HGT graft: an internal re-dock can create a twin, which carries energ
   evolab::stem::spendFromCell(docked, *mouth, static_cast<std::uint32_t>(mouth->store.size()));
   REQUIRE(docked.findNode(P)->store.size() > 0);
   evolab::Rng rng(7);
-  evolab::stem::push(docked, 1, rng);
+  evolab::stem::push(docked, 1, evolab::kEntropyRate, rng);
   for (std::uint32_t id : twinIds) {
     const evolab::NeuralAxon* twin = docked.findNeuralAxonById(id);
     REQUIRE(twin != nullptr);
@@ -653,8 +671,8 @@ TEST_CASE("HGT graft: a body at the engineering cell ceiling cannot take a graft
 }
 
 TEST_CASE("HGT graft: happens at the world dock rate (rare)", "[hgt][graft][part][gate1]") {
-  // Each open end tries once per tick at kAxonDockRate; a ghost hub with n stubs is grafted in a
-  // pass with probability 1 - (1 - rate)^n.
+  // Each open end tries once per tick at axonDockRate(kEntropyRate); a ghost hub with n stubs is
+  // grafted in a pass with probability 1 - (1 - rate)^n.
   const evolab::Organism ghostTemplate = makeGhost(1);
   // n is the open ends whose tip the recipient touches (dock on contact, 2026-11-26): every stub
   // of the ghost's computer, both ways to each of its three dead cells. Since every bone is held
@@ -668,10 +686,12 @@ TEST_CASE("HGT graft: happens at the world dock rate (rare)", "[hgt][graft][part
     evolab::HgtDockPassOptions options;
     options.dockRateOverride = 0.0f;
     evolab::EnergonField field(1);
-    return evolab::tickHgtDockPass(probe, field, 1.0f, random, options).candidates;
+    return evolab::tickHgtDockPass(probe, field, 1.0f, evolab::kEntropyRate, random, options)
+        .candidates;
   }();
   REQUIRE(stubs == 6);
-  const double p = 1.0 - std::pow(1.0 - static_cast<double>(evolab::kAxonDockRate), stubs);
+  const double p =
+      1.0 - std::pow(1.0 - static_cast<double>(evolab::axonDockRate(evolab::kEntropyRate)), stubs);
   constexpr int kTrials = 2000;
   int grafts = 0;
   for (int trial = 0; trial < kTrials; ++trial) {
@@ -680,7 +700,7 @@ TEST_CASE("HGT graft: happens at the world dock rate (rare)", "[hgt][graft][part
     random.beginTick(1);
     const std::size_t before = population[1].nodes.size();
     evolab::EnergonField field(static_cast<std::uint64_t>(trial) + 1000);
-    evolab::tickHgtDockPass(population, field, 1.0f, random);
+    evolab::tickHgtDockPass(population, field, 1.0f, evolab::kEntropyRate, random);
     grafts += population[1].nodes.size() > before ? 1 : 0;
   }
   const double mean = kTrials * p;
@@ -730,7 +750,8 @@ TEST_CASE("law 7b: a grafted computer keeps its donor's plan and buds it (D123, 
     evolab::Organism parent = host;
     const std::shared_ptr<const evolab::Genome> own = parent.findNode(computer)->plan;
     evolab::Rng rng(5);
-    if (!evolab::initiateBud(parent, computer, evolab::kWorldCellSize, 0, rng, exact)) {
+    if (!evolab::initiateBud(parent, computer, evolab::kWorldCellSize, 0, evolab::kEntropyRate, rng,
+                             exact)) {
       continue;  // no bud site with room on this cell in this pose
     }
     ++budded;
@@ -739,7 +760,8 @@ TEST_CASE("law 7b: a grafted computer keeps its donor's plan and buds it (D123, 
     evolab::Rng same(5);
     // One generation on from that plan (D129), that plan its parent.
     evolab::Genome expected = evolab::testsupport::nextGeneration(evolab::copyGenomeWithEntropy(
-        *own, same, exact.copyRates, evolab::PlacentaPlan{true, cord->srcSocket}));
+        *own, same, exact.copyRates.value_or(evolab::worldCopyRates(evolab::kEntropyRate)),
+        evolab::PlacentaPlan{true, cord->srcSocket}));
     evolab::normaliseBuildOrder(expected);
     CHECK(evolab::genomeToJson(parent.buds.front().genome) == evolab::genomeToJson(expected));
     CHECK((parent.buds.front().genome.fruiting.placenta.storeCapacity == 300001.0f) ==
@@ -825,8 +847,8 @@ TEST_CASE("HGT graft: the grafted body still moves and can still reproduce", "[h
     evolab::Rng rng(42);
     evolab::ParthenogenesisPassOptions options;
     options.forceBudStart = true;
-    CHECK(evolab::initiateBud(parent, parent.computerNodeId, evolab::kWorldCellSize, 0, rng,
-                              options));
+    CHECK(evolab::initiateBud(parent, parent.computerNodeId, evolab::kWorldCellSize, 0,
+                              evolab::kEntropyRate, rng, options));
   }
 }
 
@@ -880,7 +902,7 @@ TEST_CASE("HGT graft: a computer grafts another camper's computer of the same id
   evolab::HgtDockPassOptions options;
   options.dockRateOverride = 1.0f;
   evolab::EnergonField field(9);
-  evolab::tickHgtDockPass(solo, field, 1.0f, random, options);
+  evolab::tickHgtDockPass(solo, field, 1.0f, evolab::kEntropyRate, random, options);
   CHECK(solo[0].neuralAxons.size() == axonsBefore);
   CHECK(evolab::countDanglingAxons(solo[0]) == openBefore);
   for (const evolab::NeuralAxon& axon : solo[0].neuralAxons) {
@@ -980,7 +1002,7 @@ TEST_CASE("HGT graft: twins on one pair of cells are separate wires", "[hgt][gra
     evolab::HgtDockPassOptions options;
     options.dockRateOverride = 1.0f;
     evolab::EnergonField field(42);
-    evolab::tickHgtDockPass(population, field, 1.0f, random, options);
+    evolab::tickHgtDockPass(population, field, 1.0f, evolab::kEntropyRate, random, options);
     const evolab::Organism& recipientAfter = population[0];
     const evolab::Organism& donorAfter = population[1];
     REQUIRE(recipientAfter.nodes.size() == recipientNodes + 1);

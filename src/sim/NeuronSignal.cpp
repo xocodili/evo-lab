@@ -10,8 +10,8 @@ int signalBitsFlipped(std::uint8_t before, std::uint8_t after) {
   return std::popcount(static_cast<unsigned>((before ^ after) & kSignalLevelMax));
 }
 
-std::uint8_t jitterSignalLevel(std::uint8_t level, Rng& rng) {
-  return jitterLevel(level, kEntropyRate, rng);
+std::uint8_t jitterSignalLevel(std::uint8_t level, float entropyRate, Rng& rng) {
+  return jitterLevel(level, entropyRate, rng);
 }
 
 std::uint8_t jitterLevel(std::uint8_t level, float rate, Rng& rng) {
@@ -44,12 +44,13 @@ void writeAxonConfidence(NeuralAxon& axon, std::uint8_t confidence, std::uint64_
   axon.lastReceived.tick = simTick;
 }
 
-void transmitSignalLevel(NeuralAxon& axon, std::uint8_t level, std::uint64_t simTick, Rng& rng) {
+void transmitSignalLevel(NeuralAxon& axon, std::uint8_t level, std::uint64_t simTick,
+                         float entropyRate, Rng& rng) {
   if (!isNeuronConfidenceByte(level)) {
     return;
   }
   writeAxonConfidence(axon, level, simTick);
-  axon.lastReceived.byte = jitterSignalLevel(axon.lastReceived.byte, rng);
+  axon.lastReceived.byte = jitterSignalLevel(axon.lastReceived.byte, entropyRate, rng);
 }
 
 }  // namespace evolab

@@ -73,7 +73,7 @@ FruitingRun runFruiting(const evolab::Genome& genome, const std::string& csv,
   bool extended = false;
   for (std::uint64_t t = 0; t < horizon; ++t) {
     tank.step();
-    repro.sample(tank.population, tank.world.tickCount());
+    repro.sample(tank.population, tank.world.tickCount(), tank.world.entropyRate());
     cells.sample(tank.population, tank.world.tickCount());
     if (!extended && repro.childId() != 0) {
       horizon = t + 1 + kChildHorizonTicks;

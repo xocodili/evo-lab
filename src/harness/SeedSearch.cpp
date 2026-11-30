@@ -14,6 +14,7 @@
 #include <mutex>
 #include <ostream>
 #include <sstream>
+#include <stdexcept>
 #include <thread>
 
 namespace evolab::harness {
@@ -24,6 +25,9 @@ std::vector<Stage1Evaluation> evaluateBatch(const std::vector<Genome>& genomes,
                                             const Stage1Params& params, int threads) {
   // One job per (genome, room), so the rooms of one genome run in parallel too; each job is its
   // own clean room, so the results do not depend on the threads or the order.
+  if (params.roomSeeds.empty()) {
+    throw std::invalid_argument("evaluateBatch: no rooms (resolve them: Stage1Params::roomsFor)");
+  }
   const std::size_t rooms = params.roomSeeds.size();
   std::vector<Stage1Evaluation> results(genomes.size());
   for (Stage1Evaluation& e : results) {
@@ -100,9 +104,17 @@ std::vector<std::pair<std::string, std::string>> searchSettings(const Genome& se
     std::snprintf(buf, sizeof buf, "%016llx", static_cast<unsigned long long>(h));
     return std::string(buf);
   };
+  // A float exactly (round-trips: 9 significant digits).
+  const auto exactFloatText = [](float v) {
+    char buf[24];
+    std::snprintf(buf, sizeof buf, "%.9g", static_cast<double>(v));
+    return std::string(buf);
+  };
+  // The rooms as the search runs them (D135: drawn from the search's seed unless given).
+  const std::vector<std::uint64_t> rooms = o.stage1.roomsFor(o.seed);
   std::string seeds;
-  for (std::size_t k = 0; k < o.stage1.roomSeeds.size(); ++k) {
-    seeds += (k == 0 ? "" : ",") + std::to_string(o.stage1.roomSeeds[k]);
+  for (std::size_t k = 0; k < rooms.size(); ++k) {
+    seeds += (k == 0 ? "" : ",") + std::to_string(rooms[k]);
   }
   std::string genes;
   for (const SearchGene& g : space.genes) {
@@ -124,6 +136,9 @@ std::vector<std::pair<std::string, std::string>> searchSettings(const Genome& se
       {"feed_off", std::to_string(o.stage1.life2Schedule.offTicks)},
       {"feed_offset", std::to_string(o.stage1.life2Schedule.offset)},
       {"block_budding", o.stage1.blockBudding ? "1" : "0"},
+      {"supply", exactText(o.stage1.supply)},
+      // The world's entropy rate (D138): a resume at another rate is another search.
+      {"entropy_rate", exactFloatText(o.stage1.entropyRate)},
       {"eta_c", exactText(o.nsga.etaCrossover)},
       {"eta_m", exactText(o.nsga.etaMutation)},
       {"p_cross", exactText(o.nsga.crossoverProbability)},
@@ -312,6 +327,8 @@ bool readPopulation(const std::string& dir, const Layout& layout,
     // one the flags give.
     std::string mismatches;
     for (const auto& [key, value] : settings) {
+      // A setting not recorded is refused, the entropy rate (D138) as the supply (D141): a state
+      // written before it is another search.
       const auto it = recorded.find(key);
       if (it == recorded.end()) {
         mismatches += "\n  " + key + ": not recorded (flags: " + value + ")";
@@ -375,8 +392,11 @@ bool readPopulation(const std::string& dir, const Layout& layout,
 
 }  // namespace
 
-bool runSeedSearch(const Genome& seed, const SearchSpace& space, const SearchOptions& o,
+bool runSeedSearch(const Genome& seed, const SearchSpace& space, const SearchOptions& options,
                    std::string* error) {
+  // D135: the rooms are resolved once, for the whole search (drawn from its seed unless given).
+  SearchOptions o = options;
+  o.stage1.roomSeeds = options.stage1.roomsFor(options.seed);
   const auto fail = [&](const std::string& what) {
     if (error != nullptr) {
       *error = what;
@@ -528,6 +548,26 @@ bool runSeedSearch(const Genome& seed, const SearchSpace& space, const SearchOpt
   if (!o.resumeDir.empty()) {
     if (!readPopulation(o.resumeDir, layout, settings, population, generation, nextId, error)) {
       return false;
+    }
+    // A resume never writes into generations an older run left after the one it resumes (they
+    // would stay and mix in where this run stops sooner; QA 2026-11-29 minor 12).
+    {
+      std::error_code ec;
+      if (fs::exists(o.outDir, ec)) {
+        for (const auto& entry : fs::directory_iterator(o.outDir, ec)) {
+          const std::string name = entry.path().filename().string();
+          if (name.rfind("gen-", 0) != 0 || name.size() <= 4) {
+            continue;
+          }
+          char* end = nullptr;
+          const long g = std::strtol(name.c_str() + 4, &end, 10);
+          if (end != nullptr && *end == '\0' && g > generation) {
+            return fail("refusing to resume generation " + std::to_string(generation) + " into " +
+                        o.outDir + ": it holds a later generation (" + name +
+                        ") of an earlier run; use another --out");
+          }
+        }
+      }
     }
     // The population as it was written (its order and ranks are what the next generation's
     // tournaments draw from).

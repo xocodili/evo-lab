@@ -21,7 +21,6 @@
 #include "sim/CellPopulation.hpp"
 #include "sim/DayCycle.hpp"
 #include "sim/Energon.hpp"
-#include "sim/EnergonRain.hpp"
 #include "sim/SimConfig.hpp"
 #include "sim/SimDiagnostics.hpp"
 #include "sim/WorldConstants.hpp"
@@ -140,12 +139,12 @@ int runVisualApp(const CliArgs& args) {
             << seedArchetypeLabel(config.archetype) << ")...\n";
   std::cout.flush();
 
-  BarrenWorld world(config.seed, config.resolution, makeTideFromConfig(config));
+  BarrenWorld world(config.seed, config.resolution, makeTideFromConfig(config),
+                    config.entropyRate);
   trace.step("world");
   DayCycle dayCycle(kTicksPerDay);
   EnergonConfig energonConfig;
-  energonConfig.populationScaledRain = true;
-  energonConfig.rainPopulationBaseline = config.camperCount;
+  energonConfig.supply = config.supply;
   energonConfig.maxBlobs = std::max(4000, config.camperCount * 100);
   EnergonField energon(config.seed, energonConfig);
   CellPopulation cells;
@@ -357,8 +356,7 @@ int runVisualApp(const CliArgs& args) {
       for (int i = 0; i < steps; ++i) {
         world.tick();
         const float sun = dayCycle.sunIntensity(world.tickCount());
-        const int rainPopulation = cells.liveCamperCount();
-        energon.tick(world, sun, kWorldCellSize, kTerrainHeightScale, rainPopulation);
+        energon.tick(world, sun, kWorldCellSize, kTerrainHeightScale);
         feedbag.supply(cells, energon, kWorldCellSize, world.tickCount());
         cells.tick(world, energon, kWorldCellSize, kTerrainHeightScale, sun);
         if (i + 1 < steps) {
@@ -404,14 +402,8 @@ int runVisualApp(const CliArgs& args) {
     diag.paused = pauseSim;
     diag.energonCap = energonConfig.maxBlobs;
     diag.energon = computeEnergonStats(energon);
-    const int rainPop =
-        effectiveRainPopulation(cells.liveCamperCount(), energonConfig.rainPopulationBaseline);
-    diag.rainFoodQuotaBytes = static_cast<int>(rainCycleFieldBytesForPopulation(rainPop));
-    diag.rainGateFullness = energonRainGateFullness(
-        diag.energon.wetEdibleBytes, diag.energon.blobCount, energonConfig.maxBlobs, rainPop);
-    diag.rainSpawnProbability = energon.lastSunfallTickStats().spawnProbability;
-    diag.rainEffectiveSun = energon.lastSunfallTickStats().effectiveSunIntensity;
-    diag.rainNightFamine = energon.lastSunfallTickStats().nightFamineRain;
+    diag.sunfallSupply = energonConfig.supply;
+    diag.sunfallBlobs = energon.lastSunfallTickStats().spawnedBlobs;
     diag.liveCells = cellStats.liveCells;
     diag.organisms = cellStats.organisms;
     diag.stemCells = cellStats.stemCells;
@@ -445,9 +437,11 @@ int runVisualApp(const CliArgs& args) {
       if (hoveredId != 0) {
         if (const Organism* hovered = cells.findById(hoveredId)) {
           const char* harnessTag = feedbag.feeds(hoveredId) ? " [feedbag]" : "";
-          diag.hoveredCellSummary = game::formatOrganismHoverSummary(*hovered) + harnessTag;
+          diag.hoveredCellSummary =
+              game::formatOrganismHoverSummary(*hovered, world.entropyRate()) + harnessTag;
           if (uiReady) {
-            inspector.draw(game::formatOrganismArchitectureLabel(*hovered, world.tickCount()) +
+            inspector.draw(game::formatOrganismArchitectureLabel(*hovered, world.tickCount(),
+                                                                 world.entropyRate()) +
                                harnessTag,
                            viewW, viewH);
           }

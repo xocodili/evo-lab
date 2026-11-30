@@ -69,10 +69,13 @@ Organism assembleOrganismFromGenome(const Genome& genome, std::uint32_t id, floa
 // Organism::endowGen0Structure). Unlike a gen-0 spawn nothing is seeded or jittered: every gene is
 // the genome's (finalizeSpawn's seeds and spawn jitter are not applied), and every axon that grew
 // to its target carries its own bone and socket genes (the factory's re-derivation from the plan
-// records is for gen-0's spawn jitter). No draws.
+// records is for gen-0's spawn jitter). Its plan is a new plan (D129: plan ids are world-unique): it
+// gets a fresh plan id when identities are stamped, with the genome's plan id as its parent plan
+// id and the genome's generation. No draws. `entropyRate`: the world's (D138), which prices
+// the endowed structure (its entropy-priced capacities).
 Organism spawnOrganismFromGenome(const Genome& genome, std::uint32_t id, float wx, float wz,
                                  float wy, std::size_t storageBytes, std::uint64_t createdAtTick,
-                                 float heading);
+                                 float heading, float entropyRate);
 
 StemAssemblyPlan extractStemAssemblyPlan(const Organism& organism);
 

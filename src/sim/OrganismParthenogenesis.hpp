@@ -31,9 +31,10 @@
 //      placenta along the cord on the placenta's one feed axon (its bone, seated in the cell's
 //      socket facing the placenta); every later cell is joined to the cells already built by its
 //      plan axons (each a bone) only. The placenta feeds only that first cell (D89): no feed or
-//      return axon to any other cell; the child's own axons push the energy on. The step costs 8
-//      for the cell and 8 x length / 1.26 for its bone and each axon (D84, 2026-11-27), whole
-//      bytes by stochastic rounding.
+//      return axon to any other cell; the child's own axons push the energy on. The step costs
+//      kParthenogenesisStepBasalCost for the cell (6,600, D143) and stem::lengthBuildCost for its
+//      bone and each axon (D143, 2026-11-30; was D84's 8 x length / 1.26), whole bytes by
+//      stochastic rounding.
 //   4. Abscission: when the plan is complete and viable, the cut is passive and fails with
 //      kAbscissionFailRate. A clean cut: the child's cells leave as a new organism and the
 //      placenta, cut free, dies (its store bursts into the field); node, cord bone and cord axon
@@ -49,6 +50,7 @@
 #include "sim/Organism.hpp"
 
 #include <cstdint>
+#include <optional>
 #include <vector>
 
 namespace evolab {
@@ -57,8 +59,9 @@ class BarrenWorld;
 class EnergonField;
 
 struct ParthenogenesisPassOptions {
-  // Entropy of the genome copy (test-only override; defaults are the world's rates).
-  GenomeCopyRates copyRates{};
+  // Entropy of the genome copy (test-only override; unset: the world's rates, worldCopyRates of
+  // the world's entropy rate, D138).
+  std::optional<GenomeCopyRates> copyRates;
   // Test-only: force a bud start on every computer with no bud of its own (at the first available
   // bud site from its exit-socket gene, the hub paying the build cost directly), for factory tests.
   // A natural bud starts only from a sac (push v2).
@@ -67,6 +70,25 @@ struct ParthenogenesisPassOptions {
 
 // What one pass did (telemetry; energyDrift must be zero: the pass only moves energy between
 // stores, entropy and the field).
+// The books of organisms a split ended (D129: any split ends the old organism; every piece,
+// the root's included, starts its own books at zero, no piece privileged). What the old
+// organism booked in its life stays in the world ledger (CellPopulation's retired books, as a dead
+// organism's do): its cumulative entropy, releases to the field, endowment and intake from the
+// field. It holds nothing (its cells, stores and structure went on in the pieces).
+struct EndedOrganismBooks {
+  std::uint64_t entropy = 0;
+  std::uint64_t toField = 0;
+  std::uint64_t endowment = 0;
+  std::uint64_t fromField = 0;
+  // Take `organism`'s cumulative books (it starts again from zero).
+  void takeFrom(Organism& organism);
+  void add(const EndedOrganismBooks& other);
+  // Its share of stem::organismEnergy (entropy and releases; it holds nothing).
+  std::int64_t energy() const {
+    return static_cast<std::int64_t>(entropy) + static_cast<std::int64_t>(toField);
+  }
+};
+
 struct ReproductionPassReport {
   int budsStarted = 0;
   int buildSteps = 0;
@@ -82,6 +104,7 @@ struct ReproductionPassReport {
   int sacsBuilt = 0;    // placentas built from sacs (natural starts)
   int sacsDecayed = 0;  // sacs released to the field (unfed, or their socket or cell gone)
   std::uint64_t sacUnits = 0;  // units in sacs at the end of the pass
+  EndedOrganismBooks endedBooks;  // the books of organisms its colony splits ended (D129)
   std::int64_t energyDrift = 0;
 };
 
@@ -95,8 +118,14 @@ struct BudReleaseResult {
 // What a sac must hold before it builds a placenta on a cord of this length: the placenta's build
 // cost (a cell, plus the cord axon and its bone priced by length, D84) with the length-priced
 // fraction rounded up (the test in tryBuildPlacentaFromSac; exposed for the life tests' graded
-// reproductive progress, harness/LifeObjectives.hpp).
-std::uint32_t placentaBuildBytes(const FruitingGenes& factory);
+// reproductive progress, harness/LifeObjectives.hpp). At the world's entropy rate (D138: the
+// placenta's entropy-priced capacities).
+std::uint32_t placentaBuildBytes(const FruitingGenes& factory, float entropyRate);
+// D146: the placenta's own upkeep a tick, as its factory genes build it (D125, D128: the cell's
+// basal with its specialties, its sense and its register), at the world's entropy rate (D138). A
+// sac's tissue pays this x the fraction of the placenta built (placentaBuildBytes), first from
+// that tick's inflow into the sac, the rest from the tissue itself (stem::push; B with resorption).
+float placentaUpkeepPerTick(const FruitingGenes& factory, float entropyRate);
 
 bool axonGraphLegal(const Organism& organism);
 bool campGenotypeValid(const Organism& organism);
@@ -133,7 +162,8 @@ bool budInitiationEligible(const Organism& organism, const SkeletonNode& compute
 // Start a bud on that computer (no gate check): the hub pays the placenta's build cost. Test-only
 // path. Returns false if it cannot be placed or paid.
 bool initiateBud(Organism& organism, std::uint32_t computerId, float cellSize,
-                 std::uint64_t simTick, Rng& rng, const ParthenogenesisPassOptions& options = {});
+                 std::uint64_t simTick, float entropyRate, Rng& rng,
+                 const ParthenogenesisPassOptions& options = {});
 // A sac that holds the placenta's build cost at an eligible site builds the placenta, cord and
 // cord bone at its socket; the rest of the sac is the placenta's store. Returns true if built
 // (the sac is gone).
@@ -142,14 +172,16 @@ bool tryBuildPlacentaFromSac(Organism& organism, std::size_t sacIndex, const Bar
                              const ParthenogenesisPassOptions& options = {});
 // Release every sac whose cell is gone, whose socket is no longer empty, or that
 // has gone unfed for the organism's forgetting time (forgetTicks). Returns the number released.
-int settleBudSacs(Organism& organism, EnergonField& field, std::uint64_t simTick, Rng& rng);
+int settleBudSacs(Organism& organism, EnergonField& field, std::uint64_t simTick,
+                  float entropyRate, Rng& rng);
 // The placenta builds the next cell of the plan if its store holds the step and the plan's spot
 // has room (GrowthPlacement.hpp; else the step waits and `blocked`, if given, is set). Returns
 // true if built.
-bool tryBuildStep(Organism& organism, std::size_t budIndex, Rng& rng, bool* blocked = nullptr);
+bool tryBuildStep(Organism& organism, std::size_t budIndex, float entropyRate, Rng& rng,
+                  bool* blocked = nullptr);
 // The store the placenta needs before it builds the next cell (the most the step can cost, its
 // length-priced fractions rounded up, D84, + starting share).
-std::uint32_t nextBuildStepNeed(const Organism& organism, const BudState& bud);
+std::uint32_t nextBuildStepNeed(const Organism& organism, const BudState& bud, float entropyRate);
 // End a bud: abscission (plan complete and viable) or release (anything else). Removes the bud.
 // Tissue that does not go on to the child (the placenta, the cord, the feed axons, a dead bud's
 // cells) releases its structural mass into the water (D55), drawing on `tissueRng` if given.
@@ -164,7 +196,7 @@ BudReleaseResult releaseBud(Organism& parent, std::size_t budIndex, std::vector<
 int reabsorbDeadColonyPlacentas(Organism& organism, std::vector<Organism>& newborns,
                                 const BarrenWorld& world, float cellSize, float heightScale,
                                 std::uint64_t simTick, std::uint32_t& nextOrganismId,
-                                EnergonField& field, Rng& rng);
+                                EnergonField& field, Rng& rng, EndedOrganismBooks& ended);
 
 // A body whose bones no longer join it (bones are axons, 2026-11-26: losing the last axon on a
 // pair can cut it) is split by its bones: every piece without the root leaves as its own
@@ -173,11 +205,13 @@ int reabsorbDeadColonyPlacentas(Organism& organism, std::vector<Organism>& newbo
 // where it was: its root yaw and joint state are measured from that pose (no re-layout, D55).
 // Returns the number of pieces that left. Any split ends the old organism (D129): when a piece
 // leaves, the root's piece takes a new id too (ids in piece order), and every piece records
-// `parentOrganismId` (the old id), `origin` (`kind`) and `originTick`.
+// `parentOrganismId` (the old id), `origin` (`kind`) and `originTick`. No piece is privileged: the
+// root's piece, as every other, starts its books (createdAtTick = simTick, the cumulative ledgers
+// and offspring count at zero); the old organism's books are added to `ended`.
 int splitBodyIntoPieces(Organism& organism, std::vector<Organism>& newborns,
                         const BarrenWorld& world, float cellSize, float heightScale,
                         std::uint64_t simTick, std::uint32_t& nextOrganismId,
-                        EnergonField& field, Rng& rng,
+                        EnergonField& field, Rng& rng, EndedOrganismBooks& ended,
                         OrganismOrigin kind = OrganismOrigin::Split);
 
 // Dead-cell deletion pass (D55, 2026-11-26), once per tick after the reproduction and dock
@@ -193,6 +227,7 @@ struct TissueDisposalPassReport {
   int axonsPruned = 0;
   int piecesSplit = 0;
   std::uint64_t structureReleased = 0;
+  EndedOrganismBooks endedBooks;  // the books of organisms its splits ended (D129)
   // Energy moved by the pass that is not accounted for (must be zero).
   std::int64_t energyDrift = 0;
 };

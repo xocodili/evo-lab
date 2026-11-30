@@ -26,6 +26,7 @@
 #include "sim/Tide.hpp"
 #include "sim/WorldConstants.hpp"
 #include "harness/FeedbagHarness.hpp"
+#include "support/BuildProvision.hpp"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -59,7 +60,7 @@ evolab::TideConfig stillWater() {
 
 evolab::EnergonConfig noSunfall() {
   evolab::EnergonConfig config;
-  config.spawnRateMax = 0.0f;
+  config.supply = 0.0f;
   return config;
 }
 
@@ -114,7 +115,7 @@ struct StillTank {
 
   void step() {
     world.tick();
-    energon.tick(world, 1.0f, kCell, kHeight, 1);
+    energon.tick(world, 1.0f, kCell, kHeight);
     feedbag.supply(population, energon, kCell, world.tickCount());
     population.tick(world, energon, kCell, kHeight, 1.0f);
     if (holdContraction) {
@@ -201,24 +202,27 @@ std::optional<evolab::Organism> tryGestatedParent(StillTank& tank, std::uint64_t
   const std::uint32_t id = tank.seedAt(tank.siteX, tank.siteZ, 42);
   evolab::Organism parent = *tank.population.findById(id);
   evolab::Rng rng = evolab::chaosSpawnRng(7, copySalt);
-  if (!evolab::initiateBud(parent, parent.computerNodeId, kCell, 1, rng, {})) {
+  if (!evolab::initiateBud(parent, parent.computerNodeId, kCell, 1, evolab::kEntropyRate, rng,
+                           {})) {
     return std::nullopt;
   }
   evolab::SkeletonNode* placenta = parent.findNode(parent.buds.front().placentaNodeId);
   REQUIRE(placenta != nullptr);
-  placenta->store.assign(evolab::kParthenogenesisChildEndowmentBytes + 10000u,
-                         evolab::kNeuronConfidenceNeutral);
+  placenta->store.assign(evolab::kParthenogenesisChildEndowmentBytes +
+      evolab::testsupport::provisionForBuild(parent),
+      evolab::kNeuronConfidenceNeutral);
   placenta->ledgerBirthIn += placenta->store.size();
   const std::size_t steps = parent.buds.front().genome.fruiting.buildOrder.size();
   while (parent.buds.front().nextStep + 1 < steps) {
-    if (!evolab::tryBuildStep(parent, 0, rng)) {
+    if (!evolab::tryBuildStep(parent, 0, evolab::kEntropyRate, rng)) {
       return std::nullopt;
     }
   }
   for (int t = 0; t < 300; ++t) {
     driveParent(parent, tank.world);
   }
-  if (!evolab::tryBuildStep(parent, 0, rng) || !evolab::budPlanComplete(parent.buds.front())) {
+  if (!evolab::tryBuildStep(parent, 0, evolab::kEntropyRate, rng) ||
+      !evolab::budPlanComplete(parent.buds.front())) {
     return std::nullopt;
   }
   for (int t = 0; t < 5; ++t) {  // the last cell is carried a few ticks too
@@ -465,7 +469,7 @@ DeadCellRun runWithDeadCell(std::uint32_t deadId, int ticks, std::uint32_t& root
   evolab::SkeletonNode* victim = camper->findNode(deadId);
   REQUIRE(victim != nullptr);
   evolab::Rng rng(5);
-  evolab::stem::killCell(*camper, *victim, tank.energon, rng);
+  evolab::stem::killCell(*camper, *victim, tank.energon, evolab::kEntropyRate, rng);
   REQUIRE(!camper->findNode(deadId)->alive);
   REQUIRE(camper->alive);
   if (hubAlwaysFeeds) {
@@ -613,7 +617,8 @@ TEST_CASE("continuity 4: when the root cell dies the body is re-rooted by the ru
   evolab::Organism alive = *tank.population.findById(id);
   evolab::Organism dead = alive;
   evolab::Rng rng(5);
-  evolab::stem::killCell(dead, *dead.findNode(evolab::kCampMouthId), tank.energon, rng);
+  evolab::stem::killCell(dead, *dead.findNode(evolab::kCampMouthId), tank.energon,
+                         evolab::kEntropyRate, rng);
   // For comparison: the same death with the old joint state kept (as if the state had been
   // written against the new root already), which is what the body did before.
   evolab::Organism stale = dead;
@@ -639,9 +644,10 @@ TEST_CASE("continuity 4: when the root cell dies the body is re-rooted by the ru
   // The same with the dead mouth deleted first (D55): the root is re-chosen by the rule and the
   // joint state is measured from where the cells are, so the step is again an ordinary one.
   evolab::Organism deleted = alive;
-  evolab::stem::killCell(deleted, *deleted.findNode(evolab::kCampMouthId), tank.energon, rng);
+  evolab::stem::killCell(deleted, *deleted.findNode(evolab::kCampMouthId), tank.energon,
+                         evolab::kEntropyRate, rng);
   const evolab::stem::DisposalReport disposed =
-      evolab::stem::disposeDeadCells(deleted, tank.energon, rng);
+      evolab::stem::disposeDeadCells(deleted, tank.energon, evolab::kEntropyRate, rng);
   evolab::ensureKinematicRootNodeId(deleted);
   REQUIRE(disposed.cellsRemoved == 1);
   REQUIRE(deleted.findNode(evolab::kCampMouthId) == nullptr);
@@ -667,14 +673,15 @@ TEST_CASE("continuity 5: a dead cell's bones do not contract",
   const std::uint32_t id = tank.seedAt(tank.siteX, tank.siteZ, 42);
   evolab::Organism& camper = *tank.population.findById(id);
   evolab::Rng rng(5);
-  evolab::stem::killCell(camper, *camper.findNode(evolab::kCampPerceptorId), tank.energon, rng);
+  evolab::stem::killCell(camper, *camper.findNode(evolab::kCampPerceptorId), tank.energon,
+                         evolab::kEntropyRate, rng);
   // Every live cell drives every socket at full: whatever can flow, flows.
   for (evolab::SkeletonNode& node : camper.nodes) {
     for (evolab::RegisterTemplate& t : node.energyRegister.templates) {
       std::fill(t.drive.begin(), t.drive.end(), evolab::valveLevel(1.0f));
     }
   }
-  evolab::stem::push(camper, 1, rng);
+  evolab::stem::push(camper, 1, evolab::kEntropyRate, rng);
   // Since D101/D102 (venting, 2026-11-29) an axon of a live cell whose far end died is an open
   // pipe: what its cell pushes into it bleeds at its tip (here the dead cell, still in the body
   // until the tick's disposal), so its fibre carries and contracts like any fibre with flow. The

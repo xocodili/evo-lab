@@ -132,7 +132,7 @@ RunResult runSingleCamper(const std::optional<evolab::harness::FoodSchedule>& fe
   evolab::BarrenWorld world(config.seed, config.resolution, evolab::Tide(stillWater));
   constexpr float kCleanRoomSun = 1.0f;
   evolab::EnergonConfig energonConfig;
-  energonConfig.spawnRateMax = 0.0f;  // no sunfall: the harness is the only food source
+  energonConfig.supply = 0.0f;  // no sunfall: the harness is the only food source
   evolab::EnergonField energon(42, energonConfig);
   evolab::CellPopulation population;
   REQUIRE(seedOpenWaterCamper(population, world));
@@ -180,7 +180,7 @@ RunResult runSingleCamper(const std::optional<evolab::harness::FoodSchedule>& fe
   for (int t = 1; t <= maxTicks; ++t) {
     world.tick();
     const float sun = kCleanRoomSun;
-    energon.tick(world, sun, evolab::kWorldCellSize, evolab::kTerrainHeightScale, 1);
+    energon.tick(world, sun, evolab::kWorldCellSize, evolab::kTerrainHeightScale);
     const bool foodOn = feedbag.has_value() && feedbag->schedule().foodOn(world.tickCount());
     if (feedbag.has_value()) {
       feedbag->supply(population, energon, evolab::kWorldCellSize, world.tickCount());
@@ -387,7 +387,7 @@ void runValveVariant(ValveVariant variant, int maxTicks) {
   BarrenWorld world(config.seed, config.resolution, Tide(stillWater));
   constexpr float kCleanRoomSun = 1.0f;
   EnergonConfig energonConfig;
-  energonConfig.spawnRateMax = 0.0f;
+  energonConfig.supply = 0.0f;
   EnergonField energon(42, energonConfig);
   CellPopulation population;
   REQUIRE(seedOpenWaterCamper(population, world));
@@ -439,7 +439,7 @@ void runValveVariant(ValveVariant variant, int maxTicks) {
       }
     }
     world.tick();
-    energon.tick(world, kCleanRoomSun, kWorldCellSize, kTerrainHeightScale, 1);
+    energon.tick(world, kCleanRoomSun, kWorldCellSize, kTerrainHeightScale);
     feedbag.supply(population, energon, kWorldCellSize, world.tickCount());
     population.tick(world, energon, kWorldCellSize, kTerrainHeightScale, kCleanRoomSun);
 
@@ -501,7 +501,8 @@ void runValveVariant(ValveVariant variant, int maxTicks) {
       for (const NeuralAxon& a : camper->neuralAxons) {
         if (a.srcNodeId == kCampMouthId) out += a.lastCarriedBytes;
         if (a.dstNodeId == kCampMouthId)  // each wire's own hop efficiency (D86)
-          in += a.lastCarriedBytes * (1.0 - stem::hopLossRate(stem::axonBoneLength(a)));
+          in += a.lastCarriedBytes *
+                (1.0 - stem::hopLossRate(stem::axonBoneLength(a), evolab::kEntropyRate));
         if (a.srcNodeId == kCampMouthId && a.dstNodeId == kCampComputerId) mToC = a.lastCarriedBytes;
         if (a.srcNodeId == kCampComputerId && a.dstNodeId == kCampMouthId) cToM = a.lastCarriedBytes;
       }

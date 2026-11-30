@@ -11,6 +11,7 @@
 #include <algorithm>
 
 #include <cmath>
+#include <stdexcept>
 
 
 
@@ -18,9 +19,13 @@ namespace evolab {
 
 
 
-BarrenWorld::BarrenWorld(std::uint64_t seed, int resolution, Tide tide)
+BarrenWorld::BarrenWorld(std::uint64_t seed, int resolution, Tide tide, float entropyRate)
 
-    : seed_(seed), random_(seed), resolution_(resolution), tide_(std::move(tide)) {
+    : seed_(seed), entropyRate_(entropyRate), random_(seed), resolution_(resolution),
+      tide_(std::move(tide)) {
+  if (!(entropyRate > 0.0f && entropyRate < 1.0f)) {
+    throw std::invalid_argument("BarrenWorld: the entropy rate must be in (0, 1)");
+  }
 
   heightmap_ = generateHeightmap(seed_, resolution_);
 

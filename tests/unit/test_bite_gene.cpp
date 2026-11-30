@@ -1,8 +1,9 @@
 // The mouth's largest bite is a heritable gene (Paul, 2026-11-29): LocusGenes::biteBytes, seed
 // kChompFieldBytes (32), jittered at the dial and reflected at 1 and at kEnergonMaxBytesPerBlob
 // (64); the bite reads it (capacity::biteBytes); extracted, copied, saved and loaded. Priced like
-// a bone (D112): build kParthenogenesisStepBasalCost x gape / 32, rent kAxonTransitBasalCostPerTick
-// x gape / 32 a tick as basal, only on the cell that bites.
+// a bone (D112; D147, 2026-11-30: a bone of cartilage, the seed one nominal bone): build
+// stem::lengthBuildCost(1.26) x gape / 32, rent the structure rule's x gape / 32 a tick as basal,
+// only on the cell that bites.
 
 #include "sim/BarrenWorld.hpp"
 #include "sim/Capacities.hpp"
@@ -35,7 +36,7 @@ evolab::Genome spawnedGen0(std::uint64_t seed) {
   evolab::Organism o = evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 100000, 0,
                                                   evolab::nominalBoneLength(kCell), 0.0f);
   evolab::Rng rng(seed);
-  o.finalizeSpawn(rng);
+  o.finalizeSpawn(evolab::kEntropyRate, rng);
   return evolab::extractGenome(o);
 }
 
@@ -52,7 +53,8 @@ TEST_CASE("bite gene 1: seed 32; a copy jitters it, never below 1 or above 64; i
   for (const evolab::LocusGenes& l : gen0.loci) {
     INFO("locus " << l.locusId);
     // Spawn jitter: within the dial of the seed.
-    CHECK(l.biteBytes == Catch::Approx(32.0).epsilon(evolab::kChaosJitterRate + 1.0e-4));
+    CHECK(l.biteBytes ==
+          Catch::Approx(32.0).epsilon(evolab::chaosJitterRate(evolab::kEntropyRate) + 1.0e-4));
   }
 
   SECTION("a copy: exact with the entropy off, jittered at the dial with it") {
@@ -64,11 +66,12 @@ TEST_CASE("bite gene 1: seed 32; a copy jitters it, never below 1 or above 64; i
           evolab::copyGenomeWithEntropy(gen0, off, evolab::GenomeCopyRates{0.0f, 0.0f});
       evolab::Rng on(static_cast<std::uint64_t>(seed));
       const evolab::Genome jittered = evolab::copyGenomeWithEntropy(
-          gen0, on, evolab::GenomeCopyRates{evolab::kChaosJitterRate, 0.0f});
+          gen0, on, evolab::GenomeCopyRates{evolab::chaosJitterRate(evolab::kEntropyRate), 0.0f});
       for (std::size_t i = 0; i < gen0.loci.size(); ++i) {
         CHECK(exact.loci[i].biteBytes == gen0.loci[i].biteBytes);
         const double ratio = jittered.loci[i].biteBytes / gen0.loci[i].biteBytes;
-        CHECK(std::abs(ratio - 1.0) <= evolab::kChaosJitterRate * (1.0 + 1.0e-4));
+        CHECK(std::abs(ratio - 1.0) <=
+              evolab::chaosJitterRate(evolab::kEntropyRate) * (1.0 + 1.0e-4));
         moved += ratio != 1.0 ? 1 : 0;
         ++n;
       }
@@ -139,7 +142,7 @@ TEST_CASE("bite gene 1: seed 32; a copy jitters it, never below 1 or above 64; i
     evolab::Organism o = evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 100000, 0,
                                                     evolab::nominalBoneLength(kCell), 0.0f);
     evolab::Rng rng(5);
-    o.finalizeSpawn(rng);
+    o.finalizeSpawn(evolab::kEntropyRate, rng);
     evolab::SkeletonNode* mouth = nullptr;
     for (evolab::SkeletonNode& n : o.nodes) {
       if (n.neuron == evolab::NeuronType::Mouth) {
@@ -152,7 +155,7 @@ TEST_CASE("bite gene 1: seed 32; a copy jitters it, never below 1 or above 64; i
       mouth->store.clear();
       mouth->activation = 1.0f;
       evolab::EnergonConfig ec;
-      ec.spawnRateMax = 0.0f;
+      ec.supply = 0.0f;
       evolab::EnergonField field(3, ec);
       field.injectBlob(evolab::makeWetSunfallBlob(mouth->worldX, mouth->worldZ, 60, 1));
       field.prepareSpatialQueries(kCell, 100.0f, world);
@@ -175,23 +178,30 @@ TEST_CASE("bite gene 2: the gape is priced like a bone (D112): a seed mouth pays
   evolab::Organism o = evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 100000, 0,
                                                   evolab::nominalBoneLength(kCell), 0.0f);
   evolab::Rng rng(5);
-  o.finalizeSpawn(rng);
+  o.finalizeSpawn(evolab::kEntropyRate, rng);
   for (evolab::SkeletonNode& n : o.nodes) {
     INFO("cell " << n.id);
-    const float before = evolab::stem::cellBasalPerTick(n);
+    const float before = evolab::stem::cellBasalPerTick(n, evolab::kEntropyRate);
     n.biteBytesGene = 32.0f;
-    const float seed = evolab::stem::cellBasalPerTick(n);
+    const float seed = evolab::stem::cellBasalPerTick(n, evolab::kEntropyRate);
     const float seedBuild = evolab::capacity::biteBuildCost(n);
     n.biteBytesGene = 64.0f;
-    const float wide = evolab::stem::cellBasalPerTick(n);
+    const float wide = evolab::stem::cellBasalPerTick(n, evolab::kEntropyRate);
     const float wideBuild = evolab::capacity::biteBuildCost(n);
     const float plain = static_cast<float>(evolab::kStemCellBasalCostPerTick) +
-                        evolab::stem::socketRentPerTick(n);
+                        evolab::stem::socketRentPerTick(n, evolab::kEntropyRate);
     if (n.neuron == evolab::NeuronType::Mouth) {
-      CHECK(seedBuild == 8.0f);
-      CHECK(seed - plain == Catch::Approx(1.0f));
-      CHECK(wideBuild == 16.0f);
-      CHECK(wide - plain == Catch::Approx(2.0f));
+      // D147: the seed gape is one nominal bone of cartilage: its build (D143) and its rent by
+      // the structure rule (was a cell's build and a cell's basal: 8 and 1, 16 and 2).
+      const float nominal = evolab::nominalBoneLength(kCell);
+      const float boneBuild = evolab::stem::lengthBuildCost(nominal);
+      const float boneRent = evolab::kEntropyRate *
+                             static_cast<float>(evolab::kStemCellBasalCostPerTick) *
+                             evolab::stem::frameVolumeShare(nominal);
+      CHECK(seedBuild == Catch::Approx(boneBuild).epsilon(1e-5));
+      CHECK(seed - plain == Catch::Approx(boneRent).epsilon(1e-4));
+      CHECK(wideBuild == Catch::Approx(2.0f * boneBuild).epsilon(1e-5));
+      CHECK(wide - plain == Catch::Approx(2.0f * boneRent).epsilon(1e-4));
     } else {
       // The gene sits on every cell; only the mouth bites, so only the mouth pays (its basal is
       // what it was: since D125 an actuator's also carries its resistance and flagellum, so it is
@@ -205,7 +215,7 @@ TEST_CASE("bite gene 2: the gape is priced like a bone (D112): a seed mouth pays
 
   SECTION("the rent is paid as basal, whole bytes by stochastic rounding, and the ledger holds") {
     evolab::EnergonConfig ec;
-    ec.spawnRateMax = 0.0f;
+    ec.supply = 0.0f;
     evolab::EnergonField field(3, ec);
     for (const float gape : {32.0f, 64.0f}) {
       evolab::Organism body = o;
@@ -227,7 +237,7 @@ TEST_CASE("bite gene 2: the gape is priced like a bone (D112): a seed mouth pays
       constexpr int kTicks = 2000;
       evolab::Rng upkeep(17);
       for (int t = 0; t < kTicks; ++t) {
-        evolab::stem::payUpkeep(body, field, upkeep);
+        evolab::stem::payUpkeep(body, field, evolab::kEntropyRate, upkeep);
       }
       // What the mouth paid beyond its register, sensing and change costs is its basal (with the
       // inbound axons' rent): basal per tick includes the gape's rent.
@@ -239,10 +249,11 @@ TEST_CASE("bite gene 2: the gape is priced like a bone (D112): a seed mouth pays
       float axonRent = 0.0f;
       for (const evolab::NeuralAxon& a : body.neuralAxons) {
         if (a.dstNodeId == mouth->id && a.uncappedNodeId == 0) {
-          axonRent += evolab::stem::axonRentPerTick(a);
+          axonRent += evolab::stem::axonRentPerTick(a, evolab::kEntropyRate);
         }
       }
-      const double expected = static_cast<double>(evolab::stem::cellBasalPerTick(*mouth) + axonRent);
+      const double expected = static_cast<double>(
+          evolab::stem::cellBasalPerTick(*mouth, evolab::kEntropyRate) + axonRent);
       std::cout << "[bite gene 2] gape " << gape << ": basal+axon rent paid " << basalPaid
                 << " a tick, expected " << expected << '\n';
       CHECK(basalPaid == Catch::Approx(expected).margin(0.06));

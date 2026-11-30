@@ -103,7 +103,7 @@ evolab::TideConfig stillWater() {
 
 evolab::EnergonConfig noSunfall() {
   evolab::EnergonConfig config;
-  config.spawnRateMax = 0.0f;
+  config.supply = 0.0f;
   return config;
 }
 
@@ -145,7 +145,7 @@ struct Room {
   evolab::Organism* camper() { return population.findByLineage(camperId); }
   void step() {
     world.tick();
-    energon.tick(world, 1.0f, kCell, kHeight, 1);
+    energon.tick(world, 1.0f, kCell, kHeight);
     feedbag.supply(population, energon, kCell, world.tickCount());
     population.tick(world, energon, kCell, kHeight, 1.0f);
   }
@@ -435,7 +435,7 @@ TEST_CASE("socket 2: socket types copy exactly with the entropy off, and flip at
     // (about 20% of the placenta's cells), which took the junction flips under the 300 again.
     constexpr int kCopies = 9000;
     // Only the socket types' entropy: no jitter (it moves no type) and the structural rate on.
-    const evolab::GenomeCopyRates rates{0.0f, evolab::kMisalignmentRate};
+    const evolab::GenomeCopyRates rates{0.0f, evolab::misalignmentRate(evolab::kEntropyRate)};
     long sockets = 0;
     long flipped = 0;
     long reported = 0;
@@ -570,8 +570,10 @@ TEST_CASE("socket 2: socket types copy exactly with the entropy off, and flip at
       evolab::Rng r2(static_cast<std::uint64_t>(4400 + k));
       evolab::GenomeCopyReport ra;
       evolab::GenomeCopyReport rb;
-      const Genome a = evolab::copyGenomeWithEntropy(germ, r1, {}, {}, &ra);
-      const Genome b = evolab::copyGenomeWithEntropy(flag, r2, {}, {}, &rb);
+      const Genome a = evolab::copyGenomeWithEntropy(
+          germ, r1, evolab::worldCopyRates(evolab::kEntropyRate), {}, &ra);
+      const Genome b = evolab::copyGenomeWithEntropy(
+          flag, r2, evolab::worldCopyRates(evolab::kEntropyRate), {}, &rb);
       CHECK(r1.unit() == r2.unit());
       CHECK(ra.bondsReseated == rb.bondsReseated);
       CHECK(ra.bondsFailed == rb.bondsFailed);
@@ -584,8 +586,10 @@ TEST_CASE("socket 2: socket types copy exactly with the entropy off, and flip at
     // where a genome with no cells' worth of types would (the same as the vents-only genome).
     evolab::Rng r1(5);
     evolab::Rng r2(5);
-    evolab::copyGenomeWithEntropy(germ, r1, evolab::GenomeCopyRates{evolab::kChaosJitterRate, 0.0f});
-    evolab::copyGenomeWithEntropy(flag, r2, evolab::GenomeCopyRates{evolab::kChaosJitterRate, 0.0f});
+    evolab::copyGenomeWithEntropy(
+        germ, r1, evolab::GenomeCopyRates{evolab::chaosJitterRate(evolab::kEntropyRate), 0.0f});
+    evolab::copyGenomeWithEntropy(
+        flag, r2, evolab::GenomeCopyRates{evolab::chaosJitterRate(evolab::kEntropyRate), 0.0f});
     CHECK(r1.unit() == r2.unit());
   }
 }
@@ -885,7 +889,8 @@ TEST_CASE("socket 3: a mutated junction migrates to the first empty socket, of a
     for (int k = 0; k < 600; ++k) {
       evolab::Rng rng(static_cast<std::uint64_t>(8100 + k));
       evolab::GenomeCopyReport report;
-      const Genome c = evolab::copyGenomeWithEntropy(germ, rng, {}, {}, &report);
+      const Genome c = evolab::copyGenomeWithEntropy(
+          germ, rng, evolab::worldCopyRates(evolab::kEntropyRate), {}, &report);
       failed += report.bondsFailed;
       reseated += report.bondsReseated;
       // The swap (D83): in a copy whose every type flip moved a bond (one flip per migration, no
@@ -942,7 +947,7 @@ TEST_CASE("socket 4: the seating of a copy uses the child's hand", "[socket-type
   // cell sits at the mirror of where the parent's hand puts it.
   Room room;
   const Genome germ = evolab::extractGenome(*room.camper());
-  const evolab::GenomeCopyRates rates{0.0f, evolab::kMisalignmentRate};
+  const evolab::GenomeCopyRates rates{0.0f, evolab::misalignmentRate(evolab::kEntropyRate)};
   int checked = 0;
   int handMatters = 0;
   for (int k = 0; k < 40000 && checked < 6; ++k) {
@@ -1032,7 +1037,7 @@ TEST_CASE("socket 5: push by type: an empty junction moves nothing, a vent emits
       evolab::Rng rng(3);
       const std::int64_t before = evolab::stem::organismEnergy(o);
       for (std::uint64_t tick = 1; tick <= 20; ++tick) {
-        evolab::stem::push(o, tick, rng);
+        evolab::stem::push(o, tick, evolab::kEntropyRate, rng);
       }
       CHECK(evolab::stem::organismEnergy(o) == before);
       CHECK(o.findNode(2)->store.empty());
@@ -1090,7 +1095,7 @@ TEST_CASE("socket 5: push by type: an empty junction moves nothing, a vent emits
       t.drive[s] = evolab::valveLevel(1.0f);
       o.findNode(1)->energyRegister.templates = {t};
       evolab::Rng rng(3);
-      evolab::stem::push(o, 1, rng);
+      evolab::stem::push(o, 1, evolab::kEntropyRate, rng);
       CHECK(o.neuralAxons.front().lastCarriedBytes > 0u);
       CHECK(o.sacs.empty());
     }
@@ -1142,6 +1147,7 @@ TEST_CASE("socket 5: push by type: an empty junction moves nothing, a vent emits
     bool sacSeen = false;
     for (int t = 0; t < 50; ++t) {
       room.step();
+      REQUIRE(room.camper() != nullptr);  // a lost body fails the test instead of crashing it
       const evolab::Organism& o = *room.camper();
       for (const evolab::BudSac& sac : o.sacs) {
         sacSeen = true;

@@ -13,14 +13,6 @@ float energonInformationValue(std::uint8_t byte) {
   return static_cast<float>(byte) / 255.0f;
 }
 
-float energonBlobInformationMass(const EnergonBlob& blob) {
-  float mass = 0.0f;
-  for (int i = 0; i < blob.remaining; ++i) {
-    mass += energonInformationValue(energonByteAt(blob, i));
-  }
-  return mass;
-}
-
 void energonPaletteRgb(std::uint8_t byte, float& r, float& g, float& b) {
   // Hue 240° (cool blue-violet) → 0° (warm red); fixed saturation/value for legibility.
   const float t = static_cast<float>(byte) / 255.0f;
@@ -88,14 +80,26 @@ void energonSetByteAt(EnergonBlob& blob, int index, std::uint8_t value) {
   blob.bytes[index] = value;
 }
 
-void energonEntropyDecayBlob(EnergonBlob& blob, int steps) {
-  if (steps <= 0 || blob.remaining == 0 || blob.cornucopia) {
-    return;
+std::uint64_t energonRotBlob(EnergonBlob& blob, float rate, Rng& rng) {
+  if (rate <= 0.0f || blob.remaining == 0 || blob.cornucopia) {
+    return 0;
   }
+  std::uint64_t lost = 0;
   for (int i = 0; i < blob.remaining; ++i) {
-    const std::uint8_t cooled = energonDecayByte(energonByteAt(blob, i), steps);
-    energonSetByteAt(blob, i, cooled);
+    const std::uint8_t v = energonByteAt(blob, i);
+    if (v == 0) {
+      continue;
+    }
+    // Entropy takes at least one quantum (D139 as amended, 2026-11-30): at or below 1 / rate
+    // the share is at most one unit and the byte loses exactly 1, with no draw; above it the
+    // share is stochastically rounded.
+    const float share = rate * static_cast<float>(v);
+    const std::uint32_t loss =
+        std::min<std::uint32_t>(v, share <= 1.0f ? 1u : rng.roundStochastic(share));
+    energonSetByteAt(blob, i, static_cast<std::uint8_t>(v - loss));
+    lost += loss;
   }
+  return lost;
 }
 
 }  // namespace evolab

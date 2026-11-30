@@ -27,6 +27,7 @@
 #include "sim/WorldConstants.hpp"
 #include "support/GenomeDerived.hpp"
 #include "support/WorldStateHash.hpp"
+#include "support/BuildProvision.hpp"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -59,7 +60,7 @@ evolab::TideConfig stillWater() {
 
 evolab::EnergonConfig noSunfall() {
   evolab::EnergonConfig config;
-  config.spawnRateMax = 0.0f;
+  config.supply = 0.0f;
   return config;
 }
 
@@ -113,7 +114,7 @@ struct Tank {
 
   void step() {
     world.tick();
-    energon.tick(world, 1.0f, kCell, kHeight, 1);
+    energon.tick(world, 1.0f, kCell, kHeight);
     feedbag.supply(population, energon, kCell, world.tickCount());
     population.tick(world, energon, kCell, kHeight, 1.0f);
     if (holdContraction) {
@@ -169,7 +170,7 @@ evolab::Organism restCamper(std::uint32_t id, float x, float z, const evolab::Ba
                                                          evolab::nominalBoneLength(kCell), 0.0f);
   organism.alive = true;
   evolab::Rng rng(5);
-  organism.finalizeSpawn(rng);
+  organism.finalizeSpawn(evolab::kEntropyRate, rng);
   evolab::initializeArticulatedSpawnPose(organism, world, kCell, kHeight, 0.0f);
   return organism;
 }
@@ -335,7 +336,7 @@ TEST_CASE("axon bones 2: the genome carries every axon's bone genes", "[axon-bon
   }
 
   // Copy with entropy: every bone gene within one copy error, and they move.
-  const float r = evolab::kChaosJitterRate;
+  const float r = evolab::chaosJitterRate(evolab::kEntropyRate);
   int moved = 0;
   int outOfBounds = 0;
   for (int i = 0; i < 200; ++i) {
@@ -523,7 +524,8 @@ TEST_CASE("axon bones 5: a dock needs contact with the open bone's tip, not its 
     evolab::HgtDockPassOptions options;
     options.dockRateOverride = 1.0f;
     evolab::EnergonField field(seed);
-    report = evolab::tickHgtDockPass(population, field, kCell, random, options);
+    report =
+        evolab::tickHgtDockPass(population, field, kCell, evolab::kEntropyRate, random, options);
     return population;
   };
 
@@ -572,7 +574,7 @@ TEST_CASE("axon bones 6: a graft through the tip: the stub's bone joins the graf
   options.dockRateOverride = 1.0f;
   evolab::EnergonField field(8);
   const evolab::HgtDockPassReport report =
-      evolab::tickHgtDockPass(population, field, kCell, random, options);
+      evolab::tickHgtDockPass(population, field, kCell, evolab::kEntropyRate, random, options);
   REQUIRE(report.grafts == 1);
   const evolab::Organism& recipient = population[1];
   REQUIRE(recipient.nodes.size() == 2);
@@ -599,7 +601,8 @@ TEST_CASE("axon bones 7: the cord is an axon with its bone, and it drags the bud
   const std::uint32_t id = tank.seedAt(tank.siteX, tank.siteZ, 42);
   evolab::Organism& parent = *tank.population.findById(id);
   evolab::Rng rng = evolab::chaosSpawnRng(7, 99);
-  REQUIRE(evolab::initiateBud(parent, parent.computerNodeId, kCell, 1, rng, {}));
+  REQUIRE(
+      evolab::initiateBud(parent, parent.computerNodeId, kCell, 1, evolab::kEntropyRate, rng, {}));
   const evolab::BudState& bud = parent.buds.front();
   const evolab::NeuralAxon* cord = parent.findNeuralAxonById(bud.cordAxonId);
   REQUIRE(cord != nullptr);
@@ -620,11 +623,12 @@ TEST_CASE("axon bones 7: the cord is an axon with its bone, and it drags the bud
   const float cordLength = cordBone->restLength;  // the edge list is rebuilt as cells are added
   // Two build steps: the bud's cells hang on the placenta by their own axons' bones.
   evolab::SkeletonNode* placenta = parent.findNode(placentaId);
-  placenta->store.assign(evolab::kParthenogenesisChildEndowmentBytes + 10000u,
-                         evolab::kNeuronConfidenceNeutral);
+  placenta->store.assign(evolab::kParthenogenesisChildEndowmentBytes +
+      evolab::testsupport::provisionForBuild(parent),
+      evolab::kNeuronConfidenceNeutral);
   placenta->ledgerBirthIn += placenta->store.size();
-  REQUIRE(evolab::tryBuildStep(parent, 0, rng));
-  REQUIRE(evolab::tryBuildStep(parent, 0, rng));
+  REQUIRE(evolab::tryBuildStep(parent, 0, evolab::kEntropyRate, rng));
+  REQUIRE(evolab::tryBuildStep(parent, 0, evolab::kEntropyRate, rng));
   std::vector<std::uint32_t> budCells{placentaId};
   for (std::uint32_t cell : parent.buds.front().builtNodeIds) {
     if (cell != 0) {

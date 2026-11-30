@@ -19,6 +19,7 @@
 #include "sim/WorldConstants.hpp"
 
 #include "engine/core/kinematics/Math.hpp"
+#include "support/BuildProvision.hpp"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -76,7 +77,9 @@ std::map<std::uint32_t, Point> bodyFrameShape(const evolab::Organism& organism) 
 void requireKite(const evolab::Organism& organism, int jitters = 1, std::size_t otherPairs = 0) {
   const float side = evolab::nominalBoneLength(kCell);
   const float diagonal = side * std::sqrt(2.0f);
-  const float bound = std::pow(1.0f + evolab::kChaosJitterRate, static_cast<float>(jitters)) - 1.0f;
+  const float bound =
+      std::pow(1.0f + evolab::chaosJitterRate(evolab::kEntropyRate), static_cast<float>(jitters)) -
+      1.0f;
   const std::uint32_t M = evolab::kCampMouthId;
   const std::uint32_t A = evolab::kCampActuatorId;
   const std::uint32_t P = evolab::kCampPerceptorId;
@@ -120,7 +123,7 @@ evolab::Organism spawnCamper(const evolab::BarrenWorld& world, float heading) {
   evolab::Organism organism = evolab::makeCamperOrganism(
       1, 0.0f, 0.0f, 1.0f, 100, 0, evolab::nominalBoneLength(kCell), heading);
   evolab::Rng rng(7);
-  organism.finalizeSpawn(rng);
+  organism.finalizeSpawn(evolab::kEntropyRate, rng);
   evolab::initializeArticulatedSpawnPose(organism, world, kCell, kHeight, organism.heading);
   return organism;
 }
@@ -184,7 +187,7 @@ TEST_CASE("spawn pose: a budded child is the kite whatever its parent's facing",
           "[kinematics][birth][spawn-pose][budding][part][gate1]") {
   evolab::BarrenWorld world(42, 128, evolab::makeTideFromConfig(evolab::SimConfig{}));
   evolab::EnergonConfig energonConfig;
-  energonConfig.spawnRateMax = 0.0f;
+  energonConfig.supply = 0.0f;
   evolab::EnergonField energon(42, energonConfig);
 
   int births = 0;
@@ -197,15 +200,17 @@ TEST_CASE("spawn pose: a budded child is the kite whatever its parent's facing",
       parent.heading = parent.bodyDynamics.rootWorldYaw;
 
       evolab::Rng rng(11);
-      REQUIRE(evolab::initiateBud(parent, parent.computerNodeId, kCell, 0, rng));
+      REQUIRE(
+          evolab::initiateBud(parent, parent.computerNodeId, kCell, 0, evolab::kEntropyRate, rng));
       REQUIRE(parent.buds.size() == 1);
       evolab::SkeletonNode* placenta = parent.findNode(parent.buds.front().placentaNodeId);
       REQUIRE(placenta != nullptr);
-      placenta->store.assign(evolab::kParthenogenesisChildEndowmentBytes + 10000u,
-                             evolab::kNeuronConfidenceNeutral);
+      placenta->store.assign(evolab::kParthenogenesisChildEndowmentBytes +
+          evolab::testsupport::provisionForBuild(parent),
+          evolab::kNeuronConfidenceNeutral);
       placenta->ledgerBirthIn += placenta->store.size();
       while (!evolab::budPlanComplete(parent.buds.front())) {
-        REQUIRE(evolab::tryBuildStep(parent, 0, rng));
+        REQUIRE(evolab::tryBuildStep(parent, 0, evolab::kEntropyRate, rng));
       }
       // The attached bud hangs off the hub; the parent's own kite keeps its shape. Its other
       // pairs: the cord, the placenta's one feed bone into the child's M (D89) and the child's

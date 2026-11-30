@@ -25,10 +25,10 @@ inline constexpr float kStorageUnitFieldValue =
 // Per-cell bias gene seeds for the gen-0 seed (authored starting point, then evolved).
 inline constexpr float kActivationBiasSeedPerceptor = 0.9f;  // scan probability ~ today's 0.94
 inline constexpr float kActivationBiasSeedMouth = 1.0f;      // bite whenever food is in contact
-inline constexpr float kActivationBiasSeedActuator = 0.35f;  // = old kActuatorBaselineCrawlDrive
+inline constexpr float kActivationBiasSeedActuator = 0.35f;  // = the old crawl drive (deleted)
 inline constexpr float kActivationBiasSeedOther = 0.5f;
 // Additive jitter applied to signed genes (multiplicative jitter cannot move a zero seed).
-inline constexpr float kSignedGeneJitter = kEntropyRate;
+inline constexpr float signedGeneJitter(float entropyRate) { return entropyRate; }
 
 // --- Believe weight: three-factor Hebbian (ABCD family) --------------------------------------
 // dw = eta * m * e;  e = trace of (A*pre*post + B*pre + C*post + D);  m = tanh(dE / scale).
@@ -58,7 +58,7 @@ inline constexpr float kFeedLearnRateSeed = 0.05f;
 // Upkeep of the register: storage units per template per wired socket (a socket holding at least
 // one outbound axon to a live cell) per tick, at the world entropy rate. For the gen-0 torpedo it
 // is the old per-slot upkeep (a slot was one outbound neighbour per template).
-inline constexpr float kRegisterSlotUpkeepPerTick = kEntropyRate;
+inline constexpr float registerSlotUpkeepPerTick(float entropyRate) { return entropyRate; }
 // Gen-0 seeds (genome starting values; inherited and jittered thereafter, D57). A later seed
 // optimisation is expected to replace them.
 // One-template cells (mouth, perceptor, actuator; the placenta): "any pattern". A lone template
@@ -95,15 +95,6 @@ inline constexpr std::uint8_t kComputerBudSiteSocketSeed = 2;
 // every junction toward a cell it will build at the computer's hungry drive
 // (kPushComputerHungryDriveSeed, 1.0); every other drive is kPushEmptySocketDriveSeed (0). No
 // constant of its own.
-// The flagellum (D74, gen-0 seed under D68, made up, for the seed search to replace): the gen-0
-// actuator's templates drive its flagellum socket at this (authored in gen0KiteGenome's
-// body-frame table). Chosen so the thrust matches the retired hand-built stroke: that stroke spent
-// activation x kActuatorStrokeCostPerTick units (the actuator's bias seed 0.35: 0.7 a tick) at
-// kActuatorTranslationEta (0.12) into thrust; the flagellum turns kFlagellumThrustEfficiency (0.02)
-// of what it is driven into thrust, so the same push needs 0.7 x 0.12 / 0.02 = 4.2 units a tick,
-// drive x kAxonChannelCapacity (64): 4.2 / 64 = 0.066. The gen-0 kite's two waste vents beside it
-// (D107) take the same seed (no number of their own).
-inline constexpr float kPushFlagellumDriveSeed = 0.066f;
 // Per-cell state-byte fuel weight: the perceptor's is tilted towards its own fill (other cells
 // keep kStemStateFuelWeightSeed).
 inline constexpr float kStemStateFuelWeightSeedPerceptor = 0.8f;  // gen-0 seed, approved by Paul 2026-11-25

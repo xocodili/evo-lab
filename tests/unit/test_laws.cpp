@@ -42,6 +42,7 @@
 #include "sim/WorldConstants.hpp"
 #include "support/GenomeDerived.hpp"
 #include "support/WorldStateHash.hpp"
+#include "support/BuildProvision.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -93,8 +94,7 @@ struct World {
   }
   static evolab::EnergonConfig makeEnergon(int campers) {
     evolab::EnergonConfig e;
-    e.indifferentSun = true;
-    e.spawnRateMax = 10.0f;
+    e.supply = evolab::kSunfallSupplySeed;
     e.maxBlobs = std::max(4000, campers * 100);
     return e;
   }
@@ -102,7 +102,7 @@ struct World {
   void step() {
     world.tick();
     const float sun = dayCycle.sunIntensity(world.tickCount());
-    energon.tick(world, sun, kCell, kHeight, cells.liveCamperCount());
+    energon.tick(world, sun, kCell, kHeight);
     cells.tick(world, energon, kCell, kHeight, sun);
   }
 
@@ -502,9 +502,9 @@ void walk(Census& c, const std::string& p, const evolab::EnergyRegister& a,
 void walk(Census& c, const std::string& p, const evolab::LocusGenes& a,
           const evolab::LocusGenes& b, bool placentaCell) {
   const auto& [aId, aBias, aFuel, aTaste, aConeDir, aConeHalf, aConeRange, aReg, aTypes,
-               aStart, aBite] = a;
+               aStart, aBite, aCellGrace, aSelf] = a;
   const auto& [bId, bBias, bFuel, bTaste, bConeDir, bConeHalf, bConeRange, bReg, bTypes,
-               bStart, bBite] = b;
+               bStart, bBite, bCellGrace, bSelf] = b;
   c.exact(p + ".locusId", aId == bId);
   c.field(p + ".activationBias", Rule::Signed, aBias, bBias, 0.0f, 1.0f);
   c.field(p + ".stemStateFuelWeight", Rule::Scale, aFuel, bFuel, 0.0f, 1.0f);
@@ -522,6 +522,10 @@ void walk(Census& c, const std::string& p, const evolab::LocusGenes& a,
   // it away from the ends).
   c.field(p + ".biteBytes", Rule::Scale, aBite, bBite, evolab::kBiteBytesMin,
           evolab::kBiteBytesMax);
+  // The cell grace gene (D134): multiplicative, floor 0.
+  c.field(p + ".cellGraceGene", Rule::Scale, aCellGrace, bCellGrace, 0.0f, kInf);
+  // The self weight (D148): signed, additive, kept on [-1, 1].
+  c.field(p + ".selfWeight", Rule::Signed, aSelf, bSelf, -1.0f, 1.0f);
 }
 
 // `bone`: the plan's axons carry their bone genes (jittered); the cord's and the placenta's
@@ -659,7 +663,7 @@ evolab::Genome gen0Genome(std::uint64_t seed = 11) {
                                                   evolab::nominalBoneLength(kCell), 0.0f);
   o.alive = true;
   evolab::Rng rng(seed);
-  o.finalizeSpawn(rng);
+  o.finalizeSpawn(evolab::kEntropyRate, rng);
   return evolab::extractGenome(o);
 }
 
@@ -728,6 +732,8 @@ struct MidRange {
     if (!placentaCell) {
       scale(l.startingStore, 0.0f, kInf);
     }
+    scale(l.cellGraceGene, 0.0f, kInf);
+    sgn(l.selfWeight, -1.0f, 1.0f);
   }
   void axon(evolab::AxonGenes& x, bool bone) {
     sgn(x.believeWeightGene, -1.0f, 1.0f);
@@ -881,7 +887,7 @@ struct Scrambler {
   }
   void locus(evolab::LocusGenes& l, std::uint32_t idValue) {
     auto& [locusId, bias, fuel, taste, coneDir, coneHalf, coneRange, energyRegister, types,
-           start, bite] = l;
+           start, bite, cellGrace, self] = l;
     locusId = idValue;
     bias = f();
     fuel = f();
@@ -896,6 +902,8 @@ struct Scrambler {
     }
     start = f();
     bite = f();
+    cellGrace = f();
+    self = f();  // D148
   }
   void axon(evolab::AxonGenes& a) {
     auto& [src, dst, believe, believeRate, ruleA, ruleB, ruleC, ruleD, feed, feedRate, stpUse,
@@ -1042,11 +1050,13 @@ TEST_CASE("law 3b: genome copy census: at the world's jitter dial (3%) every con
           "moves by its rule, at the dial, within statistical bounds",
           "[law][gate1][genome][census]") {
   // The two dials are both the world entropy rate (Chaos.hpp).
-  REQUIRE(evolab::GenomeCopyRates{}.jitter == evolab::kChaosJitterRate);
-  REQUIRE(evolab::GenomeCopyRates{}.structural == evolab::kMisalignmentRate);
-  REQUIRE(evolab::kChaosJitterRate == evolab::kEntropyRate);
-  REQUIRE(evolab::kMisalignmentRate == evolab::kEntropyRate);
-  const float r = evolab::kChaosJitterRate;
+  REQUIRE(evolab::worldCopyRates(evolab::kEntropyRate).jitter ==
+          evolab::chaosJitterRate(evolab::kEntropyRate));
+  REQUIRE(evolab::worldCopyRates(evolab::kEntropyRate).structural ==
+          evolab::misalignmentRate(evolab::kEntropyRate));
+  REQUIRE(evolab::chaosJitterRate(evolab::kEntropyRate) == evolab::kEntropyRate);
+  REQUIRE(evolab::misalignmentRate(evolab::kEntropyRate) == evolab::kEntropyRate);
+  const float r = evolab::chaosJitterRate(evolab::kEntropyRate);
   // With an unended axon gene (D102) besides the kite's twelve: its genes jitter like any other.
   const evolab::Genome gen0 = withUnendedGene(gen0Genome());
   evolab::Genome probe = gen0;
@@ -1126,7 +1136,7 @@ TEST_CASE("law 3b: genome copy census: at the world's jitter dial (3%) every con
 TEST_CASE("law 3c: genome copy census: at the world's structural dial (3%) every discrete gene "
           "and record mutates at the dial, within statistical bounds",
           "[law][gate1][genome][census]") {
-  const float s = evolab::kMisalignmentRate;
+  const float s = evolab::misalignmentRate(evolab::kEntropyRate);
   const evolab::Genome source = gen0Genome();
   const std::size_t lociCount = source.loci.size();
   const std::size_t axonCount = source.axons.size();
@@ -1473,7 +1483,7 @@ evolab::TideConfig stillWater() {
 
 evolab::EnergonConfig noSunfall() {
   evolab::EnergonConfig config;
-  config.spawnRateMax = 0.0f;
+  config.supply = 0.0f;
   return config;
 }
 
@@ -1548,6 +1558,8 @@ void perturbNonGenomeState(evolab::Organism& o) {
     n.activation = 0.9f;
     n.energyMean = 3.5f;
     n.energyMeanPrimed = true;
+    n.selfMean = 37.0f;  // D148
+    n.selfMeanPrimed = true;
     n.lastEmittedByte = 201;
     n.lastTemplate = 1;
     n.lastMatch = 0.42f;
@@ -1589,13 +1601,15 @@ Birth birthFrom(evolab::Organism parent, StillTank& tank) {
   evolab::ParthenogenesisPassOptions options;
   options.forceBudStart = true;
   options.copyRates = evolab::GenomeCopyRates{0.0f, 0.0f};
-  REQUIRE(evolab::initiateBud(parent, parent.computerNodeId, kCell, 0, rng, options));
+  REQUIRE(evolab::initiateBud(parent, parent.computerNodeId, kCell, 0, evolab::kEntropyRate, rng,
+                              options));
   evolab::SkeletonNode* placenta = parent.findNode(parent.buds.front().placentaNodeId);
   REQUIRE(placenta != nullptr);
   // The placenta's store is set, not grown: what the child gets is its starting stores from this.
   placenta->ledgerBirthIn -= placenta->store.size();
-  placenta->store.assign(evolab::kParthenogenesisChildEndowmentBytes + 10000u,
-                         evolab::kNeuronConfidenceNeutral);
+  placenta->store.assign(evolab::kParthenogenesisChildEndowmentBytes +
+      evolab::testsupport::provisionForBuild(parent),
+      evolab::kNeuronConfidenceNeutral);
   placenta->ledgerBirthIn += placenta->store.size();
   birth.genome = parent.buds.front().genome;
   while (!evolab::budPlanComplete(parent.buds.front())) {
@@ -1605,7 +1619,7 @@ Birth birthFrom(evolab::Organism parent, StillTank& tank) {
     feeder->ledgerBirthIn += feeder->store.size();
     bool blocked = false;
     const std::size_t step = parent.buds.front().nextStep;
-    const bool built = evolab::tryBuildStep(parent, 0, rng, &blocked);
+    const bool built = evolab::tryBuildStep(parent, 0, evolab::kEntropyRate, rng, &blocked);
     INFO("build step " << step << " blocked " << blocked << " placenta store "
                        << parent.findNode(parent.buds.front().placentaNodeId)->store.size());
     REQUIRE(built);
@@ -1752,10 +1766,10 @@ TEST_CASE("law 4c: gen-0 is endowed as if it had been born: its booked structure
   }
   evolab::Rng rng(11);
   const std::uint64_t before = evolab::stem::organismStructuralMass(dying);
-  evolab::stem::killCells(dying, ids, tank.energon, rng);
+  evolab::stem::killCells(dying, ids, tank.energon, evolab::kEntropyRate, rng);
   const std::uint64_t heldAfterDeath = evolab::stem::organismStructuralMass(dying);
   const evolab::stem::DisposalReport report =
-      evolab::stem::disposeDeadCells(dying, tank.energon, rng);
+      evolab::stem::disposeDeadCells(dying, tank.energon, evolab::kEntropyRate, rng);
   CHECK(evolab::stem::organismStructuralMass(dying) == 0u);
   CHECK(report.structureReleased + (before - heldAfterDeath) == before);
   CHECK(evolab::stem::organismLedgerDrift(dying) == 0);

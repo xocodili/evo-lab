@@ -110,25 +110,6 @@ std::uint64_t energonPackRawBytes(const std::uint8_t* bytes, int count) {
   return packed;
 }
 
-float energonWetTtlSeconds(const EnergonBlob& blob, const EnergonConfig& config, float ttlScale) {
-  (void)blob;
-  return config.ttlWetSeconds * ttlScale;
-}
-
-float energonDryTtlSeconds(const EnergonBlob& blob, const EnergonConfig& config, float ttlScale) {
-  if (config.ttlWetSeconds <= 0.0f) {
-    return 0.0f;
-  }
-  const float wetTtl = energonWetTtlSeconds(blob, config, ttlScale);
-  return wetTtl * (config.ttlDrySeconds / config.ttlWetSeconds) / kEnergonDryDecayMultiplier;
-}
-
-void energonAssignGroundedTtl(EnergonBlob& blob, const EnergonConfig& config, bool onWet,
-                              float ttlScale) {
-  blob.ttl = onWet ? energonWetTtlSeconds(blob, config, ttlScale)
-                   : energonDryTtlSeconds(blob, config, ttlScale);
-}
-
 EnergonBlob makeCornucopiaBlob(float x, float z, std::uint8_t byte) {
   if (byte == 0) {
     byte = kEnergonPaletteMate;
@@ -150,7 +131,7 @@ EnergonBlob makeCornucopiaBlob(float x, float z, std::uint8_t byte) {
   return blob;
 }
 
-EnergonBlob makeWetSunfallBlob(float x, float z, int byteCount, std::uint8_t fillByte, float ttl) {
+EnergonBlob makeWetSunfallBlob(float x, float z, int byteCount, std::uint8_t fillByte) {
   const int clamped = std::clamp(byteCount, 1, kEnergonMaxBytesPerBlob);
   EnergonBlob blob;
   for (int i = 0; i < clamped; ++i) {
@@ -164,7 +145,6 @@ EnergonBlob makeWetSunfallBlob(float x, float z, int byteCount, std::uint8_t fil
   blob.y = 0.0f;
   blob.grounded = true;
   blob.onWet = true;
-  blob.ttl = ttl;
   energonBlobInitPoint(blob);
   return blob;
 }

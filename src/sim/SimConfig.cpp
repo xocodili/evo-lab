@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
+#include <stdexcept>
 #include <string>
 
 namespace evolab {
@@ -50,6 +52,22 @@ Tide makeTideFromConfig(const SimConfig& config) {
     tideConfig.periodTicks = config.tidePeriodTicks;
   }
   return Tide(tideConfig);
+}
+
+float parseEntropyRate(const std::string& text) {
+  std::size_t used = 0;
+  float rate = 0.0f;
+  try {
+    rate = std::stof(text, &used);
+  } catch (const std::exception&) {
+    used = 0;
+  }
+  if (used != text.size() || text.empty() || !std::isfinite(rate) || !(rate > 0.0f) ||
+      !(rate < 1.0f)) {
+    throw std::runtime_error("Invalid value for --entropy-rate: " + text +
+                             " (the world's entropy rate is in (0, 1))");
+  }
+  return rate;
 }
 
 }  // namespace evolab

@@ -76,15 +76,20 @@ Genome gen0KiteGenome(float sideLength) {
       {V, J, J, J, V, V, V, V},  // P: M 1, C 2, A 3
       computerTypes,             // C: bud site 2, A 5, P 6, M 7
   };
-  // The gen-0 emission sockets' seed drives (D74, D107), in the same body-frame count: the
-  // actuator drives its flagellum (6 o'clock, socket 4) and its two waste vents beside it (4:30 and
-  // 7:30, sockets 3 and 5: bilateral symmetry) at kPushFlagellumDriveSeed; every other vent of
-  // every cell is sealed (0). Written as the cell's one authored template, so the frame change
-  // below carries it into the cell's own count; seedGen0CellGenes puts these drives on the sockets
-  // the gen-0 routing leaves empty (D68: a made-up seed for the seed search to replace). A valve
-  // is a level (D116): the seed 0.066 is rounded once, here, to the nearest level, 4 (4 / 63 =
-  // 0.0635).
-  const std::uint8_t f = valveLevel(kPushFlagellumDriveSeed);
+  // The gen-0 emission sockets' seed drives (D74, D107), in the same body-frame count, as valve
+  // levels (D116: a valve is a level 0..63, drive = level / 63): the actuator drives its
+  // flagellum (6 o'clock, socket 4) and its two waste vents beside it (4:30 and 7:30, sockets 3 and
+  // 5: bilateral symmetry) at level 4; every other vent of every cell is sealed (0). Genome data,
+  // not world physics (D68: a made-up seed for the seed search to replace). Written as the cell's
+  // one authored template, so the frame change below carries it into the cell's own count;
+  // seedGen0CellGenes puts these drives on the sockets the gen-0 routing leaves empty.
+  // Derivation (D74): chosen so the thrust matches the retired hand-built stroke, which spent
+  // activation x its stroke cost, 2 units (the actuator's bias seed 0.35: 0.7 a tick) at its
+  // translation eta (0.12) into thrust; the flagellum turns kFlagellumThrustEfficiency (0.02) of
+  // what it is driven into thrust, so the same push needs 0.7 x 0.12 / 0.02 = 4.2 units a tick,
+  // drive x kAxonChannelCapacity (64): 4.2 / 64 = 0.066, rounded once to the nearest level, 4
+  // (4 / 63 = 0.0635). The two waste vents take the same seed (no number of their own).
+  constexpr std::uint8_t f = 4;
   const std::uint8_t emissionDrives[][kRegisterSocketCount] = {
       {0, 0, 0, 0, 0, 0, 0, 0},  // M
       {0, 0, 0, f, f, f, 0, 0},  // A: waste vent 3, flagellum 4, waste vent 5
@@ -285,7 +290,7 @@ Organism assembleOrganismFromGenome(const Genome& genome, std::uint32_t id, floa
 
 Organism spawnOrganismFromGenome(const Genome& genome, std::uint32_t id, float wx, float wz,
                                  float wy, std::size_t storageBytes, std::uint64_t createdAtTick,
-                                 float heading) {
+                                 float heading, float entropyRate) {
   Organism organism =
       assembleOrganismFromGenome(genome, id, wx, wz, wy, 0, createdAtTick, heading);
   // The factory re-derives every bone from its build-plan records (one mean bone per recorded
@@ -314,13 +319,18 @@ Organism spawnOrganismFromGenome(const Genome& genome, std::uint32_t id, float w
   holdBodyGeneDecimals(organism);
   Genome held = genome;
   holdGeneDecimals(held);  // the carried plan held to the same decimals (D121)
+  // D129: plan ids are world-unique. Every body spawned from a genome carries a new plan, stamped
+  // with a fresh id at the end of the tick (stampIdentities), its parent the genome's own id (0 for
+  // a genome that has none: gen-0); the generation is the genome's.
+  held.lineage.parentPlanId = genome.lineage.planId;
+  held.lineage.planId = 0;
   const auto plan = std::make_shared<const Genome>(std::move(held));  // the plan it was given (D53, D123)
   for (SkeletonNode& node : organism.nodes) {
     node.plan = plan;
   }
   // The store is water-filled by the capacities of the genome's own cap factors.
   endowCampNodes(organism, storageBytes);
-  organism.endowGen0Structure();
+  organism.endowGen0Structure(entropyRate);
   // Spawned, not built: the body starts switched on (D120; no draws).
   stem::switchOnAtSpawn(organism);
   return organism;
@@ -399,8 +409,6 @@ Organism assembleOrganismFromStemPlan(std::uint32_t id, float wx, float wz, floa
       chaosSpawnRng(createdAtTick, static_cast<std::uint64_t>(id) ^ kChaosSaltStemCell);
 
   StemBindAttempt assemblyAttempt;
-  assemblyAttempt.requireEntropy = false;
-  assemblyAttempt.requirePayment = false;
 
   std::uint32_t hubId = 0;
   for (const StemLocusSpec& spec : plan.loci) {

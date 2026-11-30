@@ -18,27 +18,6 @@ namespace evolab {
 
 namespace {
 
-float effectiveStemBindRate(const StemBindAttempt& attempt) {
-  if (attempt.bindRateOverride >= 0.0f && attempt.bindRateOverride <= 1.0f) {
-    return attempt.bindRateOverride;
-  }
-  return kStemBindRateDefault;
-}
-
-// Bind cost is paid by whichever cell can afford it (no cell type named).
-bool tryPayStemBindCost(Organism& organism, std::uint32_t cost) {
-  if (cost == 0) {
-    return true;
-  }
-  SkeletonNode* payer = nullptr;
-  for (SkeletonNode& node : organism.nodes) {
-    if (node.alive && (payer == nullptr || node.store.size() > payer->store.size())) {
-      payer = &node;
-    }
-  }
-  return payer != nullptr && stem::trySpendFromCell(organism, *payer, cost);
-}
-
 }  // namespace
 
 namespace {
@@ -117,13 +96,8 @@ StemBindResult tryStemBindPeripheralToHub(Organism& organism, std::uint32_t hubN
     }
   }
 
-  if (attempt.requireEntropy && !chaosBernoulli(effectiveStemBindRate(attempt), rng)) {
-    return result;
-  }
-  if (attempt.requirePayment && payer != nullptr &&
-      !tryPayStemBindCost(*payer, attempt.bindCostBytes)) {
-    return result;
-  }
+  (void)rng;  // no draw: the bind has no entropy path
+  (void)payer;  // the gen-0 assembly is endowed as if born (D117): no bind is charged here
 
   // The bone is recorded; it is seated on the pair's axons once the body is wired
   // (seatAxonBonesFromAssembly; bones live on the axons).
@@ -166,13 +140,8 @@ StemChainBindResult tryStemBindChainSegment(Organism& organism, std::uint32_t pa
     }
   }
 
-  if (attempt.requireEntropy && !chaosBernoulli(effectiveStemBindRate(attempt), rng)) {
-    return result;
-  }
-  if (attempt.requirePayment && payer != nullptr &&
-      !tryPayStemBindCost(*payer, attempt.bindCostBytes)) {
-    return result;
-  }
+  (void)rng;  // no draw: the bind has no entropy path
+  (void)payer;  // the gen-0 assembly is endowed as if born (D117): no bind is charged here
 
   // The bone is recorded; it is seated on the pair's axons once the body is wired.
   (void)heading;

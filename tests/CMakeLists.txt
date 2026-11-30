@@ -61,6 +61,8 @@ add_executable(evo-lab-tests
   unit/test_stage1.cpp
   unit/test_signal_levels.cpp
   unit/test_shearing.cpp
+  unit/test_entropy_rate.cpp
+  unit/test_self_weight.cpp
 )
 
 target_include_directories(evo-lab-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})

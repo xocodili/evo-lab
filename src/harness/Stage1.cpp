@@ -1,7 +1,10 @@
 #include "harness/Stage1.hpp"
 
+#include "harness/Nsga2.hpp"
+
 #include <algorithm>
 #include <chrono>
+#include <stdexcept>
 
 namespace evolab::harness {
 
@@ -13,10 +16,24 @@ FoodSchedule defaultIntermittentSchedule() {
   return schedule;
 }
 
-std::vector<std::uint64_t> defaultRoomSeeds(int count, std::uint64_t first) {
-  std::vector<std::uint64_t> seeds;
-  for (int k = 0; k < std::max(1, count); ++k) {
-    seeds.push_back(first + static_cast<std::uint64_t>(k));
+std::vector<std::uint64_t> drawRoomSeeds(int count, std::uint64_t searchSeed) {
+  // The candidates 1..kDrawnRoomSeedMax without the base room, drawn without replacement (a
+  // partial Fisher-Yates shuffle). The stream is the search seed's "generation -1" stream, one
+  // no generation of the search draws from.
+  std::vector<std::uint64_t> pool;
+  for (std::uint64_t s = 1; s <= kDrawnRoomSeedMax; ++s) {
+    if (s != kBaseRoomSeed) {
+      pool.push_back(s);
+    }
+  }
+  const std::size_t drawn = std::min<std::size_t>(
+      pool.size(), static_cast<std::size_t>(std::max(1, count)) - 1);
+  nsga2::Rng rng(nsga2::generationSeed(searchSeed, -1));
+  std::vector<std::uint64_t> seeds{kBaseRoomSeed};
+  for (std::size_t k = 0; k < drawn; ++k) {
+    const std::size_t j = k + rng.below(pool.size() - k);
+    std::swap(pool[k], pool[j]);
+    seeds.push_back(pool[k]);
   }
   return seeds;
 }
@@ -64,6 +81,7 @@ LifeRun runLife1(const Genome& genome, const Stage1Params& params, std::uint64_t
   config.blockBudding = params.blockBudding;
   config.roomSeed = roomSeed;
   config.terrainSeed = params.terrainFor(roomSeed);
+  config.entropyRate = params.entropyRate;
   return runLife(genome, config);
 }
 
@@ -75,6 +93,7 @@ LifeRun runLife2(const Genome& genome, const Stage1Params& params, std::uint64_t
   config.blockBudding = params.blockBudding;
   config.roomSeed = roomSeed;
   config.terrainSeed = params.terrainFor(roomSeed);
+  config.entropyRate = params.entropyRate;
   return runLife(genome, config);
 }
 
@@ -138,6 +157,9 @@ void finishStage1(Stage1Evaluation& e) {
 
 Stage1Evaluation evaluateStage1(const Genome& genome, const Stage1Params& params,
                                 const std::string& csvPrefix) {
+  if (params.roomSeeds.empty()) {
+    throw std::invalid_argument("evaluateStage1: no rooms (resolve them: Stage1Params::roomsFor)");
+  }
   const auto start = std::chrono::steady_clock::now();
   Stage1Evaluation e;
   for (const std::uint64_t seed : params.roomSeeds) {

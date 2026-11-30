@@ -17,6 +17,7 @@
         "senseConeRangeFactor": 1.377167,
         "startingStore": 30.000000,
         "biteBytes": 32.290874,
+        "cellGraceGene": 2.990158,
         "energyRegister": [
           {"width": 61.658012, "expected": [32.112537, 31.540026, 30.893824, 30.549063, 30.913712, 33.272785, 33.255806, 30.599459, 30.154888], "drive": [0, 0, 0, 42, 11, 11, 0, 0], "emission": [1.000000, 1.000000, 1.000000]}
         ]
@@ -37,8 +38,9 @@
         "senseConeRangeFactor": 1.366268,
         "startingStore": 15.000000,
         "biteBytes": 32.698711,
+        "cellGraceGene": 2.927699,
         "energyRegister": [
-          {"width": 62.406624, "expected": [32.773354, 31.994270, 31.743149, 30.615236, 32.204006, 33.188599, 33.133305, 32.535683, 32.950100], "drive": [0, 62, 0, 4, 4, 4, 0, 0], "emission": [1.000000, 1.000000, 1.000000]}
+          {"width": 62.406624, "expected": [32.773354, 31.994270, 31.743149, 30.615236, 32.204006, 33.188599, 33.133305, 32.535683, 32.950100], "drive": [0, 63, 0, 4, 4, 4, 0, 0], "emission": [1.000000, 1.000000, 1.000000]}
         ]
       }
     },
@@ -57,8 +59,9 @@
         "senseConeRangeFactor": 1.404118,
         "startingStore": 15.000000,
         "biteBytes": 32.451702,
+        "cellGraceGene": 3.022971,
         "energyRegister": [
-          {"width": 64.473175, "expected": [32.267391, 31.459467, 31.267866, 31.751179, 29.694258, 30.747265, 31.321083, 30.574455, 32.366875], "drive": [0, 0, 0, 0, 0, 0, 0, 61], "emission": [1.000000, 1.000000, 1.000000]}
+          {"width": 64.473175, "expected": [32.267391, 31.459467, 31.267866, 31.751179, 29.694258, 30.747265, 31.321083, 30.574455, 32.366875], "drive": [0, 0, 0, 0, 0, 0, 0, 63], "emission": [1.000000, 1.000000, 1.000000]}
         ]
       }
     },
@@ -77,8 +80,9 @@
         "senseConeRangeFactor": 1.380250,
         "startingStore": 172738.000000,
         "biteBytes": 32.785370,
+        "cellGraceGene": 3.051155,
         "energyRegister": [
-          {"width": 18.338394, "expected": [31.646770, 8.472635, 9.760934, 9.281496, 8.330134, 7.330884, 10.714194, 8.147733, 9.850101], "drive": [62, 63, 62, 0, 0, 0, 0, 0], "emission": [1.000000, 1.000000, 1.000000]},
+          {"width": 18.338394, "expected": [31.646770, 8.472635, 9.760934, 9.281496, 8.330134, 7.330884, 10.714194, 8.147733, 9.850101], "drive": [63, 63, 63, 0, 0, 0, 1, 0], "emission": [1.000000, 1.000000, 1.000000]},
           {"width": 17.955748, "expected": [32.412060, 31.482491, 32.990162, 31.179281, 32.122864, 30.809660, 29.824640, 31.025654, 32.366425], "drive": [0, 0, 0, 0, 0, 0, 0, 0], "emission": [1.000000, 1.000000, 1.000000]}
         ]
       }
@@ -107,7 +111,7 @@
         "stpUse": 0.031541,
         "stpRecoveryTicks": 32.840012,
         "stpFacilitationTicks": 0.249494,
-        "upkeepGraceGene": 1.003040
+        "upkeepGraceGene": 3.009119
       }
     },
     {
@@ -132,7 +136,7 @@
         "stpUse": 0.031812,
         "stpRecoveryTicks": 31.982401,
         "stpFacilitationTicks": 0.252918,
-        "upkeepGraceGene": 1.000124
+        "upkeepGraceGene": 3.000371
       }
     },
     {
@@ -157,7 +161,7 @@
         "stpUse": 0.030545,
         "stpRecoveryTicks": 31.155359,
         "stpFacilitationTicks": 0.246356,
-        "upkeepGraceGene": 0.981876
+        "upkeepGraceGene": 2.945627
       }
     },
     {
@@ -182,7 +186,7 @@
         "stpUse": 0.031108,
         "stpRecoveryTicks": 31.249866,
         "stpFacilitationTicks": 0.255017,
-        "upkeepGraceGene": 1.025895
+        "upkeepGraceGene": 3.077686
       }
     },
     {
@@ -207,7 +211,7 @@
         "stpUse": 0.031589,
         "stpRecoveryTicks": 32.607735,
         "stpFacilitationTicks": 0.246316,
-        "upkeepGraceGene": 1.007334
+        "upkeepGraceGene": 3.022003
       }
     },
     {
@@ -232,7 +236,7 @@
         "stpUse": 0.030694,
         "stpRecoveryTicks": 32.118568,
         "stpFacilitationTicks": 0.247837,
-        "upkeepGraceGene": 1.000870
+        "upkeepGraceGene": 3.002611
       }
     },
     {
@@ -257,7 +261,7 @@
         "stpUse": 0.030541,
         "stpRecoveryTicks": 32.368916,
         "stpFacilitationTicks": 0.246260,
-        "upkeepGraceGene": 0.978802
+        "upkeepGraceGene": 2.936406
       }
     },
     {
@@ -282,7 +286,7 @@
         "stpUse": 0.030897,
         "stpRecoveryTicks": 31.321095,
         "stpFacilitationTicks": 0.246576,
-        "upkeepGraceGene": 0.981693
+        "upkeepGraceGene": 2.945080
       }
     },
     {
@@ -307,7 +311,7 @@
         "stpUse": 0.030852,
         "stpRecoveryTicks": 31.768871,
         "stpFacilitationTicks": 0.248400,
-        "upkeepGraceGene": 0.973346
+        "upkeepGraceGene": 2.920039
       }
     },
     {
@@ -332,7 +336,7 @@
         "stpUse": 0.031136,
         "stpRecoveryTicks": 31.650715,
         "stpFacilitationTicks": 0.257056,
-        "upkeepGraceGene": 1.011573
+        "upkeepGraceGene": 3.034719
       }
     },
     {
@@ -357,7 +361,7 @@
         "stpUse": 0.032005,
         "stpRecoveryTicks": 32.694759,
         "stpFacilitationTicks": 0.246627,
-        "upkeepGraceGene": 0.982086
+        "upkeepGraceGene": 2.946257
       }
     },
     {
@@ -382,7 +386,7 @@
         "stpUse": 0.032180,
         "stpRecoveryTicks": 31.994081,
         "stpFacilitationTicks": 0.253103,
-        "upkeepGraceGene": 0.972460
+        "upkeepGraceGene": 2.917379
       }
     }
   ],
@@ -424,7 +428,7 @@
           "stpUse": 0.031250,
           "stpRecoveryTicks": 32.000000,
           "stpFacilitationTicks": 0.250000,
-          "upkeepGraceGene": 1.000000
+          "upkeepGraceGene": 3.000000
         }
       }
     },
@@ -444,6 +448,7 @@
           "senseConeRangeFactor": 1.400000,
           "startingStore": -1.000000,
           "biteBytes": 32.000000,
+          "cellGraceGene": 3.000000,
           "energyRegister": [
             {"width": 18.000000, "expected": [31.500000, 9.000000, 9.000000, 9.000000, 9.000000, 9.000000, 9.000000, 9.000000, 9.000000], "drive": [0, 0, 0, 0, 63, 0, 0, 0], "emission": [1.000000, 1.000000, 1.000000]},
             {"width": 18.000000, "expected": [31.500000, 31.500000, 31.500000, 31.500000, 31.500000, 31.500000, 31.500000, 31.500000, 31.500000], "drive": [0, 0, 0, 0, 0, 0, 0, 0], "emission": [1.000000, 1.000000, 1.000000]}
@@ -472,7 +477,7 @@
           "stpUse": 0.031250,
           "stpRecoveryTicks": 32.000000,
           "stpFacilitationTicks": 0.250000,
-          "upkeepGraceGene": 1.000000
+          "upkeepGraceGene": 3.000000
         }
       }
     }

@@ -31,14 +31,11 @@ inline constexpr float kEnergonRenderSizeScale = 0.5f;
 inline constexpr std::uint32_t kEnergonUnitsPerByte = 9u;
 // Mastication tax — paid per field byte when food is present.
 inline constexpr std::uint32_t kBiteCost = 1u;
-inline constexpr std::uint32_t kBiteNetYieldBytes = kEnergonUnitsPerByte - kBiteCost;
 // Empty-string contact: same tax, paid from organism body storage.
 inline constexpr std::uint32_t kMouthLocalStoreMaxBytes = 32u;
 inline constexpr std::uint32_t kNeuronStoreMaxBytes = kMouthLocalStoreMaxBytes;
 // Bigmouth: one chomp reads up to 32 field bytes (256-bit consumer).
 inline constexpr std::uint32_t kChompFieldBytes = kMouthLocalStoreMaxBytes;
-inline constexpr std::uint32_t kChompMasticationCost = kBiteCost * kChompFieldBytes;
-inline constexpr std::uint32_t kChompGrossYieldBytes = kChompFieldBytes * kEnergonUnitsPerByte;
 // Empty-string contact: one mastication tax (no field bytes consumed — not a full chomp).
 inline constexpr std::uint32_t kEmptyStringMasticationCost = kBiteCost;
 // Mouth wallet kept local for basal + chew; remainder conveyed downstream each tick.
@@ -47,30 +44,19 @@ inline constexpr std::uint32_t kMouthConveyReserveBytes = kChompFieldBytes;
 // Semantics depend on source neuron — see NeuronSignal.hpp.
 inline constexpr std::uint8_t kNeuronConfidenceMax = 7u;
 inline constexpr std::uint8_t kNeuronConfidenceNeutral = 4u;
-// CAMP horror-crawl baseline when hungry and mouth is not signaling satiation.
-inline constexpr float kActuatorBaselineCrawlDrive = 0.35f;
 // CAMP camper skeleton: legacy Y-star hub arms (dual-computer tests); gen-0 uses torpedo chain.
 inline constexpr float kCamperArmSeparationRad = 2.094395102f;
 inline constexpr float kCampTorpedoForwardSegmentOffset = 0.0f;
 inline constexpr float kCampPerceptorBindAngle = 0.0f;
 inline constexpr float kCampActuatorBindAngle = -kCamperArmSeparationRad;
 inline constexpr float kCampMouthBindAngle = kCamperArmSeparationRad;
-// Axon-bundle musculature: believe-traffic tension → local yaw delta on each bone.
-inline constexpr float kAxonBundleMaxFlexRad = 0.38f;
-inline constexpr float kAxonBundleFlexGain = 0.34f;
-inline constexpr float kAxonBundleFlexStiffness = 0.82f;
-
 inline constexpr float kBodyLinearDrag = 0.12f;
 // Distal chain nodes feel tide/current; higher depth gain lets the ram lead while the tail trails.
 inline constexpr float kBodyNodeLinearDrag = 0.11f;
 inline constexpr float kBodyNodeDragDepthGain = 0.52f;
-// Outboard stroke: thrust primarily along spine (mouth direction); lateral carve from intent vs axis.
-inline constexpr float kCampThrustCarveGain = 0.38f;
-inline constexpr float kCampThrustCarveMax = 0.28f;
 inline constexpr float kBodyYawDamping = 0.15f;
 inline constexpr float kBodyInvMass = 1.0f;
 inline constexpr float kBodyInvInertia = 0.35f;
-inline constexpr float kMusclePdDamping = 0.28f;
 inline constexpr int kBoneDistanceConstraintIterations = 16;
 // Bone (axon-bundle) thickness: a bone's collider is a capsule of this radius, in world units,
 // around the segment between its two cells (sim/CollisionRules.hpp). Approved by Paul
@@ -84,13 +70,9 @@ inline constexpr float kContractionMax = 1.0f / 3.0f;
 inline constexpr float kContractionSigmoidCentre = 0.5f;
 inline constexpr float kContractionSigmoidSteepness = 10.0f;
 inline constexpr std::uint32_t kComputerHubStoreMaxBytes = kStemCellStorageMaxBytes;
-inline constexpr std::uint8_t kComputerSatiationConfidence = 6u;
 inline constexpr std::uint8_t kSignalTagReservedMin = 0xA0u;
 // Perceptor focus cone (radians): total width ≈ 90°.
 inline constexpr float kPerceptorFocusHalfAngle = 0.7853982f;
-// Photoreceptor-inspired scan + transduction costs (bytes per tick, see DESIGN-NOTES).
-inline constexpr std::uint32_t kPerceptorScanCostPerTick = 1u;
-inline constexpr std::uint32_t kPerceptorTransductionCostPerTick = 1u;
 // Diurnal transduction: night shrinks the receptor's effective radius.
 inline constexpr float kPerceptDiurnalRadiusFloor = 0.35f;
 inline constexpr float kOrganismCampReflexMinValence = 0.12f;
@@ -103,11 +85,23 @@ inline constexpr std::uint32_t kAxonTransitBasalCostPerTick = 1u;
 // the last kAxonDockTipFraction of the segment an open axon end is on, measured from its far end.
 // Approved by Paul 2026-11-27: the outer third of a loose axon is its tip.
 inline constexpr float kAxonDockTipFraction = 1.0f / 3.0f;
-inline constexpr std::uint32_t kHgtInsertionCostBytes = 4u;
+// (kHgtInsertionCostBytes 4, kBiteNetYieldBytes 8, kPerceptorScanCostPerTick 1 and
+// kPerceptorTransductionCostPerTick 1 were deleted unread on 2026-11-30, D140.)
 
 // Reproduction (budding v1, see docs/PARTHENOGENESIS.md for the retired pipeline).
-// Cost of one build step per thing placed (a cell, a bone, an axon), paid by the placenta.
-inline constexpr std::uint32_t kParthenogenesisStepBasalCost = 8u;
+// Construction is priced by Dynamic Energy Budget theory (D143, Paul 2026-11-30): building
+// structure costs a fixed number of days of its own maintenance, volume for volume. The ratio is
+// Daphnia magna's [E_G] / [p_M] = 4,400 J/cm3 / 1,200 J/d/cm3 = 3.67 days at 20 C (Add-my-Pet;
+// Kooijman 2010). The one value the sensitivity sweep moves (3.7 to 22 days, D143).
+inline constexpr float kDebStructureBuildDays = 4400.0f / 1200.0f;
+// A cell's build price, paid by the placenta: kDebStructureBuildDays of its basal (D142: a day
+// is kTicksPerDay ticks), 6,600 (was 8, D143). The unit of every build price: a bone or axon by
+// its capsule's area against a cell's disc (stem::lengthBuildCost), a specialty x its size S
+// (capacity::specialtyBuildCost, D125).
+inline constexpr std::uint32_t kParthenogenesisStepBasalCost = static_cast<std::uint32_t>(
+    kDebStructureBuildDays * static_cast<float>(kTicksPerDay) *
+        static_cast<float>(kStemCellBasalCostPerTick) +
+    0.5f);
 // A child's birth endowment, water-filled across its cells by capacity: gives each cell's
 // starting share (the placenta moves it into the cell when it builds that cell).
 inline constexpr std::uint32_t kParthenogenesisChildEndowmentBytes = kStemCellReserveUnitBytes * 2u;
@@ -115,7 +109,7 @@ inline constexpr std::uint32_t kParthenogenesisChildEndowmentBytes = kStemCellRe
 // world entropy rate: the placenta dies attached, passes what it can back up the cord to the hub
 // (D35) and is reabsorbed (no dead placenta, open end or held socket is left on the parent).
 // Approved by Paul 2026-11-25.
-inline constexpr float kAbscissionFailRate = kEntropyRate;
+inline constexpr float abscissionFailRate(float entropyRate) { return entropyRate; }
 // Engineering ceilings, not biology (2026-11-25, approved by Paul): body size and wiring are
 // limited by physics (every cell pays basal, every axon pays upkeep, every cell adds drag). These
 // only stop a runaway body from stalling the simulation. They replace an unexplained 8-cell cap
@@ -155,35 +149,22 @@ inline constexpr float kTasteBaseCostPerTick = 1.0f;
 // Cost scales as (radius / seed radius)^exponent: 2 = by disc area (confirmed by Paul 2026-11-25;
 // linear would let range grow greedily). capacity::tasteCostPerTick is the one place it applies.
 inline constexpr float kTasteCostRadiusExponent = 2.0f;
-inline constexpr int kSunfallEntropyPeriodTicks = 3;
-// Dry-land energon clears faster than wet (TTL + byte entropy); un edible on dry anyway.
-inline constexpr float kEnergonDryDecayMultiplier = 18.0f;
+// (The field's decay constants kSunfallEntropyPeriodTicks, kEnergonDryDecayMultiplier and the
+// legacy cloaca bands were deleted 2026-11-30, D139: energon rots at the world's entropy rate, wet or dry.)
 
-// Ordinal classification for jittered cloaca palette bytes on the field.
-inline constexpr std::uint8_t kCloacaPaletteDistressCeiling = 96u;
-inline constexpr std::uint8_t kCloacaPaletteMateFloor = 192u;
-
-// Actuator (flagellar) stroke — active IMF work on top of basal (1 B/tick).
-// Stroke batch (2 B) is the locomotion slice; gross chew (9 B) is the feedbag slice — net 8 ≈ crawl duty.
-// Only kActuatorTranslationEta becomes directed motion; the rest is translation entropy (viscous/thermal loss).
-inline constexpr std::uint32_t kActuatorStrokeCostPerTick = 2u;
+// The retired hand-built stroke's gross conversion (its stroke cost, 2 units a tick, and its
+// translation eta, 0.12, were deleted unused on 2026-11-30; the flagellum's seed records them).
 inline constexpr float kActuatorThrustPerStrokeByte = 0.055f;
-inline constexpr float kActuatorTranslationEta = 0.12f;
 // The flagellum (D74, D103, D107; approved by Paul): of the units driven into a flagellum socket,
 // this fraction is thrust (pushing the cell away from the socket's direction, only while its cell
 // is wet). The impulse is the units x kActuatorThrustPerStrokeByte (the retired stroke's gross
 // conversion) x this. All the units are work and leave the ledger as entropy (D107). Since the
-// flagellum replaced the hand-built stroke, kActuatorStrokeCostPerTick and kActuatorTranslationEta
-// are unused by the simulation (they only explain the flagellum's gen-0 seed).
+// flagellum replaced the hand-built stroke, its stroke cost and translation eta were unused and
+// were deleted (2026-11-30; their values are in the flagellum's gen-0 seed, StemPhysicsConstants).
 inline constexpr float kFlagellumThrustEfficiency = 0.02f;
-inline constexpr float kActuatorTumbleRate = 0.07f;
-inline constexpr float kActuatorTumbleTurn = 0.85f;
 inline constexpr float kDefaultTumbleRateFactor = 1.0f;
 inline constexpr float kDefaultTumbleTurnFactor = 1.0f;
 inline constexpr float kDefaultTumbleChiralityBias = 0.0f;
 inline constexpr float kTumbleChiralityBiasMax = 0.85f;
-
-inline constexpr std::uint16_t kTrustMin = 85;
-inline constexpr std::uint16_t kTrustMax = 426;
 
 }  // namespace evolab

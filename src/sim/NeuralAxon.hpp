@@ -101,7 +101,8 @@ struct NeuralAxon {
   // Unpaid upkeep carried forward on this axon.
   std::uint32_t upkeepDebtBytes = 0;
   // Grace gene (D95, AxonGenes::upkeepGraceGene): the debt it tolerates before it is pruned is
-  // stem::axonGraceBytes (grace ticks x its length-scaled rent x this gene). Seed 1.
+  // stem::axonGraceBytes (this gene x its payer's upkeep a tick x length / 1.26, D133). Gen-0
+  // seed 3 (axonGenesAtSeed); this default (1) is only for axons built without genes.
   float upkeepGraceGene = 1.0f;
 
   // Short-term plasticity (Tsodyks-Markram): the axon carries "what was". Genes are heritable.
@@ -120,7 +121,7 @@ struct NeuralAxon {
 // Clear short-term state to rest (x = 1, u = U). Genes are kept.
 void resetAxonShortTermState(NeuralAxon& axon);
 // Jitter the heritable short-term genes (entropy at birth / development).
-void jitterAxonShortTermGenes(NeuralAxon& axon, Rng& rng);
+void jitterAxonShortTermGenes(NeuralAxon& axon, float entropyRate, Rng& rng);
 // Pass one sent byte through the axon's short-term dynamics; returns the delivered byte.
 std::uint8_t transmitThroughShortTermPlasticity(NeuralAxon& axon, std::uint8_t sentByte,
                                                 std::uint64_t simTick);
@@ -146,6 +147,6 @@ inline NeuralAxon makeDevelopmentalAxon(std::uint32_t srcId, std::uint32_t dstId
 }
 
 // Seed the axon's physical genes (hop efficiency, short-term plasticity) with jitter.
-void seedAxonPhysicalGenes(NeuralAxon& axon, Rng& rng);
+void seedAxonPhysicalGenes(NeuralAxon& axon, float entropyRate, Rng& rng);
 
 }  // namespace evolab

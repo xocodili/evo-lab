@@ -222,18 +222,21 @@ bool Organism::hasNeuralAxons() const {
   return !neuralAxons.empty();
 }
 
-void Organism::finalizeSpawn(Rng& rng) {
-  heading = chaosJitterHeading(heading, rng);
-  tumbleRateFactor = chaosJitterFloat(kDefaultTumbleRateFactor, rng);
-  tumbleTurnFactor = chaosJitterFloat(kDefaultTumbleTurnFactor, rng);
+void Organism::finalizeSpawn(float entropyRate, Rng& rng) {
+  heading = chaosJitterHeading(heading, entropyRate, rng);
+  tumbleRateFactor = chaosJitterFloat(kDefaultTumbleRateFactor, entropyRate, rng);
+  tumbleTurnFactor = chaosJitterFloat(kDefaultTumbleTurnFactor, entropyRate, rng);
   // Signed gene with seed 0: additive jitter (multiplicative jitter cannot move a zero seed).
+  const float signedJitter = signedGeneJitter(entropyRate);
   tumbleChiralityBias = std::clamp(
-      kDefaultTumbleChiralityBias + rng.range(-kSignedGeneJitter, kSignedGeneJitter),
+      kDefaultTumbleChiralityBias + rng.range(-signedJitter, signedJitter),
       -kTumbleChiralityBiasMax, kTumbleChiralityBiasMax);
   peripheralStoreCapFactor =
-      clampWalletCapFactor(chaosJitterFloat(kDefaultPeripheralStoreCapFactor, rng));
-  hubStoreCapFactor = clampWalletCapFactor(chaosJitterFloat(kDefaultHubStoreCapFactor, rng));
-  perceptorLightWeight = std::clamp(chaosJitterFloat(kPerceptorLightWeightSeed, rng), 0.0f, 1.0f);
+      clampWalletCapFactor(chaosJitterFloat(kDefaultPeripheralStoreCapFactor, entropyRate, rng));
+  hubStoreCapFactor =
+      clampWalletCapFactor(chaosJitterFloat(kDefaultHubStoreCapFactor, entropyRate, rng));
+  perceptorLightWeight =
+      std::clamp(chaosJitterFloat(kPerceptorLightWeightSeed, entropyRate, rng), 0.0f, 1.0f);
   // Gen-0 bone jitter, drawn per assembly bone in assembly order (each was one bone before the
   // bones moved onto the axons): the rest length is jittered; the angle and the retired energy
   // eta draws are kept (and their values dropped, as the spawn re-pose dropped the angle) so
@@ -243,57 +246,59 @@ void Organism::finalizeSpawn(Rng& rng) {
     for (StemChainRecord& record : stemAssembly.chains) {
       const float length =
           record.restLength > 0.0f ? record.restLength : nominalBoneLength(kWorldCellSize);
-      record.restLength = chaosJitterFloat(length, rng);
-      (void)chaosJitterFloat(normalizeAngle(linkFrameYaw + record.segmentAngleOffset), rng);
-      (void)chaosJitterFloat(0.0f, rng);
+      record.restLength = chaosJitterFloat(length, entropyRate, rng);
+      (void)chaosJitterFloat(normalizeAngle(linkFrameYaw + record.segmentAngleOffset), entropyRate,
+                             rng);
+      (void)chaosJitterFloat(0.0f, entropyRate, rng);
     }
     for (StemBindRecord& record : stemAssembly.binds) {
       const float length =
           record.restLength > 0.0f ? record.restLength : nominalBoneLength(kWorldCellSize);
-      record.restLength = chaosJitterFloat(length, rng);
-      (void)chaosJitterFloat(hubSocketAngleRad(linkFrameYaw, record.hubSlot), rng);
-      (void)chaosJitterFloat(0.0f, rng);
+      record.restLength = chaosJitterFloat(length, entropyRate, rng);
+      (void)chaosJitterFloat(hubSocketAngleRad(linkFrameYaw, record.hubSlot), entropyRate, rng);
+      (void)chaosJitterFloat(0.0f, entropyRate, rng);
     }
     if (!stemAssembly.chains.empty() || !stemAssembly.binds.empty()) {
       seatAxonBonesFromAssembly(*this);
     }
   }
-  stem::seedGenes(*this, rng);
+  stem::seedGenes(*this, entropyRate, rng);
   // Gen-0 seed of the per-cell type-dependent genes (state-byte fuel weight, energy register;
   // the register's routing reads which cell types sit in which socket, seated above).
   for (SkeletonNode& node : nodes) {
-    seedGen0CellGenes(*this, node, rng);
+    seedGen0CellGenes(*this, node, entropyRate, rng);
   }
   // Gen-0 seed of the fruiting factory genes (D33; no draws): build order and starting stores.
   seedGen0FruitingGenes(*this);
-  // Gen-0 seed of the axons' grace gene (D95, 2026-11-27): seed 1, jittered like the other
-  // positive axon genes, each on a stream forked from the spawn stream by the axon's id (fork
-  // does not advance it), so no other draw of the spawn moved.
+  // Gen-0 seed of the axons' grace gene (D95, D133): its gene seed (axonGenesAtSeed, 3),
+  // jittered like the other positive axon genes, each on a stream forked from the spawn stream by
+  // the axon's id (fork does not advance it), so no other draw of the spawn moved.
   for (NeuralAxon& axon : neuralAxons) {
     Rng graceRng = rng.fork(axon.id);
-    axon.upkeepGraceGene = chaosJitterFloat(axon.upkeepGraceGene, graceRng);
+    axon.upkeepGraceGene = chaosJitterFloat(axon.upkeepGraceGene, entropyRate, graceRng);
   }
+  // D121: every real gene the spawn seeded and jittered, held to 6 decimals (no draws), before
+  // anything reads them (the plan, the endowment's prices), as spawnOrganismFromGenome holds them.
+  holdBodyGeneDecimals(*this);
   // Its cells' plan (D53, D123): the genome its seeds made, read off the body as seeded, one
   // shared copy in every cell. No draws.
   const auto plan = std::make_shared<const Genome>(extractGenome(*this));
   for (SkeletonNode& node : nodes) {
     node.plan = plan;
   }
-  endowGen0Structure();
-  // D121: every real gene the spawn seeded and jittered, held to 6 decimals (no draws).
-  holdBodyGeneDecimals(*this);
+  endowGen0Structure(entropyRate);
   // Spawned, not built: the body starts switched on (D120; no draws).
   stem::switchOnAtSpawn(*this);
 }
 
-void Organism::endowGen0Structure() {
+void Organism::endowGen0Structure(float entropyRate) {
   // Gen-0 endowment (D55, 2026-11-26; D117, Paul 2026-11-29: gen-0 is endowed as if it had been
   // born). A gen-0 body is not built, so the world gives it, item by item, the structure a
   // placenta books building the same body (tryBuildStep, OrganismParthenogenesis.cpp):
   //   - each live cell: the flat step cost (kParthenogenesisStepBasalCost) and its capacities
   //     (D125, D126: sockets, gape, sense, resistance, flagella, the register its plan wires;
   //     capacity::specialtyBuildCost), held by the cell;
-  //   - each axon with a live source: its length price on the length it is seated with (D84,
+  //   - each axon with a live source: its length price on the length it is seated with (D143,
   //     stem::lengthBuildCost(stem::axonBoneLength)), held by the axon;
   //   - each cell the build places off a built cell (every cell after the first of the build
   //     order; the first hangs off the placenta, whose feed axon a child does not keep): its bone,
@@ -322,7 +327,8 @@ void Organism::endowGen0Structure() {
       // Its step cost and its capacities (D125, D126), as a placenta prices them.
       cellPrice[i] = static_cast<double>(kParthenogenesisStepBasalCost) +
                      static_cast<double>(capacity::specialtyBuildCost(
-                         nodes[i], capacity::plannedRegisterSlots(plan, nodes[i].id, nodes[i])));
+                         nodes[i], capacity::plannedRegisterSlots(plan, nodes[i].id, nodes[i]),
+                         entropyRate));
     }
   }
   const auto liveSource = [&](const NeuralAxon& axon) {

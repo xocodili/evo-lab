@@ -49,6 +49,7 @@ struct PopulationEnergyAudit {
            static_cast<std::int64_t>(endowment) - static_cast<std::int64_t>(fromField);
   }
   void add(const Organism& organism);
+  void add(const EndedOrganismBooks& ended);  // a split's ended organism (D129)
   void add(const PopulationEnergyAudit& other);
 };
 
@@ -151,7 +152,8 @@ int countOrganisms(const std::vector<Organism>& organisms);
 
 // The genome of the gen-0 kite as seedCamperAt spawns it with this spawn seed (its seeds and
 // spawn jitter drawn on that seed's stream; the site does not enter the genome). The source of
-// data/genomes/gen0-kite.json (seed 42, the clean room's).
-Genome gen0SpawnGenome(std::uint64_t seed, float cellSize);
+// data/genomes/gen0-kite.json (seed 42, the clean room's, at the default entropy rate). The
+// spawn jitter is the world's: `entropyRate` (D138).
+Genome gen0SpawnGenome(std::uint64_t seed, float cellSize, float entropyRate);
 
 }  // namespace evolab

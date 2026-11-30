@@ -28,6 +28,7 @@
 #include "support/GenomeDerived.hpp"
 
 #include "engine/core/kinematics/Math.hpp"
+#include "support/BuildProvision.hpp"
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -75,7 +76,7 @@ evolab::TideConfig stillWater() {
 
 evolab::EnergonConfig noSunfall() {
   evolab::EnergonConfig config;
-  config.spawnRateMax = 0.0f;  // the harness is the only food source
+  config.supply = 0.0f;  // the harness is the only food source
   return config;
 }
 
@@ -98,7 +99,6 @@ struct CleanRoom {
   std::int64_t passDriftAbs = 0;
   int conservationTicksChecked = 0;
   std::int64_t conservationDriftAbs = 0;
-  std::map<std::uint32_t, std::int64_t> energyById;  // last seen (removed organisms keep theirs)
   std::int64_t energyTotal = 0;
 
   CleanRoom()
@@ -129,22 +129,22 @@ struct CleanRoom {
     energyTotal = recomputeEnergy();
   }
 
-  std::int64_t recomputeEnergy() {
-    for (const evolab::Organism& organism : population.organisms()) {
-      energyById[organism.id] = organismEnergy(organism);
-    }
-    std::int64_t total = 0;
-    for (const auto& [id, e] : energyById) {
-      total += e;
-    }
-    return total;
+  // Stores, structure, sacs and emissions held, plus heat and releases to the field, over every
+  // organism that ever lived: the world ledger's (CellPopulation::energyAudit; the dead and the
+  // organisms a split ended are in its retired books). Was the last seen organismEnergy per
+  // organism id, which counted a split body twice, once under the id the split ended and again in
+  // its pieces (fx 2026-11-30).
+  std::int64_t recomputeEnergy() const {
+    const evolab::PopulationEnergyAudit audit = population.energyAudit();
+    return audit.held + static_cast<std::int64_t>(audit.entropy) +
+           static_cast<std::int64_t>(audit.toField);
   }
 
   const evolab::Organism* camper() const { return population.findByLineage(camperId); }
 
   void step() {
     world.tick();
-    energon.tick(world, 1.0f, kCell, kHeight, 1);
+    energon.tick(world, 1.0f, kCell, kHeight);
     feedbag.supply(population, energon, kCell, world.tickCount());
     population.tick(world, energon, kCell, kHeight, 1.0f);
     bool ate = false;
@@ -381,15 +381,17 @@ float hubFill(const evolab::Organism& organism) {
 // This skips gestation physics (tests 1 and 2 cover that) to reach abscission directly.
 void startProvisionAndBuild(evolab::Organism& parent, std::uint64_t simTick, evolab::Rng& rng,
                             const evolab::ParthenogenesisPassOptions& options = {}) {
-  REQUIRE(evolab::initiateBud(parent, parent.computerNodeId, kCell, simTick, rng, options));
+  REQUIRE(evolab::initiateBud(parent, parent.computerNodeId, kCell, simTick, evolab::kEntropyRate,
+                              rng, options));
   REQUIRE(parent.buds.size() == 1);
   evolab::SkeletonNode* placenta = parent.findNode(parent.buds.front().placentaNodeId);
   REQUIRE(placenta != nullptr);
-  placenta->store.assign(evolab::kParthenogenesisChildEndowmentBytes + 10000u,
-                         evolab::kNeuronConfidenceNeutral);
+  placenta->store.assign(evolab::kParthenogenesisChildEndowmentBytes +
+      evolab::testsupport::provisionForBuild(parent),
+      evolab::kNeuronConfidenceNeutral);
   placenta->ledgerBirthIn += placenta->store.size();
   while (!evolab::budPlanComplete(parent.buds.front())) {
-    REQUIRE(evolab::tryBuildStep(parent, 0, rng));
+    REQUIRE(evolab::tryBuildStep(parent, 0, evolab::kEntropyRate, rng));
   }
   REQUIRE(evolab::stem::ledgerImbalancedNodes(parent) == 0);
 }
@@ -408,7 +410,8 @@ void printBudState(const char* label, const CleanRoom& room) {
     const evolab::SkeletonNode* placenta = camper->findNode(bud.placentaNodeId);
     std::cout << " | placentaStore=" << (placenta != nullptr ? placenta->store.size() : 0)
               << " step=" << bud.nextStep << "/" << bud.genome.morphology.loci.size()
-              << " need=" << evolab::nextBuildStepNeed(*camper, bud) << " cells=";
+              << " need=" << evolab::nextBuildStepNeed(*camper, bud, evolab::kEntropyRate)
+              << " cells=";
     for (std::uint32_t id : bud.builtNodeIds) {
       const evolab::SkeletonNode* cell = id != 0 ? camper->findNode(id) : nullptr;
       std::cout << (cell == nullptr ? '-' : (cell->alive ? 'L' : 'x'));
@@ -565,7 +568,7 @@ TEST_CASE("budding 0: genome round trip, with and without entropy", "[budding][p
   }
 
   SECTION("entropy on: genes vary, and only within the jitter bounds") {
-    const float r = evolab::kChaosJitterRate;
+    const float r = evolab::chaosJitterRate(evolab::kEntropyRate);
     const evolab::GenomeCopyRates jitterOnly{r, 0.0f};
     int varied = 0;
     int outOfBounds = 0;
@@ -636,7 +639,7 @@ TEST_CASE("budding 0: genome round trip, with and without entropy", "[budding][p
     CHECK(outOfBounds == 0);
     CHECK(varied > 1000);
 
-    // Structural copy errors happen (each record has a kMisalignmentRate chance).
+    // Structural copy errors happen (each record has a misalignmentRate chance).
     // Since 2026-11-27 (e) the copy also mutates socket types at the structural rate, and a bond
     // whose junction mutated and finds no socket with room fails (D72): those axons are counted by
     // the copy's report and added back, so this still counts the structural errors alone. Since
@@ -649,7 +652,9 @@ TEST_CASE("budding 0: genome round trip, with and without entropy", "[budding][p
       evolab::Rng rng(static_cast<std::uint64_t>(i) + 9000);
       evolab::GenomeCopyReport report;
       const evolab::Genome c = evolab::copyGenomeWithEntropy(
-          germline, rng, evolab::GenomeCopyRates{0.0f, evolab::kMisalignmentRate}, {}, &report);
+          germline, rng,
+          evolab::GenomeCopyRates{0.0f, evolab::misalignmentRate(evolab::kEntropyRate)}, {},
+          &report);
       structural += (c.morphology.loci.size() != germline.morphology.loci.size() ||
                      c.axons.size() + static_cast<std::size_t>(report.axonsRemoved) !=
                          germline.axons.size())
@@ -732,7 +737,8 @@ TEST_CASE("budding 0: genome round trip, with and without entropy", "[budding][p
     evolab::ParthenogenesisPassOptions exact;
     exact.copyRates = evolab::GenomeCopyRates{0.0f, 0.0f};
     exact.forceBudStart = true;
-    REQUIRE(evolab::initiateBud(mother, mother.computerNodeId, kCell, tick(room), rng, exact));
+    REQUIRE(evolab::initiateBud(mother, mother.computerNodeId, kCell, tick(room),
+                                evolab::kEntropyRate, rng, exact));
     const evolab::SkeletonLink* bone = cordBone(mother);
     REQUIRE(bone != nullptr);
     std::cout << "[budding 0 seeds] cord socket=" << socketOf(mother, *bone) << " angle to body axis="
@@ -793,7 +799,7 @@ TEST_CASE("budding 0: genome round trip, with and without entropy", "[budding][p
   }
 
   SECTION("factory genes, entropy on: each varies within jitter; order and socket mutate") {
-    const float r = evolab::kChaosJitterRate;
+    const float r = evolab::chaosJitterRate(evolab::kEntropyRate);
     const evolab::GenomeCopyRates jitterOnly{r, 0.0f};
     int varied = 0;
     int outOfBounds = 0;
@@ -831,7 +837,7 @@ TEST_CASE("budding 0: genome round trip, with and without entropy", "[budding][p
     CHECK(outOfBounds == 0);
     CHECK(varied > 2500);  // 15 continuous genes x 200 copies, nearly all moved
 
-    // Build order: one transposition of two adjacent steps per copy at kMisalignmentRate (the
+    // Build order: one transposition of two adjacent steps per copy at misalignmentRate (the
     // world entropy rate). Counted on the source's own loci, so locus deletions and
     // duplications (which only drop or append steps) do not count.
     constexpr int kCopies = 4000;
@@ -840,7 +846,8 @@ TEST_CASE("budding 0: genome round trip, with and without entropy", "[budding][p
     for (int i = 0; i < kCopies; ++i) {
       evolab::Rng rng(static_cast<std::uint64_t>(i) + 31000);
       const evolab::Genome c = evolab::copyGenomeWithEntropy(
-          germline, rng, evolab::GenomeCopyRates{0.0f, evolab::kMisalignmentRate});
+          germline, rng,
+          evolab::GenomeCopyRates{0.0f, evolab::misalignmentRate(evolab::kEntropyRate)});
       std::vector<std::uint32_t> kept;
       for (std::uint32_t id : c.fruiting.buildOrder) {
         if (std::find(germline.fruiting.buildOrder.begin(), germline.fruiting.buildOrder.end(),
@@ -866,7 +873,7 @@ TEST_CASE("budding 0: genome round trip, with and without entropy", "[budding][p
       std::sort(b.begin(), b.end());
       outOfBounds += a == b ? 0 : 1;
     }
-    const double p = evolab::kMisalignmentRate;
+    const double p = evolab::misalignmentRate(evolab::kEntropyRate);
     const double mean = kCopies * p;
     const double sd = std::sqrt(kCopies * p * (1.0 - p));
     std::cout << "[budding 0 order] copies=" << kCopies << " transposed=" << transposed
@@ -900,7 +907,8 @@ TEST_CASE("budding 0: genome round trip, with and without entropy", "[budding][p
     exact.copyRates = evolab::GenomeCopyRates{0.0f, 0.0f};
     exact.forceBudStart = true;
     evolab::Rng rng(5);
-    REQUIRE(evolab::initiateBud(mother, mother.computerNodeId, kCell, tick(room), rng, exact));
+    REQUIRE(evolab::initiateBud(mother, mother.computerNodeId, kCell, tick(room),
+                                evolab::kEntropyRate, rng, exact));
     const evolab::SkeletonLink* bone = cordBone(mother);
     REQUIRE(bone != nullptr);
     CHECK(bone->restLength == mother.fruiting.cord.restLength);
@@ -912,7 +920,7 @@ TEST_CASE("budding 0: genome round trip, with and without entropy", "[budding][p
     while (!evolab::budPlanComplete(mother.buds.front())) {
       const evolab::BudState& bud = mother.buds.front();
       const std::uint64_t outBefore = mother.findNode(bud.placentaNodeId)->ledgerBirthOut;
-      REQUIRE(evolab::tryBuildStep(mother, 0, rng));
+      REQUIRE(evolab::tryBuildStep(mother, 0, evolab::kEntropyRate, rng));
       // The cell just built: the one whose node id is newest.
       std::uint32_t locus = 0;
       std::uint32_t newest = 0;
@@ -979,7 +987,8 @@ TEST_CASE("budding 0: genome round trip, with and without entropy", "[budding][p
     CHECK(child.fruiting.buildOrder == order);
     // The child fruits: its cord, placenta and plan come from its inherited genes.
     evolab::Rng rng(9);
-    REQUIRE(evolab::initiateBud(child, child.computerNodeId, kCell, tick(room), rng, exact));
+    REQUIRE(evolab::initiateBud(child, child.computerNodeId, kCell, tick(room),
+                                evolab::kEntropyRate, rng, exact));
     const evolab::SkeletonLink* bone = cordBone(child);
     REQUIRE(bone != nullptr);
     CHECK(bone->restLength == mother.fruiting.cord.restLength);
@@ -998,7 +1007,7 @@ TEST_CASE("budding 0: genome round trip, with and without entropy", "[budding][p
     evolab::SkeletonNode* p = child.findNode(bud.placentaNodeId);
     p->store.assign(200000u, evolab::kNeuronConfidenceNeutral);
     p->ledgerBirthIn += p->store.size();
-    REQUIRE(evolab::tryBuildStep(child, 0, rng));
+    REQUIRE(evolab::tryBuildStep(child, 0, evolab::kEntropyRate, rng));
     bool fedByFeedGene = false;
     for (const evolab::NeuralAxon& a : child.neuralAxons) {
       fedByFeedGene = fedByFeedGene || (a.srcNodeId == bud.placentaNodeId && !a.cord &&
@@ -1027,7 +1036,7 @@ TEST_CASE("budding 0b: the chirality gene moves from 0 with entropy, and only th
   }
 
   SECTION("entropy on: it moves, both ways, within the additive bound") {
-    const float r = evolab::kChaosJitterRate;
+    const float r = evolab::chaosJitterRate(evolab::kEntropyRate);
     const evolab::GenomeCopyRates jitterOnly{r, 0.0f};
     int moved = 0;
     int positive = 0;
@@ -1057,10 +1066,10 @@ TEST_CASE("budding 0b: the chirality gene moves from 0 with entropy, and only th
     for (int i = 0; i < 200; ++i) {
       evolab::Organism o = evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 0, 0, 1.0f);
       evolab::Rng rng(static_cast<std::uint64_t>(i) + 501);
-      o.finalizeSpawn(rng);
+      o.finalizeSpawn(evolab::kEntropyRate, rng);
       moved += o.tumbleChiralityBias != 0.0f ? 1 : 0;
       outOfBounds += within(o.tumbleChiralityBias, evolab::kDefaultTumbleChiralityBias,
-                            evolab::kSignedGeneJitter, true)
+                            evolab::signedGeneJitter(evolab::kEntropyRate), true)
                          ? 0
                          : 1;
     }
@@ -1091,7 +1100,9 @@ TEST_CASE("budding 1: fed every tick, a camper buds, builds a child and abscises
   std::cout << "--- budding 1: the computer drives its empty socket 2 at 1.0 ---\n";
   {
     // The computer's bud site, read off its socket types (gen-0: socket 2; was a literal 2).
-    evolab::Organism& camper = *room.population.findById(room.camperId);
+    evolab::Organism* found = room.population.findById(room.camperId);
+    REQUIRE(found != nullptr);  // a lost body fails the test instead of crashing it
+    evolab::Organism& camper = *found;
     const std::uint8_t site = evolab::testsupport::budSiteSocket(camper, camper.computerNodeId);
     REQUIRE(site != evolab::kNoSocket);
     driveHubSocket(camper, site, 1.0f);
@@ -1233,7 +1244,7 @@ TEST_CASE("budding 3: the passive cut fails at the world entropy rate", "[buddin
   evolab::Organism parent = base;
   evolab::Rng setup(5);
   // The copy's entropy off: this test is about the cut, and a structural copy error (which
-  // drops a locus at kMisalignmentRate) would make every trial a non-viable release instead.
+  // drops a locus at misalignmentRate) would make every trial a non-viable release instead.
   evolab::ParthenogenesisPassOptions exactCopy;
   exactCopy.copyRates = evolab::GenomeCopyRates{0.0f, 0.0f};
   exactCopy.forceBudStart = true;  // a second fruiting is judged on the socket, not the fill
@@ -1330,7 +1341,7 @@ TEST_CASE("budding 3: the passive cut fails at the world entropy rate", "[buddin
     }
     room.energon.purgeDepletedBlobs();
   }
-  const double p = evolab::kAbscissionFailRate;
+  const double p = evolab::abscissionFailRate(evolab::kEntropyRate);
   const double mean = kTrials * p;
   const double sd = std::sqrt(kTrials * p * (1.0 - p));
   std::cout << "[budding 3] trials=" << kTrials << " failedCuts=" << failed
@@ -1384,7 +1395,8 @@ TEST_CASE("budding 4: one sac per computer: no second bud while its own is in pr
     {
       evolab::Organism parent = *room.camper();
       evolab::Rng rng(12);
-      REQUIRE(evolab::initiateBud(parent, parent.computerNodeId, kCell, now, rng, options));
+      REQUIRE(evolab::initiateBud(parent, parent.computerNodeId, kCell, now, evolab::kEntropyRate,
+                                  rng, options));
       CHECK_FALSE(eligible(parent));
       std::vector<evolab::Organism> newborns;
       std::uint32_t nextId = 800;
@@ -1473,11 +1485,16 @@ TEST_CASE("budding 4: one sac per computer: no second bud while its own is in pr
     const evolab::SkeletonNode* hub = camper.findNode(camper.computerNodeId);
     REQUIRE(hub != nullptr);
     std::vector<evolab::Organism> population;
+    // Its endowment: 400 (the store this fixture always gave) and two placentas' price for each
+    // computer (D143: a placenta is about 17,000 now, was 24), water-filled across its cells.
+    const auto endowment = static_cast<std::size_t>(
+        400 + 4 * evolab::placentaBuildBytes(camper.fruiting, room.world.entropyRate()));
     population.push_back(evolab::makeDualComputerCampOrganism(
-        900, hub->worldX, hub->worldZ, hub->worldY, 400, tick(room), evolab::nominalBoneLength(kCell)));
+        900, hub->worldX, hub->worldZ, hub->worldY, endowment, tick(room),
+        evolab::nominalBoneLength(kCell)));
     evolab::Organism& dual = population.front();
     evolab::Rng spawn(21);
-    dual.finalizeSpawn(spawn);
+    dual.finalizeSpawn(evolab::kEntropyRate, spawn);
     // Laid out at rest: since 2026-11-27 a placenta is placed only where the body has room
     // (GrowthPlacement.hpp), and the factory leaves every cell on one point.
     evolab::layoutNodesFromSkeletonLinks(dual);
@@ -1499,10 +1516,10 @@ TEST_CASE("budding 4: one sac per computer: no second bud while its own is in pr
 
     // The first computer buds; the second is not blocked by it.
     evolab::Rng rng(22);
-    REQUIRE(evolab::initiateBud(dual, 3, kCell, now, rng, options));
+    REQUIRE(evolab::initiateBud(dual, 3, kCell, now, evolab::kEntropyRate, rng, options));
     CHECK_FALSE(eligible(3));
     CHECK(eligible(4));
-    REQUIRE(evolab::initiateBud(dual, 4, kCell, now, rng, options));
+    REQUIRE(evolab::initiateBud(dual, 4, kCell, now, evolab::kEntropyRate, rng, options));
     CHECK_FALSE(eligible(4));
     REQUIRE(dual.buds.size() == 2);
     CHECK(dual.buds[0].hubNodeId != dual.buds[1].hubNodeId);
@@ -1521,9 +1538,10 @@ TEST_CASE("budding 4: one sac per computer: no second bud while its own is in pr
     // neither starts a second one on the next.
     std::vector<evolab::Organism> fresh;
     fresh.push_back(evolab::makeDualComputerCampOrganism(
-        901, hub->worldX, hub->worldZ, hub->worldY, 400, tick(room), evolab::nominalBoneLength(kCell)));
+        901, hub->worldX, hub->worldZ, hub->worldY, endowment, tick(room),
+        evolab::nominalBoneLength(kCell)));
     evolab::Rng spawn2(23);
-    fresh.front().finalizeSpawn(spawn2);
+    fresh.front().finalizeSpawn(evolab::kEntropyRate, spawn2);
     evolab::layoutNodesFromSkeletonLinks(fresh.front());  // laid out at rest, as above
     keepDualArmsOnly(fresh.front());                         // arms only, as above
     REQUIRE(giveBudSite(fresh.front(), 3, true) >= 0);  // mutant bud sites, as above
@@ -1748,7 +1766,8 @@ TEST_CASE("budding 6: a failed cut makes a colony", "[budding][colony][part][gat
       REQUIRE(evolab::budInitiationEligible(again, *again.findNode(computer), room.world, kCell,
                                             tick(room), options));
       evolab::Rng rng(computer);
-      REQUIRE(evolab::initiateBud(again, computer, kCell, tick(room), rng, options));
+      REQUIRE(evolab::initiateBud(again, computer, kCell, tick(room), evolab::kEntropyRate, rng,
+                                  options));
       CHECK(again.buds.size() == 1);
       CHECK(again.buds.front().hubNodeId == computer);
       CHECK(evolab::stem::ledgerImbalancedNodes(again) == 0);
@@ -1919,7 +1938,8 @@ TEST_CASE("law 7: plans live in cells (D123): in a colony each half's computer b
     prepareColonyBud(again, ids, computer);
     const std::shared_ptr<const evolab::Genome> own = again.findNode(computer)->plan;
     evolab::Rng rng(computer);
-    REQUIRE(evolab::initiateBud(again, computer, kCell, tick(room), rng, options));
+    REQUIRE(evolab::initiateBud(again, computer, kCell, tick(room), evolab::kEntropyRate, rng,
+                                options));
     const evolab::BudState& bud = again.buds.front();
     const evolab::NeuralAxon* cord = again.findNeuralAxonById(bud.cordAxonId);
     REQUIRE(cord != nullptr);
@@ -1927,7 +1947,8 @@ TEST_CASE("law 7: plans live in cells (D123): in a colony each half's computer b
     evolab::Rng same(computer);
     // One generation on from that plan (D129), that plan its parent.
     evolab::Genome expected = evolab::testsupport::nextGeneration(evolab::copyGenomeWithEntropy(
-        *own, same, options.copyRates, evolab::PlacentaPlan{true, cord->srcSocket}));
+        *own, same, options.copyRates.value_or(evolab::worldCopyRates(evolab::kEntropyRate)),
+        evolab::PlacentaPlan{true, cord->srcSocket}));
     evolab::normaliseBuildOrder(expected);
     CHECK(evolab::genomeToJson(bud.genome) == evolab::genomeToJson(expected));
     // Its placenta carries the bud's plan (the zygote), and no cell's plan was touched.
@@ -1955,7 +1976,8 @@ TEST_CASE("budding 7: a reversed-axon insertion can create a twin, a wire of its
   for (int i = 0; i < 20000 && !found; ++i) {
     evolab::Rng rng(static_cast<std::uint64_t>(i) + 70000);
     const evolab::Genome c = evolab::copyGenomeWithEntropy(
-        germline, rng, evolab::GenomeCopyRates{0.0f, evolab::kMisalignmentRate});
+        germline, rng,
+        evolab::GenomeCopyRates{0.0f, evolab::misalignmentRate(evolab::kEntropyRate)});
     if (c.morphology.loci.size() != germline.morphology.loci.size() ||
         c.axons.size() != germline.axons.size() + 1) {
       continue;
@@ -2011,7 +2033,7 @@ TEST_CASE("budding 7: a reversed-axon insertion can create a twin, a wire of its
     t.drive[socket] = evolab::valveLevel(1.0f);
   }
   evolab::Rng rng(3);
-  evolab::stem::push(body, 1, rng);
+  evolab::stem::push(body, 1, evolab::kEntropyRate, rng);
   for (std::uint32_t id : twinIds) {
     INFO("twin id " << id);
     CHECK(body.findNeuralAxonById(id)->lastCarriedBytes > 0);

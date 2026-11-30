@@ -151,7 +151,8 @@ void writeTemplate(std::string& out, int indent, const RegisterTemplate& t) {
 void writeLocus(std::string& out, int indent, const LocusGenes& genes, const NeuronType* type) {
   const auto& [locusId, activationBias, stemStateFuelWeight, tasteRadiusFactor, senseConeDirection,
                senseConeHalfAngle, senseConeRangeFactor, energyRegister, socketTypes,
-               startingStore, biteBytes] = genes;  // exact field count (law 3)
+               startingStore, biteBytes, cellGraceGene, selfWeight] =
+      genes;  // exact field count (law 3)
   const auto& [templates] = energyRegister;
   Obj o(out, indent);
   o.raw("id", idText(locusId));
@@ -179,6 +180,8 @@ void writeLocus(std::string& out, int indent, const LocusGenes& genes, const Neu
     c.f("senseConeRangeFactor", senseConeRangeFactor);
     c.f("startingStore", startingStore);
     c.f("biteBytes", biteBytes);
+    c.f("cellGraceGene", cellGraceGene);
+    c.f("selfWeight", selfWeight);  // D148
     c.key("energyRegister");
     objArray(out, c.inner(), templates, writeTemplate);
     c.close();
@@ -696,7 +699,7 @@ LocusGenes readLocus(const Json& v, const std::string& path, NeuronType* type) {
   LocusGenes genes;
   auto& [locusId, activationBias, stemStateFuelWeight, tasteRadiusFactor, senseConeDirection,
          senseConeHalfAngle, senseConeRangeFactor, energyRegister, socketTypes, startingStore,
-         biteBytes] = genes;  // exact field count (law 3)
+         biteBytes, cellGraceGene, selfWeight] = genes;  // exact field count (law 3)
   auto& [templates] = energyRegister;
   locusId = in.id("id");
   if (type != nullptr) {
@@ -730,6 +733,12 @@ LocusGenes readLocus(const Json& v, const std::string& path, NeuronType* type) {
     senseConeRangeFactor = c.f("senseConeRangeFactor");
     startingStore = c.f("startingStore");
     biteBytes = c.f("biteBytes");
+    cellGraceGene = c.f("cellGraceGene");
+    // D148: the one key a file may leave out. A file written before the self weight existed
+    // loads with its seed (LocusGenes{}: 0, activation as before); the writer always writes it.
+    if (c.has("selfWeight")) {
+      selfWeight = c.f("selfWeight");
+    }
     const Json& list = arrayAt(c, "energyRegister");
     templates.clear();
     for (std::size_t i = 0; i < list.items.size(); ++i) {
@@ -887,7 +896,7 @@ std::string geneFloatText(float value) {
   // to the same float. A value not held to 6 decimals is not a gene of a genome made by the
   // copy, the spawn, extractGenome or the reader, and is refused rather than rounded on save.
   const std::string text = geneDecimalText(value);
-  if (!sameBits(std::strtof(text.c_str(), nullptr), value)) {
+  if (!sameBits(geneTextToFloat(text), value)) {
     throw std::invalid_argument("genome: a real gene not held to 6 decimals cannot be written: " +
                                 text);
   }

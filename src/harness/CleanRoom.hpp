@@ -34,7 +34,9 @@ namespace evolab::harness {
 
 class CleanRoom {
 public:
-  explicit CleanRoom(std::uint64_t roomSeed = 42, std::uint64_t terrainSeed = 42);
+  // `entropyRate`: the room's world's entropy rate (D138), a per-world setting in (0, 1).
+  explicit CleanRoom(std::uint64_t roomSeed = 42, std::uint64_t terrainSeed = 42,
+                     float entropyRate = kEntropyRate);
 
   // A body built from `genome` at the site (spawn stream `seed`); 0 if the site is dry.
   std::uint32_t seedGenome(const Genome& genome, std::uint64_t seed);
@@ -73,11 +75,13 @@ struct LifeConfig {
   bool blockBudding = true;   // the bud-off fixture (on for stage 1, D106)
   std::uint64_t roomSeed = 42;  // the world's randomness, the field and the spawn (D130 (1))
   std::uint64_t terrainSeed = 42;  // the tank's terrain (and so its site)
+  float entropyRate = kEntropyRate;  // the world's entropy rate (D138)
 };
 
 struct LifeRun {
   std::uint64_t roomSeed = 0;
   std::uint64_t terrainSeed = 0;
+  float entropyRate = kEntropyRate;
   std::uint32_t organismId = 0;
   CellRecorder cells{0};
   std::uint64_t lastTick = 0;

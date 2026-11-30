@@ -18,6 +18,8 @@
 
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <iostream>
@@ -112,6 +114,30 @@ TEST_CASE("genome io 1: a real gene is held to 6 decimals (D121) and written wit
     INFO(v);
     CHECK(heldReadsBack(v));
   }
+  // The text and value are the locale-free path's (std::to_chars / from_chars, QA 2026-11-29
+  // minor 16; fx 2026-11-30), bit-identical to the snprintf / strtof path they replaced.
+  const auto printfText = [](float x) {
+    char buf[96];
+    const double a = std::fabs(static_cast<double>(x));
+    if (a >= 8388608.0) {
+      std::snprintf(buf, sizeof buf, "%.6f", static_cast<double>(x));
+      return std::string(buf);
+    }
+    const auto q = static_cast<unsigned long long>(std::round(a * 1.0e6));
+    std::snprintf(buf, sizeof buf, "%s%llu.%06llu", std::signbit(x) ? "-" : "", q / 1000000ULL,
+                  q % 1000000ULL);
+    return std::string(buf);
+  };
+  const auto sameAsPrintf = [&](float v) {
+    const std::string text = printfText(v);
+    const float old = std::strtof(text.c_str(), nullptr);
+    const float now = evolab::geneDecimal(v);
+    return evolab::geneDecimalText(v) == text && std::memcmp(&old, &now, sizeof old) == 0;
+  };
+  for (const float v : specials) {
+    INFO(v);
+    CHECK(sameAsPrintf(v));
+  }
   // Every finite bit pattern drawn at random (200,000 draws): its held value is within half a
   // millionth (and half its own spacing) of it, idempotent, and written text reads back to it.
   std::mt19937 rng(7);
@@ -126,7 +152,7 @@ TEST_CASE("genome io 1: a real gene is held to 6 decimals (D121) and written wit
     ++checked;
     const float q = evolab::geneDecimal(v);
     const double spacing = std::fabs(static_cast<double>(std::nextafter(q, 2.0f * q + 1.0f)) - q);
-    if (!heldReadsBack(v) ||
+    if (!heldReadsBack(v) || !sameAsPrintf(v) ||
         std::fabs(static_cast<double>(q) - static_cast<double>(v)) > 0.5e-6 + spacing) {
       FAIL("not held: bits " << bits << " text " << evolab::geneDecimalText(v));
     }
@@ -139,7 +165,8 @@ TEST_CASE("genome io 1: a real gene is held to 6 decimals (D121) and written wit
 TEST_CASE("genome io 2: save then load gives the same genome, bit for bit, through copies that "
           "change its structure",
           "[genome-io][part][gate1]") {
-  const evolab::Genome gen0 = withUnended(evolab::gen0SpawnGenome(kGen0FileSpawnSeed, kCell));
+  const evolab::Genome gen0 =
+      withUnended(evolab::gen0SpawnGenome(kGen0FileSpawnSeed, kCell, evolab::kEntropyRate));
   {
     const evolab::Genome back = roundTrip(gen0);
     CHECK(evolab::genomeToJson(back) == evolab::genomeToJson(gen0));
@@ -153,8 +180,8 @@ TEST_CASE("genome io 2: save then load gives the same genome, bit for bit, throu
   for (std::uint64_t seed = 1; seed <= 300; ++seed) {
     evolab::Rng rng(seed);
     evolab::GenomeCopyReport report;
-    const evolab::Genome copy =
-        evolab::copyGenomeWithEntropy(gen0, rng, {}, {true, 3}, &report);
+    const evolab::Genome copy = evolab::copyGenomeWithEntropy(
+        gen0, rng, evolab::worldCopyRates(evolab::kEntropyRate), {true, 3}, &report);
     structural += report.socketListsChanged.empty() && copy.loci.size() == gen0.loci.size() &&
                           copy.axons.size() == gen0.axons.size()
                       ? 0
@@ -171,7 +198,8 @@ TEST_CASE("genome io 2: save then load gives the same genome, bit for bit, throu
 
 TEST_CASE("genome io 3: the reader is strict: every deviation is refused with its path",
           "[genome-io][part][gate1]") {
-  const std::string good = evolab::genomeToJson(evolab::gen0SpawnGenome(kGen0FileSpawnSeed, kCell));
+  const std::string good = evolab::genomeToJson(
+      evolab::gen0SpawnGenome(kGen0FileSpawnSeed, kCell, evolab::kEntropyRate));
   {
     evolab::Genome g;
     REQUIRE(evolab::genomeFromJson(good, g));
@@ -219,10 +247,10 @@ TEST_CASE("genome io 3: the reader is strict: every deviation is refused with it
     CHECK(g.axons.size() == 3);
   }
   // The writer refuses what it cannot write.
-  evolab::Genome bad = evolab::gen0SpawnGenome(kGen0FileSpawnSeed, kCell);
+  evolab::Genome bad = evolab::gen0SpawnGenome(kGen0FileSpawnSeed, kCell, evolab::kEntropyRate);
   bad.loci[1].tasteRadiusFactor = std::numeric_limits<float>::infinity();
   CHECK_THROWS(evolab::genomeToJson(bad));
-  bad = evolab::gen0SpawnGenome(kGen0FileSpawnSeed, kCell);
+  bad = evolab::gen0SpawnGenome(kGen0FileSpawnSeed, kCell, evolab::kEntropyRate);
   bad.loci[0].locusId = 99;
   CHECK_THROWS(evolab::genomeToJson(bad));
 }
@@ -237,7 +265,8 @@ TEST_CASE("genome io 4: data/genomes/gen0-kite.json is the gen-0 kite (spawn see
   REQUIRE(ok);
   // The file is the writer's own text (canonical) and holds today's gen-0 kite. If gen-0's seeds
   // change, regenerate it: evo-lab --save-gen0-genome data/genomes/gen0-kite.json --seed 42.
-  const evolab::Genome gen0 = evolab::gen0SpawnGenome(kGen0FileSpawnSeed, kCell);
+  const evolab::Genome gen0 =
+      evolab::gen0SpawnGenome(kGen0FileSpawnSeed, kCell, evolab::kEntropyRate);
   INFO("stale file? regenerate with: evo-lab --save-gen0-genome data/genomes/gen0-kite.json "
        "--seed 42");
   CHECK(evolab::genomeToJson(loaded) == evolab::genomeToJson(gen0));
@@ -281,7 +310,8 @@ TEST_CASE("genome io 4: data/genomes/gen0-kite.json is the gen-0 kite (spawn see
     for (std::uint64_t seed = 1; seed <= 200; ++seed) {
       evolab::Rng rng(seed);
       evolab::GenomeCopyReport report;
-      const evolab::Genome copy = evolab::copyGenomeWithEntropy(loaded, rng, {}, {}, &report);
+      const evolab::Genome copy = evolab::copyGenomeWithEntropy(
+          loaded, rng, evolab::worldCopyRates(evolab::kEntropyRate), {}, &report);
       const evolab::Genome reloaded = roundTrip(copy);
       const std::uint32_t copyId = copies.seedGenome(reloaded, kGen0FileSpawnSeed);
       REQUIRE(copyId != 0);
@@ -349,12 +379,12 @@ TEST_CASE("genome io 5: every real gene holds at most 6 decimals (D121) through 
   };
   // A lineage of 300 generations at the world's rates (structure included), each generation saved
   // and loaded: the text holds 6 decimals, and the load is the genome bit for bit.
-  evolab::Genome g = evolab::gen0SpawnGenome(kGen0FileSpawnSeed, kCell);
+  evolab::Genome g = evolab::gen0SpawnGenome(kGen0FileSpawnSeed, kCell, evolab::kEntropyRate);
   evolab::Rng rng(2026);
   int reals = 0;
   int bad = 0;
   for (int gen = 0; gen < 300; ++gen) {
-    g = evolab::copyGenomeWithEntropy(g, rng);
+    g = evolab::copyGenomeWithEntropy(g, rng, evolab::worldCopyRates(evolab::kEntropyRate));
     const std::string text = evolab::genomeToJson(g);  // throws on a real gene not held
     bad += numbersHeld(text, reals) ? 0 : 1;
     evolab::Genome back;
@@ -367,7 +397,8 @@ TEST_CASE("genome io 5: every real gene holds at most 6 decimals (D121) through 
   }
   // Gen-0 spawns on 50 spawn seeds (the spawn jitter held, D121).
   for (std::uint64_t seed = 1; seed <= 50; ++seed) {
-    const std::string text = evolab::genomeToJson(evolab::gen0SpawnGenome(seed, kCell));
+    const std::string text =
+        evolab::genomeToJson(evolab::gen0SpawnGenome(seed, kCell, evolab::kEntropyRate));
     bad += numbersHeld(text, reals) ? 0 : 1;
   }
   // The spawned body itself carries its genes held (holdBodyGeneDecimals): every real gene of
@@ -382,7 +413,7 @@ TEST_CASE("genome io 5: every real gene holds at most 6 decimals (D121) through 
     for (const evolab::SkeletonNode& n : body.nodes) {
       for (float x : {n.activationBias, n.stemStateFuelWeight, n.tasteRadiusFactor,
                       n.senseConeDirection, n.senseConeHalfAngle, n.senseConeRangeFactor,
-                      n.startingStoreGene, n.biteBytesGene}) {
+                      n.startingStoreGene, n.biteBytesGene, n.cellGraceGene, n.selfWeight}) {
         check(x);
       }
       for (const evolab::RegisterTemplate& t : n.energyRegister.templates) {

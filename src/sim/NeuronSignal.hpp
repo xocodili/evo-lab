@@ -26,13 +26,14 @@ inline float confidenceToUnit(std::uint8_t confidence) {
 // Bits a level change flips: popcount(old XOR new) over the 6 bits (D62/D69, the price of change).
 int signalBitsFlipped(std::uint8_t before, std::uint8_t after);
 
-// The 3% signal loss (D60/D69), as stochastic jitter on arrival: with probability kEntropyRate a
-// delivered level moves one level, down or up with equal chance; a step past 0 or 63 reflects
-// (from 0 it goes to 1, from 63 to 62), so every loss event moves the level by exactly one and
-// the event rate is kEntropyRate at every level, the bounds included. One draw.
-std::uint8_t jitterSignalLevel(std::uint8_t level, Rng& rng);
-// The same jitter at a given event rate (jitterSignalLevel is this at kEntropyRate). A valve's
-// copy (D116) uses it at the copy's jitter rate (kEntropyRate at the world's dial), so a valve
+// The 3% signal loss (D60/D69), as stochastic jitter on arrival: with probability the world's
+// entropy rate (D138; kEntropyRate by default) a delivered level moves one level, down or up with
+// equal chance; a step past 0 or 63 reflects (from 0 it goes to 1, from 63 to 62), so every loss
+// event moves the level by exactly one and the event rate is the entropy rate at every level, the
+// bounds included. One draw.
+std::uint8_t jitterSignalLevel(std::uint8_t level, float entropyRate, Rng& rng);
+// The same jitter at a given event rate (jitterSignalLevel is this at the entropy rate). A valve's
+// copy (D116) uses it at the copy's jitter rate (the world's entropy rate), so a valve
 // mutates exactly as a signal level is lost.
 std::uint8_t jitterLevel(std::uint8_t level, float rate, Rng& rng);
 
@@ -45,6 +46,7 @@ void writeAxonConfidence(NeuralAxon& axon, std::uint8_t confidence, std::uint64_
 
 // One transmission of a cell's level (stem::emitSignals): writeAxonConfidence, then the signal
 // loss (jitterSignalLevel) on what arrives, drawn on `rng`.
-void transmitSignalLevel(NeuralAxon& axon, std::uint8_t level, std::uint64_t simTick, Rng& rng);
+void transmitSignalLevel(NeuralAxon& axon, std::uint8_t level, std::uint64_t simTick,
+                         float entropyRate, Rng& rng);
 
 }  // namespace evolab

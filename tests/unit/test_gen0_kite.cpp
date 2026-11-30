@@ -132,7 +132,7 @@ evolab::TideConfig stillWater() {
 
 evolab::EnergonConfig noSunfall() {
   evolab::EnergonConfig config;
-  config.spawnRateMax = 0.0f;
+  config.supply = 0.0f;
   return config;
 }
 
@@ -183,7 +183,7 @@ struct Room {
   evolab::Organism* camper() { return population.findByLineage(camperId); }
   void step() {
     world.tick();
-    energon.tick(world, 1.0f, kCell, kHeight, 1);
+    energon.tick(world, 1.0f, kCell, kHeight);
     feedbag.supply(population, energon, kCell, world.tickCount());
     population.tick(world, energon, kCell, kHeight, 1.0f);
     if (holdContraction) {
@@ -202,7 +202,7 @@ struct Room {
 // Every pair of the kite at its rest length (held), within the contact tolerance; the rest
 // lengths within one gen-0 jitter of the nominal side and diagonal. Returns the worst error.
 float requireDiamond(const evolab::Organism& o) {
-  const float bound = evolab::kChaosJitterRate * 1.01f;
+  const float bound = evolab::chaosJitterRate(evolab::kEntropyRate) * 1.01f;
   REQUIRE(o.bonePairs().size() == 6);
   float worst = 0.0f;
   for (const evolab::SkeletonLink& pair : o.bonePairs()) {
@@ -317,22 +317,22 @@ TEST_CASE("kite 1: the gen-0 genome and body: four cells, 12 axons, Paul's socke
       ++emitting;
       CHECK((actuator.socketTypes[s] == evolab::SocketType::Vent ||
              actuator.socketTypes[s] == evolab::SocketType::Flagellum));
-      // A valve is a level (D116): the seed 0.066 rounded once to level 4.
-      CHECK(seed == evolab::valveLevel(evolab::kPushFlagellumDriveSeed));
+      // A valve is a level (D116): the authored seed is level 4 (0.066 rounded once).
       CHECK(seed == 4);
     }
     for (const evolab::RegisterTemplate& t : actuator.energyRegister.templates) {
       if (seed > 0) {
-        // The spawn jitter (x 1 +- 3%, rounded to the nearest level) cannot move level 4.
-        CHECK(t.drive[s] == seed);
+        // The spawn jitter is the copy's (D116; fx 2026-11-30: one level at the dial, was
+        // x 1 +- 3% rounded, which could not move level 4).
+        CHECK(std::abs(static_cast<int>(t.drive[s]) - static_cast<int>(seed)) <= 1);
       } else if (actuator.socketTypes[s] != evolab::SocketType::Junction) {
-        CHECK(t.drive[s] == 0.0f);
+        CHECK(t.drive[s] <= 1);  // sealed, or opened one level by a rare event
       }
     }
   }
   CHECK(emitting == 3);  // the flagellum and the two vents beside it
   for (const evolab::RegisterTemplate& t : camper.findNode(C)->energyRegister.templates) {
-    CHECK(t.drive[evolab::testsupport::budSiteSocket(camper, C)] == 0.0f);
+    CHECK(t.drive[evolab::testsupport::budSiteSocket(camper, C)] <= 1);  // D116 spawn jitter
   }
   // C's bud site in its own count (derived from the body-frame map: body socket 2, east).
   CHECK(static_cast<int>(evolab::testsupport::budSiteSocket(camper, C)) ==
@@ -523,7 +523,7 @@ TEST_CASE("kite 4: build order M, A, P, C; the plan places A off M by the diagon
   evolab::ParthenogenesisPassOptions options;
   options.forceBudStart = true;
   options.copyRates = evolab::GenomeCopyRates{0.0f, 0.0f};
-  REQUIRE(evolab::initiateBud(mother, C, kCell, 0, rng, options));
+  REQUIRE(evolab::initiateBud(mother, C, kCell, 0, evolab::kEntropyRate, rng, options));
   const evolab::BudState& bud = mother.buds.front();
   CHECK(bud.genome.fruiting.buildOrder == std::vector<std::uint32_t>{M, A, P, C});
   std::vector<evolab::NeuronType> built;
@@ -531,7 +531,7 @@ TEST_CASE("kite 4: build order M, A, P, C; the plan places A off M by the diagon
   for (int k = 0; k < 4 && !evolab::budPlanComplete(mother.buds.front()); ++k) {
     mother.findNode(mother.buds.front().placentaNodeId)
         ->store.assign(2000000, evolab::kNeuronConfidenceNeutral);
-    if (!evolab::tryBuildStep(mother, 0, rng, &blocked)) {
+    if (!evolab::tryBuildStep(mother, 0, evolab::kEntropyRate, rng, &blocked)) {
       break;
     }
     built.push_back(mother.nodes.back().neuron);
@@ -568,7 +568,7 @@ TEST_CASE("kite 5: the child grows back from its mouth (D88) and the placenta fe
   evolab::ParthenogenesisPassOptions options;
   options.forceBudStart = true;
   options.copyRates = evolab::GenomeCopyRates{0.0f, 0.0f};
-  REQUIRE(evolab::initiateBud(mother, C, kCell, 0, rng, options));
+  REQUIRE(evolab::initiateBud(mother, C, kCell, 0, evolab::kEntropyRate, rng, options));
   const std::uint32_t placentaId = mother.buds.front().placentaNodeId;
   const evolab::NeuralAxon* cord = mother.findNeuralAxonById(mother.buds.front().cordAxonId);
   REQUIRE(cord != nullptr);
@@ -593,7 +593,7 @@ TEST_CASE("kite 5: the child grows back from its mouth (D88) and the placenta fe
   // Step 1: M, one nominal bone out from the placenta along the cord, on the placenta's one feed
   // axon, seated in M's socket 0 (its mouth direction), which points at the placenta.
   feedStore();
-  REQUIRE(evolab::tryBuildStep(mother, 0, rng));
+  REQUIRE(evolab::tryBuildStep(mother, 0, evolab::kEntropyRate, rng));
   const std::uint32_t childM = mother.buds.front().builtNodeIds[0];
   {
     const evolab::SkeletonNode& m = *mother.findNode(childM);
@@ -613,7 +613,7 @@ TEST_CASE("kite 5: the child grows back from its mouth (D88) and the placenta fe
   }
   while (!evolab::budPlanComplete(mother.buds.front())) {
     feedStore();
-    REQUIRE(evolab::tryBuildStep(mother, 0, rng));
+    REQUIRE(evolab::tryBuildStep(mother, 0, evolab::kEntropyRate, rng));
   }
   const evolab::BudState& bud = mother.buds.front();
   std::map<std::uint32_t, const evolab::SkeletonNode*> child;  // locus -> bud cell
@@ -635,7 +635,7 @@ TEST_CASE("kite 5: the child grows back from its mouth (D88) and the placenta fe
   };
   // The kite in the child's frame, M at the top: A straight behind it by the diagonal, P on its
   // west and C on its east, half a diagonal back (the parent's spawn jitter on the lengths).
-  const float tol = evolab::kChaosJitterRate * diagonal() * 1.01f;
+  const float tol = evolab::chaosJitterRate(evolab::kEntropyRate) * diagonal() * 1.01f;
   const struct {
     std::uint32_t locus;
     float east;
@@ -750,9 +750,9 @@ TEST_CASE("kite 5: the child grows back from its mouth (D88) and the placenta fe
   const float forward = evolab::frameTurnToWorldDirection(born, M, 0.0f);
   CHECK(std::fabs(kin::normalizeAngle(forward - std::atan2(born.findNode(M)->worldX - cx,
                                                            born.findNode(M)->worldZ - cz))) <=
-        2.0f * evolab::kChaosJitterRate);
+        2.0f * evolab::chaosJitterRate(evolab::kEntropyRate));
   CHECK(std::fabs(kin::normalizeAngle(forward - std::atan2(nx, nz))) <=
-        2.0f * evolab::kChaosJitterRate);
+        2.0f * evolab::chaosJitterRate(evolab::kEntropyRate));
   std::cout << "[kite 5] child in its frame: A " << inChildFrame(A).first << ","
             << inChildFrame(A).second << " P " << inChildFrame(P).first << ","
             << inChildFrame(P).second << " C " << inChildFrame(C).first << ","

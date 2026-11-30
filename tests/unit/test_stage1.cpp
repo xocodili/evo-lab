@@ -29,6 +29,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -604,8 +605,10 @@ TEST_CASE("stage1 6: stage-1 evaluations are deterministic and give the same sco
   }
   CHECK(same);
   CHECK(differs);
-  CHECK(h::defaultRoomSeeds(3, 42) == std::vector<std::uint64_t>{42, 43, 44});
-  CHECK(h::Stage1Params{}.roomSeeds == std::vector<std::uint64_t>{42, 43, 44});
+  // D135: the default is 3 rooms, 42 and two drawn from the search's seed (stage1 9).
+  CHECK(h::Stage1Params{}.roomCount == 3);
+  CHECK(h::Stage1Params{}.roomSeeds.empty());
+  CHECK(h::Stage1Params{}.roomsFor(1) == h::drawRoomSeeds(3, 1));
 }
 
 TEST_CASE("stage1 7: the search writes every individual, the front and its genomes per generation, "
@@ -672,22 +675,30 @@ TEST_CASE("stage1 7: the search writes every individual, the front and its genom
   // The settings are recorded, and a resume whose flags differ is refused (D130 (5); QA
   // 2026-11-29 M-3), each setting in turn.
   const std::string state = readText(root / "part" / "gen-0001" / "state.txt");
-  CHECK(state.find("room_seeds 42,43,44") != std::string::npos);
+  // D135: the rooms the search drew from its seed (42 first) are recorded and name the columns.
+  const std::vector<std::uint64_t> drawn = h::drawRoomSeeds(3, o.seed);
+  REQUIRE(drawn.size() == 3);
+  CHECK(state.find("room_seeds 42," + std::to_string(drawn[1]) + "," + std::to_string(drawn[2]) +
+                   "\n") != std::string::npos);
+  CHECK(header.find("s" + std::to_string(drawn[1]) + "_l2_1M_rent_share") != std::string::npos);
+  CHECK(header.find("s" + std::to_string(drawn[2]) + "_life1,") != std::string::npos);
   CHECK(state.find("ticks1 40") != std::string::npos);
   CHECK(state.find("feed_off 10") != std::string::npos);
   CHECK(state.find("genes " + std::to_string(space.genes.size()) + " ") != std::string::npos);
+  CHECK(state.find("entropy_rate 0.0299999993\n") != std::string::npos);  // D138, the default
   std::vector<h::SearchOptions> changed;
-  for (int k = 0; k < 7; ++k) {
+  for (int k = 0; k < 8; ++k) {
     h::SearchOptions x = resumed;
     x.outDir = (root / ("refused" + std::to_string(k))).string();
     switch (k) {
-      case 0: x.stage1.roomSeeds = {42, 43}; break;
+      case 0: x.stage1.roomSeeds = {42, 43, 44}; break;  // given, not the drawn rooms
       case 1: x.population = 6; break;
       case 2: x.seed = 99; break;
       case 3: x.stage1.life1Ticks = 30; break;
       case 4: x.stage1.life2Ticks = 30; break;
       case 5: x.stage1.life2Schedule.offTicks = 20; break;
       case 6: x.nsga.etaMutation = 5.0; break;
+      case 7: x.stage1.entropyRate = 0.06f; break;  // another world (D138)
     }
     std::string why;
     CHECK_FALSE(h::runSeedSearch(gen0, space, x, &why));
@@ -704,11 +715,63 @@ TEST_CASE("stage1 7: the search writes every individual, the front and its genom
     CHECK_FALSE(h::runSeedSearch(gen0, narrower, resumed, &why));
     CHECK(why.find("genes") != std::string::npos);
   }
+  {
+    // D141: the world's supply is recorded (the clean room has no sunfall, so it changes no run)
+    // and a resume with another supply is refused.
+    char seedText[40];
+    std::snprintf(seedText, sizeof seedText, "%.17g",
+                  static_cast<double>(evolab::kSunfallSupplySeed));
+    CHECK(state.find(std::string("supply ") + seedText + "\n") != std::string::npos);
+    h::SearchOptions x = resumed;
+    x.outDir = (root / "refused-supply").string();
+    x.stage1.supply = 2.0f * evolab::kSunfallSupplySeed;
+    std::string why;
+    CHECK_FALSE(h::runSeedSearch(gen0, space, x, &why));
+    INFO(why);
+    CHECK(why.find("resume refused") != std::string::npos);
+    CHECK(why.find("supply") != std::string::npos);
+    CHECK_FALSE(fs::exists(x.outDir));
+  }
+  {
+    // A state written before D138, with no entropy_rate line, is refused like any setting not
+    // recorded (as the supply, D141; fx 2026-11-30: was taken as the default rate).
+    const fs::path old = root / "pre-d138" / "gen-0001";
+    fs::create_directories(old);
+    for (const char* file : {"evaluated.csv", "population.csv", "front.csv"}) {
+      fs::copy_file(root / "part" / "gen-0001" / file, old / file);
+    }
+    std::istringstream lines(state);
+    std::ofstream stripped(old / "state.txt", std::ios::trunc);
+    std::string line;
+    while (std::getline(lines, line)) {
+      if (line.rfind("entropy_rate ", 0) != 0) {
+        stripped << line << '\n';
+      }
+    }
+    stripped.close();
+    h::SearchOptions x = resumed;
+    x.resumeDir = old.string();
+    x.outDir = (root / "refused-pre-d138").string();
+    std::string why;
+    CHECK_FALSE(h::runSeedSearch(gen0, space, x, &why));
+    INFO(why);
+    CHECK(why.find("resume refused") != std::string::npos);
+    CHECK(why.find("entropy_rate: not recorded") != std::string::npos);
+    CHECK_FALSE(fs::exists(x.outDir));
+  }
   // A fresh search into a directory that holds an earlier run is refused.
   {
     std::string why;
     CHECK_FALSE(h::runSeedSearch(gen0, space, o, &why));
     CHECK(why.find("earlier run") != std::string::npos);
+  }
+  // A resume into a directory that holds a later generation than the one resumed (here the part
+  // run's own gen-0002) is refused (QA 2026-11-29 minor 12; fx 2026-11-30).
+  {
+    std::string why;
+    CHECK_FALSE(h::runSeedSearch(gen0, space, resumed, &why));
+    INFO(why);
+    CHECK(why.find("later generation") != std::string::npos);
   }
   fs::remove_all(root);
 }
@@ -820,4 +883,56 @@ TEST_CASE("stage1 8: D130: the rent share is graded (a cell whose reserve drains
       previous = c.rentShare;
     }
   }
+}
+
+TEST_CASE("stage1 9: D135: room 42 is always evaluated and the other rooms are drawn from 1..128 "
+          "by the search's seed, never 42 and never repeated, the same for the same seed; given "
+          "rooms are used as given; an evaluation without rooms is refused",
+          "[part][gate1]") {
+  std::set<std::uint64_t> seen;
+  int differ = 0;
+  for (std::uint64_t searchSeed = 1; searchSeed <= 200; ++searchSeed) {
+    INFO("search seed " << searchSeed);
+    const std::vector<std::uint64_t> rooms = h::drawRoomSeeds(3, searchSeed);
+    REQUIRE(rooms.size() == 3);
+    CHECK(rooms[0] == h::kBaseRoomSeed);
+    CHECK(rooms[0] == 42);
+    const std::set<std::uint64_t> distinct(rooms.begin(), rooms.end());
+    CHECK(distinct.size() == rooms.size());
+    for (std::size_t k = 1; k < rooms.size(); ++k) {
+      CHECK(rooms[k] >= 1);
+      CHECK(rooms[k] <= h::kDrawnRoomSeedMax);
+      CHECK(rooms[k] != 42);
+      seen.insert(rooms[k]);
+    }
+    // The same seed draws the same rooms; a count draws a prefix of a larger count's rooms.
+    CHECK(h::drawRoomSeeds(3, searchSeed) == rooms);
+    const std::vector<std::uint64_t> five = h::drawRoomSeeds(5, searchSeed);
+    CHECK(std::vector<std::uint64_t>(five.begin(), five.begin() + 3) == rooms);
+    differ += h::drawRoomSeeds(3, searchSeed + 1) != rooms ? 1 : 0;
+  }
+  // The draws spread over the range (400 draws of 127 candidates) and differ between seeds.
+  CHECK(seen.size() > 100);
+  CHECK(differ >= 190);
+  // One room is the base room alone; every candidate at most (42 and the other 127).
+  CHECK(h::drawRoomSeeds(1, 7) == std::vector<std::uint64_t>{42});
+  CHECK(h::drawRoomSeeds(0, 7) == std::vector<std::uint64_t>{42});
+  const std::vector<std::uint64_t> all = h::drawRoomSeeds(500, 7);
+  CHECK(all.size() == h::kDrawnRoomSeedMax);
+  CHECK(std::set<std::uint64_t>(all.begin(), all.end()).size() == h::kDrawnRoomSeedMax);
+  // Given rooms are used as given, in their order.
+  h::Stage1Params p;
+  p.roomSeeds = {43, 44};
+  CHECK(p.roomsFor(1) == std::vector<std::uint64_t>{43, 44});
+  CHECK(p.roomsFor(99) == std::vector<std::uint64_t>{43, 44});
+  h::Stage1Params drawn;
+  drawn.roomCount = 4;
+  CHECK(drawn.roomsFor(11) == h::drawRoomSeeds(4, 11));
+  // An evaluation needs its rooms resolved.
+  const evolab::Genome gen0 = loadGen0();
+  h::Stage1Params none;
+  none.life1Ticks = 10;
+  none.life2Ticks = 10;
+  CHECK_THROWS(h::evaluateStage1(gen0, none));
+  CHECK_THROWS(h::evaluateBatch({gen0}, none, 1));
 }

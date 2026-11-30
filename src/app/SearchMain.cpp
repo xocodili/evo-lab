@@ -2,10 +2,11 @@
 //
 //   evo-lab-search [--population N] [--generations G] [--threads T] [--seed S] [--out DIR]
 //                  [--resume DIR/gen-gggg] [--genome PATH] [--genes PATH]
-//                  [--ticks1 N] [--ticks2 N] [--feed-on N] [--feed-off N]
-//                  [--seeds N] [--room-seed S]
+//                  [--supply X] [--ticks1 N] [--ticks2 N] [--feed-on N] [--feed-off N]
+//                  [--seeds N] [--rooms S1,S2,...] [--entropy-rate X]
 //   evo-lab-search --write-gene-list PATH [--genome PATH]   the draft gene list, then exit
-//   evo-lab-search --measure [--genome PATH] [--csv PREFIX]   one evaluation, single thread
+//   evo-lab-search --measure [--genome PATH] [--csv PREFIX] [--seed S] [--seeds N] [--rooms ...]
+//                                                  one evaluation, single thread
 //
 // Paths default to the repository layout (run from the repository root):
 // data/genomes/gen0-kite.json and data/search/stage1-genes.json.
@@ -15,6 +16,7 @@
 #include "harness/Stage1.hpp"
 #include "sim/GenomeIO.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 #include <exception>
@@ -37,20 +39,28 @@ void printUsage() {
          "  --resume DIR        continue from a generation directory (DIR = <out>/gen-gggg)\n"
          "  --genome PATH       seed genome (default data/genomes/gen0-kite.json)\n"
          "  --genes PATH        gene list (default data/search/stage1-genes.json)\n"
+         "  --supply X          the world's sunfall supply, energon value a tick at full sun\n"
+         "                      (default the seed, D141). The clean room has no sunfall, so it\n"
+         "                      changes no run; it is recorded, and a resume must match it\n"
          "  --ticks1 N          life 1 run length (default 5400 = 3 days)\n"
          "  --ticks2 N          life 2 run length (default 7200 = 4 days)\n"
          "  --feed-on N         life 2: ticks fed per period (default 900)\n"
          "  --feed-off N        life 2: ticks unfed per period (default 900)\n"
          "  --seeds N           clean rooms per evaluation, each objective the worst over them\n"
-         "                      (default 3; D130)\n"
-         "  --room-seed S       the first room seed; the rooms are S, S+1, ... (default 42). A room\n"
-         "                      seed is the room's whole randomness: world, field and spawn\n"
-         "  --spawn-seed S      the old name of --room-seed\n"
+         "                      (default 3; D130): room 42, the base world, and N - 1 drawn from\n"
+         "                      1..128 (never 42, never repeated) by --seed, once per search (D135)\n"
+         "  --rooms S1,S2,...   the rooms explicitly, in this order (tests, reproduction; overrides\n"
+         "                      --seeds). A room seed is the room's whole randomness: world, field\n"
+         "                      and spawn\n"
          "  --terrain-seed S    the tank's terrain for every room (default 42); 'room': each\n"
          "                      room on its own seed's terrain (depth and shore differ too)\n"
+         "  --entropy-rate X    the world's entropy rate in every room, in (0, 1) (default 0.03,\n"
+         "                      D138): a per-world setting, recorded in state.txt (a resume at\n"
+         "                      another rate is refused)\n"
          "  --eta-c X, --eta-m X, --p-cross X, --p-mut X   NSGA-II operator parameters\n"
          "  --write-gene-list PATH   write the draft gene list of the seed genome and exit\n"
-         "  --measure           evaluate the seed genome once (every room) and print the cost\n"
+         "  --measure           evaluate the seed genome once (every room) and print the cost;\n"
+         "                      the rooms as a search's (--seed, --seeds, --rooms)\n"
          "  --csv PREFIX        with --measure: write PREFIX_room<S>_life1.csv and _life2.csv\n";
 }
 
@@ -64,8 +74,6 @@ int main(int argc, char** argv) {
   std::string writeGeneList;
   std::string csvPrefix;
   bool measure = false;
-  int roomCount = 3;
-  std::uint64_t firstRoom = 42;
   try {
     for (int i = 1; i < argc; ++i) {
       const std::string arg = argv[i];
@@ -94,6 +102,11 @@ int main(int argc, char** argv) {
         genomePath = value();
       } else if (arg == "--genes") {
         genesPath = value();
+      } else if (arg == "--supply") {
+        options.stage1.supply = std::stof(value());
+        if (!(options.stage1.supply >= 0.0f)) {
+          throw std::runtime_error("--supply must be 0 or more");
+        }
       } else if (arg == "--ticks1") {
         options.stage1.life1Ticks = std::stoull(value());
       } else if (arg == "--ticks2") {
@@ -103,9 +116,25 @@ int main(int argc, char** argv) {
       } else if (arg == "--feed-off") {
         options.stage1.life2Schedule.offTicks = std::stoi(value());
       } else if (arg == "--seeds") {
-        roomCount = std::stoi(value());
-        if (roomCount < 1) {
-          throw std::runtime_error("--seeds must be at least 1");
+        options.stage1.roomCount = std::stoi(value());
+        if (options.stage1.roomCount < 1 ||
+            options.stage1.roomCount > static_cast<int>(h::kDrawnRoomSeedMax)) {
+          throw std::runtime_error("--seeds must be 1.." + std::to_string(h::kDrawnRoomSeedMax));
+        }
+      } else if (arg == "--rooms") {
+        const std::string list = value();
+        options.stage1.roomSeeds.clear();
+        std::size_t at = 0;
+        while (at <= list.size()) {
+          const std::size_t comma = std::min(list.find(',', at), list.size());
+          const std::uint64_t room = std::stoull(list.substr(at, comma - at));
+          for (const std::uint64_t r : options.stage1.roomSeeds) {
+            if (r == room) {
+              throw std::runtime_error("--rooms: room " + std::to_string(room) + " is repeated");
+            }
+          }
+          options.stage1.roomSeeds.push_back(room);
+          at = comma + 1;
         }
       } else if (arg == "--terrain-seed") {
         const std::string v = value();
@@ -116,7 +145,10 @@ int main(int argc, char** argv) {
           options.stage1.terrainSeed = std::stoull(v);
         }
       } else if (arg == "--room-seed" || arg == "--spawn-seed") {
-        firstRoom = std::stoull(value());
+        throw std::runtime_error(arg + " was retired by D135: room 42 is the base room and the "
+                                 "others are drawn from --seed; give rooms with --rooms");
+      } else if (arg == "--entropy-rate") {
+        options.stage1.entropyRate = evolab::parseEntropyRate(value());
       } else if (arg == "--eta-c") {
         options.nsga.etaCrossover = std::stod(value());
       } else if (arg == "--eta-m") {
@@ -140,7 +172,9 @@ int main(int argc, char** argv) {
     printUsage();
     return 2;
   }
-  options.stage1.roomSeeds = h::defaultRoomSeeds(roomCount, firstRoom);
+  // D135: the rooms, resolved once (drawn from --seed unless --rooms gave them).
+  const bool roomsGiven = !options.stage1.roomSeeds.empty();
+  options.stage1.roomSeeds = options.stage1.roomsFor(options.seed);
 
   evolab::Genome seed;
   std::string error;
@@ -159,7 +193,8 @@ int main(int argc, char** argv) {
         "Stage-1 gene list (D106), a DRAFT for Paul to prune: every heritable value of the seed "
         "genome, walked as law 3's census walks it, with its seed, its copy rule, a proposed "
         "search range and whether stage 1 searches it. Written by evo-lab-search "
-        "--write-gene-list; the search reads path, searchable and range.");
+        "--write-gene-list; the search reads path, searchable and range.",
+        options.stage1.entropyRate);
     int searchable = 0;
     for (const h::GeneEntry& g : genes) {
       searchable += g.searchable ? 1 : 0;
@@ -170,6 +205,13 @@ int main(int argc, char** argv) {
   }
 
   if (measure) {
+    std::cout << "rooms";
+    for (const std::uint64_t r : options.stage1.roomSeeds) {
+      std::cout << ' ' << r;
+    }
+    std::cout << (roomsGiven ? " (given)" : " (42 and drawn from seed " +
+                                                std::to_string(options.seed) + ", D135)")
+              << ", entropy rate " << options.stage1.entropyRate << '\n';
     const h::Stage1Evaluation e = h::evaluateStage1(seed, options.stage1, csvPrefix);
     for (const h::Stage1Room& r : e.rooms) {
       std::cout << "=== room " << r.roomSeed << "\nlife 1 (" << options.stage1.life1Ticks
@@ -211,10 +253,12 @@ int main(int argc, char** argv) {
   for (const std::uint64_t r : options.stage1.roomSeeds) {
     std::cout << ' ' << r;
   }
+  std::cout << (roomsGiven ? " (given)" : " (42 and drawn, D135)");
   std::cout << " on terrain "
             << (options.stage1.terrainFromRoom ? std::string("of each room")
                                                : std::to_string(options.stage1.terrainSeed))
-            << ", out " << options.outDir << std::endl;
+            << ", entropy rate " << options.stage1.entropyRate << ", out " << options.outDir
+            << std::endl;
   options.log = &std::cout;
   try {
     if (!h::runSeedSearch(seed, space, options, &error)) {

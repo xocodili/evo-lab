@@ -42,7 +42,10 @@
 // (same order, same ids); a Genome where they disagree is refused by the writer.
 //
 // The reader is strict: every key must be present, no unknown key, no duplicate key, every value
-// of its type and range; anything else is an error naming the path.
+// of its type and range; anything else is an error naming the path. One exception (D148,
+// 2026-11-30): a locus component (or the placenta's cell) may leave out "selfWeight", which then
+// loads as its seed 0, so files written before the gene existed load and behave as before (no
+// format bump: the writer always writes it, and a written file round-trips bit for bit).
 //
 // Law 3 (the genome census) covers this file: the writer and the reader unpack every Genome struct
 // with a structured binding of its exact field count, so a field added to the Genome does not

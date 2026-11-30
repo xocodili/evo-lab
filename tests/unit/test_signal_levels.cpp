@@ -46,7 +46,7 @@ constexpr double kSigmas = 5.0;  // every statistical bound is 5 sigma
 
 evolab::EnergonConfig noSunfall() {
   evolab::EnergonConfig config;
-  config.spawnRateMax = 0.0f;
+  config.supply = 0.0f;
   return config;
 }
 
@@ -99,7 +99,7 @@ MeanPaid meanChangePaid(const evolab::Organism& o, std::uint32_t id, double expe
     evolab::Organism copy = o;
     evolab::Rng rng(static_cast<std::uint64_t>(k) + 1);
     const std::int64_t before = evolab::stem::organismEnergy(copy);
-    evolab::stem::payUpkeep(copy, field, rng);
+    evolab::stem::payUpkeep(copy, field, evolab::kEntropyRate, rng);
     sum += static_cast<double>(copy.findNode(id)->changeCostPaidTotal);
     out.ledgerOff += evolab::stem::ledgerImbalancedNodes(copy);
     // Everything paid is heat: the organism's energy (stores + heat + releases) is unchanged.
@@ -188,7 +188,7 @@ TEST_CASE("signals 2: the 3% signal loss: a delivered level moves one level with
     long up = 0;
     long bigger = 0;
     for (int k = 0; k < kDraws; ++k) {
-      const std::uint8_t out = evolab::jitterSignalLevel(level, rng);
+      const std::uint8_t out = evolab::jitterSignalLevel(level, evolab::kEntropyRate, rng);
       if (out != level) {
         ++events;
         up += out > level ? 1 : 0;
@@ -221,7 +221,7 @@ TEST_CASE("signals 2: the 3% signal loss: a delivered level moves one level with
   evolab::Rng rng(7);
   for (int k = 0; k < kDraws; ++k) {
     evolab::NeuralAxon axon;
-    evolab::transmitSignalLevel(axon, 40, 1, rng);
+    evolab::transmitSignalLevel(axon, 40, 1, evolab::kEntropyRate, rng);
     CHECK(axon.lastSentByte == 40);
     moved += axon.lastReceived.byte != 40 ? 1 : 0;
   }
@@ -251,11 +251,12 @@ TEST_CASE("signals 3: a level change costs 0.03 per bit flipped: 0->63 and 31->3
     cell.stemStateFuelWeight = 1.0f;
     cell.lastEmittedByte = c.from;
     evolab::Rng emitRng(3);
-    evolab::stem::emitSignals(o, 1, emitRng);
+    evolab::stem::emitSignals(o, 1, evolab::kEntropyRate, emitRng);
     REQUIRE(cell.lastEmittedByte == c.to);
     CHECK(cell.levelBitsFlipped == c.bits);
     const double expected = c.bits * static_cast<double>(evolab::kEntropyRate);
-    CHECK(std::abs(evolab::stem::changeCostThisTick(cell) - expected) < 1.0e-6);
+    CHECK(std::abs(evolab::stem::changeCostThisTick(cell, evolab::kEntropyRate) - expected) <
+          1.0e-6);
     const MeanPaid paid = meanChangePaid(o, 1, expected, kTrials);
     std::cout << "[signals 3] " << static_cast<int>(c.from) << " -> " << static_cast<int>(c.to)
               << ": mean paid " << paid.mean << " (expected " << expected << " +- "
@@ -264,7 +265,7 @@ TEST_CASE("signals 3: a level change costs 0.03 per bit flipped: 0->63 and 31->3
     CHECK(paid.ledgerOff == 0);
     CHECK(paid.driftOff == 0);
     // Emitting the same level again flips nothing.
-    evolab::stem::emitSignals(o, 2, emitRng);
+    evolab::stem::emitSignals(o, 2, evolab::kEntropyRate, emitRng);
     CHECK(cell.levelBitsFlipped == 0);
   }
   // Unpaid, it is debt: a cell with nothing in store owes it (with its basal).
@@ -279,8 +280,8 @@ TEST_CASE("signals 3: a level change costs 0.03 per bit flipped: 0->63 and 31->3
     b.findNode(1)->levelBitsFlipped = 0;
     evolab::Rng ra(static_cast<std::uint64_t>(k) + 1);
     evolab::Rng rb(static_cast<std::uint64_t>(k) + 1);
-    evolab::stem::payUpkeep(a, field, ra);
-    evolab::stem::payUpkeep(b, field, rb);
+    evolab::stem::payUpkeep(a, field, evolab::kEntropyRate, ra);
+    evolab::stem::payUpkeep(b, field, evolab::kEntropyRate, rb);
     debt += a.findNode(1)->debtBytes;
     basalOnly += b.findNode(1)->debtBytes;
   }
@@ -330,7 +331,7 @@ TEST_CASE("signals 4: a template switch costs 0.03 per valve bit it flips (popco
   o.findNeuralAxon(2, 1)->lastReceived = {60, true, 7};
   evolab::Rng rng(1);
   evolab::Organism switched = o;
-  evolab::stem::push(switched, 7, rng);
+  evolab::stem::push(switched, 7, evolab::kEntropyRate, rng);
   REQUIRE(switched.findNode(1)->lastTemplate == 1);
   CHECK(switched.findNode(1)->valveBitsFlipped == 19);
   CHECK(switched.findNode(2)->valveBitsFlipped == 0);  // an empty register routes nothing
@@ -343,7 +344,7 @@ TEST_CASE("signals 4: a template switch costs 0.03 per valve bit it flips (popco
   CHECK(paid.driftOff == 0);
   // The same winner on the next tick: no valve changes.
   evolab::Organism again = switched;
-  evolab::stem::push(again, 8, rng);
+  evolab::stem::push(again, 8, evolab::kEntropyRate, rng);
   REQUIRE(again.findNode(1)->lastTemplate == 1);
   CHECK(again.findNode(1)->valveBitsFlipped == 0);
 }
@@ -376,16 +377,16 @@ TEST_CASE("signals 5: a steady cell pays nothing beyond its rent, though the los
   int flips = 0;
   for (std::uint64_t t = 1; t <= 2000; ++t) {
     evolab::Rng rng(1000 + t);
-    evolab::stem::emitSignals(o, t, rng);
+    evolab::stem::emitSignals(o, t, evolab::kEntropyRate, rng);
     jittered += o.findNeuralAxon(2, 1)->lastReceived.byte != 0 ? 1 : 0;
-    evolab::stem::push(o, t, rng);
+    evolab::stem::push(o, t, evolab::kEntropyRate, rng);
     flips += o.findNode(1)->lastTemplate != 0 ? 1 : 0;
     if (t > 1) {
       CHECK(o.findNode(1)->levelBitsFlipped == 0);
       CHECK(o.findNode(1)->valveBitsFlipped == 0);
     }
     const std::uint64_t before = o.findNode(1)->changeCostPaidTotal;
-    evolab::stem::payUpkeep(o, field, rng);
+    evolab::stem::payUpkeep(o, field, evolab::kEntropyRate, rng);
     (t == 1 ? paidFirst : paidAfterFirst) += o.findNode(1)->changeCostPaidTotal - before;
   }
   std::cout << "[signals 5] 2,000 steady ticks: " << jittered
@@ -462,8 +463,9 @@ TEST_CASE("signals 6: gen-0 register behaviour is unchanged by the rescale: on t
   REQUIRE(c != nullptr);
   const evolab::EnergyRegister& reg = c->energyRegister;
   REQUIRE(reg.templates.size() == 2u);
-  // The mapping: every expected value and width is the old one times 9; drives are the old ones
-  // rounded to their levels (D116; the spawn jitter makes the same draws).
+  // The mapping: every expected value and width is the old one times 9; drives are the seeds'
+  // levels, within the spawn jitter's one level (D116; fx 2026-11-30: the spawn jitter is the
+  // copy's, one level at the dial, where it was the old x 1 +- 3% of the old drives, rounded).
   for (std::size_t k = 0; k < 9; ++k) {
     CHECK(std::abs(reg.templates[0].expected[k] - 9.0f * oldHungryExpected[k]) < 1.0e-4f);
     CHECK(std::abs(reg.templates[1].expected[k] - 9.0f * oldFullExpected[k]) < 1.0e-4f);
@@ -471,8 +473,9 @@ TEST_CASE("signals 6: gen-0 register behaviour is unchanged by the rescale: on t
   CHECK(std::abs(reg.templates[0].width - 9.0f * oldHungryWidth) < 1.0e-4f);
   CHECK(std::abs(reg.templates[1].width - 9.0f * oldFullWidth) < 1.0e-4f);
   for (std::size_t s = 0; s < 8; ++s) {
-    CHECK(reg.templates[0].drive[s] == evolab::valveLevel(oldHungryDrive[s]));
-    CHECK(reg.templates[1].drive[s] == 0);
+    const int seedLevel = evolab::valveLevel(oldHungryDrive[s] > 0.0f ? 1.0f : 0.0f);
+    CHECK(std::abs(static_cast<int>(reg.templates[0].drive[s]) - seedLevel) <= 1);
+    CHECK(reg.templates[1].drive[s] <= 1);
   }
   // Every recorded pattern, each old level b read as the new level 9b.
   int same = 0;

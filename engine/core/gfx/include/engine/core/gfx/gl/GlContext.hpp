@@ -65,7 +65,6 @@ constexpr unsigned kFalse = 0;
 constexpr unsigned kTriangles = 0x0004;
 constexpr unsigned kTriangleFan = 0x0006;
 constexpr unsigned kLines = 0x0001;
-constexpr unsigned kPoints = 0x0000;
 constexpr unsigned kUnsignedInt = 0x1405;
 constexpr unsigned kColorBufferBit = 0x00004000;
 constexpr unsigned kDepthBufferBit = 0x00000100;
@@ -80,7 +79,6 @@ constexpr unsigned kTexture0 = 0x84C0;
 constexpr unsigned kLinear = 0x2601;
 constexpr unsigned kTextureMinFilter = 0x2801;
 constexpr unsigned kTextureMagFilter = 0x2800;
-constexpr unsigned kProgramPointSize = 0x8642;
 }  // namespace GlEnum
 
 bool loadGlContext();

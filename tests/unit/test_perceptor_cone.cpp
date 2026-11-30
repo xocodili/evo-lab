@@ -61,7 +61,7 @@ evolab::TideConfig stillWater() {
 
 evolab::EnergonConfig noSunfall() {
   evolab::EnergonConfig config;
-  config.spawnRateMax = 0.0f;
+  config.supply = 0.0f;
   return config;
 }
 
@@ -246,7 +246,7 @@ TEST_CASE("perceptor 2: the gen-0 seeds: a quarter disc at taste's price, toward
           "[perceptor][part][gate1]") {
   using namespace evolab;
   using engine::core::kinematics::normalizeAngle;
-  const float r = kChaosJitterRate;
+  const float r = chaosJitterRate(kEntropyRate);
   const float tasteSeed = kCell * kStemTasteRadiusSeedFactor;  // 0.84
 
   // The derived seeds: range = taste seed radius x sqrt(pi / h) = 2 x 0.84 at h = pi/4.
@@ -399,7 +399,7 @@ TEST_CASE("perceptor 3: every sense pays the same price per area, as upkeep, led
       const std::uint64_t heat = o.ledgerEntropy;
       Rng rng(11);
       for (int t = 0; t < kTicks; ++t) {
-        stem::payUpkeep(o, room.energon, rng);
+        stem::payUpkeep(o, room.energon, evolab::kEntropyRate, rng);
         REQUIRE(stem::ledgerImbalancedNodes(o) == 0);
       }
       const SkeletonNode& p = *o.findNode(kCampPerceptorId);
@@ -426,7 +426,7 @@ TEST_CASE("perceptor 3: every sense pays the same price per area, as upkeep, led
     stem::spendFromCell(o, p, static_cast<std::uint32_t>(p.store.size()));
     REQUIRE(p.store.empty());
     Rng rng(5);
-    stem::payUpkeep(o, room.energon, rng);
+    stem::payUpkeep(o, room.energon, evolab::kEntropyRate, rng);
     CHECK(p.debtBytes >= kStemCellBasalCostPerTick + 4u);
     CHECK(stem::ledgerImbalancedNodes(o) == 0);
   }
@@ -447,7 +447,7 @@ TEST_CASE("perceptor 3: every sense pays the same price per area, as upkeep, led
     int ticks = 0;
     for (int t = 0; t < 300 && room.camper().alive; ++t) {
       room.world.tick();
-      room.energon.tick(room.world, 1.0f, kCell, kHeight, 1);
+      room.energon.tick(room.world, 1.0f, kCell, kHeight);
       room.population.tick(room.world, room.energon, kCell, kHeight, 1.0f);
       const Organism* c = room.population.findById(room.camperId);
       if (c == nullptr) {
@@ -516,7 +516,7 @@ TEST_CASE("perceptor 4: the cone genes round-trip, exactly without entropy, jitt
   }
 
   SECTION("entropy on: direction additive, half-angle and range multiplicative, guarded") {
-    const float r = kChaosJitterRate;
+    const float r = chaosJitterRate(kEntropyRate);
     int varied[3] = {0, 0, 0};
     int outOfBounds = 0;
     for (int i = 0; i < 200; ++i) {
