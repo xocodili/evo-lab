@@ -23,12 +23,16 @@ namespace fs = std::filesystem;
 
 std::vector<Stage1Evaluation> evaluateBatch(const std::vector<Genome>& genomes,
                                             const Stage1Params& params, int threads) {
-  // One job per (genome, room), so the rooms of one genome run in parallel too; each job is its
-  // own clean room, so the results do not depend on the threads or the order.
+  // One job per (genome, room, rate), so the rooms and rates of one genome run in parallel too;
+  // each job is its own clean room, so the results do not depend on the threads or the order.
   if (params.roomSeeds.empty()) {
     throw std::invalid_argument("evaluateBatch: no rooms (resolve them: Stage1Params::roomsFor)");
   }
-  const std::size_t rooms = params.roomSeeds.size();
+  if (params.entropyRates.empty()) {
+    throw std::invalid_argument("evaluateBatch: no entropy rates");
+  }
+  const std::size_t rates = params.entropyRates.size();
+  const std::size_t rooms = params.roomSeeds.size() * rates;  // entries: rooms x rates
   std::vector<Stage1Evaluation> results(genomes.size());
   for (Stage1Evaluation& e : results) {
     e.rooms.resize(rooms);
@@ -48,7 +52,8 @@ std::vector<Stage1Evaluation> evaluateBatch(const std::vector<Genome>& genomes,
       const std::size_t k = j % rooms;
       try {
         const auto start = std::chrono::steady_clock::now();
-        results[i].rooms[k] = evaluateStage1Room(genomes[i], params, params.roomSeeds[k]);
+        results[i].rooms[k] = evaluateStage1Room(genomes[i], params, params.roomSeeds[k / rates],
+                                                 params.entropyRates[k % rates]);
         jobMs[j] = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() -
                                                              start)
                        .count();
@@ -110,6 +115,11 @@ std::vector<std::pair<std::string, std::string>> searchSettings(const Genome& se
     std::snprintf(buf, sizeof buf, "%.9g", static_cast<double>(v));
     return std::string(buf);
   };
+  // The rates (D152), each exactly, in order.
+  std::string rates;
+  for (std::size_t k = 0; k < o.stage1.entropyRates.size(); ++k) {
+    rates += (k == 0 ? "" : ",") + exactFloatText(o.stage1.entropyRates[k]);
+  }
   // The rooms as the search runs them (D135: drawn from the search's seed unless given).
   const std::vector<std::uint64_t> rooms = o.stage1.roomsFor(o.seed);
   std::string seeds;
@@ -124,7 +134,8 @@ std::vector<std::pair<std::string, std::string>> searchSettings(const Genome& se
     genes += g.path + buf;
   }
   return {
-      {"score_rule", "D130"},
+      // D137's trend score (D152): a state scored by D130's endpoint rule is another search.
+      {"score_rule", "D137"},
       {"room_seeds", seeds},
       {"terrain", o.stage1.terrainFromRoom ? std::string("room")
                                            : std::to_string(o.stage1.terrainSeed)},
@@ -137,8 +148,8 @@ std::vector<std::pair<std::string, std::string>> searchSettings(const Genome& se
       {"feed_offset", std::to_string(o.stage1.life2Schedule.offset)},
       {"block_budding", o.stage1.blockBudding ? "1" : "0"},
       {"supply", exactText(o.stage1.supply)},
-      // The world's entropy rate (D138): a resume at another rate is another search.
-      {"entropy_rate", exactFloatText(o.stage1.entropyRate)},
+      // The world's entropy rates (D138, D152): a resume at another set is another search.
+      {"entropy_rates", rates},
       {"eta_c", exactText(o.nsga.etaCrossover)},
       {"eta_m", exactText(o.nsga.etaMutation)},
       {"p_cross", exactText(o.nsga.crossoverProbability)},
@@ -181,33 +192,39 @@ std::string genName(int g) {
 }
 
 // The columns of a search CSV: the leading fields, the genes, then the breakdown (opaque on
-// resume): the worst rooms, then per room (s<seed>_...) both scores and the per-cell breakdown of
-// both rungs and the laws, then the laws over every room and the wall time (last).
+// resume): the worst rooms and their rates, then per room and rate (s<seed>_e<rate>_...) both
+// scores and the per-cell breakdown of both rungs and the laws, then the laws over every room and
+// the wall time (last).
 struct Layout {
   std::vector<std::string> genePaths;
   std::vector<std::pair<std::uint32_t, NeuronType>> cells;  // the seed's loci
   std::vector<std::uint64_t> rooms;
+  std::vector<float> rates;
 
   std::string header() const {
     std::string h = "gen,id,parent_a,parent_b,born,rank,crowding,flagged,life1,life2";
     for (const std::string& p : genePaths) {
       h += "," + p;
     }
-    h += ",life1_worst_room,life2_worst_room";
+    h += ",life1_worst_room,life1_worst_rate,life2_worst_room,life2_worst_rate";
     for (const std::uint64_t seed : rooms) {
-      const std::string S = "s" + std::to_string(seed) + "_";
-      h += "," + S + "life1," + S + "life2";
-      for (const char* life : {"l1", "l2"}) {
-        const std::string L = S + life;
-        h += "," + L + "_regulated," + L + "_worst," + L + "_window_first," + L + "_window_last";
-        for (const auto& [id, type] : cells) {
-          const std::string c = L + "_" + std::to_string(id) + letterOf(type);
-          h += "," + c + "_score," + c + "_regulated," + c + "_alive," + c + "_debt_ticks," + c +
-               "_starved_ticks," + c + "_net_income," + c + "_inflow," + c + "_outflow," + c +
-               "_rent," + c + "_rent_share," + c + "_min_store," + c + "_mean_store";
+      for (const float rate : rates) {
+        const std::string S = "s" + std::to_string(seed) + "_e" + entropyRateLabel(rate) + "_";
+        h += "," + S + "life1," + S + "life2";
+        for (const char* life : {"l1", "l2"}) {
+          const std::string L = S + life;
+          h += "," + L + "_regulated," + L + "_worst," + L + "_window_first," + L + "_window_last";
+          for (const auto& [id, type] : cells) {
+            const std::string c = L + "_" + std::to_string(id) + letterOf(type);
+            h += "," + c + "_score," + c + "_regulated," + c + "_alive," + c + "_debt_ticks," + c +
+                 "_starved_ticks," + c + "_net_income," + c + "_inflow," + c + "_outflow," + c +
+                 "_rent," + c + "_rent_share," + c + "_min_store," + c + "_mean_store," + c +
+                 "_fit_start," + c + "_fit_end," + c + "_slope," + c + "_ticks_to_death," + c +
+                 "_trend";
+          }
         }
+        h += "," + S + "audit_bad_ticks," + S + "ledger_bad_cell_ticks," + S + "sac_byte_ticks";
       }
-      h += "," + S + "audit_bad_ticks," + S + "ledger_bad_cell_ticks," + S + "sac_byte_ticks";
     }
     h += ",audit_bad_ticks,ledger_bad_cell_ticks,sac_byte_ticks,eval_ms";
     return h;
@@ -216,7 +233,9 @@ struct Layout {
   std::string breakdown(const Stage1Evaluation& e) const {
     std::string out;
     const auto seedOf = [&](std::size_t k) {
-      return k < e.rooms.size() ? std::to_string(e.rooms[k].roomSeed) : std::string();
+      return k < e.rooms.size() ? std::to_string(e.rooms[k].roomSeed) + "," +
+                                      entropyRateLabel(e.rooms[k].entropyRate)
+                                : std::string(",");
     };
     out += "," + seedOf(e.life1WorstRoom) + "," + seedOf(e.life2WorstRoom);
     for (const Stage1Room& room : e.rooms) {
@@ -232,7 +251,7 @@ struct Layout {
             }
           }
           if (c == nullptr) {
-            out += ",,,,,,,,,,,,";
+            out += ",,,,,,,,,,,,,,,,,";
             continue;
           }
           out += "," + num(c->score) + "," + (c->regulated ? "1" : "0") + "," +
@@ -241,7 +260,10 @@ struct Layout {
                  std::to_string(c->netIncome) + "," + std::to_string(c->inflow) + "," +
                  std::to_string(c->outflow) + "," + std::to_string(c->rent) + "," +
                  num(c->rentShare) + "," + std::to_string(c->minStore) + "," +
-                 num(c->meanStore);
+                 num(c->meanStore) + "," + num(c->fitStart) + "," + num(c->fitEnd) + "," +
+                 num(c->slope) + "," +
+                 (std::isinf(c->ticksToDeath) ? std::string("inf") : num(c->ticksToDeath)) +
+                 "," + num(c->trendTerm);
         }
       }
       out += "," + std::to_string(room.auditBadTicks) + "," +
@@ -412,14 +434,22 @@ bool runSeedSearch(const Genome& seed, const SearchSpace& space, const SearchOpt
     layout.cells.emplace_back(s.nodeId, s.type);
   }
   layout.rooms = o.stage1.roomSeeds;
+  layout.rates = o.stage1.entropyRates;
   if (layout.rooms.empty()) {
     return fail("no room seeds");
+  }
+  if (layout.rates.empty()) {
+    return fail("no entropy rates");
   }
   const std::vector<std::pair<std::string, std::string>> settings =
       searchSettings(seed, space, o);
   std::string layoutRooms;
   for (const std::uint64_t r : layout.rooms) {
     layoutRooms += (layoutRooms.empty() ? "" : ",") + std::to_string(r);
+  }
+  layoutRooms += " at entropy rates";
+  for (std::size_t k = 0; k < layout.rates.size(); ++k) {
+    layoutRooms += (k == 0 ? " " : ",") + entropyRateLabel(layout.rates[k]);
   }
   nsga2::Bounds bounds;
   std::vector<float> seedGenes;

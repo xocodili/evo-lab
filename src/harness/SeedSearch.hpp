@@ -7,8 +7,11 @@
 // seed for every individual: common random numbers, so a score is a function of the genome); the
 // evaluations of a generation run in parallel on std::thread. The rooms (D135) are resolved once
 // per search: Stage1Params::roomSeeds if given, else room 42 plus roomCount - 1 drawn from the
-// search's seed (drawRoomSeeds); they are recorded in state.txt (room_seeds) and name the per-room
-// CSV columns (s<seed>_...), and a resume must give the same rooms.
+// search's seed (drawRoomSeeds). Every room runs at each entropy rate (D152, D153: by default the
+// world's rate and twice it; Stage1Params::entropyRates) and each objective is the worst over rooms x
+// rates (D137's trend score). Rooms and rates are recorded in state.txt (room_seeds,
+// entropy_rates, score_rule) and name the per-room CSV columns (s<seed>_e<rate>_...), and a resume
+// must give the same rooms and rates.
 //
 // Output, per generation g, in <out>/gen-<gggg>/:
 //   evaluated.csv   every individual evaluated in the generation (gen 0: the first population;

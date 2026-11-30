@@ -424,6 +424,31 @@ void stepCampBodyDynamics(Organism& organism, const engine::core::kinematics::Ki
   // No joint muscle (retired with D60/D77): bones contract instead, through their lengths.
   const std::vector<engine::core::kinematics::MuscleCommand> muscles;
 
+  // Every bone holds its rest angle by its fibres (D156): before the step poses the body from its
+  // joint state, each joint's bend from its rest (bind) angle creeps back by the world's entropy
+  // rate per axon across that bone. The step's length solve and collision then act as before.
+  {
+    std::unordered_map<std::uint64_t, int> fibres;
+    const auto key = [](std::uint32_t a, std::uint32_t b) {
+      return (static_cast<std::uint64_t>(std::min(a, b)) << 32) | std::max(a, b);
+    };
+    for (const SkeletonLink& link : organism.skeletonLinks()) {
+      fibres[key(link.parentNodeId, link.childNodeId)] = link.axonCount;
+    }
+    const float rate = world.entropyRate();
+    for (std::size_t j = 0; j < skeleton.jointCount(); ++j) {
+      const engine::core::kinematics::KinematicSkeleton::Joint& joint = skeleton.joint(j);
+      if (joint.parentIndex < 0 || j >= organism.bodyDynamics.jointYawDelta.size()) {
+        continue;
+      }
+      const std::uint32_t parentId =
+          skeleton.joint(static_cast<std::size_t>(joint.parentIndex)).nodeId;
+      const auto it = fibres.find(key(parentId, joint.nodeId));
+      const int n = it != fibres.end() ? it->second : 0;
+      organism.bodyDynamics.jointYawDelta[j] *= jointBendKeptPerTick(n, rate);
+    }
+  }
+
   // The impulses of this step: every flagellum's thrust queued by the emission phase (D74), and
   // a single impulse a test may set directly (pendingImpulse*).
   std::vector<Organism::QueuedImpulse> impulses = organism.queuedImpulses;

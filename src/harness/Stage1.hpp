@@ -3,13 +3,14 @@
 // Stage 1 of the seed search (D106, homeostasis): the lone clean-room body, budding blocked by the
 // bud-off fixture, fed every tick (life 1, cornucopia) and on a schedule (life 2, intermittent
 // feeding). One score per rung, a scalar in [0, 1] with its per-cell breakdown, built on the
-// regulation rule (LifeObjectives.hpp, rung1Regulation); the life tests and evo-lab-search both
-// call these.
+// regulation rule (LifeObjectives.hpp, rung1Regulation: D137's trend score); the life tests and
+// evo-lab-search both call these.
 //
-// Several rooms (D130 (1)): an evaluation runs the genome in one clean room per room seed (the
-// whole of the room's randomness on the same tank, CleanRoom.hpp), and each objective is the worst (the minimum)
-// of that rung's score over the rooms. The room seeds are fixed for a search, so a genome's score
-// is a function of the genome alone.
+// Several rooms (D130 (1)) at two entropy rates (D152): an evaluation runs the genome in one clean
+// room per room seed (the whole of the room's randomness on the same tank, CleanRoom.hpp) and per
+// entropy rate (the world's setting, D138: by default the world's 3% and 6%), and each objective
+// is the worst (the minimum) of that rung's score over rooms x rates. The room seeds and rates are
+// fixed for a search, so a genome's score is a function of the genome alone.
 //
 // Which rooms (D135, Paul 2026-11-29): room 42 is the base world and is always evaluated; the
 // others (default 2, so 3 in all) are drawn at random from 1..128, never 42 and never repeated,
@@ -24,7 +25,9 @@
 //           half of the run rounded down to whole feeding periods (at least one), so it covers
 //           whole cycles (2 days at the default);
 //   rooms: 42 and 2 drawn from 1..128 by the search's seed (D135; the life tests run room 42
-//   alone, the clean room data/genomes/gen0-kite.json was written from).
+//   alone, the clean room data/genomes/gen0-kite.json was written from);
+//   entropy rates: the world's (kEntropyRate, 0.03) and twice it (D152, D153; the life tests run
+//   the first).
 
 #include "harness/CleanRoom.hpp"
 #include "harness/FeedbagHarness.hpp"
@@ -74,10 +77,19 @@ struct Stage1Params {
   std::uint64_t terrainFor(std::uint64_t roomSeed) const {
     return terrainFromRoom ? roomSeed : terrainSeed;
   }
-  // The world's entropy rate in every room (D138): a per-world experimental setting, swept
-  // between searches (evo-lab-search --entropy-rate), never a gene; recorded in state.txt.
-  float entropyRate = kEntropyRate;
+  // The entropy rates every room is run at (D138: the world's setting; D152: the stage-1 search
+  // scores each kite at the world's rate and at a stress rate, and no further stress; D153: the
+  // stress is twice the world's rate, so it follows the world's setting). A search parameter Paul
+  // ruled, not a world constant; evo-lab-search --entropy-rate X (the world's: X and 2X), or
+  // --entropy-rates X1,... explicitly (one rate alone, for measures); recorded in state.txt. The
+  // first is the world's: the rate the life tests run at and the gene list is priced at.
+  static std::vector<float> worldAndStress(float worldRate) { return {worldRate, 2.0f * worldRate}; }
+  std::vector<float> entropyRates = worldAndStress(kEntropyRate);
+  float worldRate() const { return entropyRates.empty() ? kEntropyRate : entropyRates.front(); }
 };
+
+// A rate as it names a column or a file ("0.03"; %g: distinct for the rates a search takes).
+std::string entropyRateLabel(float rate);
 
 // The window of each rung over a run ending at `lastTick` that lasted `horizon` ticks.
 struct TickWindow {
@@ -94,15 +106,17 @@ RegulationScore life1Score(const LifeRun& run, std::uint64_t horizon);
 RegulationScore life2Score(const LifeRun& run, std::uint64_t horizon,
                            const FoodSchedule& schedule);
 
-// The runs of one rung in the room `roomSeed`: life 1 fed every tick (or the unfed control), life
-// 2 on its schedule.
+// The runs of one rung in the room `roomSeed` at the world's entropy rate `entropyRate` (D138):
+// life 1 fed every tick (or the unfed control), life 2 on its schedule.
 LifeRun runLife1(const Genome& genome, const Stage1Params& params, std::uint64_t roomSeed,
-                 bool fed = true);
-LifeRun runLife2(const Genome& genome, const Stage1Params& params, std::uint64_t roomSeed);
+                 float entropyRate, bool fed = true);
+LifeRun runLife2(const Genome& genome, const Stage1Params& params, std::uint64_t roomSeed,
+                 float entropyRate);
 
-// One room of a stage-1 evaluation: both runs' scores and the laws over them.
+// One room at one rate of a stage-1 evaluation: both runs' scores and the laws over them.
 struct Stage1Room {
   std::uint64_t roomSeed = 0;
+  float entropyRate = kEntropyRate;
   RegulationScore life1;
   RegulationScore life2;
   // The laws over both runs (every tick): world ledger drift and cell ledger imbalances.
@@ -114,10 +128,12 @@ struct Stage1Room {
 
 // One stage-1 evaluation: every room, and the two objectives (maximised).
 struct Stage1Evaluation {
-  std::vector<Stage1Room> rooms;  // in the order of Stage1Params::roomSeeds
-  double life1 = 0.0;  // objective 1: the lowest life-1 score over the rooms
-  double life2 = 0.0;  // objective 2: the lowest life-2 score over the rooms
-  std::size_t life1WorstRoom = 0;  // the room that gave it (the first, on a tie)
+  // Every room at every rate: room-major in the order of Stage1Params::roomSeeds, each room's rates
+  // in the order of Stage1Params::entropyRates (rooms[k * rates + j]).
+  std::vector<Stage1Room> rooms;
+  double life1 = 0.0;  // objective 1: the lowest life-1 score over rooms x rates
+  double life2 = 0.0;  // objective 2: the lowest life-2 score over rooms x rates
+  std::size_t life1WorstRoom = 0;  // the entry of `rooms` that gave it (the first, on a tie)
   std::size_t life2WorstRoom = 0;
   // The laws, summed over every room and both runs.
   std::uint64_t auditBadTicks = 0;
@@ -129,16 +145,17 @@ struct Stage1Evaluation {
   bool flagged() const { return auditBadTicks > 0 || ledgerBadCellTicks > 0 || sacByteTicks > 0; }
 };
 
-// The rooms' runs, gathered into an evaluation (objectives, worst rooms, law totals).
+// The rooms' runs, gathered into an evaluation (objectives, worst entries, law totals).
 void finishStage1(Stage1Evaluation& e);
 
-// One room: both runs and both scores. `life1Csv` / `life2Csv`: write the raw per-cell per-tick
-// series there (empty: do not write).
+// One room at one rate: both runs and both scores. `life1Csv` / `life2Csv`: write the raw
+// per-cell per-tick series there (empty: do not write).
 Stage1Room evaluateStage1Room(const Genome& genome, const Stage1Params& params,
-                              std::uint64_t roomSeed, const std::string& life1Csv = {},
-                              const std::string& life2Csv = {});
-// Every room in turn on this thread. `csvPrefix` non-empty: write <prefix>_room<seed>_life1.csv
-// and _life2.csv for each room.
+                              std::uint64_t roomSeed, float entropyRate,
+                              const std::string& life1Csv = {}, const std::string& life2Csv = {});
+// Every room at every rate in turn on this thread. `csvPrefix` non-empty: write
+// <prefix>_room<seed>_e<rate>_life1.csv and _life2.csv for each (entropyRateLabel). Refuses an
+// empty list of rooms or of rates.
 Stage1Evaluation evaluateStage1(const Genome& genome, const Stage1Params& params,
                                 const std::string& csvPrefix = {});
 

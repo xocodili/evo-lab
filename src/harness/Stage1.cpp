@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <stdexcept>
 
 namespace evolab::harness {
@@ -36,6 +37,12 @@ std::vector<std::uint64_t> drawRoomSeeds(int count, std::uint64_t searchSeed) {
     seeds.push_back(pool[k]);
   }
   return seeds;
+}
+
+std::string entropyRateLabel(float rate) {
+  char buf[32];
+  std::snprintf(buf, sizeof buf, "%g", static_cast<double>(rate));
+  return buf;
 }
 
 TickWindow life1Window(std::uint64_t lastTick, std::uint64_t horizon) {
@@ -74,18 +81,19 @@ RegulationScore life2Score(const LifeRun& run, std::uint64_t horizon,
 }
 
 LifeRun runLife1(const Genome& genome, const Stage1Params& params, std::uint64_t roomSeed,
-                 bool fed) {
+                 float entropyRate, bool fed) {
   LifeConfig config;
   config.horizonTicks = params.life1Ticks;
   config.fed = fed;
   config.blockBudding = params.blockBudding;
   config.roomSeed = roomSeed;
   config.terrainSeed = params.terrainFor(roomSeed);
-  config.entropyRate = params.entropyRate;
+  config.entropyRate = entropyRate;
   return runLife(genome, config);
 }
 
-LifeRun runLife2(const Genome& genome, const Stage1Params& params, std::uint64_t roomSeed) {
+LifeRun runLife2(const Genome& genome, const Stage1Params& params, std::uint64_t roomSeed,
+                 float entropyRate) {
   LifeConfig config;
   config.horizonTicks = params.life2Ticks;
   config.fed = true;
@@ -93,7 +101,7 @@ LifeRun runLife2(const Genome& genome, const Stage1Params& params, std::uint64_t
   config.blockBudding = params.blockBudding;
   config.roomSeed = roomSeed;
   config.terrainSeed = params.terrainFor(roomSeed);
-  config.entropyRate = params.entropyRate;
+  config.entropyRate = entropyRate;
   return runLife(genome, config);
 }
 
@@ -109,12 +117,13 @@ void addLaws(Stage1Room& room, const LifeRun& run) {
 }  // namespace
 
 Stage1Room evaluateStage1Room(const Genome& genome, const Stage1Params& params,
-                              std::uint64_t roomSeed, const std::string& life1Csv,
-                              const std::string& life2Csv) {
+                              std::uint64_t roomSeed, float entropyRate,
+                              const std::string& life1Csv, const std::string& life2Csv) {
   Stage1Room room;
   room.roomSeed = roomSeed;
+  room.entropyRate = entropyRate;
   {
-    const LifeRun run = runLife1(genome, params, roomSeed);
+    const LifeRun run = runLife1(genome, params, roomSeed, entropyRate);
     room.life1 = life1Score(run, params.life1Ticks);
     addLaws(room, run);
     if (!life1Csv.empty()) {
@@ -122,7 +131,7 @@ Stage1Room evaluateStage1Room(const Genome& genome, const Stage1Params& params,
     }
   }
   {
-    const LifeRun run = runLife2(genome, params, roomSeed);
+    const LifeRun run = runLife2(genome, params, roomSeed, entropyRate);
     room.life2 = life2Score(run, params.life2Ticks, params.life2Schedule);
     addLaws(room, run);
     if (!life2Csv.empty()) {
@@ -160,14 +169,20 @@ Stage1Evaluation evaluateStage1(const Genome& genome, const Stage1Params& params
   if (params.roomSeeds.empty()) {
     throw std::invalid_argument("evaluateStage1: no rooms (resolve them: Stage1Params::roomsFor)");
   }
+  if (params.entropyRates.empty()) {
+    throw std::invalid_argument("evaluateStage1: no entropy rates");
+  }
   const auto start = std::chrono::steady_clock::now();
   Stage1Evaluation e;
   for (const std::uint64_t seed : params.roomSeeds) {
-    const std::string stem =
-        csvPrefix.empty() ? std::string() : csvPrefix + "_room" + std::to_string(seed);
-    e.rooms.push_back(evaluateStage1Room(genome, params, seed,
-                                         stem.empty() ? stem : stem + "_life1.csv",
-                                         stem.empty() ? stem : stem + "_life2.csv"));
+    for (const float rate : params.entropyRates) {
+      const std::string stem = csvPrefix.empty() ? std::string()
+                                                 : csvPrefix + "_room" + std::to_string(seed) +
+                                                       "_e" + entropyRateLabel(rate);
+      e.rooms.push_back(evaluateStage1Room(genome, params, seed, rate,
+                                           stem.empty() ? stem : stem + "_life1.csv",
+                                           stem.empty() ? stem : stem + "_life2.csv"));
+    }
   }
   finishStage1(e);
   e.milliseconds = std::chrono::duration<double, std::milli>(

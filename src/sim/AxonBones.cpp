@@ -648,4 +648,12 @@ const std::vector<SkeletonLink>& Organism::bonePairs() const {
   return boneGraphPairs_;
 }
 
+float jointBendKeptPerTick(int fibres, float entropyRate) {
+  if (fibres <= 0) {
+    return 1.0f;  // no fibre across the joint holds nothing
+  }
+  const double keep = std::pow(1.0 - static_cast<double>(entropyRate), static_cast<double>(fibres));
+  return static_cast<float>(std::clamp(keep, 0.0, 1.0));
+}
+
 }  // namespace evolab

@@ -3,7 +3,7 @@
 //   evo-lab-search [--population N] [--generations G] [--threads T] [--seed S] [--out DIR]
 //                  [--resume DIR/gen-gggg] [--genome PATH] [--genes PATH]
 //                  [--supply X] [--ticks1 N] [--ticks2 N] [--feed-on N] [--feed-off N]
-//                  [--seeds N] [--rooms S1,S2,...] [--entropy-rate X]
+//                  [--seeds N] [--rooms S1,S2,...] [--entropy-rates X1,X2,... | --entropy-rate X]
 //   evo-lab-search --write-gene-list PATH [--genome PATH]   the draft gene list, then exit
 //   evo-lab-search --measure [--genome PATH] [--csv PREFIX] [--seed S] [--seeds N] [--rooms ...]
 //                                                  one evaluation, single thread
@@ -54,12 +54,16 @@ void printUsage() {
          "                      and spawn\n"
          "  --terrain-seed S    the tank's terrain for every room (default 42); 'room': each\n"
          "                      room on its own seed's terrain (depth and shore differ too)\n"
-         "  --entropy-rate X    the world's entropy rate in every room, in (0, 1) (default 0.03,\n"
-         "                      D138): a per-world setting, recorded in state.txt (a resume at\n"
-         "                      another rate is refused)\n"
+         "  --entropy-rate X    the world's entropy rate, in (0, 1) (default 0.03, D138): every\n"
+         "                      room runs at X and at twice X (D152, D153); each objective is the\n"
+         "                      worst over rooms x rates. Recorded in state.txt (a resume with\n"
+         "                      other rates is refused)\n"
+         "  --entropy-rates X1,X2,...  the rates explicitly, each in (0, 1), the first the world's\n"
+         "                      (one rate alone: a single-rate run, for measures)\n"
          "  --eta-c X, --eta-m X, --p-cross X, --p-mut X   NSGA-II operator parameters\n"
          "  --write-gene-list PATH   write the draft gene list of the seed genome and exit\n"
-         "  --measure           evaluate the seed genome once (every room) and print the cost;\n"
+         "  --measure           evaluate the seed genome once (every room at every rate) and\n"
+         "                      print the cost;\n"
          "                      the rooms as a search's (--seed, --seeds, --rooms)\n"
          "  --csv PREFIX        with --measure: write PREFIX_room<S>_life1.csv and _life2.csv\n";
 }
@@ -148,7 +152,25 @@ int main(int argc, char** argv) {
         throw std::runtime_error(arg + " was retired by D135: room 42 is the base room and the "
                                  "others are drawn from --seed; give rooms with --rooms");
       } else if (arg == "--entropy-rate") {
-        options.stage1.entropyRate = evolab::parseEntropyRate(value());
+        options.stage1.entropyRates =
+            h::Stage1Params::worldAndStress(evolab::parseEntropyRate(value()));
+      } else if (arg == "--entropy-rates") {
+        const std::string list = value();
+        options.stage1.entropyRates.clear();
+        std::size_t at = 0;
+        while (at <= list.size()) {
+          const std::size_t comma = std::min(list.find(',', at), list.size());
+          const float rate = evolab::parseEntropyRate(list.substr(at, comma - at));
+          for (const float r : options.stage1.entropyRates) {
+            // Equal labels would name two column sets alike (entropyRateLabel).
+            if (r == rate || h::entropyRateLabel(r) == h::entropyRateLabel(rate)) {
+              throw std::runtime_error("--entropy-rates: rate " + h::entropyRateLabel(rate) +
+                                       " is repeated");
+            }
+          }
+          options.stage1.entropyRates.push_back(rate);
+          at = comma + 1;
+        }
       } else if (arg == "--eta-c") {
         options.nsga.etaCrossover = std::stod(value());
       } else if (arg == "--eta-m") {
@@ -194,7 +216,7 @@ int main(int argc, char** argv) {
         "genome, walked as law 3's census walks it, with its seed, its copy rule, a proposed "
         "search range and whether stage 1 searches it. Written by evo-lab-search "
         "--write-gene-list; the search reads path, searchable and range.",
-        options.stage1.entropyRate);
+        options.stage1.worldRate());
     int searchable = 0;
     for (const h::GeneEntry& g : genes) {
       searchable += g.searchable ? 1 : 0;
@@ -211,22 +233,31 @@ int main(int argc, char** argv) {
     }
     std::cout << (roomsGiven ? " (given)" : " (42 and drawn from seed " +
                                                 std::to_string(options.seed) + ", D135)")
-              << ", entropy rate " << options.stage1.entropyRate << '\n';
+              << ", entropy rates";
+    for (const float r : options.stage1.entropyRates) {
+      std::cout << ' ' << h::entropyRateLabel(r);
+    }
+    std::cout << '\n';
     const h::Stage1Evaluation e = h::evaluateStage1(seed, options.stage1, csvPrefix);
     for (const h::Stage1Room& r : e.rooms) {
-      std::cout << "=== room " << r.roomSeed << "\nlife 1 (" << options.stage1.life1Ticks
+      const std::string at = "room " + std::to_string(r.roomSeed) + " at entropy rate " +
+                             h::entropyRateLabel(r.entropyRate);
+      std::cout << "=== " << at << "\nlife 1 (" << options.stage1.life1Ticks
                 << " ticks, fed every tick):\n"
                 << h::formatRegulation(r.life1) << "life 2 (" << options.stage1.life2Ticks
                 << " ticks, fed " << options.stage1.life2Schedule.onTicks << " on / "
                 << options.stage1.life2Schedule.offTicks << " off):\n"
-                << h::formatRegulation(r.life2) << "room " << r.roomSeed << ": life1 "
+                << h::formatRegulation(r.life2) << at << ": life1 "
                 << r.life1.score << ", life2 " << r.life2.score << "; audit drift on "
                 << r.auditBadTicks << " ticks, cell ledgers off on " << r.ledgerBadCellTicks
                 << " cell-ticks, sac byte-ticks " << r.sacByteTicks << "\n";
     }
-    std::cout << "objectives (worst over rooms): life1 " << e.life1 << " (room "
-              << e.rooms[e.life1WorstRoom].roomSeed << "), life2 " << e.life2 << " (room "
-              << e.rooms[e.life2WorstRoom].roomSeed << ")" << (e.flagged() ? "; FLAGGED" : "")
+    std::cout << "objectives (worst over rooms x rates): life1 " << e.life1 << " (room "
+              << e.rooms[e.life1WorstRoom].roomSeed << " at "
+              << h::entropyRateLabel(e.rooms[e.life1WorstRoom].entropyRate) << "), life2 "
+              << e.life2 << " (room " << e.rooms[e.life2WorstRoom].roomSeed << " at "
+              << h::entropyRateLabel(e.rooms[e.life2WorstRoom].entropyRate) << ")"
+              << (e.flagged() ? "; FLAGGED" : "")
               << "\ncost: " << e.ticks << " ticks in " << e.milliseconds << " ms ("
               << (e.ticks > 0 ? e.milliseconds / static_cast<double>(e.ticks) : 0.0)
               << " ms/tick), one thread\n";
@@ -257,7 +288,11 @@ int main(int argc, char** argv) {
   std::cout << " on terrain "
             << (options.stage1.terrainFromRoom ? std::string("of each room")
                                                : std::to_string(options.stage1.terrainSeed))
-            << ", entropy rate " << options.stage1.entropyRate << ", out " << options.outDir
+            << ", entropy rates";
+  for (const float r : options.stage1.entropyRates) {
+    std::cout << ' ' << h::entropyRateLabel(r);
+  }
+  std::cout << ", out " << options.outDir
             << std::endl;
   options.log = &std::cout;
   try {

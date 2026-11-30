@@ -6,6 +6,7 @@
 #include "sim/NeuralAxon.hpp"
 #include "sim/Organism.hpp"
 #include "sim/OrganismParthenogenesis.hpp"
+#include "sim/StemPhysics.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -71,7 +72,8 @@ void CellRecorder::baseline(const CellPopulation& population) {
   }
 }
 
-void CellRecorder::sample(const CellPopulation& population, std::uint64_t tick) {
+void CellRecorder::sample(const CellPopulation& population, std::uint64_t tick,
+                          float entropyRate) {
   const Organism* organism = population.findByLineage(organismId_);
   std::vector<bool> seen(cellIds_.size(), false);
   if (organism != nullptr) {
@@ -111,6 +113,10 @@ void CellRecorder::sample(const CellPopulation& population, std::uint64_t tick) 
       row.otherOut = now.otherOut - was.otherOut;
       row.discarded = now.discarded - was.discarded;
       row.debt = node.debtBytes;
+      // D134's death threshold, as payUpkeep reads it (StemPhysics.cpp): past it the cell dies.
+      row.deathDebt = row.alive ? std::max(0.0f, node.cellGraceGene) *
+                                      stem::cellUpkeepPerTick(*organism, node, entropyRate)
+                                : 0.0f;
       const std::size_t sockets = node.socketTypes.size();
       row.socketIn.assign(sockets, 0);
       row.socketOut.assign(sockets, 0);
@@ -154,7 +160,8 @@ void CellRecorder::sample(const CellPopulation& population, std::uint64_t tick) 
 bool CellRecorder::writeCsv(const std::string& path) const {
   std::ofstream out(path, std::ios::trunc);
   out << "tick,cell,cell_uid,type,alive,store,capacity,ingested,axon_in,axon_out,spent,register_upkeep,"
-         "sense_upkeep,change_upkeep,other_in,other_out,discarded,debt,in_by_socket,out_by_socket,"
+         "sense_upkeep,change_upkeep,other_in,other_out,discarded,debt,death_debt,in_by_socket,"
+         "out_by_socket,"
          "out_to_sacs,template,"
          "match,state_byte,activation,x,z\n";
   char buf[64];
@@ -163,8 +170,9 @@ bool CellRecorder::writeCsv(const std::string& path) const {
         << r.store << ',' << r.capacity << ',' << r.ingested << ',' << r.axonIn << ','
         << r.axonOut << ',' << r.spent << ',' << r.registerUpkeep << ',' << r.senseUpkeep << ','
         << r.changeUpkeep << ','
-        << r.otherIn << ',' << r.otherOut << ',' << r.discarded << ',' << r.debt << ','
-        << joined(r.socketIn) << ','
+        << r.otherIn << ',' << r.otherOut << ',' << r.discarded << ',' << r.debt << ',';
+    std::snprintf(buf, sizeof buf, "%.9g,", static_cast<double>(r.deathDebt));
+    out << buf << joined(r.socketIn) << ','
         << joined(r.socketOut) << ',' << r.outToSacs << ',' << r.winningTemplate << ',';
     std::snprintf(buf, sizeof buf, "%.6g,%u,%.6g,%.6g,%.6g", static_cast<double>(r.match),
                   static_cast<unsigned>(r.stateByte), static_cast<double>(r.activation),
@@ -190,7 +198,9 @@ RegulationScore rung1Regulation(const std::vector<CellTick>& ticks, std::uint64_
   };
   result.cells.resize(ids.size());
   std::vector<std::uint64_t> recorded(ids.size(), 0), aliveTicks(ids.size(), 0);
-  // Least squares of store on tick over each cell's live window ticks (diagnostic).
+  std::vector<std::uint64_t> windowRecorded(ids.size(), 0), windowAlive(ids.size(), 0);
+  // Least squares of the signed store (store - debt) on tick over each cell's live window ticks
+  // (D137's trend).
   struct Fit {
     double n = 0, st = 0, ss = 0, stt = 0, sts = 0;
   };
@@ -216,6 +226,10 @@ RegulationScore rung1Regulation(const std::vector<CellTick>& ticks, std::uint64_
       c.type = r.type != NeuronType::None ? r.type : c.type;
       ++recorded[i];
       aliveTicks[i] += r.alive ? 1 : 0;
+      if (inWindow) {
+        ++windowRecorded[i];
+        windowAlive[i] += r.alive ? 1 : 0;
+      }
       if (!inWindow || !r.alive) {
         continue;
       }
@@ -248,9 +262,11 @@ RegulationScore rung1Regulation(const std::vector<CellTick>& ticks, std::uint64_
         }
         c.ticksStarvedWhileSurplus += surplusElsewhere ? 1 : 0;
       }
+      c.deathDebt = static_cast<double>(r.deathDebt);  // the last live window tick's
       Fit& f = fits[i];
       const double t = static_cast<double>(r.tick - windowFirst);
-      const double s = static_cast<double>(r.store);
+      // Debt as a negative store (D137): the viable range runs down to -deathDebt.
+      const double s = static_cast<double>(r.store) - static_cast<double>(r.debt);
       f.n += 1;
       f.st += t;
       f.ss += s;
@@ -259,7 +275,10 @@ RegulationScore rung1Regulation(const std::vector<CellTick>& ticks, std::uint64_
     }
     begin = end;
   }
-  const double windowLength = static_cast<double>(windowLast - windowFirst);
+  // The fitted line's last point is at the window's last tick; W, the trend term's scale, is the
+  // window's length in ticks (D137; a test parameter: life 1's half run, life 2's whole periods).
+  const double lastOffset = static_cast<double>(windowLast - windowFirst);
+  const double windowLength = lastOffset + 1.0;
   for (std::size_t i = 0; i < ids.size(); ++i) {
     CellRegulation& c = result.cells[i];
     c.aliveFraction = recorded[i] > 0 ? static_cast<double>(aliveTicks[i]) /
@@ -276,17 +295,30 @@ RegulationScore rung1Regulation(const std::vector<CellTick>& ticks, std::uint64_
     if (f.n > 0) {
       c.meanStore = f.ss / f.n;
       const double denom = f.n * f.stt - f.st * f.st;
-      const double slope = denom > 0 ? (f.n * f.sts - f.st * f.ss) / denom : 0.0;
-      c.fitStart = (f.ss - slope * f.st) / f.n;
-      c.fitEnd = c.fitStart + slope * windowLength;
+      c.slope = denom > 0 ? (f.n * f.sts - f.st * f.ss) / denom : 0.0;
+      c.fitStart = (f.ss - c.slope * f.st) / f.n;
+      c.fitEnd = c.fitStart + c.slope * lastOffset;
     }
     const bool any = c.windowTicks > 0;
+    // D137: the trend term. A line that does not decline never reaches the threshold; one that
+    // does is scored by how many windows away its death is.
+    if (!any) {
+      c.ticksToDeath = 0.0;
+      c.trendTerm = 0.0;
+    } else if (c.slope >= 0.0) {
+      c.ticksToDeath = std::numeric_limits<double>::infinity();
+      c.trendTerm = 1.0;
+    } else {
+      c.ticksToDeath = std::max(0.0, (c.fitEnd + c.deathDebt) / -c.slope);
+      c.trendTerm = c.ticksToDeath / (c.ticksToDeath + windowLength);
+    }
+    c.aliveWholeWindow = any && windowAlive[i] == windowRecorded[i];
     c.debtFree = any && c.ticksInDebt == 0;
     c.paysRent = any && c.netIncome >= static_cast<std::int64_t>(c.rent);
+    c.notDeclining = any && c.slope >= 0.0;
     c.notStarving = any && c.ticksStarvedWhileSurplus == 0;
-    c.regulated = c.aliveWholeRun && c.debtFree && c.paysRent && c.notStarving;
+    c.regulated = c.aliveWholeWindow && c.notDeclining && c.notStarving;
     const double w = static_cast<double>(c.windowTicks);
-    const double debtFreeShare = any ? 1.0 - static_cast<double>(c.ticksInDebt) / w : 0.0;
     const double notStarvedShare =
         any ? 1.0 - static_cast<double>(c.ticksStarvedWhileSurplus) / w : 0.0;
     // D130 (2): graded, never a cliff; 1 exactly when it pays its rent (I - O = net income).
@@ -295,7 +327,7 @@ RegulationScore rung1Regulation(const std::vector<CellTick>& ticks, std::uint64_
                   : draw == 0 ? 1.0
                               : std::min(1.0, static_cast<double>(c.inflow) /
                                                   static_cast<double>(draw));
-    c.score = any ? c.aliveFraction * debtFreeShare * notStarvedShare * c.rentShare : 0.0;
+    c.score = any ? c.aliveFraction * c.trendTerm * notStarvedShare * c.rentShare : 0.0;
   }
   result.allAlive = !result.cells.empty();
   result.regulated = !result.cells.empty();
@@ -315,28 +347,36 @@ RegulationScore rung1Regulation(const std::vector<CellTick>& ticks, std::uint64_
 std::string formatRegulation(const RegulationScore& s) {
   std::ostringstream out;
   out << "regulation, window ticks " << s.windowFirst << ".." << s.windowLast << "\n";
-  char buf[768];
+  char buf[1024];
   for (const CellRegulation& c : s.cells) {
+    char ttd[32];
+    if (std::isinf(c.ticksToDeath)) {
+      std::snprintf(ttd, sizeof ttd, "never");
+    } else {
+      std::snprintf(ttd, sizeof ttd, "%.0f", c.ticksToDeath);
+    }
     std::snprintf(
         buf, sizeof buf,
-        "  cell %u %s: %s | alive %s (%.3f) | debt-free %s (in debt %llu of %llu ticks, max %u)"
-        " | pays rent %s (net income %lld = eaten %llu + in %llu - out %llu - discarded %llu;"
-        " rent %llu; gross inflow %llu; rent share %.4f = I %llu / (O %llu + rent)) | not starving %s (empty or in debt %llu ticks, %llu of"
-        " them while another held a surplus) | store mean %.1f, min %u, max %u of %u, fit %.1f"
-        " -> %.1f | score %.3f\n",
+        "  cell %u %s: %s | alive %s (%.3f) | trend %s (store - debt fit %.1f -> %.1f, slope"
+        " %.4g a tick; death at -%.1f in %s ticks; term %.4f) | not starving %s (empty or in"
+        " debt %llu ticks, %llu of them while another held a surplus) | rent share %.4f = I %llu"
+        " / (O %llu + rent %llu) (net income %lld = eaten %llu + in %llu - out %llu - discarded"
+        " %llu; gross inflow %llu) | diagnostics: debt-free %s (in debt %llu of %llu ticks, max"
+        " %u), pays rent %s; store mean %.1f, min %u, max %u of %u | score %.4f\n",
         c.cellId, typeName(c.type), c.regulated ? "REGULATED" : "not regulated",
-        c.aliveWholeRun ? "yes" : "no", c.aliveFraction, c.debtFree ? "yes" : "no",
+        c.aliveWholeWindow ? "yes" : "no", c.aliveFraction,
+        c.notDeclining ? "not declining" : "declining", c.fitStart, c.fitEnd, c.slope, c.deathDebt,
+        ttd, c.trendTerm, c.notStarving ? "yes" : "no",
+        static_cast<unsigned long long>(c.ticksStarving),
+        static_cast<unsigned long long>(c.ticksStarvedWhileSurplus), c.rentShare,
+        static_cast<unsigned long long>(c.inflow), static_cast<unsigned long long>(c.outflow),
+        static_cast<unsigned long long>(c.rent), static_cast<long long>(c.netIncome),
+        static_cast<unsigned long long>(c.ingested), static_cast<unsigned long long>(c.axonIn),
+        static_cast<unsigned long long>(c.axonOut), static_cast<unsigned long long>(c.discarded),
+        static_cast<unsigned long long>(c.grossInflow), c.debtFree ? "yes" : "no",
         static_cast<unsigned long long>(c.ticksInDebt),
         static_cast<unsigned long long>(c.windowTicks), c.maxDebt, c.paysRent ? "yes" : "no",
-        static_cast<long long>(c.netIncome), static_cast<unsigned long long>(c.ingested),
-        static_cast<unsigned long long>(c.axonIn), static_cast<unsigned long long>(c.axonOut),
-        static_cast<unsigned long long>(c.discarded), static_cast<unsigned long long>(c.rent),
-        static_cast<unsigned long long>(c.grossInflow), c.rentShare,
-        static_cast<unsigned long long>(c.inflow), static_cast<unsigned long long>(c.outflow),
-        c.notStarving ? "yes" : "no",
-        static_cast<unsigned long long>(c.ticksStarving),
-        static_cast<unsigned long long>(c.ticksStarvedWhileSurplus), c.meanStore, c.minStore,
-        c.maxStore, c.capacity, c.fitStart, c.fitEnd, c.score);
+        c.meanStore, c.minStore, c.maxStore, c.capacity, c.score);
     out << buf;
   }
   std::snprintf(buf, sizeof buf,

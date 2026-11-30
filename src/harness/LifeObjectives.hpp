@@ -1,10 +1,12 @@
 #pragma once
 
 // Life-category objectives, measured from recorded runs (tests/TEST_PLAN.md):
-//   rung 1 / rung 2 (D87, D106): every cell regulated: it pays its own upkeep from its net income,
-//       never starves (an empty store or debt) while another cell holds a surplus, and stays out
-//       of debt; no reward for low stores. The stage-1 score of the seed search (D106) is built
-//       on it (harness/Stage1.hpp);
+//   rung 1 / rung 2 (D87, D106, D137): every cell regulated: it stays alive, its store (debt as a
+//       negative store) shows no sustained decline over the window (its least-squares trend, D137),
+//       and it never starves (an empty store or debt) while another cell holds a surplus; graded by
+//       how far its trend is from its death threshold (D134) and how much of its rent its income
+//       covers (D130); no reward for low stores. The stage-1 score of the seed search (D106) is
+//       built on it (harness/Stage1.hpp);
 //   rung 4 (D104, stage 2 of D106): reproductive progress graded from sac fill through placenta,
 //       build steps and birth to a child alive at a horizon, so the landscape has a slope while
 //       births are zero.
@@ -49,6 +51,10 @@ struct CellTick {
   std::uint64_t otherOut = 0;   // released, birth and graft debits, built structure
   std::uint64_t discarded = 0;  // over-cap pushes into it that found no room (not kept)
   std::uint32_t debt = 0;       // unpaid rent carried forward, at the end of the tick
+  // The debt past which it dies (D134): its cell grace gene x its whole upkeep a tick
+  // (stem::cellUpkeepPerTick) at the end of the tick; 0 for a dead cell. The lower end of its
+  // viable range (D137): a store of -deathDebt.
+  float deathDebt = 0.0f;
   // Per socket, in the cell's own count (D98): bytes delivered in along axons ending there, and
   // bytes pushed out along axons leaving there. outToSacs: the rest of axonOut (into bud sacs).
   std::vector<std::uint32_t> socketIn;
@@ -69,8 +75,9 @@ public:
   // The ledger baseline (call once before the first tick, so the first deltas are that tick's).
   void baseline(const CellPopulation& population);
   // One row per cell (call after CellPopulation::tick). A cell seen before and now gone, or an
-  // organism that is gone, is recorded dead.
-  void sample(const CellPopulation& population, std::uint64_t tick);
+  // organism that is gone, is recorded dead. `entropyRate`: the world's (D138), which prices the
+  // upkeep the death threshold is measured in.
+  void sample(const CellPopulation& population, std::uint64_t tick, float entropyRate);
   const std::vector<CellTick>& ticks() const { return ticks_; }
   bool writeCsv(const std::string& path) const;
 
@@ -88,22 +95,31 @@ private:
   std::size_t indexOf(std::uint32_t cellId, NeuronType type);
 };
 
-// The regulation verdict of one cell over a window (TEST_PLAN.md, "Regulated"; D87, D106, D130;
-// QA 2026-11-28 M-4, QA 2026-11-29 M-1). Criteria, each read off the raw series with no threshold:
-//   alive:       alive on every recorded tick of the run;
-//   debt-free:   its unpaid rent (debtBytes) is 0 at the end of every window tick;
-//   pays rent:   its rent over the window is no more than its net income: what it kept of the
-//                food it ate and the bytes delivered into it, net of what it passed on along its
-//                axons and into sacs (ingested + axonIn - axonOut - discarded). Bytes that only
-//                recirculate round the ring add to axonIn and axonOut alike and cancel;
+// The regulation verdict of one cell over a window (TEST_PLAN.md, "Regulated"; D87, D106, D130,
+// D137; QA 2026-11-28 M-4, QA 2026-11-29 M-1). Homeostasis (D137): each living cell keeps its
+// store within its viable range, with no sustained decline. The range is the physics': alive
+// (above its death threshold, a debt of deathDebt, D134) and at most its capacity; decline is the
+// store's trend over the window, never its endpoints. Read off the raw series with no threshold:
+//   alive:       alive on every recorded tick of the window (death is for good, so of the run up
+//                to its end too);
+//   the trend:   the least-squares line of its signed store (store - debt: debt as a negative
+//                store) on the window ticks it was alive. Slope >= 0: no decline. Slope < 0: the
+//                line, projected from the window's last tick, reaches the death threshold (a store
+//                of -deathDebt, its value on its last live window tick) in T = (fitEnd +
+//                deathDebt) / -slope ticks (0 if the line ends there already);
 //   not starving while another holds a surplus: on no window tick does it end with an empty
 //                store or in debt while another live cell of the body ends that tick holding a
 //                surplus. A surplus (D130) is any byte held with no debt: a store above 0 and no
-//                debt, i.e. the other cell is not starving itself. So the reading never depends
-//                on how large any reserve is, only on which cells are starving on that tick.
-// A large or a low store is never a criterion (D106, D130 (3): the computer's reserve is left
-// alone): with the same flows and the same cells starving on the same ticks, a body scores the
-// same whatever its reserves, and a cell whose store never empties is never penalised for it.
+//                debt, i.e. the other cell is not starving itself.
+// Debt within grace is inside the viable range (D137): the debt-free and pays-rent booleans of
+// D130 are kept as diagnostics only, in neither the score nor the verdict.
+// A large or a low store is never a criterion (D106, D130 (3)): the trend reads the store's
+// slope, not its level, and a cell whose store never declines scores its trend term 1 however
+// low or high it sits.
+//
+// The trend term (D137): 1 when the slope is >= 0, else T / (T + W), W the window's length in
+// ticks: a store whose line would reach death within one window scores below 0.5, one that never
+// declines 1, and a slower decline always scores higher.
 //
 // The graded rent share (D130 (2)): per window tick, the cell's net income that tick x_t =
 // ingested + axonIn - axonOut - discarded; its inflow I = sum of max(0, x_t), its outflow O = sum
@@ -115,6 +131,7 @@ struct CellRegulation {
   std::uint32_t cellId = 0;
   NeuronType type = NeuronType::None;
   bool aliveWholeRun = false;
+  bool aliveWholeWindow = false;  // alive on every recorded window tick (the verdict's)
   double aliveFraction = 0.0;     // of every recorded tick
   std::uint64_t windowTicks = 0;  // ticks of the window it was alive in
   std::uint64_t ticksInDebt = 0;
@@ -131,23 +148,33 @@ struct CellRegulation {
   std::uint64_t rent = 0;        // spent over the window
   double rentShare = 0.0;        // min(1, I / (O + rent)): how much of its draw its income covers
   // The store over the window.
-  double meanStore = 0.0;
+  double meanStore = 0.0;  // of the signed store (store - debt)
   std::uint32_t minStore = 0;
   std::uint32_t maxStore = 0;
   std::uint32_t capacity = 0;
   std::uint64_t ticksAtEmpty = 0;   // window ticks it ended with an empty store
   std::uint64_t ticksStarving = 0;  // window ticks with an empty store or debt
   std::uint64_t ticksStarvedWhileSurplus = 0;  // of those: another live cell held a surplus
-  double fitStart = 0.0;  // least-squares store line at the window's first and last tick
-  double fitEnd = 0.0;    // (diagnostic only)
-  // The criteria and the verdict.
-  bool debtFree = false;
-  bool paysRent = false;
+  // The trend (D137): the least-squares line of the signed store over its live window ticks.
+  double fitStart = 0.0;  // the line at the window's first tick
+  double fitEnd = 0.0;    // and at its last
+  double slope = 0.0;     // per tick
+  double deathDebt = 0.0;  // its death threshold (D134) on its last live window tick
+  // Ticks from the window's end until the line reaches a store of -deathDebt; +infinity when the
+  // slope is >= 0 (it never does).
+  double ticksToDeath = 0.0;
+  double trendTerm = 0.0;  // 1 when slope >= 0, else T / (T + W)
+  // Diagnostics only (D130's strict reading, dropped from the score and verdict by D137).
+  bool debtFree = false;  // no debt on any window tick
+  bool paysRent = false;  // net income over the window >= its rent
+  // The verdict's parts.
+  bool notDeclining = false;  // slope >= 0
   bool notStarving = false;
-  bool regulated = false;  // alive the whole run and all three
-  // Graded, in [0, 1]: (share of the run alive) x (share of window ticks with no debt) x (share
-  // of window ticks not starved while another held a surplus) x rentShare. 1 exactly when
-  // regulated; each criterion it misses lowers it by how far it misses (D130: never a cliff).
+  bool regulated = false;  // alive the whole window, not declining and not starving
+  // Graded, in [0, 1]: (share of the run alive) x trendTerm x (share of window ticks not starved
+  // while another held a surplus) x rentShare. Each criterion it misses lowers it by how far it
+  // misses (D130: never a cliff). A cell scoring 1 is regulated; a regulated cell scores 1 when
+  // its income also covers its rent.
   double score = 0.0;
 };
 
@@ -157,7 +184,7 @@ struct RegulationScore {
   std::vector<CellRegulation> cells;
   int regulatedCells = 0;
   bool allAlive = false;
-  bool regulated = false;  // the rung's bar: every cell alive the whole run and regulated
+  bool regulated = false;  // the rung's bar: every cell regulated
   double score = 0.0;      // mean of the cells' scores, in [0, 1]
   double worst = 0.0;      // the lowest cell score
 };

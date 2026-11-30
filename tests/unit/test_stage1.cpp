@@ -1,15 +1,19 @@
 // Stage 1 of the seed search (D106): the tools under the life tests and evo-lab-search.
 //   stage1 1  the bud-off fixture: no sac ever fills, and the genome is untouched
-//   stage1 2  the regulation rule (QA M-4): net income, starving while another holds a surplus,
-//             debt; no reward or penalty for a low store
+//   stage1 2  the regulation rule (QA M-4, D137): net income, starving while another holds a
+//             surplus, the store's trend; debt within grace is not a criterion; no reward or
+//             penalty for a low store
 //   stage1 8  D130 (2), (3): the rent share is graded (a slower drain scores higher, never a
 //             cliff), and a larger reserve never scores lower (QA 2026-11-29 M-1's bodies)
+//   stage1 10 D137: the trend term (least squares of store - debt, projected to the death
+//             threshold of D134) and the death threshold the recorder reads off the physics
 //   stage1 3  the life-2 window covers whole feeding periods
 //   stage1 4  the gene catalog walks every genome value and the committed gene list matches it
 //   stage1 5  NSGA-II: sorting, crowding, selection, operators within bounds, determinism; a
 //             flagged individual (D130 (5)) ranks after every unflagged one
 //   stage1 6  evaluations are deterministic and the same on any number of threads; each room is
-//             its own world (D130 (1)) and each objective is the worst over the rooms
+//             its own world (D130 (1)), every room runs at both rates (D152) and each objective
+//             is the worst over rooms x rates
 //   stage1 7  the search writes its files and a resumed search continues as an uninterrupted one;
 //             a resume with other settings and a fresh search into an old run are refused
 
@@ -22,6 +26,7 @@
 #include "sim/Genome.hpp"
 #include "sim/GenomeIO.hpp"
 #include "sim/Organism.hpp"
+#include "sim/StemPhysics.hpp"
 #include "sim/WorldConstants.hpp"
 
 #include <catch2/catch_test_macros.hpp>
@@ -121,6 +126,46 @@ std::string readText(const fs::path& p) {
   return s.str();
 }
 
+// D137's trend, computed here from the series independently of rung1Regulation: the
+// least-squares line of (store - debt) on the tick over the window ticks it was alive, its slope,
+// its value at the window's last tick, the ticks until it reaches -deathDebt and the term.
+struct Trend {
+  double slope = 0.0;
+  double fitEnd = 0.0;
+  double ticksToDeath = 0.0;
+  double term = 0.0;
+};
+Trend expectedTrend(const std::vector<h::CellTick>& ticks, std::uint32_t id, std::uint64_t first,
+                    std::uint64_t last) {
+  double n = 0, st = 0, ss = 0, stt = 0, sts = 0, death = 0;
+  for (const h::CellTick& r : ticks) {
+    if (r.cellId != id || !r.alive || r.tick < first || r.tick > last) {
+      continue;
+    }
+    const double t = static_cast<double>(r.tick - first);
+    const double v = static_cast<double>(r.store) - static_cast<double>(r.debt);
+    n += 1;
+    st += t;
+    ss += v;
+    stt += t * t;
+    sts += t * v;
+    death = r.deathDebt;
+  }
+  Trend out;
+  const double denom = n * stt - st * st;
+  out.slope = denom > 0 ? (n * sts - st * ss) / denom : 0.0;
+  out.fitEnd = (ss - out.slope * st) / n + out.slope * static_cast<double>(last - first);
+  const double w = static_cast<double>(last - first + 1);
+  if (out.slope >= 0) {
+    out.ticksToDeath = std::numeric_limits<double>::infinity();
+    out.term = 1.0;
+  } else {
+    out.ticksToDeath = std::max(0.0, (out.fitEnd + death) / -out.slope);
+    out.term = out.ticksToDeath / (out.ticksToDeath + w);
+  }
+  return out;
+}
+
 // A CSV with its last column (wall time) dropped from every line.
 std::string withoutLastColumn(const std::string& text) {
   std::istringstream in(text);
@@ -200,8 +245,8 @@ TEST_CASE("stage1 1: bud-off fixture: with every bud-site drive at 1.0 in the ge
 }
 
 TEST_CASE("stage1 2: regulation: rent is paid from net income (recirculation cancels), a cell "
-          "starving while another holds a surplus fails, debt fails, and a low store is neither "
-          "rewarded nor penalised",
+          "starving while another holds a surplus fails, a declining store fails, debt within "
+          "grace is not a criterion, and a low store is neither rewarded nor penalised",
           "[part][gate1]") {
   SECTION("unfed ring: bytes going round the ring are gross inflow but no income") {
     std::vector<h::CellTick> t;
@@ -215,10 +260,19 @@ TEST_CASE("stage1 2: regulation: rent is paid from net income (recirculation can
       CHECK(c.grossInflow == 100);
       CHECK(c.netIncome == 0);
       CHECK(c.rent == 10);
-      CHECK(c.debtFree);
+      CHECK(c.debtFree);  // a diagnostic (D137)
       CHECK(c.notStarving);
-      CHECK_FALSE(c.paysRent);
+      CHECK_FALSE(c.paysRent);  // a diagnostic (D137)
+      // The store falls one a tick: D137's trend, projected to the threshold (here 0).
+      const Trend e = expectedTrend(t, id, 1, 10);
+      CHECK(std::abs(c.slope - -1.0) < 1e-12);
+      CHECK(std::abs(c.slope - e.slope) < 1e-12);
+      CHECK(std::abs(c.fitEnd - e.fitEnd) < 1e-9);
+      CHECK(std::abs(c.ticksToDeath - e.ticksToDeath) < 1e-9);
+      CHECK(std::abs(c.trendTerm - e.term) < 1e-12);
+      CHECK_FALSE(c.notDeclining);
       CHECK_FALSE(c.regulated);
+      CHECK(c.rentShare == 0.0);
       CHECK(c.score == 0.0);
     }
     CHECK_FALSE(s.regulated);
@@ -252,6 +306,8 @@ TEST_CASE("stage1 2: regulation: rent is paid from net income (recirculation can
     CHECK(m.ticksStarvedWhileSurplus == 3);
     CHECK(m.paysRent);
     CHECK(m.debtFree);
+    CHECK(m.notDeclining);  // its store rises from empty: the trend term is 1
+    CHECK(m.trendTerm == 1.0);
     CHECK_FALSE(m.notStarving);
     CHECK_FALSE(m.regulated);
     CHECK(std::abs(m.score - 0.7) < 1e-12);
@@ -270,7 +326,8 @@ TEST_CASE("stage1 2: regulation: rent is paid from net income (recirculation can
     CHECK(cell(s, 1).regulated);
     CHECK(cell(s, 4).regulated);
   }
-  SECTION("debt on one tick fails the cell, and counts as starving") {
+  SECTION("debt on one tick counts as starving (it fails while another holds a surplus) but is "
+          "not itself a criterion: debt within grace is inside the viable range (D137)") {
     std::vector<h::CellTick> t;
     for (std::uint64_t k = 1; k <= 10; ++k) {
       t.push_back(row(k, 1, M, k == 5 ? 0 : 4, 2, 0, 1, 1, k == 5 ? 2 : 0));
@@ -280,10 +337,39 @@ TEST_CASE("stage1 2: regulation: rent is paid from net income (recirculation can
     const h::CellRegulation& m = cell(s, 1);
     CHECK(m.ticksInDebt == 1);
     CHECK(m.maxDebt == 2);
-    CHECK_FALSE(m.debtFree);
+    CHECK_FALSE(m.debtFree);  // a diagnostic
     CHECK(m.ticksStarvedWhileSurplus == 1);
     CHECK_FALSE(m.regulated);
-    CHECK(std::abs(m.score - 0.9 * 0.9) < 1e-12);
+    // Its store dips to -2 mid-window and recovers: the trend's slope (derived) is not negative.
+    const Trend e = expectedTrend(t, 1, 1, 10);
+    CHECK(e.slope >= 0.0);
+    CHECK(m.trendTerm == e.term);
+    // The score: the share of window ticks not starved while C held a surplus (9 of 10) x the
+    // rent share (it keeps 1 of 2 eaten and pays 1: 1); no factor for the tick in debt (D137;
+    // was 0.9 x 0.9 under D130's debt-free share).
+    CHECK(m.rentShare == 1.0);
+    CHECK(std::abs(m.score - (1.0 - 1.0 / 10.0) * e.term * m.rentShare) < 1e-12);
+  }
+  SECTION("in debt within grace with nobody holding a surplus, and no decline: regulated") {
+    std::vector<h::CellTick> t;
+    for (std::uint64_t k = 1; k <= 10; ++k) {
+      // Both cells alternate between an empty store and a debt of 1 (store - debt: 0, -1, 0 ...;
+      // an even count of each, so the line is flat to the last tick only by symmetry: derived).
+      const std::uint32_t debt = (k == 1 || k == 10 || k == 5 || k == 6) ? 1 : 0;
+      t.push_back(row(k, 1, M, 0, 1, 0, 0, 1, debt));
+      t.push_back(row(k, 4, C, 0, 1, 0, 0, 1, debt));
+    }
+    const h::RegulationScore s = h::rung1Regulation(t, 1, 10);
+    for (const std::uint32_t id : {1u, 4u}) {
+      const h::CellRegulation& c = cell(s, id);
+      const Trend e = expectedTrend(t, id, 1, 10);
+      CHECK(std::abs(c.slope - e.slope) < 1e-12);
+      CHECK(c.ticksInDebt == 4);
+      CHECK(c.ticksStarvedWhileSurplus == 0);
+      CHECK_FALSE(c.debtFree);
+      CHECK(c.regulated == (e.slope >= 0.0));
+      CHECK(c.score == (e.slope >= 0.0 ? 1.0 : e.term));
+    }
   }
   SECTION("a cell dead for part of the run fails, and only its live window ticks count") {
     std::vector<h::CellTick> t;
@@ -517,7 +603,8 @@ TEST_CASE("stage1 5: NSGA-II: fronts, crowding, selection and operators within b
 }
 
 TEST_CASE("stage1 6: stage-1 evaluations are deterministic and give the same scores on one thread "
-          "and on two; every room is its own world, and each objective is the worst over them",
+          "and on two; every room is its own world, every room runs at each entropy rate (D152), "
+          "and each objective is the worst over rooms x rates",
           "[part][gate1]") {
   const evolab::Genome gen0 = loadGen0();
   h::Stage1Params p;
@@ -526,6 +613,9 @@ TEST_CASE("stage1 6: stage-1 evaluations are deterministic and give the same sco
   p.life2Schedule.onTicks = 40;
   p.life2Schedule.offTicks = 40;
   p.roomSeeds = {42, 43};
+  // D152, D153: the default rates, the world's and twice it.
+  REQUIRE(p.entropyRates == std::vector<float>{evolab::kEntropyRate, 2.0f * evolab::kEntropyRate});
+  const std::size_t rates = p.entropyRates.size();
   std::vector<evolab::Genome> genomes(4, gen0);
   for (std::size_t i = 1; i < genomes.size(); ++i) {
     genomes[i].organism.hubStoreCapFactor *= 1.0f + 0.1f * static_cast<float>(i);
@@ -538,17 +628,19 @@ TEST_CASE("stage1 6: stage-1 evaluations are deterministic and give the same sco
   for (std::size_t i = 0; i < genomes.size(); ++i) {
     CHECK(one[i].life1 == two[i].life1);
     CHECK(one[i].life2 == two[i].life2);
-    CHECK(one[i].ticks == p.roomSeeds.size() * (p.life1Ticks + p.life2Ticks));
+    CHECK(one[i].ticks == p.roomSeeds.size() * rates * (p.life1Ticks + p.life2Ticks));
     CHECK(one[i].auditBadTicks == 0);
     CHECK(one[i].ledgerBadCellTicks == 0);
     CHECK(one[i].sacByteTicks == 0);
     CHECK_FALSE(one[i].flagged());
-    REQUIRE(one[i].rooms.size() == p.roomSeeds.size());
+    REQUIRE(one[i].rooms.size() == p.roomSeeds.size() * rates);
     double worst1 = 1.0, worst2 = 1.0;
     for (std::size_t k = 0; k < one[i].rooms.size(); ++k) {
       const h::Stage1Room& a = one[i].rooms[k];
       const h::Stage1Room& b = two[i].rooms[k];
-      CHECK(a.roomSeed == p.roomSeeds[k]);
+      CHECK(a.roomSeed == p.roomSeeds[k / rates]);  // room-major, each room's rates in order
+      CHECK(a.entropyRate == p.entropyRates[k % rates]);
+      CHECK(b.entropyRate == a.entropyRate);
       CHECK(a.life1.score == b.life1.score);
       CHECK(a.life2.score == b.life2.score);
       worst1 = std::min(worst1, a.life1.score);
@@ -566,6 +658,29 @@ TEST_CASE("stage1 6: stage-1 evaluations are deterministic and give the same sco
     CHECK(one[i].life2 == worst2);
     CHECK(one[i].rooms[one[i].life1WorstRoom].life1.score == worst1);
     CHECK(one[i].rooms[one[i].life2WorstRoom].life2.score == worst2);
+    // A rate is the world's (D138): the same room at 6% is another run (its upkeep is priced by
+    // the rate, so some cell's rent differs).
+    for (std::size_t k = 0; k < p.roomSeeds.size(); ++k) {
+      const h::Stage1Room& at3 = one[i].rooms[k * rates];
+      const h::Stage1Room& at6 = one[i].rooms[k * rates + 1];
+      bool rentDiffers = false;
+      for (std::size_t c = 0; c < at3.life1.cells.size() && c < at6.life1.cells.size(); ++c) {
+        rentDiffers = rentDiffers || at3.life1.cells[c].rent != at6.life1.cells[c].rent;
+      }
+      CHECK(rentDiffers);
+    }
+  }
+  // One rate alone (--entropy-rates X): one entry per room, run at that rate.
+  {
+    h::Stage1Params single = p;
+    single.entropyRates = {0.06f};
+    const auto e = h::evaluateBatch({gen0}, single, 2);
+    REQUIRE(e.front().rooms.size() == p.roomSeeds.size());
+    for (std::size_t k = 0; k < p.roomSeeds.size(); ++k) {
+      CHECK(e.front().rooms[k].entropyRate == 0.06f);
+      CHECK(e.front().rooms[k].life1.score == one.front().rooms[k * rates + 1].life1.score);
+      CHECK(e.front().rooms[k].life2.score == one.front().rooms[k * rates + 1].life2.score);
+    }
   }
   // Each room is its own draw (D130 (1)): the world's randomness, the field's and the spawn's are
   // the room seed (on the same terrain), so the same genome lives a different run in rooms 42 and
@@ -665,7 +780,15 @@ TEST_CASE("stage1 7: the search writes every individual, the front and its genom
   const std::string header = readText(root / "whole" / "gen-0000" / "population.csv");
   CHECK(header.find(space.genes.front().path) != std::string::npos);
   CHECK(header.find("l2_1M_starved_ticks") != std::string::npos);
-  CHECK(header.find("s42_l2_1M_rent_share") != std::string::npos);
+  // Per room and rate (D152): s<seed>_e<rate>_..., with D137's trend per cell.
+  for (const float rate : o.stage1.entropyRates) {
+    const std::string S = "s42_e" + h::entropyRateLabel(rate) + "_";
+    CHECK(header.find(S + "l2_1M_rent_share") != std::string::npos);
+    CHECK(header.find(S + "l1_4C_slope,") != std::string::npos);
+    CHECK(header.find(S + "l2_2A_ticks_to_death,") != std::string::npos);
+    CHECK(header.find(S + "l2_3P_fit_start,") != std::string::npos);
+  }
+  CHECK(header.find(",life1_worst_room,life1_worst_rate,") != std::string::npos);
   CHECK(header.find(",flagged,") != std::string::npos);
   // Resumed = uninterrupted (wall time aside).
   for (const char* file : {"evaluated.csv", "population.csv", "front.csv"}) {
@@ -680,14 +803,27 @@ TEST_CASE("stage1 7: the search writes every individual, the front and its genom
   REQUIRE(drawn.size() == 3);
   CHECK(state.find("room_seeds 42," + std::to_string(drawn[1]) + "," + std::to_string(drawn[2]) +
                    "\n") != std::string::npos);
-  CHECK(header.find("s" + std::to_string(drawn[1]) + "_l2_1M_rent_share") != std::string::npos);
-  CHECK(header.find("s" + std::to_string(drawn[2]) + "_life1,") != std::string::npos);
+  const std::string at6 = "_e" + h::entropyRateLabel(o.stage1.entropyRates.back()) + "_";
+  CHECK(header.find("s" + std::to_string(drawn[1]) + at6 + "l2_1M_rent_share") !=
+        std::string::npos);
+  CHECK(header.find("s" + std::to_string(drawn[2]) + at6 + "life1,") != std::string::npos);
   CHECK(state.find("ticks1 40") != std::string::npos);
   CHECK(state.find("feed_off 10") != std::string::npos);
   CHECK(state.find("genes " + std::to_string(space.genes.size()) + " ") != std::string::npos);
-  CHECK(state.find("entropy_rate 0.0299999993\n") != std::string::npos);  // D138, the default
+  {
+    // D138, D152: the rates, each exactly, in order (the default: the world's and 6%).
+    std::string rates;
+    for (const float r : o.stage1.entropyRates) {
+      char buf[24];
+      std::snprintf(buf, sizeof buf, "%.9g", static_cast<double>(r));
+      rates += (rates.empty() ? "" : ",") + std::string(buf);
+    }
+    REQUIRE(o.stage1.entropyRates.size() == 2);
+    CHECK(state.find("entropy_rates " + rates + "\n") != std::string::npos);
+    CHECK(state.find("score_rule D137\n") != std::string::npos);  // D137's trend score
+  }
   std::vector<h::SearchOptions> changed;
-  for (int k = 0; k < 8; ++k) {
+  for (int k = 0; k < 10; ++k) {
     h::SearchOptions x = resumed;
     x.outDir = (root / ("refused" + std::to_string(k))).string();
     switch (k) {
@@ -698,7 +834,9 @@ TEST_CASE("stage1 7: the search writes every individual, the front and its genom
       case 4: x.stage1.life2Ticks = 30; break;
       case 5: x.stage1.life2Schedule.offTicks = 20; break;
       case 6: x.nsga.etaMutation = 5.0; break;
-      case 7: x.stage1.entropyRate = 0.06f; break;  // another world (D138)
+      case 7: x.stage1.entropyRates = {0.06f}; break;  // one rate alone: another set (D152)
+      case 8: x.stage1.entropyRates = {0.06f, evolab::kEntropyRate}; break;  // another order
+      case 9: x.stage1.entropyRates = {evolab::kEntropyRate, 0.09f}; break;  // another stress
     }
     std::string why;
     CHECK_FALSE(h::runSeedSearch(gen0, space, x, &why));
@@ -733,7 +871,7 @@ TEST_CASE("stage1 7: the search writes every individual, the front and its genom
     CHECK_FALSE(fs::exists(x.outDir));
   }
   {
-    // A state written before D138, with no entropy_rate line, is refused like any setting not
+    // A state written before D152, with no entropy_rates line, is refused like any setting not
     // recorded (as the supply, D141; fx 2026-11-30: was taken as the default rate).
     const fs::path old = root / "pre-d138" / "gen-0001";
     fs::create_directories(old);
@@ -744,7 +882,7 @@ TEST_CASE("stage1 7: the search writes every individual, the front and its genom
     std::ofstream stripped(old / "state.txt", std::ios::trunc);
     std::string line;
     while (std::getline(lines, line)) {
-      if (line.rfind("entropy_rate ", 0) != 0) {
+      if (line.rfind("entropy_rates ", 0) != 0) {
         stripped << line << '\n';
       }
     }
@@ -756,7 +894,31 @@ TEST_CASE("stage1 7: the search writes every individual, the front and its genom
     CHECK_FALSE(h::runSeedSearch(gen0, space, x, &why));
     INFO(why);
     CHECK(why.find("resume refused") != std::string::npos);
-    CHECK(why.find("entropy_rate: not recorded") != std::string::npos);
+    CHECK(why.find("entropy_rates: not recorded") != std::string::npos);
+    CHECK_FALSE(fs::exists(x.outDir));
+  }
+  {
+    // A state scored by D130's endpoint rule (pass 4's) is another search (D137).
+    const fs::path old = root / "pre-d137" / "gen-0001";
+    fs::create_directories(old);
+    for (const char* file : {"evaluated.csv", "population.csv", "front.csv"}) {
+      fs::copy_file(root / "part" / "gen-0001" / file, old / file);
+    }
+    std::istringstream lines(state);
+    std::ofstream rewritten(old / "state.txt", std::ios::trunc);
+    std::string line;
+    while (std::getline(lines, line)) {
+      rewritten << (line.rfind("score_rule ", 0) == 0 ? std::string("score_rule D130") : line)
+                << '\n';
+    }
+    rewritten.close();
+    h::SearchOptions x = resumed;
+    x.resumeDir = old.string();
+    x.outDir = (root / "refused-pre-d137").string();
+    std::string why;
+    CHECK_FALSE(h::runSeedSearch(gen0, space, x, &why));
+    INFO(why);
+    CHECK(why.find("score_rule: recorded D130, flags D137") != std::string::npos);
     CHECK_FALSE(fs::exists(x.outDir));
   }
   // A fresh search into a directory that holds an earlier run is refused.
@@ -809,29 +971,66 @@ TEST_CASE("stage1 8: D130: the rent share is graded (a cell whose reserve drains
     CHECK(cell(rich, 3).ticksStarvedWhileSurplus == 250);
     CHECK(cell(poor, 3).ticksStarvedWhileSurplus == 250);  // a store of 5 is a surplus too
     CHECK(rich.score == poor.score);
-    CHECK(std::abs(rich.score - 0.9375) < 1e-12);
+    // M, A and C hold their stores flat (trend 1) and pay their rent: 1 each. P is starved on a
+    // quarter of the ticks, and its store's line (empty on every fourth tick, so lower at the
+    // end of each cycle) has a small negative slope: its trend term, derived, is just below 1
+    // (D137; was 1 under D130, which gave the body 0.9375 = (3 + 0.75) / 4).
+    for (const auto* body : {&rich, &poor}) {
+      const h::CellRegulation& p3 = cell(*body, 3);
+      CHECK(p3.slope < 0.0);
+      CHECK(p3.trendTerm < 1.0);
+      CHECK(p3.trendTerm > 0.99);
+      CHECK(std::abs(p3.score - 0.75 * p3.trendTerm) < 1e-12);
+      CHECK(std::abs(body->score - (3.0 + 0.75 * p3.trendTerm) / 4.0) < 1e-12);
+    }
+    const std::vector<h::CellTick> richTicks =
+        qaBody(1000, [](std::uint64_t) -> std::uint32_t { return 200000; }, 10);
+    const Trend e = expectedTrend(richTicks, 3, 1, 1000);
+    CHECK(std::abs(cell(rich, 3).trendTerm - e.term) < 1e-12);
     CHECK(cell(rich, 4).score == 1.0);
     CHECK(cell(poor, 4).score == 1.0);
   }
-  SECTION("a larger reserve never scores lower: every store that is not empty scaled by 1,000, "
-          "the same flows, the same score, cell for cell") {
-    std::vector<h::CellTick> t;
-    for (std::uint64_t k = 1; k <= 40; ++k) {
-      t.push_back(row(k, 1, M, k % 5 == 0 ? 0 : 3, 4, 1, 3, 2));
-      t.push_back(row(k, 2, A, k % 7 == 0 ? 0 : 1, 0, 3, 0, 2, k % 14 == 0 ? 1 : 0));
-      t.push_back(row(k, 3, P, k % 3 == 0 ? 0 : 2, 0, 1, 1, 1));
-      t.push_back(row(k, 4, C, 100 + static_cast<std::uint32_t>(k), 0, 3, 4, 1));
-    }
-    std::vector<h::CellTick> larger = t;
-    for (h::CellTick& r : larger) {
-      r.store *= 1000;
-    }
-    const auto a = h::rung1Regulation(t, 1, 40);
-    const auto b = h::rung1Regulation(larger, 1, 40);
-    CHECK(a.score == b.score);
-    for (const h::CellRegulation& c : a.cells) {
-      CHECK(cell(b, c.cellId).score == c.score);
-      CHECK(cell(b, c.cellId).ticksStarvedWhileSurplus == c.ticksStarvedWhileSurplus);
+  SECTION("a larger reserve never scores lower: the computer's store raised by 100,000 on every "
+          "tick, the same flows: no cell scores lower; with its store rising, the same score cell "
+          "for cell, and with it falling, the computer scores higher (further from its death)") {
+    // D130 (3) under D137: the trend reads the store's slope, which the same flows fix; a larger
+    // reserve only moves the line further above the death threshold. (Until D137 this section
+    // scaled every non-empty store by 1,000; a scaled store is a scaled slope, other flows.)
+    for (const bool falling : {false, true}) {
+      std::vector<h::CellTick> t;
+      for (std::uint64_t k = 1; k <= 40; ++k) {
+        t.push_back(row(k, 1, M, k % 5 == 0 ? 0 : 3, 4, 1, 3, 2));
+        t.push_back(row(k, 2, A, k % 7 == 0 ? 0 : 1, 0, 3, 0, 2, k % 14 == 0 ? 1 : 0));
+        t.push_back(row(k, 3, P, k % 3 == 0 ? 0 : 2, 0, 1, 1, 1));
+        const std::uint32_t c = falling ? 1000 - 10 * static_cast<std::uint32_t>(k)
+                                        : 100 + static_cast<std::uint32_t>(k);
+        t.push_back(row(k, 4, C, c, 2, 3, 4, 1));  // eats 2: it pays its rent of 1
+      }
+      std::vector<h::CellTick> larger = t;
+      for (h::CellTick& r : larger) {
+        if (r.cellId == 4) {
+          r.store += 100000;
+        }
+      }
+      const auto a = h::rung1Regulation(t, 1, 40);
+      const auto b = h::rung1Regulation(larger, 1, 40);
+      CHECK(b.score >= a.score);
+      for (const h::CellRegulation& c : a.cells) {
+        CHECK(cell(b, c.cellId).score >= c.score);
+        CHECK(cell(b, c.cellId).ticksStarvedWhileSurplus == c.ticksStarvedWhileSurplus);
+        CHECK(std::abs(cell(b, c.cellId).slope - c.slope) < 1e-9);
+        if (c.cellId != 4) {
+          CHECK(cell(b, c.cellId).score == c.score);
+        }
+      }
+      CHECK(cell(a, 4).rentShare == 1.0);
+      if (falling) {
+        CHECK(cell(a, 4).slope < 0.0);
+        CHECK(cell(b, 4).trendTerm > cell(a, 4).trendTerm);
+        CHECK(cell(b, 4).score > cell(a, 4).score);
+      } else {
+        CHECK(a.score == b.score);
+      }
     }
   }
   SECTION("the rent share: 1 when income covers rent, I / (O + rent) otherwise; a computer on a "
@@ -935,4 +1134,123 @@ TEST_CASE("stage1 9: D135: room 42 is always evaluated and the other rooms are d
   none.life2Ticks = 10;
   CHECK_THROWS(h::evaluateStage1(gen0, none));
   CHECK_THROWS(h::evaluateBatch({gen0}, none, 1));
+  // And its rates (D152).
+  h::Stage1Params noRates = none;
+  noRates.roomSeeds = {42};
+  noRates.entropyRates.clear();
+  CHECK_THROWS(h::evaluateStage1(gen0, noRates));
+  CHECK_THROWS(h::evaluateBatch({gen0}, noRates, 1));
+}
+
+TEST_CASE("stage1 10: D137: each cell's trend is the least-squares line of its store (debt as a "
+          "negative store) over the window, graded T / (T + W) by the ticks T its line takes to "
+          "reach its death threshold (D134); the recorder reads the threshold off the physics",
+          "[part][gate1]") {
+  constexpr std::uint64_t kW = 100;  // the window, ticks 1..100
+  // A cell whose store falls `drop` a tick from `start`, with death threshold `death`.
+  const auto falling = [&](double start, double drop, float death) {
+    std::vector<h::CellTick> t;
+    for (std::uint64_t k = 1; k <= kW; ++k) {
+      const double v = start - drop * static_cast<double>(k - 1);
+      h::CellTick r = row(k, 1, M, v > 0 ? static_cast<std::uint32_t>(v) : 0, 1, 0, 0, 1,
+                          v < 0 ? static_cast<std::uint32_t>(-v) : 0);
+      r.deathDebt = death;
+      t.push_back(r);
+    }
+    return t;
+  };
+  SECTION("the projection: T from the window's end to a store of -deathDebt, term T / (T + W)") {
+    const std::vector<h::CellTick> t = falling(1000, 2, 30.0f);
+    const h::CellRegulation& c = cell(h::rung1Regulation(t, 1, kW), 1);
+    // Exact line: the store at the window's last tick 1000 - 2 x 99 = 802; T = (802 + 30) / 2.
+    CHECK(std::abs(c.slope - -2.0) < 1e-9);
+    CHECK(std::abs(c.fitEnd - (1000.0 - 2.0 * static_cast<double>(kW - 1))) < 1e-6);
+    CHECK(c.deathDebt == 30.0);
+    CHECK(std::abs(c.ticksToDeath - (c.fitEnd + 30.0) / 2.0) < 1e-6);
+    CHECK(std::abs(c.trendTerm - c.ticksToDeath / (c.ticksToDeath + kW)) < 1e-12);
+    CHECK(std::abs(c.score - c.trendTerm) < 1e-12);  // alive, never starved, pays its rent
+    CHECK_FALSE(c.notDeclining);
+    CHECK_FALSE(c.regulated);
+    const Trend e = expectedTrend(t, 1, 1, kW);
+    CHECK(std::abs(c.trendTerm - e.term) < 1e-12);
+  }
+  SECTION("a store whose line dies within one window scores below 0.5, beyond it above; a slower "
+          "decline, a larger reserve or a larger grace always score higher") {
+    // Death within the window: from 150 at 2 a tick the line ends at -48 and reaches -60 in 6.
+    const h::CellRegulation soon = cell(h::rung1Regulation(falling(150, 2, 60.0f), 1, kW), 1);
+    CHECK(soon.ticksToDeath < static_cast<double>(kW));
+    CHECK(soon.trendTerm < 0.5);
+    const h::CellRegulation later = cell(h::rung1Regulation(falling(1000, 2, 60.0f), 1, kW), 1);
+    CHECK(later.ticksToDeath > static_cast<double>(kW));
+    CHECK(later.trendTerm > 0.5);
+    const h::CellRegulation slower = cell(h::rung1Regulation(falling(1000, 1, 60.0f), 1, kW), 1);
+    CHECK(slower.trendTerm > later.trendTerm);
+    const h::CellRegulation richer = cell(h::rung1Regulation(falling(2000, 2, 60.0f), 1, kW), 1);
+    CHECK(richer.trendTerm > later.trendTerm);
+    const h::CellRegulation graced = cell(h::rung1Regulation(falling(1000, 2, 600.0f), 1, kW), 1);
+    CHECK(graced.trendTerm > later.trendTerm);
+    // A line already past the threshold at the window's end: T = 0, term 0.
+    const h::CellRegulation past = cell(h::rung1Regulation(falling(10, 2, 5.0f), 1, kW), 1);
+    CHECK(past.ticksToDeath == 0.0);
+    CHECK(past.trendTerm == 0.0);
+    CHECK(past.score == 0.0);
+  }
+  SECTION("the trend, not the endpoints: a store that ends below where it started but rises over "
+          "the window is not declining; a flat store scores 1 and never dies") {
+    std::vector<h::CellTick> t;
+    for (std::uint64_t k = 1; k <= 10; ++k) {
+      const std::uint32_t v = k < 10 ? static_cast<std::uint32_t>(10 * k + 10) : 5;  // 20..100, 5
+      t.push_back(row(k, 1, M, v, 1, 0, 0, 1));
+      t.push_back(row(k, 4, C, 50, 1, 0, 0, 1));
+    }
+    const h::RegulationScore s = h::rung1Regulation(t, 1, 10);
+    const h::CellRegulation& m = cell(s, 1);
+    const Trend e = expectedTrend(t, 1, 1, 10);
+    CHECK(t[t.size() - 2].store < t.front().store);  // M ends below where it started
+    CHECK(e.slope > 0.0);
+    CHECK(std::abs(m.slope - e.slope) < 1e-12);
+    CHECK(m.notDeclining);
+    CHECK(m.trendTerm == 1.0);
+    CHECK(std::isinf(m.ticksToDeath));
+    CHECK(m.regulated);
+    CHECK(m.score == 1.0);
+    const h::CellRegulation& c = cell(s, 4);
+    CHECK(c.slope == 0.0);
+    CHECK(c.regulated);
+    CHECK(c.score == 1.0);
+    CHECK(s.regulated);
+  }
+  SECTION("the recorder: every live cell's death threshold is its grace gene x its whole upkeep a "
+          "tick (D134, as payUpkeep reads it), at the room's entropy rate") {
+    const evolab::Genome gen0 = loadGen0();
+    for (const float rate : h::Stage1Params{}.entropyRates) {
+      h::CleanRoom room(42, 42, rate);
+      const std::uint32_t id = room.seedGenome(gen0, 42);
+      REQUIRE(id != 0);
+      room.feedbag.attach(id);
+      h::CellRecorder recorder(id);
+      recorder.baseline(room.population);
+      for (int k = 0; k < 5; ++k) {
+        room.step();
+        recorder.sample(room.population, room.world.tickCount(), room.world.entropyRate());
+      }
+      const evolab::Organism* body = room.population.findByLineage(id);
+      REQUIRE(body != nullptr);
+      int checked = 0;
+      for (const h::CellTick& r : recorder.ticks()) {
+        if (r.tick != room.world.tickCount()) {
+          continue;
+        }
+        const evolab::SkeletonNode* node = body->findNode(r.cellId);
+        REQUIRE(node != nullptr);
+        REQUIRE(r.alive);
+        const float expected = std::max(0.0f, node->cellGraceGene) *
+                               evolab::stem::cellUpkeepPerTick(*body, *node, rate);
+        CHECK(r.deathDebt == expected);
+        CHECK(r.deathDebt > 0.0f);
+        ++checked;
+      }
+      CHECK(checked == static_cast<int>(gen0.loci.size()));
+    }
+  }
 }

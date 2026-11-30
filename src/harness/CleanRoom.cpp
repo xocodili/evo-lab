@@ -186,7 +186,7 @@ LifeRun runLife(const Genome& genome, const LifeConfig& config) {
   run.cells.baseline(room.population);
   for (std::uint64_t t = 0; t < config.horizonTicks; ++t) {
     room.step();
-    run.cells.sample(room.population, room.world.tickCount());
+    run.cells.sample(room.population, room.world.tickCount(), room.world.entropyRate());
   }
   run.lastTick = room.world.tickCount();
   run.ticks = room.auditTicks;

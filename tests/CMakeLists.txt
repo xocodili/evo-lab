@@ -63,6 +63,7 @@ add_executable(evo-lab-tests
   unit/test_shearing.cpp
   unit/test_entropy_rate.cpp
   unit/test_self_weight.cpp
+  unit/test_joint_rest.cpp
 )
 
 target_include_directories(evo-lab-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})

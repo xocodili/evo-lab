@@ -143,4 +143,12 @@ void seatAxonBone(const Organism& organism, NeuralAxon& axon);
 // flag, false for a fresh axon). Used where gen-0 bodies are built and after their spawn jitter.
 void seatAxonBonesFromAssembly(Organism& organism);
 
+// A bone holds its rest angle (D156, Paul 2026-11-30: entropy prevails). A joint is passive tissue
+// in water without momentum: bent, it does not swing back, it creeps back. Each axon across the
+// bone (its fibre bundle, D48) undoes the world's entropy rate (D138) of the bend each tick, so a
+// bundle of n fibres keeps (1 - rate)^n of it: at 3%, a one-axon cord or feed bone undoes 3% a
+// tick (half the bend gone in about 23 ticks), a two-axon bone 5.9%. No other number. The length
+// solve and excluded volume still have the last word (a triangle's angles are set by its lengths).
+float jointBendKeptPerTick(int fibres, float entropyRate);
+
 }  // namespace evolab

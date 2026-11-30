@@ -2,8 +2,9 @@
 // file (data/genomes/gen0-kite.json, D59).
 //   life 1 cornucopia and life 2 intermittent feeding are stage 1 of the seed search (D106,
 //   homeostasis): the clean room with budding blocked by the bud-off fixture, scored by the
-//   regulation rule (harness/LifeObjectives.hpp, rung1Regulation; harness/Stage1.hpp: the same
-//   functions the search calls). Life 1's unfed control is asserted to fail.
+//   regulation rule (harness/LifeObjectives.hpp, rung1Regulation: D137's homeostasis, each cell's
+//   store trend within its viable range; harness/Stage1.hpp: the same functions the search
+//   calls). Life 1's unfed control is asserted to fail.
 //   life 4 fruiting measures reproductive progress (D104; stage 2 of D106).
 //
 // Each test records its raw series to CSV in the working directory, asserts the ledger law on
@@ -11,8 +12,9 @@
 // are measurements: a failure says where the kite stands, not that the test is wrong.
 //
 // Test parameters (recorded with the results in TEST_PLAN.md and the research log):
-//   room seed 42 alone (the clean room's world, field and spawn seed; the gen-0 file was written
-//   from it; the search takes the worst of 3 rooms, D130, and the tests print room 42's verdict);
+//   room seed 42 alone at the world's entropy rate (the clean room's world, field and spawn seed;
+//   the gen-0 file was written from it; the search takes the worst of 3 rooms at 3% and 6%, D130,
+//   D152, and the tests print room 42's verdict at the first rate);
 //   cornucopia horizon 3 days (5,400 ticks); steady-state window its second half;
 //   intermittent feeding horizon 4 days, fed the first half of each day; window the last 2 days;
 //   fruiting horizon 3 days, child horizon 1 day (1,800 ticks) after its birth.
@@ -74,7 +76,7 @@ FruitingRun runFruiting(const evolab::Genome& genome, const std::string& csv,
   for (std::uint64_t t = 0; t < horizon; ++t) {
     tank.step();
     repro.sample(tank.population, tank.world.tickCount(), tank.world.entropyRate());
-    cells.sample(tank.population, tank.world.tickCount());
+    cells.sample(tank.population, tank.world.tickCount(), tank.world.entropyRate());
     if (!extended && repro.childId() != 0) {
       horizon = t + 1 + kChildHorizonTicks;
       extended = true;
@@ -121,7 +123,7 @@ TEST_CASE("life 1: cornucopia: the gen-0 kite, fed at the mouth every tick in a 
   std::cout << "--- life 1: cornucopia (gen-0 kite from data/genomes/gen0-kite.json, room seed "
             << kSpawnSeed << ", horizon " << params.life1Ticks
             << " ticks, window the second half, bud-off fixture on; CSV life1_cornucopia.csv) ---\n";
-  const h::LifeRun fed = h::runLife1(gen0, params, kSpawnSeed, true);
+  const h::LifeRun fed = h::runLife1(gen0, params, kSpawnSeed, params.worldRate(), true);
   REQUIRE(fed.organismId != 0);
   REQUIRE(fed.cells.writeCsv("life1_cornucopia.csv"));
   const h::RegulationScore score = h::life1Score(fed, params.life1Ticks);
@@ -130,7 +132,7 @@ TEST_CASE("life 1: cornucopia: the gen-0 kite, fed at the mouth every tick in a 
 
   // The control (TEST_PLAN: the same body unfed), asserted to fail: the bar must be able to fail.
   std::cout << "--- life 1 control: the same body unfed (CSV life1_cornucopia_unfed.csv) ---\n";
-  const h::LifeRun unfed = h::runLife1(gen0, params, kSpawnSeed, false);
+  const h::LifeRun unfed = h::runLife1(gen0, params, kSpawnSeed, params.worldRate(), false);
   REQUIRE(unfed.organismId != 0);
   REQUIRE(unfed.cells.writeCsv("life1_cornucopia_unfed.csv"));
   const h::RegulationScore control = h::life1Score(unfed, params.life1Ticks);
@@ -148,7 +150,8 @@ TEST_CASE("life 1: cornucopia: the gen-0 kite, fed at the mouth every tick in a 
   // The control fails the bar, and scores below the fed body.
   CHECK_FALSE(control.regulated);
   CHECK(control.score < score.score);
-  // The rung-1 bar: every cell alive the whole run and regulated.
+  // The rung-1 bar (D137): every cell alive the whole run and regulated (alive the whole window,
+  // its store's trend not declining, never starving while another holds a surplus).
   CHECK(score.allAlive);
   CHECK(score.regulated);
 }
@@ -165,7 +168,7 @@ TEST_CASE("life 2: intermittent feeding: the gen-0 kite, fed the first half of e
             << ", horizon " << params.life2Ticks << " ticks, fed " << params.life2Schedule.onTicks
             << " on / " << params.life2Schedule.offTicks << " off, window ticks " << w.first << ".."
             << w.last << ", bud-off fixture on; CSV life2_intermittent.csv) ---\n";
-  const h::LifeRun run = h::runLife2(gen0, params, kSpawnSeed);
+  const h::LifeRun run = h::runLife2(gen0, params, kSpawnSeed, params.worldRate());
   REQUIRE(run.organismId != 0);
   REQUIRE(run.cells.writeCsv("life2_intermittent.csv"));
   const h::RegulationScore score = h::life2Score(run, params.life2Ticks, params.life2Schedule);
@@ -177,7 +180,7 @@ TEST_CASE("life 2: intermittent feeding: the gen-0 kite, fed the first half of e
                "life2_control_fed.csv) ---\n";
   h::Stage1Params fedParams = params;
   fedParams.life2Schedule = h::FoodSchedule{};
-  const h::LifeRun fed = h::runLife2(gen0, fedParams, kSpawnSeed);
+  const h::LifeRun fed = h::runLife2(gen0, fedParams, kSpawnSeed, fedParams.worldRate());
   REQUIRE(fed.cells.writeCsv("life2_control_fed.csv"));
   std::cout << h::formatRegulation(h::rung1Regulation(fed.cells.ticks(), w.first, w.last));
 
@@ -187,7 +190,9 @@ TEST_CASE("life 2: intermittent feeding: the gen-0 kite, fed the first half of e
   CHECK(run.sacByteTicks == 0);
   CHECK(fed.auditBadTicks == 0);
   CHECK(fed.ledgerBadCellTicks == 0);
-  // The rung-2 bar: every cell alive the whole run and regulated across the cycle.
+  // The rung-2 bar (D137): every cell alive the whole run and regulated across the cycle (its
+  // store's trend over whole feeding periods not declining, never starving while another holds a
+  // surplus).
   CHECK(score.allAlive);
   CHECK(score.regulated);
 }
