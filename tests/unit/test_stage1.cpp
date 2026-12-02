@@ -452,8 +452,16 @@ TEST_CASE("stage1 4: the gene catalog walks every value of the gen-0 genome once
     }
     searchable += e.searchable ? 1 : 0;
     if (e.searchable) {
-      CHECK(e.kind == h::GeneKind::Float);
-      CHECK(e.lo < e.hi);
+      // D165: a searchable entry is a float gene on a range or a bit field the bit-flip operator
+      // moves; never a structural entry (Paul 2026-12-02: the search keeps the seed's
+      // architecture; was: a template stack the structural operator acted on).
+      CHECK(e.kind != h::GeneKind::Structure);
+      if (e.kind == h::GeneKind::Bits) {
+        CHECK(e.bits != nullptr);
+      } else {
+        CHECK(e.kind == h::GeneKind::Float);
+        CHECK(e.lo < e.hi);
+      }
     }
   }
   CHECK(evolab::genomeToJson(g) == before);

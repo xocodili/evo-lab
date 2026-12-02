@@ -32,6 +32,8 @@
 
 namespace evolab::harness {
 
+class FoodPatch;
+
 class CleanRoom {
 public:
   // `entropyRate`: the room's world's entropy rate (D138), a per-world setting in (0, 1).
@@ -45,6 +47,10 @@ public:
   void step();
 
   bool blockBudding = false;
+  // The stage-2 food patch (FoodPatch.hpp, D158), not owned; null in every other run (then the
+  // tick is exactly as before). It lays its string after the feed bag and keeps its accounts
+  // around the population's tick.
+  FoodPatch* patch = nullptr;
 
   std::uint64_t roomSeed = 42;
   SimConfig config;  // config.seed: the terrain seed (the world is built on it, then reseeded)

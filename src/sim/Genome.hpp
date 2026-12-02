@@ -114,15 +114,52 @@ float valveDrive(std::uint8_t level);
 // drive in StemPhysicsConstants.hpp, becomes a valve at its seeding site (rounded once; D116).
 std::uint8_t valveLevel(float drive);
 
+// --- Bit-field signals and bitwise matching (D165, 2026-12-02, Paul) -------------------------
+// A cell's 6-bit signal is 6 wires, one per sense, bit 0 first: fill (own store / capacity: hungry
+// 0, full 1), taste (its receptor reading, capacity::senseDrive), touch (touchReading), acting
+// (its activation this tick), solid (the cone's solid share) and light (the light meter); a cell
+// without a cone or a light meter reads 0 there, so it sends 0 (type-blind, D5). Each bit is set
+// when its reading, put on the level scale (lround(reading x 63)), is above 0 and at least the
+// cell's own heritable threshold for that sense (a level 0..63, like a valve). Touch is yes or no
+// (Paul 2026-12-02): its reading is 1 in contact, else 0, and its bit is that reading; it has no
+// threshold. Signals still cost per bit flipped (D69).
+inline constexpr std::size_t kSignalBits = 6;  // the 6 bits of a signal level (D60): wires
+inline constexpr std::uint8_t kSignalBitMask = 0x3Fu;  // all 6 bits
+enum class SenseBit : std::uint8_t { Fill = 0, Taste = 1, Touch = 2, Acting = 3, Solid = 4, Light = 5 };
+// One threshold level per sense that has one: every sense but touch (Paul 2026-12-02), in SenseBit
+// order (fill, taste, acting, solid, light; senseThresholdSlot).
+inline constexpr std::size_t kSenseThresholdCount = kSignalBits - 1;
+using SenseThresholds = std::array<std::uint8_t, kSenseThresholdCount>;
+// The slot of a sense bit's threshold (a sense other than touch).
+inline constexpr std::size_t senseThresholdSlot(std::size_t bit) {
+  return bit < static_cast<std::size_t>(SenseBit::Touch) ? bit : bit - 1;
+}
+inline constexpr std::size_t senseThresholdSlot(SenseBit b) {
+  return senseThresholdSlot(static_cast<std::size_t>(b));
+}
+// The seed threshold of every sense: the mid-scale level the gen-0 templates were centred on
+// (kPushAnyPatternExpectedSeed, 3.5 of the old 0..7 scale, = level 31.5 on 0..63), rounded once:
+// 32. A reading of one half (a half-full store, a half sun) passes it. Derived, not a new
+// constant.
+std::uint8_t senseThresholdSeed();
+inline SenseThresholds seedSenseThresholds() {
+  SenseThresholds t{};
+  t.fill(senseThresholdSeed());
+  return t;
+}
+
 struct RegisterTemplate {
-  // Expected pattern T, per input slot (own level, then one per socket), on the 0..63 level scale.
-  SocketValues expected = SocketValues(kRegisterInputSlots, 0.0f);
-  float width = 1.0f;  // sigma (> 0), on the level scale
+  // Per input slot (own signal, then one per socket): the expected 6-bit pattern and the 6-bit care
+  // mask (D165). match = agreeing cared bits / cared bits over the present slots (a slot with no
+  // delivery is left out; no cared bit at all: 0). Copy: every bit of both flips at the copy's
+  // jitter rate (one draw per bit).
+  SocketLevels pattern = SocketLevels(kRegisterInputSlots, 0);
+  SocketLevels care = SocketLevels(kRegisterInputSlots, 0);
   // Routing: the valve on each socket while this template wins, a level 0..63 (D116); the push
   // applies valveDrive(level) = level / 63. A valve copies exactly unless a mutation event fires
   // (probability = the copy's jitter rate, kEntropyRate at the world's dial, per valve per copy);
   // then it moves one level up or down with equal chance, reflecting at 0 and 63 (0 -> 1,
-  // 63 -> 62): the signal-level jitter (jitterSignalLevel, D60).
+  // 63 -> 62): the level jitter (jitterLevel, D60's old signal loss).
   SocketLevels drive = SocketLevels(kRegisterSocketCount, 0);
   // Emission pattern (D73, D107, 2026-11-29): a heritable 3-byte pattern (an RGB triplet) on the
   // field byte scale, laid in a cycle while this template wins: the bytes a vent or an open axon
@@ -215,8 +252,6 @@ inline float senseConeRangeSeedFactor(float halfAngle) {
 struct LocusGenes {
   std::uint32_t locusId = 0;
   float activationBias = 0.5f;
-  // Weight of own fill vs own sense drive in the cell's state byte (per cell since gates v1).
-  float stemStateFuelWeight = 0.5f;
   // Passive taste radius in cell sizes (D42, 2026-11-25); copied with multiplicative jitter.
   float tasteRadiusFactor = kStemTasteRadiusSeedFactor;
   // Sense cone (D94): direction (radians, a signed turn from the cell's socket 0, counted in its
@@ -262,6 +297,12 @@ struct LocusGenes {
   // appended after every other draw of the copy. Heritable only: no lifetime learning (D7's rule
   // needs per-axon rule genes and a trace a cell's own byte does not have).
   float selfWeight = 0.0f;
+  // Sense thresholds (D165, replacing D162's attention weights and the fill weight): one level
+  // 0..63 per signal bit but touch's (senseThresholdSlot; touch is yes or no, 2026-12-02). Seed senseThresholdSeed() on every sense (gen-0, and a
+  // file written before D165). Copy: like a valve (D116), at the copy's jitter rate per threshold
+  // a mutation event moves it one level up or down, reflecting at 0 and 63; appended after every
+  // other draw of the copy.
+  SenseThresholds senseThresholds = seedSenseThresholds();
 };
 // The bite gene's range (bytes): one byte to the world's string cap.
 inline constexpr float kBiteBytesMin = 1.0f;
@@ -285,9 +326,6 @@ struct AxonGenes {
   float ruleD = 0.0f;
   float feedWeightGene = 0.0f;
   float feedLearnRate = 0.0f;
-  float stpUse = 0.0f;
-  float stpRecoveryTicks = 0.0f;
-  float stpFacilitationTicks = 0.0f;
   // Grace (D95, D133): how much unpaid rent this axon tolerates before it is pruned, in ticks of
   // its paying cell's whole upkeep, length-scaled (stem::axonGraceBytes). Positive; gen-0 seed 3
   // (axonGenesAtSeed: three ticks of its cell's spending); this default (1) is only for
@@ -433,12 +471,12 @@ void seedStartingStores(Genome& genome);
 void normaliseSocketTypes(Genome& genome);
 
 // D121: every real gene of the genome held to kGeneDecimalPlaces (geneDecimal). The genes it
-// touches: per cell (the loci and the placenta's cell) activationBias, stemStateFuelWeight,
-// tasteRadiusFactor, senseConeDirection, senseConeHalfAngle, senseConeRangeFactor, startingStore,
-// biteBytes, cellGraceGene, selfWeight, and per register template every expected value, its width and its three emission
-// bytes; per axon gene (the loci's, the cord's, the placenta's feed axon) believeWeightGene,
-// believeLearnRate, ruleA..ruleD, feedWeightGene, feedLearnRate, stpUse, stpRecoveryTicks,
-// stpFacilitationTicks, upkeepGraceGene, boneRestLength, boneAngle; the organism genes
+// touches: per cell (the loci and the placenta's cell) activationBias, tasteRadiusFactor,
+// senseConeDirection, senseConeHalfAngle, senseConeRangeFactor, startingStore, biteBytes,
+// cellGraceGene, selfWeight, and per register template its emission values (its pattern and care
+// bits, its drives and the sense thresholds are integer genes, D116, D165); per axon gene (the loci's, the cord's, the placenta's feed axon) believeWeightGene,
+// believeLearnRate, ruleA..ruleD, feedWeightGene, feedLearnRate, upkeepGraceGene,
+// boneRestLength, boneAngle; the organism genes
 // peripheralStoreCapFactor, hubStoreCapFactor, tumbleRateFactor, tumbleTurnFactor,
 // tumbleChiralityBias, perceptorLightWeight, eligibilityTicks, forgetTicks; the fruiting genes
 // cord.restLength and placenta.storeCapacity; the legacy assembly records' restLength and
@@ -448,6 +486,27 @@ void holdGeneDecimals(Genome& genome);
 // cell's, each axon's, the organism's and its fruiting genes, the assembly records), then each
 // axon's learned weights restarted at their genes (as a built axon's start, buildAxon). No draws.
 void holdBodyGeneDecimals(Organism& organism);
+
+// D165: a template's 6-bit pattern from an old expected level (the numeric matching of D57 before
+// it) at the given thresholds: bit b is set when lround(level) is above 0 and at least its sense's
+// threshold (the old level read as each sense's reading); touch, which has no threshold since
+// 2026-12-02, at the seed's (senseThresholdSeed: what every touch threshold was when the old
+// levels were written, so a conversion is what it was). At the seed thresholds (all 32) every
+// bit is equal: a level of 32 or more gives 0x3F, below it 0. No draws.
+std::uint8_t patternFromLevel(float level, const SenseThresholds& thresholds);
+// D165: a template converted from the old numeric form (expected levels per input slot, one width,
+// dropped): pattern per slot from patternFromLevel at `thresholds`, care mask 0x3F on every slot
+// marked wired (the own slot and each socket with an inbound axon) and 0 elsewhere (pattern 0
+// there too). The drives and emission are the caller's. No draws.
+void setTemplateFromLevels(RegisterTemplate& t, const std::vector<float>& expected,
+                           const std::vector<bool>& wired, const SenseThresholds& thresholds);
+// The input slots of a locus that are wired in `genome` (own slot, and 1 + s for each socket s
+// with an inbound capped axon gene); the placenta's cell (locusId 0): every slot (its bud cells'
+// return axons land on any socket). `slots` is 1 + the cell's socket count.
+std::vector<bool> genomeWiredSlots(const Genome& genome, std::uint32_t locusId, std::size_t slots);
+// Bit-flip copy of a 6-bit register (D165): each of the 6 bits flips with probability `rate`
+// (one draw per bit; none at rate 0).
+std::uint8_t flipBits(std::uint8_t bits, float rate, Rng& rng);
 
 // --- Extract --------------------------------------------------------------------------------
 // Read the genome off a body: every live cell (except the ids in `exclude`, e.g. a bud still
@@ -504,10 +563,18 @@ struct GenomeCopyReport {
 // genome's loci in order, then the placenta's cell), at the structural rate; the grace genes;
 // then, appended last, the socket-count errors (D92: per socket per cell, the loci in genome
 // order, then the placenta's cell); the cell grace genes (D134); then the self weights (D148: one
-// draw per cell, the loci in genome order, then the placenta's cell). No draw at rate 0. After the type draws, a planned bond whose
+// draw per cell, the loci in genome order, then the placenta's cell); then the sense thresholds
+// (D165: six per cell, same order); then every template's pattern and care bits (D165: one draw
+// per bit, same order; the retired numeric pattern's draws are still made, and discarded, where
+// they were). No draw at rate 0. After the type draws, a planned bond whose
 // socket is no longer a junction re-seats (no draws).
 Genome copyGenomeWithEntropy(const Genome& source, Rng& rng, const GenomeCopyRates& rates,
                              const PlacentaPlan& placenta = {}, GenomeCopyReport* report = nullptr);
+// Structural copy errors of one template stack, as the copy applies them (D61, D165: exposed for
+// tests; the seed search never calls it, Paul 2026-12-02: structure is evolution's): each template has one chance at `rate`;
+// when it fires, deletion (never the last template), duplication, insertion of a novel template
+// (its pattern bits redrawn) or copy (gene conversion). Rule in Genome.cpp. No draws at rate 0.
+void applyRegisterStructuralErrors(EnergyRegister& reg, float rate, Rng& rng);
 // One structural copy error, as the copy applies it (exposed for tests): a duplication of
 // `sourceId` / an insertion of a new locus off `sourceId`, each seated by geometry at the nearest
 // socket with room in the genome's planned layout, searched around the clock in the genome's hand
@@ -574,8 +641,7 @@ const StemLocusSpec* genomeLocus(const Genome& genome, std::uint32_t locusId);
 const LocusGenes* genomeLocusGenes(const Genome& genome, std::uint32_t locusId);
 // A fresh cell for one locus: type and per-cell genes; empty store, zero ledger.
 SkeletonNode buildCell(const Genome& genome, const StemLocusSpec& locus, std::uint32_t nodeId);
-// A fresh axon carrying the gene values, its bone included (learned state at the gene,
-// short-term state at rest).
+// A fresh axon carrying the gene values, its bone included (learned state at the gene).
 NeuralAxon buildAxon(const AxonGenes& genes, std::uint32_t srcNodeId, std::uint32_t dstNodeId);
 // Gen-0 seed of a cell's per-cell genes (state-byte fuel weight, taste radius and the energy
 // register; the first and last depend on its type, and the register's routing on which cell types

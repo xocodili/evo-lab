@@ -11,6 +11,7 @@
 #include <algorithm>
 
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 
 
@@ -58,7 +59,18 @@ void BarrenWorld::rebuildHydrology() {
   flowDirections_ = computeFlowDirections(heightmap_, spillHeights_);
 
   impounded_.assign(spillHeights_.size(), 0);
+  // A new terrain has impounded nothing yet: reset the latch's high-water mark with the cells, or
+  // a regenerated world would skip the impound pass at every level its old terrain had reached.
+  impoundedUpToLevel_ = -std::numeric_limits<float>::infinity();
 
+}
+
+int BarrenWorld::impoundedCellCount() const {
+  int count = 0;
+  for (std::uint8_t c : impounded_) {
+    count += c != 0 ? 1 : 0;
+  }
+  return count;
 }
 
 
@@ -108,6 +120,10 @@ void BarrenWorld::tick() {
   random_.beginTick(tick_);
 
   const float globalLevel = waterLevel();
+  if (!(globalLevel > impoundedUpToLevel_)) {
+    return;  // the latch is monotonic: nothing new can impound at or below a level already applied
+  }
+  impoundedUpToLevel_ = globalLevel;
 
   for (int z = 0; z < resolution_; ++z) {
 

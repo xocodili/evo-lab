@@ -188,8 +188,11 @@ TEST_CASE("bite gene 2: the gape is priced like a bone (D112): a seed mouth pays
     n.biteBytesGene = 64.0f;
     const float wide = evolab::stem::cellBasalPerTick(n, evolab::kEntropyRate);
     const float wideBuild = evolab::capacity::biteBuildCost(n);
+    // D162: every live cell also rents touch, a cheap specialty (the entropy rate of a cell).
     const float plain = static_cast<float>(evolab::kStemCellBasalCostPerTick) +
-                        evolab::stem::socketRentPerTick(n, evolab::kEntropyRate);
+                        evolab::stem::socketRentPerTick(n, evolab::kEntropyRate) +
+                        static_cast<float>(evolab::kStemCellBasalCostPerTick) *
+                            evolab::capacity::specialtySize(n, 0, evolab::kEntropyRate).touch;
     if (n.neuron == evolab::NeuronType::Mouth) {
       // D147: the seed gape is one nominal bone of cartilage: its build (D143) and its rent by
       // the structure rule (was a cell's build and a cell's basal: 8 and 1, 16 and 2).

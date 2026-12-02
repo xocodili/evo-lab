@@ -65,6 +65,24 @@ struct ArticulatedStepParams {
   // Bones closing loops over the tree (BoneDistanceConstraint.hpp): held at their rest lengths
   // in the bone solve and, with bone colliders on, capsules. Empty = a tree only.
   std::span<const LoopBone> loopBones;
+  // Overdamped body (low Reynolds number; > 0 turns it on): the drag of one node against its
+  // motion relative to the medium, force per unit speed per step. No momentum is carried between
+  // steps, and the step is in two parts. (1) Internal: the re-pose, bones and excluded volume
+  // change the body's shape, and their net translation of the drag centre and net turn about it
+  // (best fit, from the step's start pose) are removed, so internal forces never move or turn
+  // the body. (2) External: the body moves rigidly by the overdamped balance of the impulses
+  // (forces over the step, at their nodes) and each dragging node's drag toward its medium
+  // velocity: translation = (sum F + drag x sum u) / (n x drag), turn about the drag centre =
+  // (torque + drag x sum r x (u - mean u)) / (drag x sum r^2); rootVel* / rootYawRate add a
+  // motion imposed for this step only and are cleared. linearDrag, nodeLinearDrag, yawDamping,
+  // invMass, invInertia and holdTurnInBoneSolve are not read.
+  float cellDrag = 0.0f;
+  // Each node's drag as a multiple of cellDrag (a node on a rougher medium drags more; 0 = none),
+  // indexed like the node span; empty = 1 at every node. The balance weighs every node by it:
+  // translation = (sum F + drag x sum k_i u_i) / (drag x sum k_i), turn about the k-weighted
+  // centre = (torque + drag x sum k_i r_i x u_i) / (drag x sum k_i r_i^2). With no dragging node
+  // the body takes no external motion and its whole mass is the centre.
+  std::span<const float> nodeDragFactors;
 };
 
 // FK from integrated body state (joint deltas + rootWorldYaw).

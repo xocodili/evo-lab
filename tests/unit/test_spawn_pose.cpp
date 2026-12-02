@@ -199,6 +199,14 @@ TEST_CASE("spawn pose: a budded child is the kite whatever its parent's facing",
       parent.bodyDynamics.rootWorldYaw = parent.bodyDynamics.rootWorldYaw + turned;
       parent.heading = parent.bodyDynamics.rootWorldYaw;
 
+      // The hub pays the placenta's build (D143 prices): a spawn endowment of 100 leaves the
+      // computer 99 bytes, so it is topped up as provisionForBuild provisions the placenta (read
+      // off the parent, with its margin), booked as a birth credit so the ledger balances.
+      evolab::SkeletonNode* hub = parent.findNode(parent.computerNodeId);
+      REQUIRE(hub != nullptr);
+      const std::size_t topUp = evolab::testsupport::provisionForBuild(parent);
+      hub->store.insert(hub->store.end(), topUp, evolab::kNeuronConfidenceNeutral);
+      hub->ledgerBirthIn += topUp;
       evolab::Rng rng(11);
       REQUIRE(
           evolab::initiateBud(parent, parent.computerNodeId, kCell, 0, evolab::kEntropyRate, rng));

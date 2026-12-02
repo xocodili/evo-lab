@@ -35,9 +35,9 @@ add_executable(evo-lab-tests
   unit/test_shore_integrity.cpp
   unit/test_hydrology.cpp
   unit/test_water_column.cpp
-  unit/test_axon_short_term.cpp
   unit/test_push_rule.cpp
   unit/test_emission.cpp
+  unit/test_body_physics.cpp
   unit/test_bite_gene.cpp
   unit/test_growth_placement.cpp
   unit/test_stem_taste.cpp
@@ -59,11 +59,15 @@ add_executable(evo-lab-tests
   unit/test_genome_io.cpp
   unit/test_life.cpp
   unit/test_stage1.cpp
+  unit/test_stage2.cpp
   unit/test_signal_levels.cpp
   unit/test_shearing.cpp
   unit/test_entropy_rate.cpp
   unit/test_self_weight.cpp
   unit/test_joint_rest.cpp
+  unit/test_storage_tank.cpp
+  unit/test_senses.cpp
+  unit/test_bitfield.cpp
 )
 
 target_include_directories(evo-lab-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
@@ -82,6 +86,9 @@ endif()
 #   gate2   clean-room life-scale runs (the integrator, once per wave of merges)
 #   gate3   world-scale runs and world-scale laws (before Paul's end-of-day commit)
 #   [.measure] hidden long measurement runs (on request: evo-lab-tests "[measure]")
+#   [.aspire]  hidden reproduction tests (budding, placenta, gestation, birth): aspirational,
+#              on request (evo-lab-tests "[aspire]"), expected to fail until stage 3 rebuilds
+#              the reproduction floor (Paul 2026-12-02); never run by a bare ctest
 # Each case is registered once, in its gate, so a bare `ctest` runs the suite once (no per-case
 # discovery). The gates run from the build directory: life tests write their CSVs there.
 foreach(gate gate1 gate2 gate3)
@@ -107,6 +114,14 @@ add_test(
           -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckGateNotEmpty.cmake
 )
 set_tests_properties(measure_not_empty PROPERTIES LABELS "gate-check")
+
+# Nor are the hidden aspirational reproduction tests (only their filter is checked, not run).
+add_test(
+  NAME aspire_not_empty
+  COMMAND ${CMAKE_COMMAND} -DTEST_EXE=$<TARGET_FILE:evo-lab-tests> "-DFILTER=[aspire]"
+          -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/CheckGateNotEmpty.cmake
+)
+set_tests_properties(aspire_not_empty PROPERTIES LABELS "gate-check")
 
 add_test(
   NAME smoke_headless

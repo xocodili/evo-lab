@@ -107,6 +107,7 @@ struct FieldSweep {
   Vec2 end;                    // where the circle ends its move
   bool blocked = false;        // the move was stopped (and slid) at least once
   Vec2 normal{1.0f, 0.0f};     // the boundary normal (away from the solid) at the first stop
+  float fraction = 1.0f;       // the share of the move made before the first stop (1 = none)
   float startClearance = 0.0f; // distance(start) - radius
 };
 

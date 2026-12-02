@@ -265,7 +265,7 @@ evolab::Organism makeToucher() {
 
 TEST_CASE("growth 1: a socket without room is never used for a placenta, and a drive into it "
           "moves no energy",
-          "[growth][fruiting][part][gate2]") {
+          "[growth][fruiting][part][.aspire]") {
   Room room;
   evolab::Organism& camper = *room.camper();
   // Socket types (D71, 2026-11-27): only a bud site fills a sac or holds a cord, and the gen-0
@@ -407,7 +407,7 @@ TEST_CASE("growth 1: a socket without room is never used for a placenta, and a d
 
 TEST_CASE("growth 2: fruiting in the clean room places every new cell a diameter clear, bones "
           "at rest length through gestation and birth",
-          "[growth][fruiting][kinematics][part][gate2]") {
+          "[growth][fruiting][kinematics][part][.aspire]") {
   Room room;
   // Mutant gene values (not tuned constants, as push 8): the computer drives its empty socket 2
   // and the bud's computer starts with a small store, so a birth comes within a few hundred

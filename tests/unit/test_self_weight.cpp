@@ -6,6 +6,8 @@
 // jitter at the dial in a copy (kept on [-1, 1], like believeWeightGene), written and read with
 // the genome (a file without the key loads with 0). Heritable only (no lifetime learning).
 //   drive = bias + sum(believeWeight x signalDeviation) + selfWeight x (own level - selfMean) / 63
+// D165 (2026-12-02): read bitwise: selfWeight x sum over the 6 bits of (bit - its recent mean) / 6
+// (selfBitMean); the expectations of self weight 2 are derived from that form.
 
 #include "sim/CellConstants.hpp"
 #include "sim/CellPopulation.hpp"
@@ -50,6 +52,7 @@ evolab::SkeletonNode& mouthOf(evolab::Organism& o) {
 float mouthActivation(evolab::Organism o, float selfWeight) {
   for (evolab::NeuralAxon& a : o.neuralAxons) {
     a.believeWeight = 0.0f;
+    a.bitWeight.fill(0.0f);  // D165
   }
   evolab::SkeletonNode& mouth = mouthOf(o);
   mouth.activationBias = 0.5f;
@@ -195,22 +198,22 @@ TEST_CASE("self weight 2: activation reads the cell's own level against its own 
           "level rises; 0 reads nothing",
           "[self-weight][part][gate1]") {
   evolab::Organism o = spawnedKite(11);
-  const float range = static_cast<float>(evolab::kSignalLevelMax);
-
   SECTION("the reading, set directly") {
+    // D165: every bit's recent mean 0.5; the own signal 0b000011 (two bits on, four off): the
+    // bits' deviations sum to 2 x 0.5 - 4 x 0.5 = -1, read as -1 / 6.
     evolab::SkeletonNode& mouth = mouthOf(o);
-    mouth.selfMean = 40.0f;
+    mouth.selfBitMean.fill(0.5f);
     mouth.selfMeanPrimed = true;
-    mouth.lastEmittedByte = 20;  // the own level dropped 20 below its recent mean
+    mouth.lastEmittedByte = 0b000011;
     const float base = mouthActivation(o, 0.0f);
     CHECK(base == 0.5f);
-    CHECK(mouthActivation(o, 1.0f) == Catch::Approx(0.5f - 20.0f / range));
+    CHECK(mouthActivation(o, 1.0f) == Catch::Approx(0.5f - 1.0f / 6.0f));
     CHECK(mouthActivation(o, 1.0f) < base);   // positive: a drop lowers it ("cold: bite less")
-    CHECK(mouthActivation(o, -1.0f) == Catch::Approx(0.5f + 20.0f / range));
+    CHECK(mouthActivation(o, -1.0f) == Catch::Approx(0.5f + 1.0f / 6.0f));
     CHECK(mouthActivation(o, -1.0f) > base);  // negative: a drop raises it
-    CHECK(mouthActivation(o, -0.5f) == Catch::Approx(0.5f + 10.0f / range));
-    mouthOf(o).lastEmittedByte = 52;  // the own level rose 12 above it
-    CHECK(mouthActivation(o, -1.0f) == Catch::Approx(0.5f - 12.0f / range));
+    CHECK(mouthActivation(o, -0.5f) == Catch::Approx(0.5f + 1.0f / 12.0f));
+    mouthOf(o).lastEmittedByte = 0b001111;  // four bits on: the deviations sum to +1
+    CHECK(mouthActivation(o, -1.0f) == Catch::Approx(0.5f - 1.0f / 6.0f));
     CHECK(mouthActivation(o, -1.0f) < 0.5f);  // negative: a rise lowers it
     CHECK(mouthActivation(o, 1.0f) > 0.5f);
     // No mean yet (a new cell): the deviation reads 0, as an axon's does before its first byte.
@@ -219,34 +222,41 @@ TEST_CASE("self weight 2: activation reads the cell's own level against its own 
     CHECK(mouthActivation(o, -1.0f) == 0.5f);
   }
 
-  SECTION("through emitSignals: the mean follows the level as an axon's preMean follows its byte") {
+  SECTION("through emitSignals: the bits' means follow the signal as an axon's follow its bits") {
     evolab::SkeletonNode& mouth = mouthOf(o);
-    mouth.stemStateFuelWeight = 1.0f;  // its level is its fill alone
+    // D165: only the fill bit can be set (every other sense's threshold at the top level, which
+    // none of its readings reaches here); was: weights making its level its fill alone.
+    mouth.senseThresholds.fill(evolab::kSignalLevelMax);
+    mouth.senseThresholds[evolab::senseThresholdSlot(evolab::SenseBit::Fill)] =
+        evolab::senseThresholdSeed();
+    mouth.activation = 0.5f;
     const std::size_t cap = evolab::stem::cellCapacity(o, mouth);
     REQUIRE(cap > 4);
     mouth.store.assign(cap, static_cast<std::uint8_t>(100));
     mouth.selfMeanPrimed = false;
     evolab::Rng rng(9);
-    evolab::stem::emitSignals(o, 1, evolab::kEntropyRate, rng);
+    // At entropy rate 0 no flip faults (D165 follow-up), so the signals below are exact.
+    evolab::stem::emitSignals(o, 1, 0.0f, rng);
     const std::uint8_t full = mouthOf(o).lastEmittedByte;
-    CHECK(full == evolab::kSignalLevelMax);
+    CHECK(full == 0b000001);  // the fill bit alone
     CHECK(mouthOf(o).selfMeanPrimed);
-    CHECK(mouthOf(o).selfMean == static_cast<float>(full));  // primed by the first level
-    // Unchanged level: the reading is 0 whatever the weight.
+    CHECK(mouthOf(o).selfBitMean[0] == 1.0f);  // primed by the first signal
+    CHECK(mouthOf(o).selfBitMean[1] == 0.0f);
+    // Unchanged signal: the reading is 0 whatever the weight.
     CHECK(mouthActivation(o, 1.0f) == 0.5f);
     CHECK(mouthActivation(o, -1.0f) == 0.5f);
 
-    // The fill drops by a tenth: the level drops, the mean follows by 1 / window (small enough
-    // that the drive stays off the clamp at 0 and 1).
-    mouthOf(o).store.resize(cap * 9 / 10);
-    evolab::stem::emitSignals(o, 2, evolab::kEntropyRate, rng);
+    // The fill drops to a quarter, below the threshold: the fill bit goes out, its mean follows
+    // by 1 / window.
+    mouthOf(o).store.resize(cap / 4);
+    mouthOf(o).activation = 0.5f;
+    evolab::stem::emitSignals(o, 2, 0.0f, rng);
     const evolab::SkeletonNode& after = mouthOf(o);
-    const float level = static_cast<float>(after.lastEmittedByte);
-    CHECK(level < static_cast<float>(full));
+    CHECK(after.lastEmittedByte == 0);
     const float window = std::max(1.0f, o.eligibilityTicks);
-    const float mean = static_cast<float>(full) + (level - static_cast<float>(full)) / window;
-    CHECK(after.selfMean == Catch::Approx(mean));
-    const float deviation = (level - mean) / range;
+    const float mean = 1.0f + (0.0f - 1.0f) / window;
+    CHECK(after.selfBitMean[0] == Catch::Approx(mean));
+    const float deviation = (0.0f - mean) / 6.0f;
     REQUIRE(deviation <= 0.0f);
     CHECK(mouthActivation(o, 1.0f) == Catch::Approx(0.5f + deviation));
     CHECK(mouthActivation(o, -1.0f) == Catch::Approx(0.5f - deviation));
@@ -259,20 +269,21 @@ TEST_CASE("self weight 2: activation reads the cell's own level against its own 
 
   SECTION("every cell type alike (D5)") {
     for (evolab::SkeletonNode& n : o.nodes) {
-      n.selfMean = 30.0f;
+      n.selfBitMean.fill(0.5f);  // D165: the deviations sum to -1 (was a level 20 below its mean)
       n.selfMeanPrimed = true;
-      n.lastEmittedByte = 10;
+      n.lastEmittedByte = 0b000011;
       n.selfWeight = 1.0f;
       n.activationBias = 0.5f;
     }
     for (evolab::NeuralAxon& a : o.neuralAxons) {
       a.believeWeight = 0.0f;
+      a.bitWeight.fill(0.0f);  // D165: the axons' bit weights too
     }
     evolab::Rng rng(3);
     evolab::stem::computeActivations(o, rng);
     for (const evolab::SkeletonNode& n : o.nodes) {
       INFO("cell " << n.id);
-      CHECK(n.activation == Catch::Approx(0.5f - 20.0f / range));
+      CHECK(n.activation == Catch::Approx(0.5f - 1.0f / 6.0f));
     }
   }
 }

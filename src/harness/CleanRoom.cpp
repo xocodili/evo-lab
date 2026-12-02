@@ -1,5 +1,7 @@
 #include "harness/CleanRoom.hpp"
 
+#include "harness/FoodPatch.hpp"
+
 #include "sim/Organism.hpp"
 #include "sim/StemPhysics.hpp"
 #include "sim/Tide.hpp"
@@ -145,7 +147,14 @@ void CleanRoom::step() {
     }
     budDrivesForced += forced.size();
   }
+  if (patch != nullptr) {
+    patch->supply(energon);
+    patch->beforeBodies(population, energon);
+  }
   population.tick(world, energon, kWorldCellSize, kTerrainHeightScale, 1.0f);
+  if (patch != nullptr) {
+    patch->afterBodies(population, energon, world.tickCount());
+  }
   // Put the genes back (the fixture is the tick's, not the body's).
   for (const ForcedDrive& f : forced) {
     SkeletonNode* node = findForcedNode(population, f);

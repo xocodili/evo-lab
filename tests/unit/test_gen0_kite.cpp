@@ -559,7 +559,7 @@ TEST_CASE("kite 4: build order M, A, P, C; the plan places A off M by the diagon
 
 TEST_CASE("kite 5: the child grows back from its mouth (D88) and the placenta feeds only its "
           "mouth (D89); a born child is the kite",
-          "[kite][budding][fruiting][growth][part][gate2]") {
+          "[kite][budding][fruiting][growth][part][.aspire]") {
   // Exact copy, forced start at the computer's bud site (socket 2, east), the placenta given every
   // step's store: the plan as the genome writes it, at rest.
   Room room;

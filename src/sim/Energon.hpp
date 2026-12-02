@@ -10,6 +10,7 @@
 
 #include <memory>
 
+#include <span>
 #include <vector>
 
 
@@ -199,7 +200,7 @@ public:
 
   // Anchor grounded wet food strings; reach scales with M taste homing (cellSize).
 
-  void applyMouthStickiness(const std::vector<Organism>& organisms, float cellSize);
+  void applyMouthStickiness(std::span<const Organism> organisms, float cellSize);
 
 
 

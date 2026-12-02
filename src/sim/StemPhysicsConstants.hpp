@@ -64,7 +64,6 @@ inline constexpr float registerSlotUpkeepPerTick(float entropyRate) { return ent
 // One-template cells (mouth, perceptor, actuator; the placenta): "any pattern". A lone template
 // always wins, so its pattern only matters once a copy error gives it a rival.
 inline constexpr float kPushAnyPatternExpectedSeed = 3.5f;  // mid-scale, every input slot
-inline constexpr float kPushAnyPatternWidthSeed = 7.0f;     // the whole byte range
 // Mouth routing (Paul's example): to the computer's socket 0.67, to the perceptor's 0.17, to the
 // actuator's 0.17.
 inline constexpr float kPushMouthDriveToComputerSeed = 0.67f;
@@ -79,7 +78,6 @@ inline constexpr float kPushPeripheralDriveToComputerSeed = 1.0f;
 inline constexpr float kPushComputerOwnExpectedSeed = 3.5f;     // mid-scale (cancels)
 inline constexpr float kPushComputerHungryExpectedSeed = 1.0f;  // a neighbour sending low bytes
 inline constexpr float kPushComputerFullExpectedSeed = 3.5f;    // a full neighbour after depression
-inline constexpr float kPushComputerWidthSeed = 2.0f;
 inline constexpr float kPushComputerHungryDriveSeed = 1.0f;  // to every neighbour socket
 inline constexpr float kPushComputerFullDriveSeed = 0.0f;
 // Placenta (not in the D57 seed list; a cell without a drive pushes nothing): seeded as a mini
@@ -95,8 +93,10 @@ inline constexpr std::uint8_t kComputerBudSiteSocketSeed = 2;
 // every junction toward a cell it will build at the computer's hungry drive
 // (kPushComputerHungryDriveSeed, 1.0); every other drive is kPushEmptySocketDriveSeed (0). No
 // constant of its own.
-// Per-cell state-byte fuel weight: the perceptor's is tilted towards its own fill (other cells
-// keep kStemStateFuelWeightSeed).
-inline constexpr float kStemStateFuelWeightSeedPerceptor = 0.8f;  // gen-0 seed, approved by Paul 2026-11-25
+// Deleted unread with D165 (2026-12-02, Paul: the width gene and the weighted state byte are
+// retired; values kept here as D140 did): kPushAnyPatternWidthSeed 7.0 (the any-pattern
+// template's width, old 0..7 scale), kPushComputerWidthSeed 2.0 (the computer pair's width),
+// kStemStateFuelWeightSeedPerceptor 0.8 (the perceptor's state-byte fuel weight, approved by Paul
+// 2026-11-25).
 
 }  // namespace evolab

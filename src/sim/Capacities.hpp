@@ -10,11 +10,15 @@
 //   Stem (all)     passive taste (2026-11-25): omnidirectional dissolved-energon intensity at
 //                  the cell's own position, within its heritable taste radius, paid with its
 //                  upkeep; the receptor of every cell without a specialised one (M, C,
-//                  undifferentiated). Tasting never ingests.
-//   Perceptor (P)  photoreceptor, a reshaped taste (2026-11-27, D94): light plus energon
-//                  intensity in a cone fixed to the cell (body frame; no gaze, no activation
-//                  gate), by its heritable cone genes (direction, half-angle, range; LocusGenes),
-//                  paid with its upkeep at taste's price per area (supersedes passive taste)
+//                  undifferentiated). Tasting never ingests. Touch (D162, every cell): its
+//                  collision circle's hard contacts, a cheap specialty (senseContacts,
+//                  SpecialtySize::touch).
+//   Perceptor (P)  a reshaped taste (2026-11-27, D94): a cone fixed to the cell (body frame; no
+//                  gaze, no activation gate), by its heritable cone genes (direction,
+//                  half-angle, range; LocusGenes), paid with its upkeep at taste's price per area
+//                  (supersedes passive taste); since D162 it reads three states, food by worth
+//                  (D127), solid (land or another body, free within the cone) and clear water;
+//                  and a light meter (the sun's strength; a cheap specialty, SpecialtySize::light)
 //   Mouth (M)      ingestion (bite); store sized to its outbound drain (symmorphosis: what it
 //                  can pass on is what it can take in). Tastes as a stem cell.
 //   Actuator (A)   proprioceptive resistance receptor (supersedes passive taste). It swims by
@@ -25,6 +29,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <vector>
 
 namespace evolab {
 
@@ -35,6 +40,7 @@ class Organism;
 class ShoreBoundary;
 class NonFiniteWatch;
 struct SkeletonNode;
+enum class NeuronType : std::uint8_t;
 
 namespace capacity {
 
@@ -61,18 +67,19 @@ float senseAreaCostPerTick(float radiusFactor, float halfAngle);
 // in cell sizes; dim light shortens the reach it actually samples).
 float senseConeRange(const SkeletonNode& node, float cellSize);
 // A live cell's sensing upkeep in storage units per tick (fractional; stem::payUpkeep charges it
-// by stochastic rounding): its taste disc for a tasting cell, its sense cone for the perceptor,
-// nothing for the actuator (its resistance receptor is charged in its basal, specialtyRentPerTick).
+// by stochastic rounding): its taste disc for a tasting cell or its sense cone for the perceptor.
+// The actuator's resistance receptor, touch and the light meter are charged in the basal
+// (specialtyRentPerTick), not here.
 float senseCostPerTick(const SkeletonNode& node);
 // The mouth's largest bite in whole bytes (Paul 2026-11-29): its bite gene
 // (SkeletonNode::biteBytesGene) rounded, kept on 1..kEnergonMaxBytesPerBlob.
 int biteBytes(const SkeletonNode& node);
 // The gape's price (D112, Paul 2026-11-29): priced like a bone was (D84 build, D86 rent), the seed
 // kChompFieldBytes (32 bytes) its nominal as 1.26 is a bone's. Since D147 (2026-11-30) it is a
-// bone of cartilage: the seed gape is one nominal bone, built and rented as one. Only a cell that bites pays it: the
-// mouth (this capacity layer is where a cell type decides what a cell does; the stem core asks it,
-// as it asks senseCostPerTick, and never names a type). Every other cell carries the gene inert,
-// free.
+// bone of cartilage: the seed gape is one nominal bone, built and rented as one. Only a cell that
+// bites pays it: the mouth (this capacity layer is where a cell type decides what a cell does; the
+// stem core asks it, as it asks senseCostPerTick, and never names a type). Every other cell
+// carries the gene inert, free.
 //   rent:  (D147) a frame's, the entropy rate x kStemCellBasalCostPerTick x a nominal bone's volume
 //          share x gape / kChompFieldBytes a tick, part of the cell's basal (stem::cellBasalPerTick,
 //          D96: debt, death and the one-tick reserve treat it as basal);
@@ -114,12 +121,20 @@ struct SpecialtySize {
   float resistance = 0.0f;
   float flagella = 0.0f;
   float registers = 0.0f;
-  float total() const { return sockets + gape + sense + resistance + flagella + registers; }
+  // D162 (4): the perceptor's light meter, a cheap specialty like a flagellum (D136): the entropy
+  // rate (build kEntropyRate x a cell's build, upkeep kEntropyRate x basal a tick), in the basal.
+  float light = 0.0f;
+  // D162 (1), Paul 2026-12-01: touch, every live cell, a cheap specialty too (a membrane sense
+  // with no reach: it reports what already presses on the cell), the entropy rate of a cell.
+  float touch = 0.0f;
+  float total() const {
+    return sockets + gape + sense + resistance + flagella + registers + light + touch;
+  }
   // The part charged in the cell's basal.
   // The gape is a frame and rents by the structure rule (D147): the entropy dial's share of a
   // cell's basal per cell's worth of volume, at the world's rate (D138).
   float basal(float entropyRate) const {
-    return sockets + entropyRate * gape + resistance + flagella;
+    return sockets + entropyRate * gape + resistance + flagella + light + touch;
   }
 };
 // The sizes of a cell's capacities with `registerSlots` register slots (a dead cell senses nothing;
@@ -137,8 +152,38 @@ float specialtyRentPerTick(const SkeletonNode& node, float entropyRate);
 std::size_t plannedRegisterSlots(const Genome& plan, std::uint32_t locusId,
                                  const SkeletonNode& node);
 
-// The cell's own receptor reading (0-1): P's sense, A's resistance, every other cell's taste.
+// The cell's own receptor reading (0-1): P's cone (food by worth, D127), A's resistance, every
+// other cell's taste. Weighted in the state byte by its taste weight (D162).
 float senseDrive(const Organism& organism, const SkeletonNode& node);
+
+// --- Senses v1 (D162, Paul 2026-12-01) ---------------------------------------------------------
+// Whether a cell of this type has a light meter (the perceptor's; D162 (4)).
+bool hasLightMeter(NeuronType type);
+// The light meter's reading (0-1): the sun's strength at the tick (DayCycle::sunIntensity: a sine
+// by day, 0 by night; 1 in the clean room), as a signal level (diurnalLightConfidence) read back
+// as a unit; 0 on a cell without a light meter. No link to food.
+float lightReading(const SkeletonNode& node);
+// The cone's solid reading (0-1): the share of the perceptor's cone over solid it cannot swim
+// through (land, another body; SkeletonNode::coneSolidShare); 0 on a cell without a cone.
+float coneSolidReading(const SkeletonNode& node);
+// The contact senses of every live body, once a tick before the receptors (CellPopulation::tick),
+// from where the bodies are (the end of last tick's motion: the solve's result, read, not
+// changed):
+//   touch  every cell (dead cells in a body are colliders, not readers): yes or no (Paul
+//          2026-12-02), 1 if its collision circle has any hard contact, else 0 (not how many;
+//          until then n / (1 + n) for n contacts); a contact is the shore (the circle reaches dry land: the shore
+//          field's distance within the radius), another body's cell or bone (any collider of
+//          another body), or one of its own cells it is not bonded to (no bone joins them),
+//          each within the two radii plus kContactTouchTolerance (the touch test made after the
+//          exclusion, as the dock pass makes it);
+//   solid  the perceptor's cone (its direction and the range it samples food over this tick):
+//          the share of its area over dry land or inside another body's cell or bone collider,
+//          sampled on a polar grid of spacing kSubstepTravelRadii x the cell radius (the
+//          cross-body pass's step: nothing a cell wide hides between samples), each sample
+//          weighted by its area. Free within the area the cone pays for (D162 (3)).
+// `shore` may be null (no land).
+void senseContacts(std::vector<Organism>& population, const ShoreBoundary* shore, float cellSize,
+                   float sunIntensity);
 
 // Run every receptor of the organism once (P sense, stem taste). Every receptor reads every
 // tick; none spends here (sensing is upkeep, senseCostPerTick). `rng` is the organism's stream

@@ -565,7 +565,7 @@ TEST_CASE("hand 4: socket ties run along the cell's count; the gen-0 kite seats 
 
 TEST_CASE("hand 5: 2,000 gen-0 bud copies: every added locus has room in the child's planned "
           "layout with the placenta in it; nothing is seated on the placenta's spot",
-          "[handedness][growth][budding][part][gate2]") {
+          "[handedness][growth][budding][part][.aspire]") {
   Gen0 room;
   const evolab::Organism& parent = room.camper();
   const Genome germ = evolab::extractGenome(parent);

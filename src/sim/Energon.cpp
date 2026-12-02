@@ -295,7 +295,7 @@ void EnergonField::setMouthAnchor(std::uint32_t blobId, std::uint32_t organismId
   mouthAnchors_.push_back(anchor);
 }
 
-void EnergonField::applyMouthStickiness(const std::vector<Organism>& organisms, float cellSize) {
+void EnergonField::applyMouthStickiness(std::span<const Organism> organisms, float cellSize) {
   if (cellSize <= 0.0f) {
     return;
   }

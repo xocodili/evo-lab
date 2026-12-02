@@ -9,6 +9,7 @@
 #include "sim/NeuronSignal.hpp"
 #include "sim/NeuronStem.hpp"
 #include "sim/StemBinding.hpp"
+#include "sim/StemPhysics.hpp"
 #include "sim/WorldConstants.hpp"
 
 #include <algorithm>
@@ -18,10 +19,13 @@ namespace evolab {
 
 namespace {
 
-// Booked endowment for a single node (used by the single-node test morphologies).
+// Booked endowment for a single node (used by the single-node test morphologies). The store
+// arrives with its tank built (D157, D117); the caller books the tank's structure
+// (ledgerStructureIn) as endowment with the store.
 void endowNode(SkeletonNode& node, std::size_t bytes) {
   node.store.assign(bytes, kNeuronConfidenceNeutral);
   node.ledgerBirthIn = bytes;
+  stem::growTankTo(node, bytes);
 }
 
 }  // namespace
@@ -41,7 +45,7 @@ Organism makeUndifferentiatedOrganism(std::uint32_t id, float wx, float wz, floa
   root.worldZ = wz;
   root.worldY = wy;
   endowNode(root, std::min<std::size_t>(storageBytes, kStemCellStorageMaxBytes));
-  organism.ledgerEndowment += root.ledgerBirthIn;  // world ledger (D55)
+  organism.ledgerEndowment += root.ledgerBirthIn + root.ledgerStructureIn;  // world ledger (D55)
   organism.nodes.push_back(root);
   return organism;
 }
@@ -60,7 +64,7 @@ Organism makeActuatorOrganism(std::uint32_t id, float wx, float wz, float wy,
   root.worldZ = wz;
   root.worldY = wy;
   endowNode(root, std::min<std::size_t>(storageBytes, kStemCellStorageMaxBytes));
-  organism.ledgerEndowment += root.ledgerBirthIn;  // world ledger (D55)
+  organism.ledgerEndowment += root.ledgerBirthIn + root.ledgerStructureIn;  // world ledger (D55)
   organism.nodes.push_back(root);
   return organism;
 }
@@ -208,7 +212,7 @@ Organism makeRandomCampMutant(std::uint32_t id, float wx, float wz, float wy,
     SkeletonNode* root = organism.findNode(organism.rootNodeId);
     if (root != nullptr) {
       endowNode(*root, std::min<std::size_t>(storageBytes, kStemCellStorageMaxBytes));
-      organism.ledgerEndowment += root->ledgerBirthIn;  // world ledger (D55)
+      organism.ledgerEndowment += root->ledgerBirthIn + root->ledgerStructureIn;  // world ledger (D55)
     }
   }
 

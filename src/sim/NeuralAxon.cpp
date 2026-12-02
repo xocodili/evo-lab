@@ -2,12 +2,8 @@
 
 #include "sim/CampTopology.hpp"
 #include "sim/CellConstants.hpp"
-#include "sim/Chaos.hpp"
 #include "sim/NeuronSignal.hpp"
 #include "sim/Organism.hpp"
-
-#include <algorithm>
-#include <cmath>
 
 namespace evolab {
 
@@ -52,11 +48,9 @@ void axonUncappedWorldPos(const Organism& organism, const NeuralAxon& axon, floa
 }
 
 void silenceAxonFromDeadCell(NeuralAxon& axon) {
-  // Through the ordinary write path, so the short-term state sees a 0 sent: a 0 is delivered as
-  // exactly 0 whatever the efficacy, and with no activity it neither depletes nor facilitates.
-  // It is written at the tick of the axon's last transmission (the death tick for a connected
-  // axon, which emitSignals wrote this tick), so no recovery time is credited either.
-  writeAxonConfidence(axon, 0, axon.stpPrimed ? axon.stpLastTick : axon.lastReceived.tick);
+  // Through the ordinary write path, at the tick of the axon's last transmission (the death tick
+  // for a connected axon, which emitSignals wrote this tick).
+  writeAxonConfidence(axon, 0, axon.lastReceived.tick);
 }
 
 void transitionAxonsOnNeuronDeath(Organism& organism, const SkeletonNode& deadNode) {
@@ -83,57 +77,6 @@ void transitionAxonsOnNeuronDeath(Organism& organism, const SkeletonNode& deadNo
     axon.uncappedWorldZ = deadNode.worldZ;
     axon.transitArrearsTicks = 0;
   }
-}
-
-void resetAxonShortTermState(NeuralAxon& axon) {
-  axon.stpResource = 1.0f;
-  axon.stpFacilitation = axon.stpUse;
-  axon.stpLastEfficacy = 1.0f;
-  axon.stpLastTick = 0;
-  axon.stpPrimed = false;
-}
-
-void jitterAxonShortTermGenes(NeuralAxon& axon, float entropyRate, Rng& rng) {
-  axon.stpUse = std::clamp(chaosJitterFloat(axon.stpUse, entropyRate, rng), 1.0e-4f, 1.0f);
-  axon.stpRecoveryTicks =
-      std::max(chaosJitterFloat(axon.stpRecoveryTicks, entropyRate, rng), 1.0e-2f);
-  axon.stpFacilitationTicks =
-      std::max(chaosJitterFloat(axon.stpFacilitationTicks, entropyRate, rng), 1.0e-2f);
-  resetAxonShortTermState(axon);
-}
-
-std::uint8_t transmitThroughShortTermPlasticity(NeuralAxon& axon, std::uint8_t sentByte,
-                                                std::uint64_t simTick) {
-  const float use = std::max(axon.stpUse, 1.0e-4f);
-  const float elapsed =
-      axon.stpPrimed && simTick > axon.stpLastTick ? static_cast<float>(simTick - axon.stpLastTick)
-                                                   : (axon.stpPrimed ? 0.0f : 1.0e6f);
-  // Recover toward rest since the last transmission: x -> 1, u -> U.
-  const float recoverD = std::exp(-elapsed / std::max(axon.stpRecoveryTicks, 1.0e-2f));
-  const float recoverF = std::exp(-elapsed / std::max(axon.stpFacilitationTicks, 1.0e-2f));
-  const float x = 1.0f - (1.0f - axon.stpResource) * recoverD;
-  const float u = use + (axon.stpFacilitation - use) * recoverF;
-
-  // Efficacy is release relative to rest (u x / U): 1 at rest, < 1 depressed, > 1 facilitated.
-  const float efficacy = u * x / use;
-  const float activity = confidenceToUnit(sentByte);
-  const float delivered = std::clamp(static_cast<float>(sentByte) * efficacy, 0.0f,
-                                     static_cast<float>(kSignalLevelMax));
-
-  // Use: release depletes resource; activity facilitates the next release.
-  axon.stpResource = std::clamp(x - u * x * activity, 0.0f, 1.0f);
-  axon.stpFacilitation = std::clamp(u + use * (1.0f - u) * activity, 0.0f, 1.0f);
-  axon.stpLastEfficacy = efficacy;
-  axon.stpLastTick = simTick;
-  axon.stpPrimed = true;
-  return static_cast<std::uint8_t>(std::lround(delivered));
-}
-
-void seedAxonPhysicalGenes(NeuralAxon& axon, float entropyRate, Rng& rng) {
-  axon.stpUse = kAxonStpUseSeed;
-  axon.stpRecoveryTicks = kAxonStpRecoveryTicksSeed;
-  axon.stpFacilitationTicks = kAxonStpFacilitationTicksSeed;
-  jitterAxonShortTermGenes(axon, entropyRate, rng);
 }
 
 }  // namespace evolab

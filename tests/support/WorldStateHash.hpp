@@ -6,7 +6,7 @@
 //
 // The hash covers what a tick can change: every organism's cells (position, store bytes, ledger,
 // debt, activation, register telemetry), its axons (wiring, sockets, bones, learned weights,
-// short-term state, carried bytes), its body dynamics, buds and sacs; and every energon string of
+// carried bytes), its body dynamics, buds and sacs; and every energon string of
 // the field (id, bytes, position, origin). Floats are hashed by their bit pattern, so two states
 // hash the same only if they are bit-identical.
 
@@ -56,10 +56,12 @@ private:
 inline void hashRegister(StateHasher& h, const EnergyRegister& reg) {
   h.value(reg.templates.size());
   for (const RegisterTemplate& t : reg.templates) {
-    for (float e : t.expected) {
-      h.f(e);
+    for (std::uint8_t b : t.pattern) {  // D165: the bit patterns and care masks
+      h.value(b);
     }
-    h.f(t.width);
+    for (std::uint8_t b : t.care) {
+      h.value(b);
+    }
     for (std::uint8_t d : t.drive) {
       h.value(d);
     }
@@ -83,7 +85,6 @@ inline void hashNode(StateHasher& h, const SkeletonNode& n) {
   h.vec(n.store);
   h.f(n.activation);
   h.f(n.activationBias);
-  h.f(n.stemStateFuelWeight);
   h.f(n.tasteRadiusFactor);
   h.f(n.senseConeDirection);
   h.f(n.senseConeHalfAngle);
@@ -96,10 +97,18 @@ inline void hashNode(StateHasher& h, const SkeletonNode& n) {
   h.f(n.perceptIntensity);
   h.f(n.actuatorResistance);
   h.f(n.energyMean);
-  h.f(n.selfWeight);  // D148: the gene, and the recent mean of the cell's own level
-  h.f(n.selfMean);
+  h.f(n.selfWeight);  // D148: the gene (the recent means of its own bits: selfBitMean below)
+  for (std::uint8_t t : n.senseThresholds) {  // D165: the sense thresholds, the bit means
+    h.value(t);
+  }
+  for (float m : n.selfBitMean) {
+    h.f(m);
+  }
+  h.f(n.touchReading);
+  h.f(n.coneSolidShare);
   h.vec<SocketType>(n.socketTypes);
   h.value(n.stemStoreCapacity);
+  h.value(n.tankBytes);  // the storage tank (D157): grown and rented down tick by tick
   h.value(n.debtBytes);
   h.value(n.basalArrearsTicks);
   h.value(n.lastEmittedByte);
@@ -145,6 +154,11 @@ inline void hashAxon(StateHasher& h, const NeuralAxon& a) {
   h.f(a.feedWeight);
   h.f(a.eligibility);
   h.f(a.preMean);
+  for (std::size_t b = 0; b < a.bitWeight.size(); ++b) {  // D165: per-bit learned state
+    h.f(a.bitWeight[b]);
+    h.f(a.bitEligibility[b]);
+    h.f(a.bitMean[b]);
+  }
   h.value(a.lastCarriedBytes);
   h.value(a.lastDeliveredBytes);
   h.value(a.lastBandwidthBytes);
@@ -152,9 +166,6 @@ inline void hashAxon(StateHasher& h, const NeuralAxon& a) {
   h.value(a.lastSentByte);
   h.value(a.upkeepDebtBytes);
   h.f(a.upkeepGraceGene);
-  h.f(a.stpResource);
-  h.f(a.stpFacilitation);
-  h.f(a.stpLastEfficacy);
 }
 
 // Everything a tick can change in one organism (its id included).

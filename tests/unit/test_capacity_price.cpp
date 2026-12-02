@@ -66,6 +66,10 @@ TEST_CASE("price 1: each capacity's size, through existing constants (D125, D126
                                   evolab::stem::frameVolumeShare(
                                       evolab::nominalBoneLength(evolab::kWorldCellSize))));
     CHECK(s.sense == Catch::Approx(std::pow(m.tasteRadiusFactor / seed, 2.0f)));
+    // D162 (Paul 2026-12-01): touch, a cheap specialty on every live cell (the entropy rate); no
+    // light meter.
+    CHECK(s.touch == Catch::Approx(evolab::kEntropyRate));
+    CHECK(s.light == 0.0f);
     CHECK(s.resistance == 0.0f);
     CHECK(s.flagella == 0.0f);
   }
@@ -75,6 +79,9 @@ TEST_CASE("price 1: each capacity's size, through existing constants (D125, D126
         evolab::capacity::specialtySize(p, 0, evolab::kEntropyRate);
     CHECK(s.sense == Catch::Approx((p.senseConeHalfAngle / kPi) *
                                    std::pow(p.senseConeRangeFactor / seed, 2.0f)));
+    // D162: touch and its light meter, cheap specialties (the entropy rate each).
+    CHECK(s.touch == Catch::Approx(evolab::kEntropyRate));
+    CHECK(s.light == Catch::Approx(evolab::kEntropyRate));
     CHECK(s.gape == 0.0f);
     CHECK(s.resistance == 0.0f);
   }
@@ -88,6 +95,7 @@ TEST_CASE("price 1: each capacity's size, through existing constants (D125, D126
     CHECK(s.resistance == Catch::Approx(1.0f));
     CHECK(s.flagella == Catch::Approx(static_cast<float>(flagella) * evolab::kEntropyRate));
     CHECK(s.sense == 0.0f);  // its receptor supersedes taste (D41)
+    CHECK(s.touch == Catch::Approx(evolab::kEntropyRate));  // D162: touch, a cheap specialty
   }
   SECTION("registers: 0.03 a slot (registerSlotUpkeepPerTick(kEntropyRate) / the rent unit)") {
     const evolab::SkeletonNode& c = cellOf(kite, NeuronType::Computer);
@@ -140,15 +148,18 @@ TEST_CASE("price 2: build is the step cost times the size; the basal rent carrie
     CHECK(evolab::stem::cellBasalPerTick(n, evolab::kEntropyRate) ==
           Catch::Approx(static_cast<float>(evolab::kStemCellBasalCostPerTick) +
                         kRent * (s.sockets + evolab::kEntropyRate * s.gape + s.resistance +
-                                 s.flagella)));  // D147: the gape rents as a frame
+                                 s.flagella + s.light + s.touch)));  // D147: the gape rents as a
+                                                                     // frame; D162: light, touch
     // The sensing upkeep is the sense's size at the rent unit (kTasteBaseCostPerTick = 1 unit).
     CHECK(evolab::capacity::senseCostPerTick(n) ==
           Catch::Approx(s.sense * evolab::kTasteBaseCostPerTick));
     // The register a gen-0 cell's plan wires is the register its body has wired.
     REQUIRE(n.plan != nullptr);
     CHECK(evolab::capacity::plannedRegisterSlots(*n.plan, n.id, n) == slots);
-    // Gen-0 holds its build price (D117): the step cost and its capacities, within a unit.
+    // Gen-0 holds its build price (D117): the step cost and its capacities, within a unit, and
+    // the tank that holds its store (D157, exact: stem::tankStructure).
     CHECK(std::fabs(static_cast<float>(n.structuralMass) -
+                    static_cast<float>(evolab::stem::tankStructure(n.tankBytes)) -
                     (kStep + evolab::capacity::specialtyBuildCost(n, slots,
                                                                   evolab::kEntropyRate))) <= 1.0f);
   }

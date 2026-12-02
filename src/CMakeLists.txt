@@ -67,6 +67,8 @@ add_library(evolab_harness STATIC
   harness/LifeObjectives.cpp
   harness/CleanRoom.cpp
   harness/Stage1.cpp
+  harness/Stage2.cpp
+  harness/FoodPatch.cpp
   harness/MiniJson.cpp
   harness/GeneCatalog.cpp
   harness/Nsga2.cpp

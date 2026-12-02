@@ -12,6 +12,7 @@
 // Rules as built: Genome.cpp (applySocketCountErrors and the comment above it), LocalFrames.hpp.
 
 #include "harness/FeedbagHarness.hpp"
+#include "sim/Capacities.hpp"
 #include "sim/NeuronSignal.hpp"
 #include "sim/AxonBones.hpp"
 #include "sim/BarrenWorld.hpp"
@@ -199,7 +200,8 @@ void checkSized(const Genome& g) {
     CHECK(l.socketTypes.size() >= 1);
     for (const evolab::RegisterTemplate& t : l.energyRegister.templates) {
       CHECK(t.drive.size() == l.socketTypes.size());
-      CHECK(t.expected.size() == l.socketTypes.size() + 1);
+      CHECK(t.pattern.size() == l.socketTypes.size() + 1);  // D165 (was expected)
+      CHECK(t.care.size() == l.socketTypes.size() + 1);
     }
   };
   for (const evolab::LocusGenes& l : g.loci) {
@@ -422,12 +424,15 @@ TEST_CASE("sockets 2: duplication, insertion and deletion of a socket: each at t
       const evolab::RegisterTemplate& b = before.energyRegister.templates[t];
       const evolab::RegisterTemplate& a = after.energyRegister.templates[t];
       CHECK(a.drive[site + 1] == b.drive[site]);
-      CHECK(a.expected[1 + site + 1] == b.expected[1 + site]);
-      CHECK(a.expected[evolab::kRegisterOwnSlot] == b.expected[evolab::kRegisterOwnSlot]);
+      CHECK(a.pattern[1 + site + 1] == b.pattern[1 + site]);  // D165 (was expected)
+      CHECK(a.care[1 + site + 1] == b.care[1 + site]);
+      CHECK(a.pattern[evolab::kRegisterOwnSlot] == b.pattern[evolab::kRegisterOwnSlot]);
+      CHECK(a.care[evolab::kRegisterOwnSlot] == b.care[evolab::kRegisterOwnSlot]);
       for (std::size_t k = 0; k < kBase; ++k) {
         const std::size_t now = k <= site ? k : k + 1;
         CHECK(a.drive[now] == b.drive[k]);
-        CHECK(a.expected[1 + now] == b.expected[1 + k]);
+        CHECK(a.pattern[1 + now] == b.pattern[1 + k]);
+        CHECK(a.care[1 + now] == b.care[1 + k]);
       }
     }
     for (std::size_t i = 0; i < g.axons.size(); ++i) {
@@ -467,8 +472,10 @@ TEST_CASE("sockets 2: duplication, insertion and deletion of a socket: each at t
       for (std::size_t t = 0; t < after.energyRegister.templates.size(); ++t) {
         const evolab::RegisterTemplate& a = after.energyRegister.templates[t];
         CHECK(a.drive[at + 1] == 0.0f);
-        CHECK(a.expected[1 + at + 1] >= 0.0f);
-        CHECK(a.expected[1 + at + 1] <= static_cast<float>(evolab::kSignalLevelMax));
+        // D165: a fresh socket's pattern is random bits, its care 0 (was: an expected level on
+        // the scale).
+        CHECK(a.pattern[1 + at + 1] <= evolab::kSignalLevelMax);
+        CHECK(a.care[1 + at + 1] == 0);
         CHECK(a.drive[at] == before.energyRegister.templates[t].drive[at]);
       }
       CHECK(after.socketTypes[0] == before.socketTypes[0]);
@@ -543,9 +550,12 @@ TEST_CASE("sockets 3: every socket pays the entropy rate a tick, so the rent sca
     cell.socketTypes = evolab::allVents(n);
     CHECK(evolab::stem::socketRentPerTick(cell, evolab::kEntropyRate) ==
           Catch::Approx(static_cast<double>(n) * evolab::kEntropyRate));
+    // D162: and touch's rent, a cheap specialty of every live cell.
+    const double touchRent = evolab::kStemCellBasalCostPerTick *
+                             evolab::capacity::specialtySize(cell, 0, evolab::kEntropyRate).touch;
     CHECK(evolab::stem::cellBasalPerTick(cell, evolab::kEntropyRate) ==
           Catch::Approx(evolab::kStemCellBasalCostPerTick +
-                        static_cast<double>(n) * evolab::kEntropyRate));
+                        static_cast<double>(n) * evolab::kEntropyRate + touchRent));
   }
   // Paid, by a lone plain cell (no axon, no register, no taste), as rent 5 measures the base.
   for (const std::size_t n : {std::size_t{5}, std::size_t{12}}) {
@@ -573,7 +583,10 @@ TEST_CASE("sockets 3: every socket pays the entropy rate a tick, so the rent sca
     }
     const double perTick =
         static_cast<double>(o.nodes.front().ledgerSpent) / static_cast<double>(kTicks);
-    const double rent = perTick - static_cast<double>(evolab::kStemCellBasalCostPerTick);
+    // D162: less touch's rent (a cheap specialty of every live cell, in the basal).
+    const double rent = perTick - static_cast<double>(evolab::kStemCellBasalCostPerTick) -
+                        evolab::kStemCellBasalCostPerTick *
+                            evolab::capacity::specialtySize(node, 0, evolab::kEntropyRate).touch;
     std::cout << "[sockets 3] lone cell with " << n << " sockets pays " << rent << " a tick\n";
     CHECK(bad == 0);
     CHECK(rent == Catch::Approx(static_cast<double>(n) * evolab::kEntropyRate).margin(0.01));
@@ -753,7 +766,8 @@ TEST_CASE("sockets 5: gen-0 is unchanged: 8 sockets per cell, the same kite",
     CHECK(evolab::socketCount(n) == kBase);
     for (const evolab::RegisterTemplate& t : n.energyRegister.templates) {
       CHECK(t.drive.size() == kBase);
-      CHECK(t.expected.size() == evolab::kRegisterInputSlots);
+      CHECK(t.pattern.size() == evolab::kRegisterInputSlots);  // D165 (was expected)
+      CHECK(t.care.size() == evolab::kRegisterInputSlots);
     }
   }
   const Genome germ = evolab::extractGenome(camper);
@@ -829,7 +843,8 @@ TEST_CASE("sockets 6: a body with other counts keeps its ledger and is determini
         n.socketTypes.resize(it->second, SocketType::Vent);
         for (evolab::RegisterTemplate& t : n.energyRegister.templates) {
           t.drive.resize(it->second, 0.0f);
-          t.expected.resize(it->second + 1, 3.5f);
+          t.pattern.resize(it->second + 1, 0);  // D165 (was expected levels of 3.5)
+          t.care.resize(it->second + 1, 0);
         }
       }
     };
@@ -873,7 +888,7 @@ TEST_CASE("sockets 6: a body with other counts keeps its ledger and is determini
 
 TEST_CASE("sockets 7: 2,000 gen-0 bud copies: how many children have a socket count other than 8, "
           "and how many of those plans can be built",
-          "[socket-count][budding][growth][part][gate2]") {
+          "[socket-count][budding][growth][part][.aspire]") {
   // hand 5's static gestation (forced start at the computer's bud site, world rates, the parent at
   // rest, every step tried with the store given), counted by the copies' socket counts.
   Room room;

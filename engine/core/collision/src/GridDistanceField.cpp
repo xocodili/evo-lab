@@ -355,6 +355,7 @@ FieldSweep sweepCircle(const GridDistanceField& field, Vec2 start, Vec2 end,
     if (!out.blocked) {
       out.blocked = true;
       out.normal = normal;
+      out.fraction = crossing.t;
     }
     if (slide == std::max(0, params.maxSlides)) {
       break;  // no slides left: the circle stays where it stopped

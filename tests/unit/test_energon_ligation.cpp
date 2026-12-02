@@ -15,6 +15,7 @@
 
 #include "sim/CellConstants.hpp"
 #include "sim/Energon.hpp"
+#include "sim/EnergonSpatialIndex.hpp"
 #include "sim/EnergonString.hpp"
 #include "sim/WorldConstants.hpp"
 
@@ -482,4 +483,30 @@ TEST_CASE("ligation 12: shuffled input order gives the same strings, origins inc
       CHECK(snapshot(field) == expected[static_cast<std::size_t>(tick)]);
     }
   }
+}
+
+// QA 2026-12-02: the spatial index keeps its buckets between rebuilds (emptied, not erased), so
+// "nothing indexed -> scan every string" must not read the bucket count: after a rebuild that
+// indexed nothing, a query still finds a grounded wet string by the full scan.
+TEST_CASE("energon spatial index with nothing indexed scans every string",
+          "[energon][part][gate1]") {
+  evolab::EnergonBlob blob;
+  blob.grounded = true;
+  blob.onWet = true;
+  blob.x = blob.headX = blob.tailX = 1.0f;
+  blob.z = blob.headZ = blob.tailZ = 1.0f;
+  std::vector<evolab::EnergonBlob> blobs{blob};
+
+  evolab::EnergonSpatialIndex index;
+  index.rebuild(blobs, 1.2f, 50.0f);  // indexed: its buckets now exist
+  int found = 0;
+  index.forEachNear(1.0f, 1.0f, 0.5f, blobs, [&](const evolab::EnergonBlob&) { ++found; });
+  REQUIRE(found == 1);
+
+  std::vector<evolab::EnergonBlob> none;
+  index.rebuild(none, 1.2f, 50.0f);  // nothing indexed; the emptied buckets remain
+  blobs[0].x = blobs[0].headX = blobs[0].tailX = -20.0f;  // a string that arrived since
+  found = 0;
+  index.forEachNear(-20.0f, 1.0f, 0.5f, blobs, [&](const evolab::EnergonBlob&) { ++found; });
+  REQUIRE(found == 1);
 }

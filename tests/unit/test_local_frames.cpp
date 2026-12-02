@@ -415,7 +415,7 @@ TEST_CASE("frames 2: a left-handed kite is the exact mirror image of the right-h
 }
 
 TEST_CASE("frames 3: QA M1 is gone: a moved bud site still feeds the child's first cell",
-          "[frames][fruiting][budding][part][gate2]") {
+          "[frames][fruiting][budding][part][.aspire]") {
   // QA 2026-11-27, M1: the placenta's feed drive is seeded on its socket toward the child's first
   // cell, which was read in the parent's frame (socket 2 for the gen-0 bud site), while the feed
   // socket followed the cord. A copy that moved the bud site (about 2% of copies) left the drive

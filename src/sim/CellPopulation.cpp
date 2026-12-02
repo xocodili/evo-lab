@@ -379,6 +379,12 @@ void CellPopulation::tick(const BarrenWorld& world, EnergonField& energon, float
     streams.push_back(world.random().stream(organism.id));
   }
 
+  // The shore for the water now (D97): rebuilt only when the wet mask changed. Updated before
+  // the receptors since D162 (touch and the cone read it; no pass before them moves a body).
+  shore_.update(world, cellSize);
+  // The contact senses (D162): touch in every cell and the perceptor's cone over solid, read off
+  // where every body is (simultaneous: no body's reading depends on another's this tick).
+  capacity::senseContacts(organisms_, &shore_, cellSize, sunIntensity);
   // One pipeline for every organism: the generic stem-cell core plus each cell's capacities.
   for (const std::size_t i : byId) {
     Organism& organism = organisms_[i];
@@ -389,14 +395,14 @@ void CellPopulation::tick(const BarrenWorld& world, EnergonField& energon, float
     }
   }
   for (const std::size_t i : byId) {
-    energon.applyMouthStickiness({organisms_[i]}, cellSize);
+    // One organism at a time, in id order, without copying it (a braced {organisms_[i]} built a
+    // one-element vector: a deep copy of the whole body, stores included, every tick).
+    energon.applyMouthStickiness(std::span<const Organism>(&organisms_[i], 1), cellSize);
   }
   energon.syncMouthAttachments(organisms_, world, cellSize, heightScale);
   nonFinite_.checkAll(organisms_, simTick, "start of tick");
   // Where every cell starts the tick's motion: the cross-body pass sweeps from here.
   capturePopulationStartPose(organisms_, stericScratch_);
-  // The shore for the water now (D97): rebuilt only when the wet mask changed.
-  shore_.update(world, cellSize);
   for (const std::size_t i : byId) {
     Organism& organism = organisms_[i];
     if (organism.alive) {

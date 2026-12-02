@@ -47,6 +47,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -196,9 +197,8 @@ DeterminismRun runTwice(std::uint64_t seed, int campers, int ticks, int compareE
               const auto& n = x.neuralAxons[k];
               const auto& m = y->neuralAxons[k];
               std::cout << " axon[" << k << "] differs: pre " << n.preMean << "/" << m.preMean
-                        << " elig " << n.eligibility << "/" << m.eligibility << " stp "
-                        << n.stpResource << "/" << m.stpResource << " eff " << n.stpLastEfficacy
-                        << "/" << m.stpLastEfficacy << " drive " << n.lastDrive << "/"
+                        << " elig " << n.eligibility << "/" << m.eligibility << " drive "
+                        << n.lastDrive << "/"
                         << m.lastDrive;
             }
           }
@@ -358,6 +358,8 @@ enum class Rule {
   FieldByte,  // every copy: value + U[-r, r] x 255, kept in [1, 255] (an emission byte, D73)
   Drive,   // a valve (a level, D116): a rare event with probability r (the jitter dial); then one
            // level up or down, reflected at 0 and 63
+  Bits,    // a 6-bit register (D165: a template's pattern or care mask): each bit flips with
+           // probability r
 };
 
 struct Stat {
@@ -445,6 +447,12 @@ struct Census {
         d = (static_cast<double>(b) - static_cast<double>(a)) / scale;
         break;
       }
+      case Rule::Bits: {
+        const unsigned flips = static_cast<unsigned>(a) ^ static_cast<unsigned>(b);
+        s.n += 6;  // one trial per bit
+        s.changed += std::popcount(flips);
+        return;
+      }
       case Rule::Drive:
         d = static_cast<double>(b) - static_cast<double>(a);
         ++s.n;
@@ -473,14 +481,17 @@ struct Census {
 
 void walk(Census& c, const std::string& p, const evolab::RegisterTemplate& a,
           const evolab::RegisterTemplate& b) {
-  const auto& [aExpected, aWidth, aDrive, aEmission] = a;
-  const auto& [bExpected, bWidth, bDrive, bEmission] = b;
+  const auto& [aPattern, aCare, aDrive, aEmission] = a;
+  const auto& [bPattern, bCare, bDrive, bEmission] = b;
   // Sized by the cell's socket count (D92, a structural gene: exact at the jitter dial).
-  c.rare(p + ".slots", aExpected.size() == bExpected.size() && aDrive.size() == bDrive.size());
-  for (std::size_t k = 0; k < std::min(aExpected.size(), bExpected.size()); ++k) {
-    c.field(p + ".expected", Rule::Byte, aExpected[k], bExpected[k]);
+  c.rare(p + ".slots", aPattern.size() == bPattern.size() && aCare.size() == bCare.size() &&
+                           aDrive.size() == bDrive.size());
+  for (std::size_t k = 0; k < std::min(aPattern.size(), bPattern.size()); ++k) {
+    c.field(p + ".pattern", Rule::Bits, aPattern[k], bPattern[k]);  // D165
   }
-  c.field(p + ".width", Rule::Scale, aWidth, bWidth, 1.0e-2f, kInf);
+  for (std::size_t k = 0; k < std::min(aCare.size(), bCare.size()); ++k) {
+    c.field(p + ".care", Rule::Bits, aCare[k], bCare[k]);
+  }
   for (std::size_t k = 0; k < std::min(aDrive.size(), bDrive.size()); ++k) {
     c.field(p + ".drive", Rule::Drive, aDrive[k], bDrive[k]);
   }
@@ -501,13 +512,12 @@ void walk(Census& c, const std::string& p, const evolab::EnergyRegister& a,
 
 void walk(Census& c, const std::string& p, const evolab::LocusGenes& a,
           const evolab::LocusGenes& b, bool placentaCell) {
-  const auto& [aId, aBias, aFuel, aTaste, aConeDir, aConeHalf, aConeRange, aReg, aTypes,
-               aStart, aBite, aCellGrace, aSelf] = a;
-  const auto& [bId, bBias, bFuel, bTaste, bConeDir, bConeHalf, bConeRange, bReg, bTypes,
-               bStart, bBite, bCellGrace, bSelf] = b;
+  const auto& [aId, aBias, aTaste, aConeDir, aConeHalf, aConeRange, aReg, aTypes, aStart, aBite,
+               aCellGrace, aSelf, aThresholds] = a;
+  const auto& [bId, bBias, bTaste, bConeDir, bConeHalf, bConeRange, bReg, bTypes, bStart, bBite,
+               bCellGrace, bSelf, bThresholds] = b;
   c.exact(p + ".locusId", aId == bId);
   c.field(p + ".activationBias", Rule::Signed, aBias, bBias, 0.0f, 1.0f);
-  c.field(p + ".stemStateFuelWeight", Rule::Scale, aFuel, bFuel, 0.0f, 1.0f);
   c.field(p + ".tasteRadiusFactor", Rule::Scale, aTaste, bTaste, 0.0f, kInf);
   c.field(p + ".senseConeDirection", Rule::Angle, aConeDir, bConeDir);
   c.field(p + ".senseConeHalfAngle", Rule::Scale, aConeHalf, bConeHalf, 0.0f, kPi);
@@ -526,6 +536,10 @@ void walk(Census& c, const std::string& p, const evolab::LocusGenes& a,
   c.field(p + ".cellGraceGene", Rule::Scale, aCellGrace, bCellGrace, 0.0f, kInf);
   // The self weight (D148): signed, additive, kept on [-1, 1].
   c.field(p + ".selfWeight", Rule::Signed, aSelf, bSelf, -1.0f, 1.0f);
+  // The sense thresholds (D165): levels, copied like a valve (one level on a rare event).
+  for (std::size_t k = 0; k < aThresholds.size(); ++k) {
+    c.field(p + ".senseThreshold", Rule::Drive, aThresholds[k], bThresholds[k]);
+  }
 }
 
 // `bone`: the plan's axons carry their bone genes (jittered); the cord's and the placenta's
@@ -533,11 +547,11 @@ void walk(Census& c, const std::string& p, const evolab::LocusGenes& a,
 void walk(Census& c, const std::string& p, const evolab::AxonGenes& a, const evolab::AxonGenes& b,
           bool bone) {
   const auto& [aSrc, aDst, aBelieve, aBelieveRate, aRuleA, aRuleB, aRuleC, aRuleD, aFeed,
-               aFeedRate, aStpUse, aStpRecovery, aStpFacilitation, aGrace, aBoneLength,
-               aBoneAngle, aBoneMuscle, aSrcSocket, aDstSocket] = a;
+               aFeedRate, aGrace, aBoneLength, aBoneAngle, aBoneMuscle, aSrcSocket,
+               aDstSocket] = a;
   const auto& [bSrc, bDst, bBelieve, bBelieveRate, bRuleA, bRuleB, bRuleC, bRuleD, bFeed,
-               bFeedRate, bStpUse, bStpRecovery, bStpFacilitation, bGrace, bBoneLength,
-               bBoneAngle, bBoneMuscle, bSrcSocket, bDstSocket] = b;
+               bFeedRate, bGrace, bBoneLength, bBoneAngle, bBoneMuscle, bSrcSocket,
+               bDstSocket] = b;
   c.exact(p + ".srcLocusId", aSrc == bSrc);
   c.exact(p + ".dstLocusId", aDst == bDst);
   c.field(p + ".believeWeightGene", Rule::Signed, aBelieve, bBelieve, -1.0f, 1.0f);
@@ -548,10 +562,6 @@ void walk(Census& c, const std::string& p, const evolab::AxonGenes& a, const evo
   c.field(p + ".ruleD", Rule::Signed, aRuleD, bRuleD);
   c.field(p + ".feedWeightGene", Rule::Scale, aFeed, bFeed, 0.01f, 1.0f);
   c.field(p + ".feedLearnRate", Rule::Scale, aFeedRate, bFeedRate, 0.0f, 1.0f);
-  c.field(p + ".stpUse", Rule::Scale, aStpUse, bStpUse, 1.0e-4f, 1.0f);
-  c.field(p + ".stpRecoveryTicks", Rule::Scale, aStpRecovery, bStpRecovery, 1.0e-2f, kInf);
-  c.field(p + ".stpFacilitationTicks", Rule::Scale, aStpFacilitation, bStpFacilitation, 1.0e-2f,
-          kInf);
   c.field(p + ".upkeepGraceGene", Rule::Scale, aGrace, bGrace, 0.0f, kInf);
   c.field(p + ".boneRestLength", bone ? Rule::Scale : Rule::Exact, aBoneLength, bBoneLength);
   c.field(p + ".boneAngle", bone ? Rule::Angle : Rule::Exact, aBoneAngle, bBoneAngle);
@@ -711,10 +721,6 @@ struct MidRange {
   }
   void reg(evolab::EnergyRegister& reg) {
     for (evolab::RegisterTemplate& t : reg.templates) {
-      for (float& e : t.expected) {
-        byte(e);
-      }
-      scale(t.width, 1.0e-2f, kInf);
       for (float& e : t.emission) {  // gen-0 (1, 1, 1) sits on the guard (D73)
         if (e - r * 255.0f <= 1.0f || e + r * 255.0f >= 255.0f) {
           e = 128.0f;
@@ -724,7 +730,6 @@ struct MidRange {
   }
   void locus(evolab::LocusGenes& l, bool placentaCell) {
     sgn(l.activationBias, 0.0f, 1.0f);
-    scale(l.stemStateFuelWeight, 0.0f, 1.0f);
     scale(l.tasteRadiusFactor, 0.0f, kInf);
     scale(l.senseConeHalfAngle, 0.0f, kPi);
     scale(l.senseConeRangeFactor, 0.0f, kInf);
@@ -740,9 +745,6 @@ struct MidRange {
     scale(x.believeLearnRate, 0.0f, kInf);
     scale(x.feedWeightGene, 0.01f, 1.0f);
     scale(x.feedLearnRate, 0.0f, 1.0f);
-    scale(x.stpUse, 1.0e-4f, 1.0f);
-    scale(x.stpRecoveryTicks, 1.0e-2f, kInf);
-    scale(x.stpFacilitationTicks, 1.0e-2f, kInf);
     scale(x.upkeepGraceGene, 0.0f, kInf);
     if (bone) {
       scale(x.boneRestLength, -kInf, kInf);
@@ -779,8 +781,6 @@ bool sameAxonGenes(const evolab::AxonGenes& a, const evolab::AxonGenes& b) {
          a.believeWeightGene == b.believeWeightGene && a.believeLearnRate == b.believeLearnRate &&
          a.ruleA == b.ruleA && a.ruleB == b.ruleB && a.ruleC == b.ruleC && a.ruleD == b.ruleD &&
          a.feedWeightGene == b.feedWeightGene && a.feedLearnRate == b.feedLearnRate &&
-         a.stpUse == b.stpUse && a.stpRecoveryTicks == b.stpRecoveryTicks &&
-         a.stpFacilitationTicks == b.stpFacilitationTicks &&
          a.upkeepGraceGene == b.upkeepGraceGene && a.boneRestLength == b.boneRestLength &&
          a.boneAngle == b.boneAngle && a.boneMuscle == b.boneMuscle;
 }
@@ -871,10 +871,15 @@ struct Scrambler {
     auto& [templates] = r;
     templates.resize(below(4));
     for (evolab::RegisterTemplate& t : templates) {
-      auto& [expected, width, drive, emission] = t;
-      const std::vector<float> e = floats(12);
-      expected.assign(e.begin(), e.end());
-      width = f();
+      auto& [pattern, care, drive, emission] = t;
+      pattern.resize(below(13));  // D165: 6-bit registers
+      for (std::uint8_t& x : pattern) {
+        x = static_cast<std::uint8_t>(below(evolab::kSignalLevelMax + 1u));
+      }
+      care.resize(below(13));
+      for (std::uint8_t& x : care) {
+        x = static_cast<std::uint8_t>(below(evolab::kSignalLevelMax + 1u));
+      }
       // Valves are levels 0..63 (D116).
       drive.resize(below(13));
       for (std::uint8_t& x : drive) {
@@ -886,11 +891,10 @@ struct Scrambler {
     }
   }
   void locus(evolab::LocusGenes& l, std::uint32_t idValue) {
-    auto& [locusId, bias, fuel, taste, coneDir, coneHalf, coneRange, energyRegister, types,
-           start, bite, cellGrace, self] = l;
+    auto& [locusId, bias, taste, coneDir, coneHalf, coneRange, energyRegister, types, start, bite,
+           cellGrace, self, thresholds] = l;
     locusId = idValue;
     bias = f();
-    fuel = f();
     taste = f();
     coneDir = f();
     coneHalf = f();
@@ -904,11 +908,13 @@ struct Scrambler {
     bite = f();
     cellGrace = f();
     self = f();  // D148
+    for (std::uint8_t& x : thresholds) {  // D165
+      x = static_cast<std::uint8_t>(below(evolab::kSignalLevelMax + 1u));
+    }
   }
   void axon(evolab::AxonGenes& a) {
-    auto& [src, dst, believe, believeRate, ruleA, ruleB, ruleC, ruleD, feed, feedRate, stpUse,
-           stpRecovery, stpFacilitation, grace, boneLength, boneAngle, boneMuscle, srcSocket,
-           dstSocket] = a;
+    auto& [src, dst, believe, believeRate, ruleA, ruleB, ruleC, ruleD, feed, feedRate, grace,
+           boneLength, boneAngle, boneMuscle, srcSocket, dstSocket] = a;
     src = id();
     dst = id();  // 0: an unended axon gene (D102)
     believe = f();
@@ -919,9 +925,6 @@ struct Scrambler {
     ruleD = f();
     feed = f();
     feedRate = f();
-    stpUse = f();
-    stpRecovery = f();
-    stpFacilitation = f();
     grace = f();
     boneLength = f();
     boneAngle = f();
@@ -1110,6 +1113,12 @@ TEST_CASE("law 3b: genome copy census: at the world's jitter dial (3%) every con
     REQUIRE(s.n > 0);
     ++measured;
     const double n = static_cast<double>(s.n);
+    if (s.rule == Rule::Bits) {
+      // D165: each bit of a pattern or care mask flips at the dial.
+      CHECK(binomialOk(s.changed, s.n, r));
+      REQUIRE(s.changed > 0);
+      continue;
+    }
     if (s.rule == Rule::Drive) {
       // A rare event per valve at the dial, of exactly one level given the event (D116; was a
       // step of size U[0, r] on [0, 1]: max r, mean r / 2).
@@ -1223,7 +1232,7 @@ TEST_CASE("law 3c: genome copy census: at the world's structural dial (3%) every
     // Template stacks with two or more distinct templates: every structural event on one of
     // them (deletion, duplication, insertion, copy from another) changes the stack.
     auto sameTemplate = [](const evolab::RegisterTemplate& x, const evolab::RegisterTemplate& y) {
-      return x.expected == y.expected && x.width == y.width && x.drive == y.drive;
+      return x.pattern == y.pattern && x.care == y.care && x.drive == y.drive;
     };
     bool stacksIdentical = true;
     for (const evolab::LocusGenes& l : source.loci) {
@@ -1285,7 +1294,8 @@ TEST_CASE("law 3c: genome copy census: at the world's structural dial (3%) every
         // Every per-socket gene follows the count: a drive per socket, [own, s0..s(n-1)].
         for (const evolab::RegisterTemplate& t : c->energyRegister.templates) {
           CHECK(t.drive.size() == c->socketTypes.size());
-          CHECK(t.expected.size() == c->socketTypes.size() + 1);
+          CHECK(t.pattern.size() == c->socketTypes.size() + 1);  // D165 (was expected)
+          CHECK(t.care.size() == c->socketTypes.size() + 1);
         }
       }
       socketCountMismatch +=
@@ -1533,7 +1543,7 @@ struct StillTank {
 };
 
 // Every piece of non-genome state of a body moved away from where a fresh body has it: learned
-// weights, plasticity traces, short-term state, activation, means, debt, telemetry and the
+// weights, plasticity traces, activation, means, debt, telemetry and the
 // stores (with their ledger, so it balances). Genes and the geometry (positions, frame) stay.
 void perturbNonGenomeState(evolab::Organism& o) {
   float k = 0.11f;
@@ -1543,11 +1553,6 @@ void perturbNonGenomeState(evolab::Organism& o) {
     a.eligibility = 0.7f + k;
     a.preMean = 90.0f + 10.0f * k;
     a.preMeanPrimed = true;
-    a.stpResource = 0.25f;
-    a.stpFacilitation = 0.6f;
-    a.stpLastEfficacy = 0.4f;
-    a.stpPrimed = true;
-    a.stpLastTick = 77;
     a.lastCarriedBytes = 9;
     a.lastDrive = 0.8f;
     a.lastSentByte = 200;
@@ -1558,8 +1563,7 @@ void perturbNonGenomeState(evolab::Organism& o) {
     n.activation = 0.9f;
     n.energyMean = 3.5f;
     n.energyMeanPrimed = true;
-    n.selfMean = 37.0f;  // D148
-    n.selfMeanPrimed = true;
+    n.selfMeanPrimed = true;  // D148
     n.lastEmittedByte = 201;
     n.lastTemplate = 1;
     n.lastMatch = 0.42f;
@@ -1646,7 +1650,7 @@ TEST_CASE("law 4: genome only: a child holds nothing from its parent but the gen
           "starting stores",
           "[law][gate1][genome][inheritance]") {
   // Two parents with the same genes, geometry and copy stream; one has every piece of its
-  // non-genome state changed (learned weights, plasticity and short-term state, activation,
+  // non-genome state changed (learned weights, plasticity state, activation,
   // means, telemetry, more store with other byte values). Their children must be bit-identical
   // (every field the world state hash reads), and each child's learned state sits at its genes.
   StillTank tankA;
@@ -1716,17 +1720,33 @@ TEST_CASE("law 4c: gen-0 is endowed as if it had been born: its booked structure
   // Item by item (a born child's node ids are its locus ids, and so are gen-0's): the build rounds
   // each item stochastically, gen-0 by cumulative rounding, so each item is within one unit and
   // the totals within one unit per item.
+  // D157: each cell's tank is built to hold its store as it arrived, exact (stem::tankStructure):
+  // gen-0's the store its factory placed, a child's its starting store (D33) as it arrived over the
+  // feed (no tick runs between build and birth here). The stores differ, so the tanks are compared
+  // to what they hold and the rest of the structure item by item.
   long long gen0Total = 0;
   long long childTotal = 0;
+  long long gen0Tanks = 0;
+  long long childTanks = 0;
   long long items = 0;
   for (const evolab::SkeletonNode& cell : child.nodes) {
     const evolab::SkeletonNode* twin = gen0.findNode(cell.id);
     REQUIRE(twin != nullptr);
     INFO("cell " << cell.id);
-    CHECK(std::llabs(static_cast<long long>(twin->structuralMass) -
-                     static_cast<long long>(cell.structuralMass)) <= 1);
+    CHECK(twin->tankBytes == twin->store.size());
+    const evolab::LocusGenes* genes = evolab::genomeLocusGenes(birth.genome, cell.id);
+    REQUIRE(genes != nullptr);
+    CHECK(cell.tankBytes == cell.store.size());
+    CHECK(cell.tankBytes <=
+          static_cast<std::uint32_t>(std::lround(std::max(0.0f, genes->startingStore))));
+    const long long gen0Tank = evolab::stem::tankStructure(twin->tankBytes);
+    const long long childTank = evolab::stem::tankStructure(cell.tankBytes);
+    CHECK(std::llabs((static_cast<long long>(twin->structuralMass) - gen0Tank) -
+                     (static_cast<long long>(cell.structuralMass) - childTank)) <= 1);
     gen0Total += twin->structuralMass;
     childTotal += cell.structuralMass;
+    gen0Tanks += gen0Tank;
+    childTanks += childTank;
     ++items;
   }
   for (const evolab::NeuralAxon& axon : child.neuralAxons) {
@@ -1746,7 +1766,7 @@ TEST_CASE("law 4c: gen-0 is endowed as if it had been born: its booked structure
   REQUIRE(child.neuralAxons.size() == gen0.neuralAxons.size());
   REQUIRE(child.nodes.size() == gen0.nodes.size());
   CHECK(static_cast<long long>(evolab::stem::organismStructuralMass(gen0)) == gen0Total);
-  CHECK(std::llabs(gen0Total - childTotal) <= items);
+  CHECK(std::llabs((gen0Total - gen0Tanks) - (childTotal - childTanks)) <= items);
   std::cout << "[law 4c] structure: gen-0 kite " << gen0Total << " units, gestated child "
             << childTotal << " (" << items << " items)\n";
   // Its endowment is that structure plus the store its factory placed (and the factory's

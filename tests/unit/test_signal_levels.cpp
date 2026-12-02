@@ -129,19 +129,19 @@ TEST_CASE("signals 1: levels span 0..63, 6 bits below the tag space; a cell's le
     evolab::writeAxonConfidence(axon, 64, 1);
     CHECK_FALSE(axon.lastReceived.valid);
   }
-  // A cell whose level is its fill (fuel weight 1): empty 0, full 63, and every level between.
+  // D165: a cell's signal is one bit per sense; a plain cell whose only reading is its fill sends
+  // the fill bit (bit 0) exactly when lround(fill x 63) reaches its fill threshold (seed 32), and
+  // nothing else (was: its level is its fill, every level 0..63 between empty and full).
   constexpr std::uint32_t kCap = 6300;
   std::set<int> levels;
   for (std::uint32_t fill = 0; fill <= kCap; fill += 25) {
     evolab::Organism o = body({plainCell(1, 0, 0, fill, kCap)}, {});
-    o.findNode(1)->stemStateFuelWeight = 1.0f;
     const int level = evolab::stem::stemStateByte(o, *o.findNode(1));
-    CHECK(level <= 63);
+    const long fillLevel = std::lround(static_cast<double>(fill) / kCap * 63.0);
+    CHECK(level == (fillLevel >= evolab::senseThresholdSeed() ? 1 : 0));
     levels.insert(level);
   }
-  CHECK(*levels.begin() == 0);
-  CHECK(*levels.rbegin() == 63);
-  CHECK(levels.size() == 64u);
+  CHECK(levels == std::set<int>{0, 1});
 
   // The gen-0 kite in the cornucopia tank: every level emitted and delivered is on the alphabet,
   // and the body uses more than the old 8 levels.
@@ -176,56 +176,81 @@ TEST_CASE("signals 1: levels span 0..63, 6 bits below the tag space; a cell's le
   CHECK(tank.ledgerBadCellTicks == 0u);
 }
 
-TEST_CASE("signals 2: the 3% signal loss: a delivered level moves one level with probability "
-          "kEntropyRate, either way alike, and reflects at 0 and 63",
+TEST_CASE("signals 2: signal entropy: each bit a signal flips faults at the entropy rate and "
+          "keeps its old value; unchanged bits never fault; the cell pays for every bit it tried "
+          "to flip; what it emits arrives exactly",
           "[signal][part][gate1]") {
+  // D165 follow-up (Paul 2026-12-02), replacing D60's +-1 level loss on arrival (was: a delivered
+  // level moves one level with probability kEntropyRate, either way alike, reflecting at 0, 63).
   constexpr int kDraws = 200000;
   const double p = evolab::kEntropyRate;
-  const double eventBound = kSigmas * std::sqrt(kDraws * p * (1.0 - p));
-  const auto measure = [&](std::uint8_t level, std::uint64_t seed) {
-    evolab::Rng rng(seed);
-    long events = 0;
-    long up = 0;
-    long bigger = 0;
+  {
+    // 0 -> 63: six flips a draw, each faulting at p, independently.
+    evolab::Rng rng(101);
+    std::array<long, 6> faults{};
+    long both = 0;  // bits 0 and 1 faulted together
     for (int k = 0; k < kDraws; ++k) {
-      const std::uint8_t out = evolab::jitterSignalLevel(level, evolab::kEntropyRate, rng);
-      if (out != level) {
-        ++events;
-        up += out > level ? 1 : 0;
-        bigger += std::abs(static_cast<int>(out) - static_cast<int>(level)) != 1 ? 1 : 0;
+      const std::uint8_t out = evolab::flipWithFaults(0, 63, evolab::kEntropyRate, rng);
+      REQUIRE(out <= 63);
+      for (int b = 0; b < 6; ++b) {
+        faults[static_cast<std::size_t>(b)] += ((out >> b) & 1u) == 0 ? 1 : 0;
       }
-      bigger += out > 63 ? 1 : 0;
+      both += (out & 3u) == 0 ? 1 : 0;
     }
-    return std::array<long, 3>{events, up, bigger};
-  };
-  for (const std::uint8_t level : {std::uint8_t{31}, std::uint8_t{0}, std::uint8_t{63}}) {
-    INFO("level " << static_cast<int>(level));
-    const auto [events, up, bigger] = measure(level, 100u + level);
-    std::cout << "[signals 2] level " << static_cast<int>(level) << ": " << events << " of "
-              << kDraws << " moved (expected " << p * kDraws << " +- " << eventBound << "), "
-              << up << " up\n";
-    CHECK(std::abs(static_cast<double>(events) - p * kDraws) <= eventBound);
-    CHECK(bigger == 0);  // every event moves exactly one level, never off the alphabet
-    if (level == 0) {
-      CHECK(up == events);  // reflected: a step below 0 lands on 1
-    } else if (level == 63) {
-      CHECK(up == 0);  // reflected: a step above 63 lands on 62
-    } else {
-      const double half = 0.5 * static_cast<double>(events);
-      CHECK(std::abs(static_cast<double>(up) - half) <= kSigmas * std::sqrt(events * 0.25));
+    const double bound = kSigmas * std::sqrt(kDraws * p * (1.0 - p));
+    for (int b = 0; b < 6; ++b) {
+      INFO("bit " << b);
+      CHECK(std::abs(static_cast<double>(faults[static_cast<std::size_t>(b)]) - p * kDraws) <=
+            bound);
     }
+    const double pp = p * p;
+    CHECK(std::abs(static_cast<double>(both) - pp * kDraws) <=
+          kSigmas * std::sqrt(kDraws * pp * (1.0 - pp)) + 1.0);
+    std::cout << "[signals 2] 0 -> 63: bit 0 faulted " << faults[0] << " of " << kDraws
+              << " (expected " << p * kDraws << ")\n";
   }
-  // Through an axon at rest (short-term plasticity passes the level unchanged): the loss is what
-  // arrives; the sent level is kept.
-  long moved = 0;
-  evolab::Rng rng(7);
-  for (int k = 0; k < kDraws; ++k) {
-    evolab::NeuralAxon axon;
-    evolab::transmitSignalLevel(axon, 40, 1, evolab::kEntropyRate, rng);
-    CHECK(axon.lastSentByte == 40);
-    moved += axon.lastReceived.byte != 40 ? 1 : 0;
+  {
+    // Unchanged bits never fault and draw nothing: 0b101010 -> 0b101011 flips bit 0 alone.
+    evolab::Rng rng(7);
+    long faulted = 0;
+    for (int k = 0; k < kDraws; ++k) {
+      const std::uint8_t out = evolab::flipWithFaults(0b101010, 0b101011, evolab::kEntropyRate, rng);
+      CHECK((out & 0b111110) == 0b101010);
+      faulted += out == 0b101010 ? 1 : 0;
+    }
+    CHECK(std::abs(static_cast<double>(faulted) - p * kDraws) <=
+          kSigmas * std::sqrt(kDraws * p * (1.0 - p)));
+    evolab::Rng a(9);
+    evolab::Rng b(9);
+    CHECK(evolab::flipWithFaults(17, 17, evolab::kEntropyRate, a) == 17);
+    CHECK(a() == b());  // no change, no draw
   }
-  CHECK(std::abs(static_cast<double>(moved) - p * kDraws) <= eventBound);
+  {
+    // Through emitSignals: a full plain cell whose last signal was 0b111110 tries to flip all six
+    // bits to 0b000001; it pays for six whatever faults, and its axon receives what it emitted.
+    constexpr std::uint32_t kCap = 6300;
+    long paidSix = 0;
+    long faultedTicks = 0;
+    for (std::uint64_t k = 0; k < 2000; ++k) {
+      evolab::Organism o =
+          body({plainCell(1, 0, 0, kCap, kCap), plainCell(2, 0, 1.05f, kCap, kCap)}, {{1, 2}});
+      o.findNode(1)->lastEmittedByte = 0b111110;
+      evolab::Rng rng(500 + k);
+      evolab::stem::emitSignals(o, 1, evolab::kEntropyRate, rng);
+      const evolab::SkeletonNode& cell = *o.findNode(1);
+      paidSix += cell.levelBitsFlipped == 6 ? 1 : 0;
+      faultedTicks += cell.lastEmittedByte != 0b000001 ? 1 : 0;
+      const evolab::NeuralAxon* axon = o.findNeuralAxon(1, 2);
+      REQUIRE(axon != nullptr);
+      CHECK(axon->lastReceived.valid);
+      CHECK(axon->lastReceived.byte == cell.lastEmittedByte);
+    }
+    CHECK(paidSix == 2000);
+    // At least one of six bits faults with probability 1 - (1 - p)^6 (about 17%).
+    const double q = 1.0 - std::pow(1.0 - p, 6.0);
+    CHECK(std::abs(static_cast<double>(faultedTicks) - q * 2000.0) <=
+          kSigmas * std::sqrt(2000.0 * q * (1.0 - q)));
+  }
 }
 
 TEST_CASE("signals 3: a level change costs 0.03 per bit flipped: 0->63 and 31->32 cost 6 x 0.03 "
@@ -242,17 +267,20 @@ TEST_CASE("signals 3: a level change costs 0.03 per bit flipped: 0->63 and 31->3
     std::uint8_t to;
     int bits;
   };
-  for (const Case c : {Case{0, 63, 6}, Case{31, 32, 6}, Case{0, 1, 1}}) {
+  // D165: the cell sends its fill bit alone (1 full, 0 empty), so the changes are from a set last
+  // signal to 1 or 0 (was 0 -> 63, 31 -> 32 and 0 -> 1 through a level that was the fill).
+  for (const Case c : {Case{62, 1, 6}, Case{30, 1, 5}, Case{0, 1, 1}}) {
     INFO(static_cast<int>(c.from) << " -> " << static_cast<int>(c.to));
-    // The level is the fill (fuel weight 1): the store that emits `to` (lround(fill x 63)).
-    const auto store = static_cast<std::size_t>(std::lround(c.to * kCap / 63.0));
+    const std::size_t store = kCap;  // full: the fill bit set
     evolab::Organism o = body({plainCell(1, 0, 0, store, kCap)}, {});
     evolab::SkeletonNode& cell = *o.findNode(1);
-    cell.stemStateFuelWeight = 1.0f;
     cell.lastEmittedByte = c.from;
     evolab::Rng emitRng(3);
     evolab::stem::emitSignals(o, 1, evolab::kEntropyRate, emitRng);
-    REQUIRE(cell.lastEmittedByte == c.to);
+    // Signal entropy (D165 follow-up): a flipping bit may fault and keep its old value; only the
+    // bits that change can differ from `to` (was: the level is `to`). The price is every bit the
+    // cell tried to flip, faults included.
+    CHECK(((cell.lastEmittedByte ^ c.to) & ~(c.from ^ c.to) & 0x3F) == 0);
     CHECK(cell.levelBitsFlipped == c.bits);
     const double expected = c.bits * static_cast<double>(evolab::kEntropyRate);
     CHECK(std::abs(evolab::stem::changeCostThisTick(cell, evolab::kEntropyRate) - expected) <
@@ -264,7 +292,9 @@ TEST_CASE("signals 3: a level change costs 0.03 per bit flipped: 0->63 and 31->3
     CHECK(std::abs(paid.mean - expected) <= paid.bound);
     CHECK(paid.ledgerOff == 0);
     CHECK(paid.driftOff == 0);
-    // Emitting the same level again flips nothing.
+    // Emitting the same level again flips nothing (once the signal stands at `to`: a faulted bit
+    // would be tried again, and paid again).
+    cell.lastEmittedByte = c.to;
     evolab::stem::emitSignals(o, 2, evolab::kEntropyRate, emitRng);
     CHECK(cell.levelBitsFlipped == 0);
   }
@@ -298,9 +328,10 @@ TEST_CASE("signals 4: a template switch costs 0.03 per valve bit it flips (popco
   REQUIRE(o.findNeuralAxon(1, 2)->srcSocket == 0);
   RegisterTemplate low;  // sized for the base cell: 1 + 8 slots, 8 drives
   RegisterTemplate high;
-  low.expected.fill(0.0f);
-  high.expected.fill(63.0f);
-  low.width = high.width = 9.0f;
+  low.pattern.fill(0);  // D165: all bits 0 / all bits 1, every bit cared about
+  high.pattern.fill(0x3F);
+  low.care.fill(0x3F);
+  high.care.fill(0x3F);
   // Valves are 6-bit levels (D116); a switch pays per bit flipped, plain binary (was: 0.03 per
   // valve whose drive differs, 3 valves here).
   low.drive.fill(0);
@@ -359,16 +390,19 @@ TEST_CASE("signals 5: a steady cell pays nothing beyond its rent, though the los
                             {{1, 2}, {2, 1}});
   RegisterTemplate low;
   RegisterTemplate high;
-  low.expected.fill(0.0f);
-  high.expected.fill(63.0f);
-  low.width = high.width = 9.0f;
+  low.pattern.fill(0);  // D165: all bits 0 / all bits 1, every bit cared about
+  high.pattern.fill(0x3F);
+  low.care.fill(0x3F);
+  high.care.fill(0x3F);
   low.drive.fill(0);
   high.drive.fill(0);
   low.drive[0] = evolab::valveLevel(0.5f);  // level 32: one bit set
   high.drive[0] = evolab::valveLevel(1.0f);
   o.findNode(1)->energyRegister.templates = {low, high};
   for (evolab::SkeletonNode& n : o.nodes) {
-    n.stemStateFuelWeight = 0.0f;
+    // D165: every threshold at the top level, which no reading here reaches: the signal stays 0
+    // (was: fuel weight 0 and a receptor reading of 0).
+    n.senseThresholds.fill(evolab::kSignalLevelMax);
   }
   evolab::EnergonField field(42, noSunfall());
   std::uint64_t paidAfterFirst = 0;
@@ -393,7 +427,9 @@ TEST_CASE("signals 5: a steady cell pays nothing beyond its rent, though the los
             << " deliveries jittered by the loss, template flips " << flips
             << ", price of change paid after the first tick " << paidAfterFirst << "\n";
   CHECK(flips == 0);
-  CHECK(jittered > 0);
+  // D165 follow-up: a steady signal flips no bit, so nothing faults and every delivery is the
+  // level sent (was: jittered > 0, the +-1 loss on arrival).
+  CHECK(jittered == 0);
   CHECK(paidAfterFirst == 0u);
   CHECK(paidFirst <= 1u);  // the first tick opens a level-32 valve from closed: 1 bit (0.03 mean)
   CHECK(o.findNode(2)->changeCostPaidTotal == 0u);
@@ -463,39 +499,51 @@ TEST_CASE("signals 6: gen-0 register behaviour is unchanged by the rescale: on t
   REQUIRE(c != nullptr);
   const evolab::EnergyRegister& reg = c->energyRegister;
   REQUIRE(reg.templates.size() == 2u);
-  // The mapping: every expected value and width is the old one times 9; drives are the seeds'
-  // levels, within the spawn jitter's one level (D116; fx 2026-11-30: the spawn jitter is the
-  // copy's, one level at the dial, where it was the old x 1 +- 3% of the old drives, rounded).
-  for (std::size_t k = 0; k < 9; ++k) {
-    CHECK(std::abs(reg.templates[0].expected[k] - 9.0f * oldHungryExpected[k]) < 1.0e-4f);
-    CHECK(std::abs(reg.templates[1].expected[k] - 9.0f * oldFullExpected[k]) < 1.0e-4f);
+  // D165 (2026-12-02): the gen-0 seed patterns are the old numeric seeds (old x 9) read at the
+  // seed thresholds (32: every bit 1 at or above, 0 below): hungry own 3.5 -> 0x3F, sockets 1.0
+  // -> 0; full own and sockets 3.5 -> 0x3F; on every wired slot (the own slot, and each socket an
+  // inbound plan axon ends in), with every bit cared about; elsewhere pattern and care are 0 (no
+  // spawn jitter of the bits). Was: every expected value and width the old one times 9, and the
+  // 22 recorded computer patterns picking the same template with the same match. Those recorded
+  // inputs were levels, which carry no meaning as bit fields, so that half is retired (reported).
+  std::array<bool, 9> wired{};
+  wired[0] = true;
+  for (const evolab::AxonGenes& a : genome.axons) {
+    if (a.dstLocusId == evolab::kCampComputerId && a.srcLocusId != 0 &&
+        a.srcLocusId != a.dstLocusId && a.dstSocket < 8) {
+      wired[1 + a.dstSocket] = true;
+    }
   }
-  CHECK(std::abs(reg.templates[0].width - 9.0f * oldHungryWidth) < 1.0e-4f);
-  CHECK(std::abs(reg.templates[1].width - 9.0f * oldFullWidth) < 1.0e-4f);
+  const auto bitsOf = [](float oldLevel) {
+    return std::lround(9.0f * oldLevel) >= 32 ? std::uint8_t{0x3F} : std::uint8_t{0};
+  };
+  for (std::size_t k = 0; k < 9; ++k) {
+    INFO("slot " << k);
+    const float hungry = k == 0 ? 3.5f : 1.0f;
+    CHECK(reg.templates[0].pattern[k] == (wired[k] ? bitsOf(hungry) : 0));
+    CHECK(reg.templates[1].pattern[k] == (wired[k] ? bitsOf(3.5f) : 0));
+    CHECK(reg.templates[0].care[k] == (wired[k] ? 0x3F : 0));
+    CHECK(reg.templates[1].care[k] == (wired[k] ? 0x3F : 0));
+  }
+  (void)oldHungryExpected;
+  (void)oldFullExpected;
+  (void)oldHungryWidth;
+  (void)oldFullWidth;
+  (void)fixture;
   for (std::size_t s = 0; s < 8; ++s) {
     const int seedLevel = evolab::valveLevel(oldHungryDrive[s] > 0.0f ? 1.0f : 0.0f);
     CHECK(std::abs(static_cast<int>(reg.templates[0].drive[s]) - seedLevel) <= 1);
     CHECK(reg.templates[1].drive[s] <= 1);
   }
-  // Every recorded pattern, each old level b read as the new level 9b.
-  int same = 0;
-  for (const Recorded& r : fixture) {
-    evolab::stem::RegisterInputs inputs(9);
-    for (std::size_t k = 0; k < 9; ++k) {
-      if (r.inputs[k] >= 0) {
-        inputs[k] = static_cast<std::uint8_t>(9 * r.inputs[k]);
-      }
-    }
-    float match = 0.0f;
-    const int best = evolab::stem::bestTemplate(reg, inputs, &match);
-    INFO("pattern " << r.inputs[0] << "," << r.inputs[1] << "," << r.inputs[2] << ","
-                    << r.inputs[3]);
-    CHECK(best == r.winner);
-    CHECK(std::abs(match - r.match) < 1.0e-5f);
-    same += best == r.winner ? 1 : 0;
+  std::cout << "[signals 6] computer patterns (own, s0..s7): hungry";
+  for (std::size_t k = 0; k < 9; ++k) {
+    std::cout << ' ' << static_cast<int>(reg.templates[0].pattern[k]);
   }
-  std::cout << "[signals 6] " << same << " of " << fixture.size()
-            << " recorded computer patterns pick the same template after the rescale\n";
+  std::cout << ", full";
+  for (std::size_t k = 0; k < 9; ++k) {
+    std::cout << ' ' << static_cast<int>(reg.templates[1].pattern[k]);
+  }
+  std::cout << "\n";
 }
 
 TEST_CASE("signals 7: the gen-0 kite in the cornucopia tank pays the price of change, and the "
@@ -533,4 +581,35 @@ TEST_CASE("signals 7: the gen-0 kite in the cornucopia tank pays the price of ch
   for (const evolab::SkeletonNode& node : kite->nodes) {
     CHECK(node.alive);
   }
+}
+
+TEST_CASE("signals 8: an axon delivers the byte sent, exactly: every byte 0..63 held 200 ticks in "
+          "turn on one axon at entropy rate 0 arrives unchanged every tick",
+          "[signal][law][gate1]") {
+  // The short-term plasticity that scaled the delivered byte by an efficacy was removed
+  // (2026-12-02, Paul): a byte is a bit field (D165), and scaling it changed which senses arrive
+  // (a held 32 "light" arrived as 21 "fill+touch+solid"). One axon carries all 64 bytes in turn,
+  // so whatever history it kept from the byte before would show. Sent the way emitSignals sends
+  // (flipWithFaults, then writeAxonConfidence), at entropy rate 0: no fault, so no draw.
+  evolab::NeuralAxon axon;
+  evolab::Rng rng(1);
+  std::uint8_t last = 0;
+  std::uint64_t tick = 0;
+  long wrong = 0;
+  for (int byte = 0; byte <= static_cast<int>(evolab::kSignalLevelMax); ++byte) {
+    const auto intended = static_cast<std::uint8_t>(byte);
+    for (int t = 0; t < 200; ++t) {
+      ++tick;
+      last = evolab::flipWithFaults(last, intended, 0.0f, rng);
+      evolab::writeAxonConfidence(axon, last, tick);
+      const bool exact = axon.lastReceived.valid && axon.lastReceived.byte == intended &&
+                         axon.lastReceived.tick == tick && axon.lastSentByte == intended;
+      if (!exact) {
+        ++wrong;
+        INFO("byte " << byte << " tick " << t << " arrived " << int{axon.lastReceived.byte});
+        CHECK(exact);
+      }
+    }
+  }
+  CHECK(wrong == 0);
 }

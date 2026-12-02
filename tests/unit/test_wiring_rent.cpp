@@ -284,10 +284,12 @@ TEST_CASE("rent 2: a build step pays 8 for its cell and 8 x length / 1.26 for ea
     // The cell: flat, and its capacities on top (D125, D126, 2026-11-29: kParthenogenesisStepBasalCost
     // x their size, whole bytes by stochastic rounding; D112 priced the mouth's gape only, and
     // before it the cell was flat).
+    // D157: and the tank that holds its starting store (exact, stem::tankStructure).
     const float capacities = capacityPrice(o, cell);
-    CHECK(cell.structuralMass >= evolab::kParthenogenesisStepBasalCost +
+    const std::uint32_t tank = evolab::stem::tankStructure(cell.tankBytes);
+    CHECK(cell.structuralMass >= evolab::kParthenogenesisStepBasalCost + tank +
                                      static_cast<std::uint32_t>(std::floor(capacities)));
-    CHECK(cell.structuralMass <= evolab::kParthenogenesisStepBasalCost +
+    CHECK(cell.structuralMass <= evolab::kParthenogenesisStepBasalCost + tank +
                                      static_cast<std::uint32_t>(std::ceil(capacities)));
     placed.clear();
     std::uint64_t held = cell.structuralMass;
@@ -313,9 +315,11 @@ TEST_CASE("rent 2: a build step pays 8 for its cell and 8 x length / 1.26 for ea
     const float feedPrice = 2.0f * evolab::stem::lengthBuildCost(side());
     CHECK(static_cast<float>(placed[0].mass) >= std::floor(feedPrice));
     CHECK(static_cast<float>(placed[0].mass) <= std::ceil(feedPrice));
+    // D157: the cell's structure holds its tank too (the tank of its starting store).
+    const std::uint32_t tankMass = evolab::stem::tankStructure(mother.nodes.back().tankBytes);
     const std::uint32_t capacityMass =
-        mother.nodes.back().structuralMass - evolab::kParthenogenesisStepBasalCost;
-    CHECK(paid == evolab::kParthenogenesisStepBasalCost + placed[0].mass + capacityMass);
+        mother.nodes.back().structuralMass - evolab::kParthenogenesisStepBasalCost - tankMass;
+    CHECK(paid == evolab::kParthenogenesisStepBasalCost + placed[0].mass + capacityMass + tankMass);
     CHECK(static_cast<float>(capacityMass) >=
           std::floor(capacityPrice(mother, mother.nodes.back())));
     CHECK(static_cast<float>(capacityMass) <=
@@ -357,6 +361,9 @@ TEST_CASE("rent 2: a build step pays 8 for its cell and 8 x length / 1.26 for ea
         cost += c;
       }
       cost += capacityPrice(o, o.nodes.back());  // the actuator's capacities (D125, D126)
+      // Its tank (D157), exact: the store it launched with, priced rounded up (since 2026-12-02:
+      // rounded to the nearest unit it was 0 for a store this small, so it was left out).
+      cost += evolab::stem::tankStructure(o.nodes.back().tankBytes);
       paidTotal += paid;
       costTotal += cost;
       if (run == 0) {
@@ -507,8 +514,7 @@ TEST_CASE("rent 4: the hop loss is 3% x length / 1.26 in the mean: 3% on a 1.26 
     evolab::NeuralAxon& axon = o.neuralAxons.front();
     axon.feedWeight = axon.feedWeightGene = 1.0f;  // 64 bytes a hop
     evolab::RegisterTemplate t;
-    t.expected.fill(3.5f);
-    t.width = 7.0f;
+    // D165: a lone template that cares about no bit (was expected 3.5, width 7)
     t.drive.fill(0.0f);
     t.drive[axon.srcSocket] = evolab::valveLevel(1.0f);
     o.findNode(1)->energyRegister.templates = {t};
@@ -562,7 +568,11 @@ TEST_CASE("rent 5: every socket pays 0.03 a tick, wired or sealed: 0.24 for 8 so
   }
   const double perTick =
       static_cast<double>(o.findNode(1)->ledgerSpent - spentBefore) / static_cast<double>(kTicks);
-  const double socketRent = perTick - static_cast<double>(evolab::kStemCellBasalCostPerTick);
+  // D162: less touch's rent (a cheap specialty of every live cell, in the basal).
+  const double socketRent =
+      perTick - static_cast<double>(evolab::kStemCellBasalCostPerTick) -
+      evolab::kStemCellBasalCostPerTick *
+          evolab::capacity::specialtySize(*o.findNode(1), 0, evolab::kEntropyRate).touch;
   std::cout << "[rent 5] lone cell pays " << perTick << " a tick: socket rent " << socketRent
             << '\n';
   CHECK(bad == 0);
@@ -600,8 +610,10 @@ TEST_CASE("rent 6: the gen-0 kite's rent by cell, and the world ledger drift 0 e
     const double before = basal + reg + taste + inbound * 1.0;
     // The basal capacities' rent (D125, D126, 2026-11-29: sockets, the mouth's gape, D112, the
     // actuator's resistance receptor and flagellum; was the sockets and the gape) is basal too.
+    // D157: and the tank's rent (structure rule on its share of a cell's volume), charged first.
     const double after = basal + reg + taste + axonRent +
-                         evolab::capacity::specialtyRentPerTick(n, evolab::kEntropyRate);
+                         evolab::capacity::specialtyRentPerTick(n, evolab::kEntropyRate) +
+                         evolab::stem::tankRentPerTick(n, evolab::kEntropyRate);
     bodyBefore += before;
     bodyAfter += after;
     std::cout << "[rent 6] cell " << n.id << " (" << static_cast<int>(n.neuron) << "): basal "
@@ -648,7 +660,12 @@ TEST_CASE("rent 7: an axon's grace is one tick of its paying cell's upkeep, scal
   using namespace evolab;
   // D133: the debt an axon tolerates is its grace gene x its payer's whole upkeep a tick
   // (stem::cellUpkeepPerTick) x length / 1.26. Cell 2 (a plain cell: basal 1, 8 sockets 0.24, no
-  // register or sense) pays the axon's rent too: 1.24 + its structure rent (D147).
+  // register or sense) pays the axon's rent too: 1.24 + its structure rent (D147). Since D162
+  // every live cell also rents touch, a cheap specialty (the entropy rate of a cell): 1.27.
+  const auto touchRent = [](const SkeletonNode& n) {
+    return static_cast<double>(kStemCellBasalCostPerTick) *
+           capacity::specialtySize(n, 0, evolab::kEntropyRate).touch;
+  };
   const auto pair = [](float dx, float dz, float gene) {
     Organism o = body({plainCell(1, 0, 0, 0), plainCell(2, dx, dz, 0)}, {{1, 2}});
     o.neuralAxons.front().upkeepGraceGene = gene;
@@ -662,12 +679,14 @@ TEST_CASE("rent 7: an axon's grace is one tick of its paying cell's upkeep, scal
     const double upkeep = stem::cellUpkeepPerTick(o, *o.findNode(2), evolab::kEntropyRate);
     CHECK(upkeep == Catch::Approx(kStemCellBasalCostPerTick +
                                   stem::socketRentPerTick(*o.findNode(2), evolab::kEntropyRate) +
-                                  stem::axonRentPerTick(a, evolab::kEntropyRate))
+                                  stem::axonRentPerTick(a, evolab::kEntropyRate) +
+                                  touchRent(*o.findNode(2)))
                         .epsilon(1e-6));
-    CHECK(upkeep ==
-          Catch::Approx(1.24 + stem::axonRentPerTick(a, evolab::kEntropyRate)).epsilon(1e-5));
+    CHECK(upkeep == Catch::Approx(1.24 + touchRent(*o.findNode(2)) +
+                                  stem::axonRentPerTick(a, evolab::kEntropyRate))
+                        .epsilon(1e-5));
     CHECK(stem::cellUpkeepPerTick(o, *o.findNode(1), evolab::kEntropyRate) ==
-          Catch::Approx(1.24).epsilon(1e-5));
+          Catch::Approx(1.24 + touchRent(*o.findNode(1))).epsilon(1e-5));
     CHECK(stem::axonGraceBytes(o, a, evolab::kEntropyRate) == Catch::Approx(upkeep).epsilon(1e-6));
   }
   {
@@ -675,8 +694,9 @@ TEST_CASE("rent 7: an axon's grace is one tick of its paying cell's upkeep, scal
     const NeuralAxon& a = o.neuralAxons.front();
     CHECK(stem::axonBoneLength(a) == Catch::Approx(diagonal()).epsilon(1e-5));
     const double upkeep = stem::cellUpkeepPerTick(o, *o.findNode(2), evolab::kEntropyRate);
-    CHECK(upkeep ==
-          Catch::Approx(1.24 + stem::axonRentPerTick(a, evolab::kEntropyRate)).epsilon(1e-5));
+    CHECK(upkeep == Catch::Approx(1.24 + touchRent(*o.findNode(2)) +
+                                  stem::axonRentPerTick(a, evolab::kEntropyRate))
+                        .epsilon(1e-5));
     CHECK(stem::axonGraceBytes(o, a, evolab::kEntropyRate) ==
           Catch::Approx(upkeep * std::sqrt(2.0)).epsilon(1e-5));
   }
@@ -693,12 +713,14 @@ TEST_CASE("rent 7: an axon's grace is one tick of its paying cell's upkeep, scal
     CHECK(stem::axonGraceBytes(o, o.neuralAxons.front(), evolab::kEntropyRate) == 0.0f);
   }
   {
-    // The gen-0 kite: the cells' upkeep sums to the body's (the inspector's figure).
+    // The gen-0 kite: the cells' upkeep sums to the body's (the inspector's figure), with each
+    // cell's tank rent (D157: charged by payUpkeep, not part of the cell's upkeep for its grace).
     Room room;
     const Organism& kite = *room.camper();
     double sum = 0.0;
     for (const SkeletonNode& n : kite.nodes) {
-      sum += stem::cellUpkeepPerTick(kite, n, evolab::kEntropyRate);
+      sum += stem::cellUpkeepPerTick(kite, n, evolab::kEntropyRate) +
+             stem::tankRentPerTick(n, evolab::kEntropyRate);
     }
     CHECK(sum == Catch::Approx(stem::meanUpkeepPerTick(kite, evolab::kEntropyRate)).epsilon(1e-5));
     for (const NeuralAxon& a : kite.neuralAxons) {
@@ -725,6 +747,7 @@ TEST_CASE("rent 7: an axon's grace is one tick of its paying cell's upkeep, scal
   };
   for (std::uint64_t seed = 1; seed <= 20; ++seed) {
     INFO("seed " << seed);
+    // (Since D162 each grace is 1.27 / 1.24 of these, touch's rent; the cases below hold.)
     // Nominal, seed gene: grace 1.27 bytes: 0 (+0..1) is tolerated, 2 (+0..1) is not.
     const auto fresh = marked(side(), 0.0f, 1.0f, 0, seed);
     CHECK_FALSE(fresh.first);
@@ -820,9 +843,12 @@ TEST_CASE("rent 9: socket rent is basal (D96): debt, death (D134) and the one-ti
           "[rent][upkeep][part][gate1]") {
   using namespace evolab;
   SkeletonNode cell;
+  // D162: with touch's rent (a cheap specialty of every live cell, the entropy rate of a cell).
+  const double touchRent = static_cast<double>(kStemCellBasalCostPerTick) *
+                           capacity::specialtySize(cell, 0, evolab::kEntropyRate).touch;
   CHECK(stem::cellBasalPerTick(cell, evolab::kEntropyRate) ==
         Catch::Approx(kStemCellBasalCostPerTick +
-                      stem::socketRentPerTick(cell, evolab::kEntropyRate)));
+                      stem::socketRentPerTick(cell, evolab::kEntropyRate) + touchRent));
   // Death (D134): a cell dies past its cell grace gene x its whole upkeep a tick
   // (cellUpkeepPerTick, socket rent included): at the seed 3, 3 x 1.24 = 3.72; with a gene of 10,
   // 12.4 (was kNeuronBasalGraceTicks x its basal, 8 x 1.24 = 9.92, for every cell).
@@ -838,7 +864,7 @@ TEST_CASE("rent 9: socket rent is basal (D96): debt, death (D134) and the one-ti
       o.findNode(1)->debtBytes = debt;
       o.findNode(1)->cellGraceGene = gene;
       CHECK(stem::cellUpkeepPerTick(o, *o.findNode(1), evolab::kEntropyRate) ==
-            Catch::Approx(1.24).epsilon(1e-5));
+            Catch::Approx(1.24 + touchRent).epsilon(1e-5));  // D162: 1.27
       EnergonField field(42);
       Rng rng(seed);
       stem::payUpkeep(o, field, evolab::kEntropyRate, rng);
@@ -853,8 +879,7 @@ TEST_CASE("rent 9: socket rent is basal (D96): debt, death (D134) and the one-ti
   Organism o = body({plainCell(1, 0, 0, 10), plainCell(2, 0, side(), 0), plainCell(3, side(), 0, 0)},
                     {{1, 2}, {1, 3}});
   RegisterTemplate t;
-  t.expected.fill(3.5f);
-  t.width = 7.0f;
+  // D165: a lone template that cares about no bit (was expected 3.5, width 7)
   t.drive.fill(0.0f);
   for (const NeuralAxon& a : o.neuralAxons) {
     t.drive[a.srcSocket] = evolab::valveLevel(1.0f);

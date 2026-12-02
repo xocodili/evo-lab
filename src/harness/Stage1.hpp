@@ -31,6 +31,7 @@
 
 #include "harness/CleanRoom.hpp"
 #include "harness/FeedbagHarness.hpp"
+#include "harness/FoodPatch.hpp"
 #include "harness/LifeObjectives.hpp"
 #include "sim/EnergonRain.hpp"
 #include "sim/Genome.hpp"
@@ -86,6 +87,14 @@ struct Stage1Params {
   static std::vector<float> worldAndStress(float worldRate) { return {worldRate, 2.0f * worldRate}; }
   std::vector<float> entropyRates = worldAndStress(kEntropyRate);
   float worldRate() const { return entropyRates.empty() ? kEntropyRate : entropyRates.front(); }
+  // The stage (D158, 2026-12-01): 1 (homeostasis: life 1 and life 2) or 2 (behaviour: the
+  // behaviour run with its food patch, Stage2.hpp, and life 2). Stage 2 runs every room at every
+  // rate as stage 1 does, with the same bud-off fixture and life-2 schedule; its objectives are
+  // the share of the patch eaten, the share of the gap closed (BehaviourScore: eatenShare,
+  // approach; Paul 2026-12-02) and the life-2 score, each the worst over rooms x rates.
+  int stage = 1;
+  PatchParams patch{};                       // stage 2: the food patch (test, distance, radius)
+  std::uint64_t behaviourTicks = kTicksPerDay;  // stage 2: the behaviour run's horizon (1 day)
 };
 
 // A rate as it names a column or a file ("0.03"; %g: distinct for the rates a search takes).
@@ -117,8 +126,9 @@ LifeRun runLife2(const Genome& genome, const Stage1Params& params, std::uint64_t
 struct Stage1Room {
   std::uint64_t roomSeed = 0;
   float entropyRate = kEntropyRate;
-  RegulationScore life1;
+  RegulationScore life1;  // stage 1 only
   RegulationScore life2;
+  BehaviourScore behaviour;  // stage 2 only
   // The laws over both runs (every tick): world ledger drift and cell ledger imbalances.
   std::uint64_t auditBadTicks = 0;
   std::uint64_t ledgerBadCellTicks = 0;
@@ -133,6 +143,11 @@ struct Stage1Evaluation {
   std::vector<Stage1Room> rooms;
   double life1 = 0.0;  // objective 1: the lowest life-1 score over rooms x rates
   double life2 = 0.0;  // objective 2: the lowest life-2 score over rooms x rates
+  // Stage 2 (Paul 2026-12-02): two behaviour objectives, never blended.
+  double eatenShare = 0.0;  // the lowest share of the patch eaten over rooms x rates
+  double approach = 0.0;    // the lowest share of the gap closed over rooms x rates
+  std::size_t eatenWorstRoom = 0;
+  std::size_t approachWorstRoom = 0;
   std::size_t life1WorstRoom = 0;  // the entry of `rooms` that gave it (the first, on a tie)
   std::size_t life2WorstRoom = 0;
   // The laws, summed over every room and both runs.

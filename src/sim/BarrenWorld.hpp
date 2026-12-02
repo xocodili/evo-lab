@@ -16,6 +16,7 @@
 
 #include <cstdint>
 
+#include <limits>
 #include <vector>
 
 
@@ -85,6 +86,8 @@ public:
   bool isHydraulicallyConnectedAt(float worldX, float worldZ, float cellSize) const;
 
   bool isImpoundedAt(float worldX, float worldZ, float cellSize) const;
+  // How many cells have latched as impounded basins so far (they stay latched for the world's life).
+  int impoundedCellCount() const;
 
   FlowVector flowDirectionAt(int x, int z) const;
 
@@ -139,6 +142,10 @@ private:
   std::vector<FlowVector> flowDirections_;
 
   std::vector<uint8_t> impounded_;
+  // The highest water level the impound latch has been applied at: a basin latches when the
+  // level reaches its spill height and never unlatches, so a level at or below this adds nothing
+  // and the per-cell pass is skipped (bit-identical; the clean room's level never changes).
+  float impoundedUpToLevel_ = -std::numeric_limits<float>::infinity();
 
 };
 

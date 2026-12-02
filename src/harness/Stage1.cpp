@@ -1,6 +1,7 @@
 #include "harness/Stage1.hpp"
 
 #include "harness/Nsga2.hpp"
+#include "harness/Stage2.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -122,7 +123,12 @@ Stage1Room evaluateStage1Room(const Genome& genome, const Stage1Params& params,
   Stage1Room room;
   room.roomSeed = roomSeed;
   room.entropyRate = entropyRate;
-  {
+  if (params.stage == 2) {
+    // D158: the behaviour run (its laws) in place of life 1.
+    const BehaviourRun b = runBehaviour(genome, params, roomSeed, entropyRate);
+    room.behaviour = b.score;
+    addLaws(room, b.run);
+  } else {
     const LifeRun run = runLife1(genome, params, roomSeed, entropyRate);
     room.life1 = life1Score(run, params.life1Ticks);
     addLaws(room, run);
@@ -146,12 +152,24 @@ void finishStage1(Stage1Evaluation& e) {
   e.life2 = 0.0;
   e.life1WorstRoom = 0;
   e.life2WorstRoom = 0;
+  e.eatenShare = 0.0;
+  e.approach = 0.0;
+  e.eatenWorstRoom = 0;
+  e.approachWorstRoom = 0;
   e.auditBadTicks = e.ledgerBadCellTicks = e.sacByteTicks = e.ticks = 0;
   for (std::size_t k = 0; k < e.rooms.size(); ++k) {
     const Stage1Room& r = e.rooms[k];
     if (k == 0 || r.life1.score < e.life1) {
       e.life1 = r.life1.score;
       e.life1WorstRoom = k;
+    }
+    if (k == 0 || r.behaviour.eatenShare < e.eatenShare) {
+      e.eatenShare = r.behaviour.eatenShare;
+      e.eatenWorstRoom = k;
+    }
+    if (k == 0 || r.behaviour.approach < e.approach) {
+      e.approach = r.behaviour.approach;
+      e.approachWorstRoom = k;
     }
     if (k == 0 || r.life2.score < e.life2) {
       e.life2 = r.life2.score;

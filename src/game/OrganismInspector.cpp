@@ -72,7 +72,7 @@ std::string formatOrganismArchitectureLabel(const Organism& organism, std::uint6
                   static_cast<unsigned long long>(plan != nullptr ? plan->lineage.planId : 0));
     out << line;
   }
-  out << "Cells: id uid type store/cap  activation  debt  level (0-63)  change paid  capacity size\n";
+  out << "Cells: id uid type store/tank/cap  activation  debt  level (0-63)  change paid  capacity size\n";
   for (const SkeletonNode& node : organism.nodes) {
     if (node.neuron == NeuronType::None && node.store.empty()) {
       continue;
@@ -81,9 +81,9 @@ std::string formatOrganismArchitectureLabel(const Organism& organism, std::uint6
     const float size =
         capacity::specialtySize(node, stem::registerSlotCount(organism, node), entropyRate).total();
     std::snprintf(line, sizeof(line),
-                  "  %u u%llu %s %zu/%zu  a=%.2f  debt=%u  level=%u/%u  change=%llu  S=%.2f%s\n",
+                  "  %u u%llu %s %zu/%u/%zu  a=%.2f  debt=%u  level=%u/%u  change=%llu  S=%.2f%s\n",
                   node.id, static_cast<unsigned long long>(node.uid), cellTypeLabel(node.neuron),
-                  node.store.size(),
+                  node.store.size(), static_cast<unsigned>(node.tankBytes),  // D157
                   capacity::storeCapacity(organism, node), node.activation, node.debtBytes,
                   static_cast<unsigned>(node.lastEmittedByte),
                   static_cast<unsigned>(kSignalLevelMax),

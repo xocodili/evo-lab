@@ -60,6 +60,13 @@ struct SkeletonNode {
   float worldZ = 0.0f;
 
   std::vector<std::uint8_t> store;
+  // D157 (Paul 2026-11-30): the cell's tank, the bytes of storage built so far (state, not a
+  // gene). The store never holds more. Bytes landing beyond it grow it byte for byte, up to the
+  // cell's capacity, paying its price from themselves (stem::landInStore); its structure
+  // (stem::tankStructure) is part of structuralMass. It rents by the structure rule
+  // (stem::tankRentPerTick), paid first from the store; what the store cannot pay digests it
+  // (stem::payUpkeep), never debt. It does not shrink when the store is spent.
+  std::uint32_t tankBytes = 0;
 
 
   bool ateThisTick = false;
@@ -82,6 +89,13 @@ struct SkeletonNode {
   // Ambient light sample (0..kSignalLevelMax, 0-63).
   std::uint8_t perceptDiurnalConfidence = 0;
   float perceptSunIntensity = 0.0f;
+  // Runtime (D162): the perceptor's cone, the share of its area over solid it cannot swim
+  // through (land, another body), 0-1 (capacity::senseContacts); 0 on every other cell.
+  float coneSolidShare = 0.0f;
+  // Runtime (D162): touch, every cell's. Its collision circle's hard contacts at the start of the
+  // tick (the shore, other bodies' cells and bones, its own cells it is not bonded to): yes or
+  // no, 1 in contact with anything, else 0 (Paul 2026-12-02; capacity::senseContacts).
+  float touchReading = 0.0f;
   // Actuator (A) receptor: resistance, r/(1+r) with r = actual / intended stroke displacement.
   // 0.5 = moved as intended, > 0.5 = carried (with the tide), < 0.5 = held back.
   float actuatorResistance = 0.5f;
@@ -92,8 +106,11 @@ struct SkeletonNode {
   // --- Generic stem-cell core (StemPhysics) ---
   // Heritable: resting activation (the cell's drive with no inbound signal).
   float activationBias = 0.5f;
-  // Heritable: weight of own fill vs own sense drive in the cell's state byte.
-  float stemStateFuelWeight = kStemStateFuelWeightSeed;
+  // Heritable sense thresholds of the cell's 6-bit signal (D165, Genome.hpp: SenseBit, replacing
+  // D162's attention weights): bit b of its signal is set when sense b's reading, on the level
+  // scale, is above 0 and at least its threshold (senseThresholds[senseThresholdSlot(b)];
+  // stem::stemStateByte). Touch has none (yes or no, 2026-12-02). Type-blind (D5).
+  SenseThresholds senseThresholds = seedSenseThresholds();
   // Heritable: the cell's signal register (push v2, D57): a stack of templates, each an expected
   // pattern over its own byte and its sockets and a routing vector over its sockets.
   EnergyRegister energyRegister;
@@ -111,8 +128,9 @@ struct SkeletonNode {
   // Heritable (D134; Genome.hpp: LocusGenes::cellGraceGene): the debt the cell may carry is this
   // gene x its whole upkeep a tick (stem::cellUpkeepPerTick); past it the cell dies. Gen-0 seed 3.
   float cellGraceGene = 3.0f;
-  // Heritable (D148; Genome.hpp: LocusGenes::selfWeight): the weight of the cell's own state byte,
-  // as a deviation from selfMean, in its activation (stem::computeActivations). Seed 0.
+  // Heritable (D148; Genome.hpp: LocusGenes::selfWeight): the weight of the cell's own signal, as
+  // each bit's deviation from its recent mean (selfBitMean), in its activation
+  // (stem::computeActivations). Seed 0.
   float selfWeight = 0.0f;
   // Heritable: the type of each of the cell's sockets (D71, Genome.hpp: SocketType). It decides
   // what a drive on an empty socket does (stem::push). A cell nothing seeded has vents only.
@@ -156,11 +174,11 @@ struct SkeletonNode {
   // Runtime: recent mean of this cell's own per-tick energy change (modulator baseline).
   float energyMean = 0.0f;
   bool energyMeanPrimed = false;
-  // Runtime (D148): recent mean of the cell's own state byte (lastEmittedByte), kept as each
-  // axon keeps its preMean (primed by the first level, a running mean over the organism's
-  // eligibility window); updated where the level is emitted (stem::emitSignals).
-  float selfMean = 0.0f;
+  // Runtime (D148, D165): the recent mean of each bit of the cell's own signal (primed by its
+  // first signal, then a running mean over the organism's eligibility window), read by
+  // activation bit by bit; updated where the signal is emitted (stem::emitSignals).
   bool selfMeanPrimed = false;
+  std::array<float, kSignalBits> selfBitMean{};
   // Runtime (D73 ticker tape): where the cell's emission cycle stands, the index into its winning
   // template's 3-byte pattern of the next byte it lays (each tick's tape continues the cycle where
   // the last left off, over every socket and open axon the cell emits from, in its own count).
@@ -386,8 +404,10 @@ public:
   // Heritable mitochondrial wallet nominal caps (± jitter at spawn / reproduction).
   float peripheralStoreCapFactor = kDefaultPeripheralStoreCapFactor;
   float hubStoreCapFactor = kDefaultHubStoreCapFactor;
-  // Heritable perceptor weight (light vs cone energon in P's sense). The stem byte's fuel weight
-  // is per cell (SkeletonNode::stemStateFuelWeight).
+  // Retired gene (D162): the perceptor's light vs cone-food mix, organism-wide. Never read since
+  // D165 (the per-cell weights it seeded gave way to the sense thresholds); it is still drawn at
+  // spawn, copied, jittered and written with the genome only because the genome file's field list
+  // (GenomeIO) carries it (removal pending, 2026-12-02).
   float perceptorLightWeight = kPerceptorLightWeightSeed;
 
 

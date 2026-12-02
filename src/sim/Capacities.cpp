@@ -17,6 +17,9 @@
 #include "sim/NeuronSignal.hpp"
 #include "sim/Organism.hpp"
 #include "sim/ShoreBoundary.hpp"
+#include "sim/AxonBones.hpp"
+#include "sim/CollisionRules.hpp"
+#include "sim/LocalFrames.hpp"
 #include "sim/StemPhysics.hpp"
 #include "sim/StemPhysicsConstants.hpp"
 #include "sim/TideAdvection.hpp"
@@ -25,6 +28,8 @@
 #include <cmath>
 #include <random>
 #include <span>
+#include <unordered_map>
+#include <vector>
 
 namespace evolab::capacity {
 
@@ -235,9 +240,9 @@ SkeletonNode* firstLiveActuator(Organism& organism) {
 // genes stay in the genome, inert.
 
 // The current acts on each wet cell (D97): a drag toward the flow where that cell is
-// (shoreAdvection, as for energon), none on a dry cell. The body step takes each cell's own flow
-// for its cells' drag and the mean over every cell (the resultant on the whole mass) for its
-// floating base; the bones carry it to the rest of the body. The world's energy: free.
+// (shoreAdvection, as for energon), none on a dry cell. The overdamped body step (D159) takes each
+// cell's own flow for its drag: the body moves with the mean flow over all its cells and turns by
+// the flow's torque about its centre. The world's energy: free.
 void drift(Organism& organism, const BarrenWorld& world, float cellSize, float halfExtent) {
   organism.lastTideVelX = 0.0f;
   organism.lastTideVelZ = 0.0f;
@@ -372,14 +377,18 @@ float biteBuildCost(const SkeletonNode& node) {
 }
 
 float senseCostPerTick(const SkeletonNode& node) {
+  if (!node.alive) {
+    return 0.0f;
+  }
   if (stemTastes(node)) {
     return tasteCostPerTick(node.tasteRadiusFactor);
   }
-  if (node.alive && node.neuron == NeuronType::Perceptor) {
+  if (node.neuron == NeuronType::Perceptor) {
     return senseAreaCostPerTick(node.senseConeRangeFactor, node.senseConeHalfAngle);
   }
   // The actuator's resistance receptor is priced as a seed sense (D125) but charged in its basal
-  // (specialtySize: resistance; specialtyRentPerTick), not here.
+  // (specialtySize: resistance; specialtyRentPerTick), not here. Touch (D162 (1)) is a cheap
+  // specialty in every live cell's basal (specialtySize: touch), never charged as a sense.
   return 0.0f;
 }
 
@@ -407,6 +416,14 @@ SpecialtySize specialtySize(const SkeletonNode& node, std::size_t registerSlots,
   size.flagella = static_cast<float>(flagella) * entropyRate;
   size.registers =
       static_cast<float>(registerSlots) * registerSlotUpkeepPerTick(entropyRate) / rentUnit;
+  // D162 (4): the light meter, a cheap specialty (the entropy rate of a cell, as a flagellum).
+  if (node.alive && hasLightMeter(node.neuron)) {
+    size.light = entropyRate;
+  }
+  // D162 (1): touch, every live cell, at the same cheap-specialty price.
+  if (node.alive) {
+    size.touch = entropyRate;
+  }
   return size;
 }
 
@@ -442,17 +459,205 @@ std::size_t plannedRegisterSlots(const Genome& plan, std::uint32_t locusId,
 
 float senseDrive(const Organism& organism, const SkeletonNode& node) {
   switch (node.neuron) {
-    case NeuronType::Perceptor: {
-      // Light and energon intensity both raise the state; the balance is heritable.
-      const float lightWeight = clamp01f(organism.perceptorLightWeight);
-      const float lightUnit = confidenceToUnit(node.perceptDiurnalConfidence);
-      return clamp01f(lightWeight * lightUnit + (1.0f - lightWeight) * node.perceptIntensity);
-    }
+    case NeuronType::Perceptor:
+      // The cone's food by worth (D127). Its light and its solid share are inputs of their own
+      // (lightReading, coneSolidReading), each by its own weight in the state byte (D162).
+      return clamp01f(node.perceptIntensity);
     case NeuronType::Actuator:
       return clamp01f(node.actuatorResistance);
     default:
       // Every other cell's receptor is passive stem taste.
       return clamp01f(node.tasteSalience);
+  }
+}
+
+bool hasLightMeter(NeuronType type) { return type == NeuronType::Perceptor; }
+
+float lightReading(const SkeletonNode& node) {
+  if (!node.alive || !hasLightMeter(node.neuron)) {
+    return 0.0f;
+  }
+  return confidenceToUnit(node.perceptDiurnalConfidence);
+}
+
+float coneSolidReading(const SkeletonNode& node) {
+  if (!node.alive || node.neuron != NeuronType::Perceptor) {
+    return 0.0f;
+  }
+  return clamp01f(node.coneSolidShare);
+}
+
+namespace {
+
+namespace col = engine::core::collision;
+
+// Every collider of the live bodies at their pose now, bucketed on a grid of the world cell
+// size, for the contact senses (senseContacts). A cell's circle and each bone's capsule (a free
+// tip's too), as the cross-body pass builds them.
+struct ContactWorld {
+  struct Shape {
+    std::uint32_t body = 0;   // index into the population
+    std::uint32_t nodeId = 0;  // a cell's id (0 for a bone)
+    bool bone = false;
+    col::Vec2 a;
+    col::Vec2 b;
+    float radius = 0.0f;
+  };
+  std::vector<Shape> shapes;
+  std::unordered_map<std::int64_t, std::vector<std::uint32_t>> buckets;
+  float bucketSize = 1.0f;
+
+  static std::int64_t key(int ix, int iz) {
+    return (static_cast<std::int64_t>(ix) << 32) ^ static_cast<std::uint32_t>(iz);
+  }
+  int cellOf(float v) const { return static_cast<int>(std::floor(v / bucketSize)); }
+
+  void add(const Shape& shape) {
+    const auto index = static_cast<std::uint32_t>(shapes.size());
+    shapes.push_back(shape);
+    const float r = shape.radius;
+    const int x0 = cellOf(std::min(shape.a.x, shape.b.x) - r);
+    const int x1 = cellOf(std::max(shape.a.x, shape.b.x) + r);
+    const int z0 = cellOf(std::min(shape.a.z, shape.b.z) - r);
+    const int z1 = cellOf(std::max(shape.a.z, shape.b.z) + r);
+    for (int ix = x0; ix <= x1; ++ix) {
+      for (int iz = z0; iz <= z1; ++iz) {
+        buckets[key(ix, iz)].push_back(index);
+      }
+    }
+  }
+
+  // Every shape whose bucket a disc of `reach` around p touches, each once (in index order).
+  template <typename F>
+  void near(col::Vec2 p, float reach, std::vector<std::uint32_t>& seen, F&& f) const {
+    seen.clear();
+    for (int ix = cellOf(p.x - reach); ix <= cellOf(p.x + reach); ++ix) {
+      for (int iz = cellOf(p.z - reach); iz <= cellOf(p.z + reach); ++iz) {
+        const auto it = buckets.find(key(ix, iz));
+        if (it != buckets.end()) {
+          seen.insert(seen.end(), it->second.begin(), it->second.end());
+        }
+      }
+    }
+    std::sort(seen.begin(), seen.end());
+    seen.erase(std::unique(seen.begin(), seen.end()), seen.end());
+    for (const std::uint32_t i : seen) {
+      f(shapes[i]);
+    }
+  }
+};
+
+float pointShapeDistance(col::Vec2 p, const ContactWorld::Shape& s) {
+  const col::CoreSeparation sep = col::coreSeparation(
+      col::ShapeKind::Circle, p, p, s.bone ? col::ShapeKind::Capsule : col::ShapeKind::Circle,
+      s.a, s.b);
+  return sep.distance;
+}
+
+}  // namespace
+
+void senseContacts(std::vector<Organism>& population, const ShoreBoundary* shore, float cellSize,
+                   float sunIntensity) {
+  const float cellRadius = cellColliderRadius(cellSize);
+  const bool land = shore != nullptr && shore->valid();
+  ContactWorld world;
+  world.bucketSize = cellSize;
+  std::vector<BoneSegment> segments;
+  for (std::size_t b = 0; b < population.size(); ++b) {
+    const Organism& organism = population[b];
+    if (!organism.alive) {
+      continue;
+    }
+    const auto body = static_cast<std::uint32_t>(b);
+    for (const SkeletonNode& node : organism.nodes) {
+      const col::Vec2 p{node.worldX, node.worldZ};
+      world.add({body, node.id, false, p, p, cellRadius});
+    }
+    collectBoneSegments(organism, segments);
+    for (const BoneSegment& seg : segments) {
+      world.add({body, 0, true, {seg.ax, seg.az}, {seg.bx, seg.bz}, kBoneColliderRadius});
+    }
+  }
+  const float reach = cellRadius + std::max(cellRadius, kBoneColliderRadius) + kContactTouchTolerance;
+  std::vector<std::uint32_t> seen;
+  for (std::size_t b = 0; b < population.size(); ++b) {
+    Organism& organism = population[b];
+    if (!organism.alive) {
+      continue;
+    }
+    const auto body = static_cast<std::uint32_t>(b);
+    const std::vector<SkeletonLink>& bonded = organism.bonePairs();
+    const auto isBonded = [&](std::uint32_t x, std::uint32_t y) {
+      for (const SkeletonLink& link : bonded) {
+        if ((link.parentNodeId == x && link.childNodeId == y) ||
+            (link.parentNodeId == y && link.childNodeId == x)) {
+          return true;
+        }
+      }
+      return false;
+    };
+    for (SkeletonNode& node : organism.nodes) {
+      node.touchReading = 0.0f;
+      node.coneSolidShare = 0.0f;
+      if (!node.alive) {
+        continue;
+      }
+      const col::Vec2 p{node.worldX, node.worldZ};
+      int contacts = 0;
+      if (land && shore->field().distance(p) < cellRadius + kContactTouchTolerance) {
+        ++contacts;
+      }
+      world.near(p, reach, seen, [&](const ContactWorld::Shape& s) {
+        if (s.body == body && (s.bone || s.nodeId == node.id || isBonded(node.id, s.nodeId))) {
+          return;  // its own bones, itself, a bonded neighbour
+        }
+        if (pointShapeDistance(p, s) < cellRadius + s.radius + kContactTouchTolerance) {
+          ++contacts;
+        }
+      });
+      // Touch is yes or no (Paul 2026-12-02): in hard contact with anything, or not; not how many.
+      node.touchReading = contacts > 0 ? 1.0f : 0.0f;
+
+      if (node.neuron != NeuronType::Perceptor) {
+        continue;
+      }
+      // The cone's solid share: the cone it samples food over this tick (sense), on a polar grid.
+      const float range = senseConeRange(node, cellSize) * diurnalRadiusScale(sunIntensity);
+      const float halfAngle = std::clamp(node.senseConeHalfAngle, 0.0f, 3.14159265f);
+      if (range <= 1.0e-6f || halfAngle <= 0.0f) {
+        continue;
+      }
+      const float heading = campLocomotionBodyYaw(organism) + senseConeLinkTurn(node);
+      const float step = kSubstepTravelRadii * cellRadius;
+      const int rings = std::max(1, static_cast<int>(std::ceil(range / step)));
+      const float dr = range / static_cast<float>(rings);
+      float area = 0.0f;
+      float solid = 0.0f;
+      for (int i = 0; i < rings; ++i) {
+        const float rho = (static_cast<float>(i) + 0.5f) * dr;
+        const int arcs =
+            std::max(1, static_cast<int>(std::ceil(2.0f * halfAngle * rho / step)));
+        const float dTheta = 2.0f * halfAngle / static_cast<float>(arcs);
+        const float w = rho * dTheta * dr;
+        for (int j = 0; j < arcs; ++j) {
+          const float theta = heading - halfAngle + (static_cast<float>(j) + 0.5f) * dTheta;
+          const col::Vec2 q{p.x + rho * std::sin(theta), p.z + rho * std::cos(theta)};
+          bool blocked = land && shore->field().distance(q) < 0.0f;
+          if (!blocked) {
+            world.near(q, std::max(cellRadius, kBoneColliderRadius), seen,
+                       [&](const ContactWorld::Shape& s) {
+                         if (!blocked && s.body != body &&
+                             pointShapeDistance(q, s) < s.radius) {
+                           blocked = true;
+                         }
+                       });
+          }
+          area += w;
+          solid += blocked ? w : 0.0f;
+        }
+      }
+      node.coneSolidShare = area > 0.0f ? clamp01f(solid / area) : 0.0f;
+    }
   }
 }
 
@@ -510,17 +715,17 @@ void runLocomotion(Organism& organism, const BarrenWorld& world, float cellSize,
   organism.lastTideDelta = world.waterLevelDelta();
   const float startX = root->worldX;
   const float startZ = root->worldZ;
-  NodeStartPose start;
-  if (shore != nullptr) {
-    start.capture(organism);
-  }
+  NodeStartPose start;  // the shore's sweep start, and the stuck sense's (the drag centre's move)
+  start.capture(organism);
 
   // The flagella's thrust queued by last tick's emission phase (D74): a body without the
   // articulated step takes it as a rigid move; the articulated step applies it as impulses.
   if (!organism.usesArticulatedLocomotion()) {
+    // Overdamped (D159): net force / total drag, every cell's.
     for (const Organism::QueuedImpulse& impulse : organism.queuedImpulses) {
+      const float totalDrag = static_cast<float>(organism.nodes.size()) * kCellWaterDrag;
       engine::core::kinematics::translateNodesXZ(std::span(organism.nodes),
-                                                 impulse.x * kBodyInvMass, impulse.z * kBodyInvMass);
+                                                 impulse.x / totalDrag, impulse.z / totalDrag);
     }
     organism.queuedImpulses.clear();
   }
@@ -533,6 +738,8 @@ void runLocomotion(Organism& organism, const BarrenWorld& world, float cellSize,
     }
   };
   watchAfter("locomotion: thrust and drift");
+  // The thrust's unobstructed displacement (D159): net force / total drag, every cell's.
+  const std::size_t dragCells = organism.nodes.size();
 
   organism.updateKinematics(world, cellSize, heightScale);
   organism.queuedImpulses.clear();  // applied (or, with no skeleton to step, lost with the tick)
@@ -545,14 +752,41 @@ void runLocomotion(Organism& organism, const BarrenWorld& world, float cellSize,
   }
   organism.landAdjacent = organismLandAdjacent(world, root->worldX, root->worldZ, cellSize);
 
-  // Actuator receptor: how far the body went for the thrust its flagella paid for (queued by last
-  // tick's emission phase; read next tick).
+  // Telemetry: the root's travel this tick.
   const float dx = root->worldX - startX;
   const float dz = root->worldZ - startZ;
   organism.lastDisplacement = std::sqrt(dx * dx + dz * dz);
   if (actuator != nullptr && organism.lastStrokePaid) {
-    actuator->actuatorResistance =
-        resistanceReading(organism.lastDisplacement, organism.lastMechanicalThrust);
+    // Actuator receptor, the stuck sense (D163): how far the body went for the thrust its
+    // flagella paid for (queued by last tick's emission phase; read next tick). Like with like:
+    // the drag-weighted centre's actual travel against the centre's move the paid thrust gives
+    // unobstructed (D159, net force / total drag), so an unobstructed swim reads 0.5 however the
+    // body turns (the root's travel on a turning body is not the centre's). The weights are the
+    // body step's own (its drag factors this tick); a body without that step moves rigidly, so
+    // every cell's travel is the same and equal weights give it.
+    const engine::core::kinematics::ArticulatedBodyState::ExternalMove& external =
+        organism.bodyDynamics.lastExternalMove;
+    bool stepWeights = external.weight.size() == organism.nodes.size() &&
+                       external.ids.size() == organism.nodes.size();
+    for (std::size_t i = 0; i < organism.nodes.size() && stepWeights; ++i) {
+      stepWeights = external.ids[i] == organism.nodes[i].id;
+    }
+    double sum = 0.0;
+    double cdx = 0.0;
+    double cdz = 0.0;
+    for (std::size_t i = 0; i < organism.nodes.size(); ++i) {
+      const double w = stepWeights ? external.weight[i] : 1.0;
+      sum += w;
+      cdx += w * (static_cast<double>(organism.nodes[i].worldX) - start.x[i]);
+      cdz += w * (static_cast<double>(organism.nodes[i].worldZ) - start.z[i]);
+    }
+    const float centreTravel =
+        sum > 0.0 ? static_cast<float>(std::hypot(cdx, cdz) / sum) : organism.lastDisplacement;
+    const float intended =
+        dragCells > 0 ? organism.lastMechanicalThrust /
+                            (static_cast<float>(dragCells) * kCellWaterDrag)
+                      : 0.0f;
+    actuator->actuatorResistance = resistanceReading(centreTravel, intended);
   }
 }
 

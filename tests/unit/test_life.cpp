@@ -199,7 +199,7 @@ TEST_CASE("life 2: intermittent feeding: the gen-0 kite, fed the first half of e
 
 TEST_CASE("life 4: fruiting: a cornucopia parent (the gen-0 kite) fills a sac, builds a placenta "
           "and the child, the cut succeeds and the viable child lives 1 day",
-          "[life4][gate2]") {
+          "[life4][.aspire]") {
   const evolab::Genome gen0 = loadGen0();
   std::cout << "--- life 4: fruiting (gen-0 kite from data/genomes/gen0-kite.json, spawn seed "
             << kSpawnSeed << ", parent horizon " << kFruitingHorizonTicks

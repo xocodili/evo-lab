@@ -50,13 +50,31 @@ inline constexpr float kCampTorpedoForwardSegmentOffset = 0.0f;
 inline constexpr float kCampPerceptorBindAngle = 0.0f;
 inline constexpr float kCampActuatorBindAngle = -kCamperArmSeparationRad;
 inline constexpr float kCampMouthBindAngle = kCamperArmSeparationRad;
-inline constexpr float kBodyLinearDrag = 0.12f;
-// Distal chain nodes feel tide/current; higher depth gain lets the ram lead while the tail trails.
-inline constexpr float kBodyNodeLinearDrag = 0.11f;
-inline constexpr float kBodyNodeDragDepthGain = 0.52f;
-inline constexpr float kBodyYawDamping = 0.15f;
-inline constexpr float kBodyInvMass = 1.0f;
-inline constexpr float kBodyInvInertia = 0.35f;
+// Water drag of one cell (D159, body physics v1; directed by Paul 2026-12-01, PENDING his
+// explicit approval of the value): force per unit speed, in thrust units (units spent x
+// kActuatorThrustPerStrokeByte x kFlagellumThrustEfficiency) per world unit a tick. Small
+// swimmers are overdamped (Purcell 1977): no momentum, a body moves by net force / (cells x
+// this) and turns by torque / (this x sum of r^2 over its cells); a dry cell drags
+// kCellLandDragFactor times as much and feels no current (D97 (2), (4); D159, D161).
+// Calibration: Paramecium caudatum at 1 mm/s spends 70.7% of its total energy on swimming
+// (2.84e-6 of 4.02e-6 J/h; the rest, 1.18e-6, is its standard metabolic rate; Katsu-Kimura et
+// al. 2009, J Exp Biol 212:1819), so a believable cruise spends 2.84 / 1.18 = 2.41 x the
+// standard rate. A kite's standard rate is its four cells' basal, 4 x kStemCellBasalCostPerTick
+// = 4 units a tick, so a cruise spends 9.63 units a tick (the gen-0 flagellum's top drive spends
+// about 10.7). Thrust 9.63 x 0.055 x 0.02 = 0.01059; at Paul's target, 0.16 body lengths a tick
+// (D142, 48 s; a kite is about 3 units long, 0.48 units a tick) with 4 cells:
+// 0.01059 / (4 x 0.48) = 0.0055. Replaces (D140, deleted unread): kBodyLinearDrag 0.12,
+// kBodyNodeLinearDrag 0.11, kBodyNodeDragDepthGain 0.52, kBodyYawDamping 0.15, kBodyInvMass 1.0,
+// kBodyInvInertia 0.35.
+inline constexpr float kCellWaterDrag = 0.0055f;
+// Ground friction (D161, approved by Paul 2026-12-01): a dry cell's drag is this many times a
+// wet cell's, 12 x kCellWaterDrag = 0.066 (derived in code from kCellWaterDrag, never written
+// out). C. elegans crawling on wet agar meets a tangential drag coefficient of about 22 (Shen et
+// al. 2011, arXiv 1112.1118); swimming in water, by resistive-force theory (length 1 mm, radius
+// 40 um), about 1.84: a ratio of about 12 (tangential; taken because a disc slides and has no long
+// axis; the normal ratio is about 78). A dry cell feels no current and gives no thrust (D97 (2),
+// (3)). A partly beached body is anchored by its dry cells and must work to get free.
+inline constexpr float kCellLandDragFactor = 12.0f;
 inline constexpr int kBoneDistanceConstraintIterations = 16;
 // Bone (axon-bundle) thickness: a bone's collider is a capsule of this radius, in world units,
 // around the segment between its two cells (sim/CollisionRules.hpp). Approved by Paul
@@ -119,15 +137,10 @@ inline constexpr std::size_t kOrganismAxonCeiling = kOrganismCellCeiling * (kOrg
 // Viewer only (birth celebration in OrganismDrawer).
 inline constexpr float kParthenogenesisSpawnOffsetFactor = 0.8f;
 inline constexpr std::uint32_t kParthenogenesisCelebrationTicks = 180u;
-// Axon short-term plasticity seeds (Tsodyks-Markram; heritable per axon, jittered at birth).
-// Recovery ~ one world cell of travel at gen-0 speed (~0.034 units/tick measured 2026-11-22).
-inline constexpr float kAxonStpRecoveryTicksSeed = 32.0f;
-// Use fraction balanced against recovery: a full-on sender settles near half efficacy.
-inline constexpr float kAxonStpUseSeed = 1.0f / kAxonStpRecoveryTicksSeed;
-// Vestigial facilitation: ~2% carry-over per tick, so the seed behaves as pure depression.
-inline constexpr float kAxonStpFacilitationTicksSeed = 0.25f;
-// Stem state byte: heritable weight of own fuel vs sense drive (rest = sense).
-inline constexpr float kStemStateFuelWeightSeed = 0.5f;
+// Deleted with the short-term plasticity removal (2026-12-02, Paul): kAxonStpRecoveryTicksSeed 32,
+// kAxonStpUseSeed 1/32, kAxonStpFacilitationTicksSeed 0.25 (Tsodyks-Markram axon genes).
+// Deleted unread with D165 (2026-12-02, as D140 did): kStemStateFuelWeightSeed 0.5 (the state
+// byte's weight of own fuel vs sense drive; the signal is one bit per sense now).
 // Perceptor sense drive: heritable weight of perceived light vs focus salience.
 inline constexpr float kPerceptorLightWeightSeed = 0.5f;
 // XZ overlap radius as a fraction of world cell size (strict bite / chew contact).

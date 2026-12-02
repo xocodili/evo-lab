@@ -85,7 +85,6 @@ SkeletonNode placentaCell(const FruitingGenes& factory) {
   placenta.neuron = NeuronType::None;  // undifferentiated stem cell
   placenta.alive = true;
   placenta.activationBias = factory.placenta.cell.activationBias;
-  placenta.stemStateFuelWeight = factory.placenta.cell.stemStateFuelWeight;
   placenta.tasteRadiusFactor = factory.placenta.cell.tasteRadiusFactor;
   placenta.senseConeDirection = factory.placenta.cell.senseConeDirection;  // D94: carried, inert
   placenta.senseConeHalfAngle = factory.placenta.cell.senseConeHalfAngle;
@@ -93,6 +92,7 @@ SkeletonNode placentaCell(const FruitingGenes& factory) {
   placenta.biteBytesGene = factory.placenta.cell.biteBytes;  // carried, inert (not a mouth)
   placenta.cellGraceGene = factory.placenta.cell.cellGraceGene;  // D134: its own debt tolerance
   placenta.selfWeight = factory.placenta.cell.selfWeight;  // D148: every cell alike (D5)
+  placenta.senseThresholds = factory.placenta.cell.senseThresholds;  // D165: every cell alike (D5)
   placenta.energyRegister = factory.placenta.cell.energyRegister;
   // Its socket types (D71): the genome's placenta genes, and the build plan's junctions: the
   // socket its cord ends in and the socket toward the child's first cell, the only cell it feeds
@@ -434,6 +434,10 @@ StepPlan planNextStep(const Organism& organism, const BudState& bud, float entro
   plan.share = genes != nullptr ? static_cast<std::uint32_t>(
                                       std::lround(std::max(0.0f, genes->startingStore)))
                                 : 0u;
+  // D157 (Paul 2026-11-30): the cell launches with only the tank that holds what arrives, paid by
+  // the placenta in this step; the most it can cost is the tank of the whole share (the feed's hop
+  // loss leaves less: stem::tankStructure, exact, no draw).
+  plan.cost += stem::tankStructure(plan.share);
   plan.valid = true;
   return plan;
 }
@@ -845,6 +849,15 @@ void placeBudAt(Organism& organism, std::uint32_t hubId, std::uint8_t socket, Ge
   placenta.worldZ = placentaZ;
   placenta.worldY = hub->worldY;
   placenta.ledgerBirthIn = placentaStore.size();
+  // D157: its starting store lands like any arrival: beyond its (empty) tank it grows the tank up
+  // to the placenta's capacity and pays its price from itself (ledgerBuiltOut, its structure).
+  {
+    const std::uint32_t tankPrice = stem::landInStore(
+        placenta, capacity::storeCapacity(organism, placenta),
+        static_cast<std::uint32_t>(placentaStore.size()));
+    placentaStore.erase(placentaStore.begin(),
+                        placentaStore.begin() + static_cast<std::ptrdiff_t>(tankPrice));
+  }
   placenta.store = std::move(placentaStore);
   placenta.storeBytesPriorTick = placenta.store.size();
   bud.placentaNodeId = placenta.id;
@@ -1232,8 +1245,11 @@ bool tryBuildStep(Organism& organism, std::size_t budIndex, float entropyRate, R
   // cost.
   const float capacityCost = capacity::specialtyBuildCost(
       cell, capacity::plannedRegisterSlots(bud.genome, locus.nodeId, cell), entropyRate);
-  if (placenta->store.size() <
-      stepCostCeiling(axonCosts) + static_cast<std::uint32_t>(std::ceil(capacityCost)) + plan.share) {
+  // D157: the most the tank that holds its starting store can cost (exact, no draw).
+  const std::uint32_t tankMass = stem::tankStructure(plan.share);
+  if (placenta->store.size() < stepCostCeiling(axonCosts) +
+                                   static_cast<std::uint32_t>(std::ceil(capacityCost)) + tankMass +
+                                   plan.share) {
     return false;
   }
   // Whole bytes by stochastic rounding (exact mean), on a stream forked from the pass's by the
@@ -1257,6 +1273,14 @@ bool tryBuildStep(Organism& organism, std::size_t budIndex, float entropyRate, R
   stem::bookCellStructure(cell, kParthenogenesisStepBasalCost + capacityMass);
   cell.ledgerBirthIn =
       birthTransfer(organism, *placenta, cell.store, plan.share, feedLength, entropyRate, rng);
+  // Its tank (D157, Paul 2026-11-30): only what it holds at launch (its starting store as it
+  // arrived), nothing built for the empty part; the placenta pays it in this step (at most
+  // tankMass, which the check above left in its store), held as the cell's structure.
+  {
+    const std::uint32_t tankPaid = stem::tankStructure(cell.store.size());
+    stem::tryBuildFromCell(organism, *placenta, tankPaid);
+    stem::growTankTo(cell, cell.store.size());
+  }
   cell.storeBytesPriorTick = cell.store.size();
   // The step as the trial grew it, in plan order (each axon a fresh id of this body; its
   // structural mass the cost it was priced at).

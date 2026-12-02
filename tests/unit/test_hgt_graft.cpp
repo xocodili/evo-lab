@@ -334,7 +334,12 @@ TEST_CASE("HGT graft: brushing a dying computer grafts it, with its store",
       const float cost = evolab::stem::lengthBuildCost(evolab::stem::axonBoneLength(axon));
       CHECK(static_cast<float>(axon.structuralMass + owed) >= std::floor(cost));
       CHECK(static_cast<float>(axon.structuralMass + owed) <= std::ceil(cost));
-      CHECK(structureAfter - structureBefore == axon.structuralMass);
+      // The recipient gains the grafted cell's structure and the joining bone's. (Until
+      // 2026-12-02 this was the whole population's structure change; the donor's dead cells now
+      // hold their small tanks' structure, rounded up, and release it at the donor's death.)
+      CHECK(evolab::stem::organismStructuralMass(recipientAfter) -
+                evolab::stem::organismStructuralMass(recipient) ==
+            ghostHub->structuralMass + axon.structuralMass);
     }
   }
   CHECK(joining == 1);

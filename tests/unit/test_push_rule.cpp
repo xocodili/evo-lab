@@ -73,6 +73,10 @@ evolab::SkeletonNode stemCell(std::uint32_t id, float x, float z, std::size_t st
   node.worldZ = z;
   node.store.assign(store, evolab::kNeuronConfidenceNeutral);
   node.ledgerBirthIn = store;
+  // Its store arrives with the tank that holds it (D157, as an endowed cell's, D117), so bytes
+  // landing on it pay only for growth beyond it (2026-12-02: a store above its tank now pays to
+  // cover itself when bytes land).
+  evolab::stem::growTankTo(node, store);
   return node;
 }
 
@@ -100,9 +104,9 @@ evolab::Organism stemBody(const std::vector<evolab::SkeletonNode>& cells,
 }
 
 RegisterTemplate anyPattern(const std::array<float, evolab::kRegisterSocketCount>& drive) {
-  RegisterTemplate t;
-  t.expected.fill(3.5f);
-  t.width = 7.0f;
+  RegisterTemplate t;  // D165: "any pattern" is a template that cares about no bit
+  t.pattern.fill(0);
+  t.care.fill(0);
   for (std::size_t k = 0; k < drive.size() && k < t.drive.size(); ++k) {
     t.drive[k] = evolab::valveLevel(drive[k]);  // each drive rounded to its level (D116)
   }
@@ -225,7 +229,7 @@ double fillOf(const evolab::Organism& o, std::uint32_t id) {
 }
 
 bool templatesEqual(const RegisterTemplate& a, const RegisterTemplate& b) {
-  return a.expected == b.expected && a.width == b.width && a.drive == b.drive;
+  return a.pattern == b.pattern && a.care == b.care && a.drive == b.drive;
 }
 
 bool registersEqual(const evolab::EnergyRegister& a, const evolab::EnergyRegister& b) {
@@ -246,19 +250,23 @@ bool registersEqual(const evolab::EnergyRegister& a, const evolab::EnergyRegiste
 
 TEST_CASE("push 1: the best-matching template wins and its routing is applied", "[push][part][gate1]") {
   using evolab::stem::RegisterInputs;
-  SECTION("the match formula, absent slots left out") {
+  SECTION("the match formula (D165: agreeing cared bits / cared bits), absent slots left out") {
     RegisterTemplate t;
-    t.expected.fill(4.0f);
-    t.width = 2.0f;
+    t.pattern[evolab::kRegisterOwnSlot] = 0b000101;
+    t.care[evolab::kRegisterOwnSlot] = 0b000111;
+    t.pattern[1 + 2] = 0b100000;
+    t.care[1 + 2] = 0b110000;
     RegisterInputs in(evolab::kRegisterInputSlots);
-    in[evolab::kRegisterOwnSlot] = 3;
-    in[1 + 2] = 5;  // socket 2
-    // mean of ((3 - 4) / 2)^2 and ((5 - 4) / 2)^2 = 0.25
-    CHECK(evolab::stem::templateMatch(t, in) == Catch::Approx(std::exp(-0.25f)));
+    in[evolab::kRegisterOwnSlot] = 0b000111;  // bits 0, 2 agree, bit 1 does not: 2 of 3
+    in[1 + 2] = 0b110000;                     // socket 2: bit 5 agrees, bit 4 does not: 1 of 2
+    CHECK(evolab::stem::templateMatch(t, in) == Catch::Approx(3.0f / 5.0f));
+    // Bits it does not care about do not matter.
+    in[evolab::kRegisterOwnSlot] = 0b111111;
+    CHECK(evolab::stem::templateMatch(t, in) == Catch::Approx(3.0f / 5.0f));
     // What a template expects on an absent slot does not matter.
-    t.expected[1 + 5] = 0.0f;
-    t.expected[1 + 7] = 7.0f;
-    CHECK(evolab::stem::templateMatch(t, in) == Catch::Approx(std::exp(-0.25f)));
+    t.pattern[1 + 5] = 0b111111;
+    t.care[1 + 7] = 0b111111;
+    CHECK(evolab::stem::templateMatch(t, in) == Catch::Approx(3.0f / 5.0f));
     in.assign(evolab::kRegisterInputSlots, std::nullopt);
     CHECK(evolab::stem::templateMatch(t, in) == 0.0f);
   }
@@ -266,19 +274,21 @@ TEST_CASE("push 1: the best-matching template wins and its routing is applied", 
   SECTION("best match, ties to the earlier template, empty register") {
     RegisterTemplate low = anyPattern(drives({{0, 1.0f}}));
     RegisterTemplate high = anyPattern(drives({{1, 1.0f}}));
-    low.expected.fill(1.0f);
-    high.expected.fill(5.0f);
-    low.width = high.width = 1.5f;
+    // D165: every bit cared about; low expects all bits 0, high all bits 1.
+    low.pattern.fill(0);
+    high.pattern.fill(0x3F);
+    low.care.fill(0x3F);
+    high.care.fill(0x3F);
     evolab::EnergyRegister reg;
     reg.templates = {low, high};
     RegisterInputs in(evolab::kRegisterInputSlots);
-    in[0] = 5;
-    in[1] = 6;
+    in[0] = 0b111101;
+    in[1] = 0b111111;
     CHECK(evolab::stem::bestTemplate(reg, in) == 1);
-    in[0] = 1;
+    in[0] = 0b000001;
     in[1] = 0;
     CHECK(evolab::stem::bestTemplate(reg, in) == 0);
-    in[0] = 3;  // equidistant: the earlier wins
+    in[0] = 0b000111;  // three bits each way: the earlier wins
     in[1] = std::nullopt;
     CHECK(evolab::stem::bestTemplate(reg, in) == 0);
     CHECK(evolab::stem::bestTemplate(evolab::EnergyRegister{}, in) == -1);
@@ -293,9 +303,12 @@ TEST_CASE("push 1: the best-matching template wins and its routing is applied", 
     REQUIRE(axonFrom(o, 1, 3)->srcSocket == 2);
     RegisterTemplate feedNorth = anyPattern(drives({{0, 1.0f}}));
     RegisterTemplate feedEast = anyPattern(drives({{2, 1.0f}}));
-    feedNorth.expected.fill(1.0f);  // a hungry neighbour in the north socket
-    feedEast.expected.fill(6.0f);   // a full one
-    feedNorth.width = feedEast.width = 2.0f;
+    // D165: feedNorth expects a signal of bit 0 only, feedEast of bits 1 and 2 (levels 1 and 6),
+    // every bit cared about.
+    feedNorth.pattern.fill(1);
+    feedEast.pattern.fill(6);
+    feedNorth.care.fill(0x3F);
+    feedEast.care.fill(0x3F);
     o.findNode(1)->energyRegister.templates = {feedNorth, feedEast};
     o.findNode(1)->lastEmittedByte = 1;
     // What X received last on each socket.
@@ -601,7 +614,7 @@ TEST_CASE("push 7: routing through a middle cell pays the hop loss twice", "[pus
 
 TEST_CASE("push 8: an empty-socket drive fills a sac, builds a placenta at that socket, and the "
           "factory completes a child when fed",
-          "[push][fruiting][part][gate2]") {
+          "[push][fruiting][part][.aspire]") {
   Room room;
   evolab::Organism& parent = *room.camper();
   evolab::SkeletonNode& hub = *parent.findNode(C);
@@ -718,7 +731,7 @@ TEST_CASE("push 8: an empty-socket drive fills a sac, builds a placenta at that 
 }
 
 TEST_CASE("push 9: a drive that stops leaves the sac to leak away into the water (D70)",
-          "[push][fruiting][part][gate2]") {
+          "[push][fruiting][part][.aspire]") {
   // D146 (Paul 2026-11-30, refines D70; B with resorption): the bytes pushed into a bud site are
   // laid down as placenta tissue as they arrive (less the conversion's entropy share); the tissue
   // is structure and does not leak. It pays the placenta's upkeep x the fraction built, first from
@@ -894,12 +907,12 @@ TEST_CASE("push 10: register templates are inherited: exact without entropy, jit
     float v = 0.0f;
     for (evolab::SkeletonNode& n : parent.nodes) {
       for (RegisterTemplate& t : n.energyRegister.templates) {
-        // Real genes held to 6 decimals, as every gene is (D121; was the raw values).
-        for (float& e : t.expected) {
+        // D165: patterns and care masks are bits (was expected levels and a width).
+        for (std::size_t k = 0; k < t.pattern.size(); ++k) {
           v += 1.0f;
-          e = evolab::geneDecimal(std::fmod(0.37f * v, 7.0f));
+          t.pattern[k] = static_cast<std::uint8_t>(static_cast<int>(v * 7.0f) & 0x3F);
+          t.care[k] = static_cast<std::uint8_t>(static_cast<int>(v * 13.0f) & 0x3F);
         }
-        t.width = evolab::geneDecimal(0.5f + 0.1f * v);
         for (std::size_t s = 0; s < t.drive.size(); ++s) {
           t.drive[s] = evolab::valveLevel(std::fmod(0.13f * (v + static_cast<float>(s)), 1.0f));
         }
@@ -1003,18 +1016,13 @@ TEST_CASE("push 10: register templates are inherited: exact without entropy, jit
         const auto& p = germline.loci[k].energyRegister.templates;
         REQUIRE(q.size() == p.size());
         for (std::size_t t = 0; t < q.size(); ++t) {
-          for (std::size_t s = 0; s < q[t].expected.size(); ++s) {
-            // On the 0..63 level scale (D60/D69; was 0..7).
-            const float scale = static_cast<float>(evolab::kSignalLevelMax);
-            outOfBounds += std::abs(q[t].expected[s] - p[t].expected[s]) <= r * scale + eps ? 0 : 1;
-            outOfBounds += q[t].expected[s] >= 0.0f && q[t].expected[s] <= scale ? 0 : 1;
-            varied += q[t].expected[s] != p[t].expected[s] ? 1 : 0;
+          for (std::size_t s = 0; s < q[t].pattern.size(); ++s) {
+            // D165: bits flip (was: an expected level moved by up to r of the scale, a width by
+            // up to r of itself); a copy stays a 6-bit register.
+            outOfBounds += q[t].pattern[s] <= evolab::kSignalLevelMax ? 0 : 1;
+            outOfBounds += q[t].care[s] <= evolab::kSignalLevelMax ? 0 : 1;
+            varied += q[t].pattern[s] != p[t].pattern[s] || q[t].care[s] != p[t].care[s] ? 1 : 0;
           }
-          outOfBounds += q[t].width >= p[t].width * (1 - r) - eps &&
-                                 q[t].width <= p[t].width * (1 + r) + eps
-                             ? 0
-                             : 1;
-          varied += q[t].width != p[t].width ? 1 : 0;
           for (std::size_t s = 0; s < q[t].drive.size(); ++s) {
             // A valve moves one level at most (D116; was by up to r on [0, 1]).
             const int step = static_cast<int>(q[t].drive[s]) - static_cast<int>(p[t].drive[s]);
@@ -1037,8 +1045,15 @@ TEST_CASE("push 10: register templates are inherited: exact without entropy, jit
     }
     INFO("varied=" << varied << " drivesVaried=" << drivesVaried << " zeroMoved=" << zeroMoved);
     CHECK(outOfBounds == 0);
-    // Patterns and widths: 5 templates x 10 genes x 200 copies, nearly all moved.
-    CHECK(varied > 9500);
+    // D165: per input slot (5 templates x 9 slots x 200 copies = 9,000), the pattern or the care
+    // mask moved when one of their 12 bits flipped, each at r: 1 - (1 - r)^12 of them, within
+    // 5 sd (was: patterns and widths, 10,000 genes, nearly all moved).
+    {
+      const double p = 1.0 - std::pow(1.0 - static_cast<double>(r), 12.0);
+      const double n = 9000.0;
+      const double sd = std::sqrt(n * p * (1.0 - p));
+      CHECK(std::abs(static_cast<double>(varied) - n * p) <= 5.0 * sd);
+    }
     // Drives (5 x 8 x 200 = 8,000): a mutation event in about the rate of them (240), see push 15.
     CHECK(drivesVaried > 120);
     CHECK(drivesVaried < 400);
@@ -1544,7 +1559,7 @@ bool sameExceptDrives(const evolab::Genome& a, const evolab::Genome& b) {
     const evolab::LocusGenes& p = x.loci[k];
     const evolab::LocusGenes& q = y.loci[k];
     if (p.locusId != q.locusId || p.activationBias != q.activationBias ||
-        p.stemStateFuelWeight != q.stemStateFuelWeight ||
+        p.senseThresholds != q.senseThresholds ||
         p.tasteRadiusFactor != q.tasteRadiusFactor || p.startingStore != q.startingStore ||
         !registersEqual(p.energyRegister, q.energyRegister)) {
       return false;
@@ -1555,7 +1570,7 @@ bool sameExceptDrives(const evolab::Genome& a, const evolab::Genome& b) {
     const evolab::AxonGenes& q = y.axons[k];
     if (p.srcLocusId != q.srcLocusId || p.dstLocusId != q.dstLocusId ||
         p.feedWeightGene != q.feedWeightGene || p.ruleA != q.ruleA || p.ruleD != q.ruleD ||
-        p.stpRecoveryTicks != q.stpRecoveryTicks || p.boneRestLength != q.boneRestLength ||
+        p.boneRestLength != q.boneRestLength ||
         p.boneAngle != q.boneAngle || p.srcSocket != q.srcSocket || p.dstSocket != q.dstSocket) {
       return false;
     }

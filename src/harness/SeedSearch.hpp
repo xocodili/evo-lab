@@ -3,6 +3,8 @@
 // The stage-1 seed search (D106; D61 NSGA-II): the seed genome's searchable genes (the gene list,
 // GeneCatalog.hpp) moved by NSGA-II's own operators within their ranges; two objectives, the
 // life-1 and life-2 scores (Stage1.hpp), both maximised; budding blocked by the bud-off fixture.
+// Stage 2 (D158; Paul 2026-12-02): three objectives, the share of the patch eaten, the share of
+// the gap closed and life 2 (Stage2.hpp), the first two never blended.
 // Every evaluation is a fresh, deterministic clean-room run of its own genome (the same spawn
 // seed for every individual: common random numbers, so a score is a function of the genome); the
 // evaluations of a generation run in parallel on std::thread. The rooms (D135) are resolved once
@@ -53,6 +55,16 @@ struct SearchOptions {
 // Run the search. False (and `error`) on a failure to read or write its files.
 bool runSeedSearch(const Genome& seed, const SearchSpace& space, const SearchOptions& options,
                    std::string* error = nullptr);
+
+// The search's variation of one individual (Paul 2026-12-02: the search tunes values only, never
+// architecture): `out` = `parent` (an individual of the search, so the seed's architecture) with
+// `genes` (NSGA-II's crossover and mutation of the float genes) set onto it, then the bit flips of
+// the patterns and care masks at `bitRate` (mutateBits); `genes` is read back as applied. No
+// structural operator. The child's architecture is then checked against `seedArchitecture`
+// (architectureText of the seed): asserted in a debug build; false (and `error`) in any build.
+bool varyIndividual(const Genome& parent, const SearchSpace& space, std::vector<float>& genes,
+                    float bitRate, Rng& rng, const std::string& seedArchitecture, Genome& out,
+                    std::string* error = nullptr);
 
 // Evaluate a batch of genomes on `threads` threads (results in input order; every room of every
 // genome is one job).

@@ -1029,9 +1029,7 @@ TEST_CASE("socket 5: push by type: an empty junction moves nothing, a vent emits
       REQUIRE(evolab::socketEmpty(o, 1, 3));
       o.findNode(1)->socketTypes[0] = J;
       o.findNode(1)->socketTypes[3] = type;
-      RegisterTemplate t;
-      t.expected.fill(3.5f);
-      t.width = 7.0f;
+      RegisterTemplate t;  // D165: cares about no bit (a lone template wins anyway)
       t.drive[3] = evolab::valveLevel(1.0f);  // only the empty socket is driven
       o.findNode(1)->energyRegister.templates = {t};
       evolab::Rng rng(3);
@@ -1090,8 +1088,7 @@ TEST_CASE("socket 5: push by type: an empty junction moves nothing, a vent emits
       const std::uint8_t s = o.neuralAxons.front().srcSocket;
       o.findNode(1)->socketTypes[s] = type;
       RegisterTemplate t;
-      t.expected.fill(3.5f);
-      t.width = 7.0f;
+      // D165: a lone template that cares about no bit (was expected 3.5, width 7)
       t.drive[s] = evolab::valveLevel(1.0f);
       o.findNode(1)->energyRegister.templates = {t};
       evolab::Rng rng(3);
@@ -1170,7 +1167,7 @@ TEST_CASE("socket 5: push by type: an empty junction moves nothing, a vent emits
 
 TEST_CASE("socket 6: the placenta feeds only the child's first cell, once it exists, through the "
           "junction of its plan; the child's own axons feed the rest; the placenta never fruits",
-          "[socket-types][fruiting][budding][part][gate2]") {
+          "[socket-types][fruiting][budding][part][.aspire]") {
   Room room;
   // The growth 2 fixture (mutant gene values): the computer drives its bud site, the bud's
   // computer starts with a small store, and the copy is exact.

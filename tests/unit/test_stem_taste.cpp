@@ -186,9 +186,9 @@ TEST_CASE("taste 1: a cell near food tastes it; cells far from it do not", "[tas
   using namespace evolab;
   Room room;
   Organism& o = room.camper();
-  for (SkeletonNode& node : o.nodes) {
-    node.stemStateFuelWeight = 0.0f;  // the state byte is the sense alone
-  }
+  // D165: the signal's taste bit is set when the reading reaches the seed threshold (32 of 63);
+  // only taste changes below, so only that bit can move (was: weights making the byte the sense
+  // alone).
 
   // Carry the computer well away from the rest of the body; food sits on it.
   SkeletonNode& c = room.cell(kCampComputerId);

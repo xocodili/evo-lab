@@ -57,6 +57,36 @@ float frameVolumeShare(float length);
 // as hop loss (D86 b, unchanged).
 float axonRentPerTick(const NeuralAxon& axon, float entropyRate);
 // (axonGraceBytes and cellUpkeepPerTick, D133, are declared with meanUpkeepPerTick below.)
+//
+// --- The tank (D157, Paul 2026-11-30): storage is structure ----------------------------------
+// One cell of storage is kStemCellStorageMaxBytes: a tank of `bytes` is bytes /
+// kStemCellStorageMaxBytes of a cell's volume (D143's volume for volume, as frameVolumeShare is
+// for a frame). The one share for a tank's build and rent.
+float tankVolumeShare(std::uint64_t bytes);
+// Its build price (D143): kParthenogenesisStepBasalCost x tankVolumeShare (about 0.019 a byte).
+float tankBuildCost(std::uint64_t bytes);
+// That price held as structure, in whole units: tankBuildCost(bytes) rounded up to the next unit,
+// computed in integers (no draw), so a tank's structure is always this function of its size and
+// a tank grown or digested in any steps books exactly the difference.
+std::uint32_t tankStructure(std::uint64_t bytes);
+// Its rent a tick, by the structure rule (D147): the world's entropy rate (D138) x
+// kStemCellBasalCostPerTick x tankVolumeShare(tankBytes). Not part of cellUpkeepPerTick (the
+// tank pays for itself, as the placenta's tissue does, D146: its shortfall digests it, never
+// debt, so it neither moves the cell's grace, D134, nor its push reserve, D150).
+float tankRentPerTick(const SkeletonNode& node, float entropyRate);
+// `arriving` bytes are about to land in the cell's store (a bite, a push, a death's recycling,
+// a placenta's starting store: every path that grows a store by bytes from elsewhere). Those
+// beyond its tank grow the tank to hold the store as it will stand (store + arriving, up to
+// `capacity`; never shrinking it), and pay the growth's structure (tankStructure) from
+// themselves: booked ledgerBuiltOut and as the cell's structure. Returns the bytes so taken; the
+// caller lands `arriving` less that (which the grown tank holds whenever arriving fits the
+// capacity). A store already above its tank (set by hand) pays what the arriving bytes cannot
+// from itself, so the store never exceeds its tank after a landing.
+std::uint32_t landInStore(SkeletonNode& node, std::size_t capacity, std::uint32_t arriving);
+// Grow the tank to hold `bytes` (never shrinking it) with its structure paid by someone else
+// (an endowment, D117; a placenta building a child's cell, D33): books the structure into the
+// cell (ledgerStructureIn) and returns those units, for the caller to book where they came from.
+std::uint32_t growTankTo(SkeletonNode& node, std::uint64_t bytes);
 // D86 (b): the fraction of the bytes lost as entropy on one hop along a wire of this length,
 // kConversionLossRate x length / 1.26 (at most 1). 1 - this is the hop's efficiency.
 float hopLossRate(float length, float entropyRate);
@@ -70,8 +100,8 @@ float socketRentPerTick(const SkeletonNode& node, float entropyRate);
 float cellBasalPerTick(const SkeletonNode& node, float entropyRate);
 // The mean upkeep payUpkeep charges a body per tick: every live cell's basal (with socket rent),
 // register and sensing upkeep (taste, or the perceptor's cone: capacity::senseCostPerTick), and
-// every axon's rent that a live cell pays. Activity costs (stroke, plasticity, bites) are not
-// upkeep and are left out. For telemetry (the inspector).
+// every axon's rent that a live cell pays, and every live cell's tank rent (D157). Activity costs
+// (stroke, plasticity, bites) are not upkeep and are left out. For telemetry (the inspector).
 float meanUpkeepPerTick(const Organism& organism, float entropyRate);
 // One live cell's share of that: what payUpkeep charges it every tick (its basal with its
 // specialties and sockets, its register, its sensing, and the rent of every axon it pays: a
@@ -112,17 +142,19 @@ std::uint32_t maxUnitsFromFieldByte(std::uint8_t value);
 
 // --- Tick phases (called by CellPopulation for campers) -------------------------------------
 void beginTick(Organism& organism);
-// Activation = bias + sum(weight * deviation of the delivered byte from the axon's own recent
-// mean) + selfWeight * deviation of the cell's own last level from its own recent mean (D148,
-// the same reading); sets capacity drives (e.g. stroke bytes).
+// Activation, bitwise (D165) = bias + sum over inbound axons and bits of bitWeight[b] x (bit -
+// its recent mean) / 6 + selfWeight x sum over the bits of its own last signal of (bit - its
+// recent mean) / 6 (D148, the same reading), kept on [0, 1].
 void computeActivations(Organism& organism, Rng& rng);
-// The level a cell secretes (0..kSignalLevelMax, 64 levels, D60/D69): its own fill and receptor
-// reading, mixed by a heritable weight.
+// The 6-bit signal a cell secretes (D165): bit b (SenseBit order: fill, taste, touch, acting,
+// solid, light) set when that reading, on the level scale, is above 0 and at least the cell's own
+// threshold for it.
 std::uint8_t stemStateByte(const Organism& organism, const SkeletonNode& node);
-// Every live cell emits its stem state on every outbound axon (same phase for all). Each
-// transmission arrives with the 3% signal loss (jitterSignalLevel, NeuronSignal.hpp), drawn on a
-// stream per axon keyed by its id. Records the bits the cell's level flipped (the price of change,
-// paid in payUpkeep) and folds the level into the cell's recent mean of it (D148, selfMean).
+// Every live cell emits its stem state on every outbound axon (same phase for all). Each bit
+// its signal flips faults at the entropy rate and keeps its old value (flipWithFaults,
+// NeuronSignal.hpp; D165 follow-up), drawn on a stream per cell keyed by its id; what it emits
+// reaches its axons exactly. Records the bits the cell tried to flip (the price of change, paid in
+// payUpkeep, faults included) and folds the signal into its recent means (D148, D165).
 void emitSignals(Organism& organism, std::uint64_t simTick, float entropyRate, Rng& rng);
 // Bytes an axon can carry this tick: its learned feed weight times the channel capacity, never
 // below one byte (an idle axon narrows but never closes).
@@ -136,14 +168,22 @@ void updateFeedWeight(NeuralAxon& axon, std::uint32_t carried, int bandwidth, fl
 // --- Signal register and push rule v2 (D57, 2026-11-26) -------------------------------------
 // A cell's input pattern: slot kRegisterOwnSlot is its own state byte (what it emitted this tick),
 // slot 1 + s the state byte last received on socket s (with several axons into the socket, the
-// rounded mean of the latest deliveries); nullopt = nothing there (an empty socket, or one on
+// bitwise OR of the latest deliveries, D165); nullopt = nothing there (an empty socket, or one on
 // which nothing has been received). Absent slots are left out of the match. One slot per socket
 // of the cell, so its length is 1 + the cell's socket count (D92).
 using RegisterInputs = std::vector<std::optional<std::uint8_t>>;
 RegisterInputs registerInputs(const Organism& organism, const SkeletonNode& node);
-// match = exp(-mean over present slots of ((S - T) / sigma)^2); 0 if no slot is present.
+// Bitwise matching (D165): over the present slots, the cared bits (popcount of the care mask) and
+// the cared bits where the input agrees with the pattern.
+struct TemplateMatchCount {
+  int agreeing = 0;
+  int cared = 0;
+};
+TemplateMatchCount templateMatchCount(const RegisterTemplate& t, const RegisterInputs& inputs);
+// match = agreeing cared bits / cared bits; 0 if no cared bit is present.
 float templateMatch(const RegisterTemplate& t, const RegisterInputs& inputs);
-// The best-matching template (ties: the earlier one), or -1 for an empty register.
+// The best-matching template (highest share, compared exactly; ties: the earlier one), or -1 for
+// an empty register.
 int bestTemplate(const EnergyRegister& reg, const RegisterInputs& inputs, float* match = nullptr);
 // The price of change (D62/D69/D116; strict CMOS, world physics): a cell pays kEntropyRate per
 // bit its 6-bit signal level flips (popcount(old XOR new), emitSignals) and per bit its 6-bit
@@ -207,8 +247,9 @@ std::uint64_t organismSacStore(const Organism& organism);
 std::uint64_t releaseSac(Organism& organism, std::size_t sacIndex, EnergonField& field,
                          float entropyRate, Rng& rng);
 
-// Basal + socket rent (D93) + register (per template per wired socket) + sensing + the price of
-// change (D62/D69) + inbound-axon rent (length-scaled, D86), with debt. Kills cells / prunes axons past the grace amount.
+// The tank's rent first (D157: unpaid, it digests the tank, never debt); then basal + socket rent
+// (D93) + register (per template per wired socket) + sensing + the price of change (D62/D69) +
+// inbound-axon rent (length-scaled, D86), with debt. Kills cells / prunes axons past the grace amount.
 void payUpkeep(Organism& organism, EnergonField& field, float entropyRate, Rng& rng);
 // Three-factor plasticity on every axon's believe weight; costs the receiving cell energy.
 void learn(Organism& organism, float entropyRate, Rng& rng);

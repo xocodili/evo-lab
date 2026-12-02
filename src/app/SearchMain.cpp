@@ -4,6 +4,8 @@
 //                  [--resume DIR/gen-gggg] [--genome PATH] [--genes PATH]
 //                  [--supply X] [--ticks1 N] [--ticks2 N] [--feed-on N] [--feed-off N]
 //                  [--seeds N] [--rooms S1,S2,...] [--entropy-rates X1,X2,... | --entropy-rate X]
+//                  [--stage 1|2] [--behaviour A|B] [--patch-distance X] [--patch-radius X]
+//                  [--ticks-behaviour N]
 //   evo-lab-search --write-gene-list PATH [--genome PATH]   the draft gene list, then exit
 //   evo-lab-search --measure [--genome PATH] [--csv PREFIX] [--seed S] [--seeds N] [--rooms ...]
 //                                                  one evaluation, single thread
@@ -60,6 +62,15 @@ void printUsage() {
          "                      other rates is refused)\n"
          "  --entropy-rates X1,X2,...  the rates explicitly, each in (0, 1), the first the world's\n"
          "                      (one rate alone: a single-rate run, for measures)\n"
+         "  --stage N           1 (homeostasis: life 1, life 2; default) or 2 (behaviour, D158:\n"
+         "                      the behaviour run with a food patch and life 2; objectives the\n"
+         "                      share of the patch eaten, the share of the gap closed and\n"
+         "                      life 2, never blended). Recorded in state.txt\n"
+         "  --behaviour A|B     stage 2's test: A first steps (patch straight ahead of the mouth,\n"
+         "                      default), B find the bearing (patch on a bearing drawn per room)\n"
+         "  --patch-distance X  stage 2: the mouth at spawn to the patch's centre (default 4)\n"
+         "  --patch-radius X    stage 2: the disk the patch's strings land in (default 1.2)\n"
+         "  --ticks-behaviour N stage 2: the behaviour run's length (default 1800 = 1 day)\n"
          "  --eta-c X, --eta-m X, --p-cross X, --p-mut X   NSGA-II operator parameters\n"
          "  --write-gene-list PATH   write the draft gene list of the seed genome and exit\n"
          "  --measure           evaluate the seed genome once (every room at every rate) and\n"
@@ -78,6 +89,8 @@ int main(int argc, char** argv) {
   std::string writeGeneList;
   std::string csvPrefix;
   bool measure = false;
+  bool entropyRateGiven = false;   // --entropy-rate and --entropy-rates exclude each other
+  bool entropyRatesGiven = false;
   try {
     for (int i = 1; i < argc; ++i) {
       const std::string arg = argv[i];
@@ -152,9 +165,22 @@ int main(int argc, char** argv) {
         throw std::runtime_error(arg + " was retired by D135: room 42 is the base room and the "
                                  "others are drawn from --seed; give rooms with --rooms");
       } else if (arg == "--entropy-rate") {
-        options.stage1.entropyRates =
-            h::Stage1Params::worldAndStress(evolab::parseEntropyRate(value()));
+        if (entropyRatesGiven) {
+          throw std::runtime_error("give --entropy-rate or --entropy-rates, not both");
+        }
+        const float rate = evolab::parseEntropyRate(value());
+        // Every room also runs at twice the rate (D152, D153), and a rate must stay below 1.
+        if (!(2.0f * rate < 1.0f)) {
+          throw std::runtime_error("--entropy-rate must be below 0.5 (its stress rate, twice it, "
+                                   "must be below 1); give single rates with --entropy-rates");
+        }
+        options.stage1.entropyRates = h::Stage1Params::worldAndStress(rate);
+        entropyRateGiven = true;
       } else if (arg == "--entropy-rates") {
+        if (entropyRateGiven) {
+          throw std::runtime_error("give --entropy-rate or --entropy-rates, not both");
+        }
+        entropyRatesGiven = true;
         const std::string list = value();
         options.stage1.entropyRates.clear();
         std::size_t at = 0;
@@ -171,6 +197,32 @@ int main(int argc, char** argv) {
           options.stage1.entropyRates.push_back(rate);
           at = comma + 1;
         }
+      } else if (arg == "--stage") {
+        options.stage1.stage = std::stoi(value());
+        if (options.stage1.stage != 1 && options.stage1.stage != 2) {
+          throw std::runtime_error("--stage must be 1 or 2");
+        }
+      } else if (arg == "--behaviour") {
+        const std::string v = value();
+        if (v == "A") {
+          options.stage1.patch.test = h::BehaviourTest::FirstSteps;
+        } else if (v == "B") {
+          options.stage1.patch.test = h::BehaviourTest::FindBearing;
+        } else {
+          throw std::runtime_error("--behaviour must be A or B");
+        }
+      } else if (arg == "--patch-distance") {
+        options.stage1.patch.distance = std::stof(value());
+        if (!(options.stage1.patch.distance > 0.0f)) {
+          throw std::runtime_error("--patch-distance must be above 0");
+        }
+      } else if (arg == "--patch-radius") {
+        options.stage1.patch.radius = std::stof(value());
+        if (!(options.stage1.patch.radius > 0.0f)) {
+          throw std::runtime_error("--patch-radius must be above 0");
+        }
+      } else if (arg == "--ticks-behaviour") {
+        options.stage1.behaviourTicks = std::stoull(value());
       } else if (arg == "--eta-c") {
         options.nsga.etaCrossover = std::stod(value());
       } else if (arg == "--eta-m") {
@@ -242,6 +294,23 @@ int main(int argc, char** argv) {
     for (const h::Stage1Room& r : e.rooms) {
       const std::string at = "room " + std::to_string(r.roomSeed) + " at entropy rate " +
                              h::entropyRateLabel(r.entropyRate);
+      if (options.stage1.stage == 2) {
+        const h::BehaviourScore& b = r.behaviour;
+        std::cout << "=== " << at << "\nbehaviour " << static_cast<char>(options.stage1.patch.test)
+                  << " (" << options.stage1.behaviourTicks << " ticks, patch at "
+                  << options.stage1.patch.distance << ", radius " << options.stage1.patch.radius
+                  << ", bearing " << b.bearing << "): eaten share " << b.eatenShare
+                  << ", approach " << b.approach << " (gap "
+                  << b.gapStart << " -> min " << b.gapMin << ", end " << b.gapEnd << "; eaten "
+                  << b.eaten << " of " << b.laid << " laid, intake " << b.intake
+                  << ", zone drop " << b.zoneDrop << ", first eat tick " << b.firstEatTick
+                  << ", alive " << b.bodyAliveAtEnd << ")\nlife 2:\n"
+                  << h::formatRegulation(r.life2) << at << ": eaten share " << b.eatenShare
+                  << ", approach " << b.approach << ", life2 " << r.life2.score << "; audit drift on " << r.auditBadTicks
+                  << " ticks, cell ledgers off on " << r.ledgerBadCellTicks
+                  << " cell-ticks, sac byte-ticks " << r.sacByteTicks << "\n";
+        continue;
+      }
       std::cout << "=== " << at << "\nlife 1 (" << options.stage1.life1Ticks
                 << " ticks, fed every tick):\n"
                 << h::formatRegulation(r.life1) << "life 2 (" << options.stage1.life2Ticks
@@ -252,10 +321,18 @@ int main(int argc, char** argv) {
                 << r.auditBadTicks << " ticks, cell ledgers off on " << r.ledgerBadCellTicks
                 << " cell-ticks, sac byte-ticks " << r.sacByteTicks << "\n";
     }
-    std::cout << "objectives (worst over rooms x rates): life1 " << e.life1 << " (room "
-              << e.rooms[e.life1WorstRoom].roomSeed << " at "
-              << h::entropyRateLabel(e.rooms[e.life1WorstRoom].entropyRate) << "), life2 "
-              << e.life2 << " (room " << e.rooms[e.life2WorstRoom].roomSeed << " at "
+    if (options.stage1.stage == 2) {
+      std::cout << "objectives (worst over rooms x rates): eaten share " << e.eatenShare
+                << " (room " << e.rooms[e.eatenWorstRoom].roomSeed << " at "
+                << h::entropyRateLabel(e.rooms[e.eatenWorstRoom].entropyRate) << "), approach "
+                << e.approach << " (room " << e.rooms[e.approachWorstRoom].roomSeed << " at "
+                << h::entropyRateLabel(e.rooms[e.approachWorstRoom].entropyRate) << "), ";
+    } else {
+      std::cout << "objectives (worst over rooms x rates): life1 " << e.life1 << " (room "
+                << e.rooms[e.life1WorstRoom].roomSeed << " at "
+                << h::entropyRateLabel(e.rooms[e.life1WorstRoom].entropyRate) << "), ";
+    }
+    std::cout << "life2 " << e.life2 << " (room " << e.rooms[e.life2WorstRoom].roomSeed << " at "
               << h::entropyRateLabel(e.rooms[e.life2WorstRoom].entropyRate) << ")"
               << (e.flagged() ? "; FLAGGED" : "")
               << "\ncost: " << e.ticks << " ticks in " << e.milliseconds << " ms ("
@@ -278,6 +355,12 @@ int main(int argc, char** argv) {
   if (!space.missingFromFile.empty()) {
     std::cout << "; " << space.missingFromFile.size()
               << " genome values are not in the list (held at the seed)";
+  }
+  if (!space.structuralIgnored.empty()) {
+    std::cout << "\nwarning: the gene list marks " << space.structuralIgnored.size()
+              << " structural entries searchable (e.g. " << space.structuralIgnored.front()
+              << "); the search keeps the seed's architecture and never searches them "
+                 "(Paul 2026-12-02): regenerate the list with --write-gene-list";
   }
   std::cout << "\npopulation " << options.population << ", generations " << options.generations
             << ", threads " << options.threads << ", seed " << options.seed << ", rooms";

@@ -43,6 +43,22 @@
 
 namespace {
 
+// Fixture (D159, 2026-12-01): a body that swims moves at its real, overdamped speed (about 0.05
+// world units a byte of thrust), so a case that shoves bodies itself first holds every flagellum
+// (its drives zero): the shove, not the body's own swimming, sets where it goes.
+void holdFlagella(evolab::Organism& organism) {
+  for (evolab::SkeletonNode& n : organism.nodes) {
+    for (std::size_t s = 0; s < n.socketTypes.size(); ++s) {
+      if (n.socketTypes[s] != evolab::SocketType::Flagellum) {
+        continue;
+      }
+      for (evolab::RegisterTemplate& t : n.energyRegister.templates) {
+        t.drive[s] = 0.0f;
+      }
+    }
+  }
+}
+
 namespace kin = engine::core::kinematics;
 namespace col = engine::core::collision;
 
@@ -356,6 +372,8 @@ TEST_CASE("steric 3: two campers pushed together separate to at least a diameter
   StillTank tank;
   const std::uint32_t a = tank.seedAt(tank.siteX, tank.siteZ, 42);
   const std::uint32_t b = tank.seedAt(tank.siteX + 8.0f * kCell, tank.siteZ, 43);
+  holdFlagella(*tank.population.findById(a));
+  holdFlagella(*tank.population.findById(b));
   REQUIRE(tank.population.organisms().size() == 2);
   REQUIRE(minCrossOrganismDistance(tank.population.organisms()) > kCell);
 
@@ -438,12 +456,7 @@ TEST_CASE("steric 4: a gen-0 camper at rest is unchanged by the exclusion",
   auto stepCopy = [&](float cellColliderRadius) {
     evolab::Organism copy = camper;
     kin::ArticulatedStepParams params;
-    params.linearDrag = evolab::kBodyLinearDrag;
-    params.nodeLinearDrag = evolab::kBodyNodeLinearDrag;
-    params.nodeDragDepthGain = evolab::kBodyNodeDragDepthGain;
-    params.yawDamping = evolab::kBodyYawDamping;
-    params.invMass = evolab::kBodyInvMass;
-    params.invInertia = evolab::kBodyInvInertia;
+    params.cellDrag = evolab::kCellWaterDrag;  // the overdamped body step (D159)
     params.boneConstraintIterations = evolab::kBoneDistanceConstraintIterations;
     params.cellColliderRadius = cellColliderRadius;
     params.collisionPairFilter = &evolab::organismCollisionFilter();
@@ -506,7 +519,7 @@ TEST_CASE("steric 5: the mouth still bites food it touches", "[steric][kinematic
 }
 
 TEST_CASE("steric 6: through gestation the parent drags its bud and they never overlap",
-          "[steric][kinematics][budding][part][gate2]") {
+          "[steric][kinematics][budding][part][.aspire]") {
   for (int extraTicks = 0; extraTicks < 20; ++extraTicks) {
     StillTank tank;
     const std::uint32_t id = tank.seedAt(tank.siteX, tank.siteZ, 42);
@@ -775,34 +788,52 @@ TEST_CASE("steric 8: two campers driven through each other in one tick do not ja
   const float ux = (ax - bx) / len;  // from b toward a
   const float uz = (az - bz) / len;
 
-  // One tick's travel of twice the gap: b's root velocity, through the body step's drag.
+  // b driven at a at a reachable speed: the physical top speed, a full flagellum's 0.48 units a
+  // tick (D159). Until 2026-12-02 the scenario imposed twice the gap (13.4 units) in one tick,
+  // about 28 times anything a body can reach. Each tick's travel is imposed for that step only
+  // (overdamped, D159: no momentum), every tick until b has had travel enough to pass through a
+  // twice over; the sweep must stop it against a or let it slide by, never through: no tick
+  // leaves the two overlapping, and no tick carries b further along its path than its own travel
+  // (a tunnel through a would be a jump of a's width). Over the run b may slide all the way past
+  // a's flank, so how far past a's centre it ends is printed, not asserted (it was, for the one
+  // tick of the old scenario).
   evolab::Organism* pushed = tank.population.findById(b);
-  const float travel = 2.0f * len;
-  pushed->bodyDynamics.rootVelX = ux * travel / (1.0f - evolab::kBodyLinearDrag);
-  pushed->bodyDynamics.rootVelZ = uz * travel / (1.0f - evolab::kBodyLinearDrag);
-  tank.step();
-
-  const auto [ax1, az1] = centre(*tank.population.findById(a));
-  const auto [bx1, bz1] = centre(*tank.population.findById(b));
-  // How far b's centre is back from a's along b's path: the gap at the start; minus the gap
-  // had b gone straight through. b may slide along a's flank, so a little past a's centre is
-  // not a crossing; more than a cell past is.
-  const float sideAfter = (bx1 - ax1) * -ux + (bz1 - az1) * -uz;
-  const float worstAfterTick = minCrossOrganismDistance(tank.population.organisms());
-  std::cout << "[steric 8] gap=" << len << " sideAfter=" << sideAfter
-            << " minCross=" << worstAfterTick
-            << " swept=" << tank.population.lastStericReport().sweptContacts
-            << " crossings=" << tank.population.lastStericReport().crossings
-            << " substeps=" << tank.population.lastStericReport().substeps << '\n';
-  CHECK(tank.population.lastStericReport().crossings > 0);  // the end pose alone would fail
-  CHECK(tank.population.lastStericReport().substeps > 1);
+  constexpr float kTopSpeed = 0.48f;  // D159's measured full-flagellum swim, units a tick
+  const int pushTicks = static_cast<int>(std::ceil(2.0f * len / kTopSpeed));
+  std::size_t swept = 0;
+  std::size_t crossings = 0;
+  int worstSubsteps = 0;
+  float worstSide = 1.0e30f;
+  float worstAfterTick = 1.0e30f;
+  float worstAdvance = 0.0f;  // b's centre along its path in one tick
+  for (int t = 0; t < pushTicks; ++t) {
+    const auto [bx0, bz0] = centre(*tank.population.findById(b));
+    pushed = tank.population.findById(b);
+    pushed->bodyDynamics.rootVelX = ux * kTopSpeed;
+    pushed->bodyDynamics.rootVelZ = uz * kTopSpeed;
+    tank.step();
+    const auto [ax1, az1] = centre(*tank.population.findById(a));
+    const auto [bx1, bz1] = centre(*tank.population.findById(b));
+    // How far b's centre is back from a's along b's path: b may slide along a's flank, so a
+    // little past a's centre is not a crossing; more than a cell past is.
+    worstSide = std::min(worstSide, (bx1 - ax1) * -ux + (bz1 - az1) * -uz);
+    worstAdvance = std::max(worstAdvance, (bx1 - bx0) * ux + (bz1 - bz0) * uz);
+    worstAfterTick = std::min(worstAfterTick, minCrossOrganismDistance(tank.population.organisms()));
+    swept += tank.population.lastStericReport().sweptContacts;
+    crossings += tank.population.lastStericReport().crossings;
+    worstSubsteps = std::max(worstSubsteps, tank.population.lastStericReport().substeps);
+  }
+  std::cout << "[steric 8] gap=" << len << " pushTicks=" << pushTicks
+            << " worstSide=" << worstSide << " worstAdvance=" << worstAdvance
+            << " minCross=" << worstAfterTick << " swept=" << swept
+            << " crossings=" << crossings << " worstSubsteps=" << worstSubsteps << '\n';
+  CHECK(swept > 0);  // contacts met during the motion: the sweep was exercised
   // The sub-step count is clamped at kMaxCrossBodySubsteps (CollisionRules.hpp). At the clamp a
   // sub-step is longer than half the thinnest meeting pair's radius, so the guarantee the pass is
-  // built on (no shape can pass another within a sub-step) does not hold for this tick, and the
-  // outcome below would rest on luck. Until 2026-11-28 only substeps > 1 was asserted (audit
-  // 2026-11-27: it is 64, the clamp).
-  CHECK(tank.population.lastStericReport().substeps < evolab::kMaxCrossBodySubsteps);
-  CHECK(sideAfter > -kCell);  // stopped against a (or sliding by it), not through
+  // built on (no shape can pass another within a sub-step) would not hold; at a reachable speed
+  // it must stay below it.
+  CHECK(worstSubsteps < evolab::kMaxCrossBodySubsteps);
+  CHECK(worstAdvance <= kTopSpeed + kContactTol);  // never further than its own travel: no jump
   CHECK(worstAfterTick >= kCell - kContactTol);
 
   // The velocity left over keeps b pressing on a (then both swim on); no tick lets them

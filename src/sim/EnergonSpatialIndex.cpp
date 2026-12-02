@@ -9,9 +9,15 @@ namespace evolab {
 
 void EnergonSpatialIndex::rebuild(const std::vector<EnergonBlob>& blobs, float gridCellSize,
                                   float worldHalfExtent) {
-  cells_.clear();
+  anyIndexed_ = false;
   if (gridCellSize <= 0.0f) {
+    cells_.clear();
     return;
+  }
+  // Keep each bucket's storage between rebuilds (it is rebuilt every tick): empty the buckets
+  // instead of freeing them, so refilling does not reallocate. Same contents, same order.
+  for (auto& cell : cells_) {
+    cell.second.clear();
   }
 
   cellSize_ = gridCellSize;
@@ -39,6 +45,7 @@ void EnergonSpatialIndex::rebuild(const std::vector<EnergonBlob>& blobs, float g
     for (int iz = minIz; iz <= maxIz; ++iz) {
       for (int ix = minIx; ix <= maxIx; ++ix) {
         cells_[pack(ix, iz)].push_back(i);
+        anyIndexed_ = true;
       }
     }
   }

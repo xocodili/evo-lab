@@ -29,12 +29,13 @@ cd build
 .\tests\evo-lab-tests.exe "[gate2]"      # clean-room life-scale runs: once per wave of merges
 .\tests\evo-lab-tests.exe "[gate3]"      # world-scale runs and laws: before the end-of-day commit
 .\tests\evo-lab-tests.exe "[measure]"    # hidden long measurement runs, on request only
+.\tests\evo-lab-tests.exe "[aspire]"     # reproduction, aspirational, on request
 ctest                                      # gate1-3 once each, the gate-not-empty checks, smoke
 .\src\evo-lab.exe --headless --frames 120 --seed 42 --exit   # smoke
 ```
 
 Every test case has one layer tag (`[law]`, `[part]` or `[life1]`..`[life7]`) and one gate tag
-(`[gate1]`, `[gate2]`, `[gate3]` or the hidden `[.measure]`); the gates are disjoint. A ctest
+(`[gate1]`, `[gate2]`, `[gate3]`, or the hidden `[.measure]` or `[.aspire]`); the gates are disjoint. A ctest
 check fails if a gate matches no test. Run tests from `build/`: life-category tests write their
 CSVs to the working directory. Protocol and gate table: [tests/TEST_PLAN.md](tests/TEST_PLAN.md).
 

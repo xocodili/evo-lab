@@ -85,6 +85,12 @@ struct NeuralAxon {
   float eligibility = 0.0f;  // runtime trace
   float preMean = 0.0f;      // runtime: recent mean of the delivered byte (Hebbian pre baseline)
   bool preMeanPrimed = false;
+  // Bitwise activation (D165): per bit of the delivered 6-bit signal, a learned weight (starts at
+  // believeWeightGene, learned by the three-factor rule, D7), its eligibility trace and the bit's
+  // recent mean (primed with preMeanPrimed). believeWeight is kept as their mean (telemetry).
+  std::array<float, kSignalBits> bitWeight{};
+  std::array<float, kSignalBits> bitEligibility{};
+  std::array<float, kSignalBits> bitMean{};
   // Feed weight (0..1): fraction of channel capacity this axon can carry.
   float feedWeight = 0.33f;
   float feedWeightGene = 0.33f;
@@ -104,27 +110,7 @@ struct NeuralAxon {
   // stem::axonGraceBytes (this gene x its payer's upkeep a tick x length / 1.26, D133). Gen-0
   // seed 3 (axonGenesAtSeed); this default (1) is only for axons built without genes.
   float upkeepGraceGene = 1.0f;
-
-  // Short-term plasticity (Tsodyks-Markram): the axon carries "what was". Genes are heritable.
-  float stpUse = kAxonStpUseSeed;
-  float stpRecoveryTicks = kAxonStpRecoveryTicksSeed;
-  float stpFacilitationTicks = kAxonStpFacilitationTicksSeed;
-  // State (not inherited): available resource x, facilitation u, last transmit.
-  float stpResource = 1.0f;
-  float stpFacilitation = kAxonStpUseSeed;
-  float stpLastEfficacy = 1.0f;
-  std::uint64_t stpLastTick = 0;
-  bool stpPrimed = false;
-
 };
-
-// Clear short-term state to rest (x = 1, u = U). Genes are kept.
-void resetAxonShortTermState(NeuralAxon& axon);
-// Jitter the heritable short-term genes (entropy at birth / development).
-void jitterAxonShortTermGenes(NeuralAxon& axon, float entropyRate, Rng& rng);
-// Pass one sent byte through the axon's short-term dynamics; returns the delivered byte.
-std::uint8_t transmitThroughShortTermPlasticity(NeuralAxon& axon, std::uint8_t sentByte,
-                                                std::uint64_t simTick);
 
 bool axonIsDangling(const NeuralAxon& axon);
 bool axonEndpointLive(const Organism& organism, const NeuralAxon& axon, bool isSrc);
@@ -145,8 +131,5 @@ inline NeuralAxon makeDevelopmentalAxon(std::uint32_t srcId, std::uint32_t dstId
   axon.dstNodeId = dstId;
   return axon;
 }
-
-// Seed the axon's physical genes (hop efficiency, short-term plasticity) with jitter.
-void seedAxonPhysicalGenes(NeuralAxon& axon, float entropyRate, Rng& rng);
 
 }  // namespace evolab

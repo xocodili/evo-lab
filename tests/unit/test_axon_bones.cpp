@@ -234,6 +234,21 @@ TEST_CASE("axon bones 1: a fed gen-0 kite keeps its bones on its axons and at re
   const std::uint32_t twinId = twin.seedAt(twin.siteX, twin.siteZ, 42);
   REQUIRE(twinId == id);
   twin.feedbag.attachFirstCamper(twin.population);
+  // Fixture (D159, 2026-12-01): with real drag the kite's flagellum swims it to the waterline in
+  // about 280 ticks, where the shore's stop (D97, unchanged) leaves its bones up to 1.9e-3 off
+  // rest; the case measures the frame in open water, so every flagellum is held (as contraction
+  // is held above) and the kite stays where it was fed.
+  for (Tank* t : {&tank, &twin}) {
+    for (evolab::SkeletonNode& n : t->population.findById(id)->nodes) {
+      for (std::size_t s = 0; s < n.socketTypes.size(); ++s) {
+        if (n.socketTypes[s] == evolab::SocketType::Flagellum) {
+          for (evolab::RegisterTemplate& rt : n.energyRegister.templates) {
+            rt.drive[s] = 0.0f;
+          }
+        }
+      }
+    }
+  }
   float worstBone = 0.0f;
   int ledgerBad = 0;
   std::int64_t driftAbs = 0;

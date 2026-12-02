@@ -26,13 +26,14 @@ std::uint32_t floatBits(float v) {
   return bits;
 }
 
+// The bone graph's cache key (only ever compared for equality, never output): one multiply-xor
+// mix per 64-bit word (it hashed byte by byte, 8 multiplies a word, and it is recomputed on every
+// skeletonLinks() call).
 struct Fnv {
   std::uint64_t h = 1469598103934665603ull;
   void add(std::uint64_t v) {
-    for (int i = 0; i < 8; ++i) {
-      h ^= (v >> (i * 8)) & 0xFFu;
-      h *= 1099511628211ull;
-    }
+    h = (h ^ v) * 0x9E3779B97F4A7C15ull;
+    h ^= h >> 31;
   }
 };
 

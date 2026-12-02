@@ -1,5 +1,5 @@
 {
-  "format": "evolab.genome/2",
+  "format": "evolab.genome/3",
   "note": "The gen-0 kite (D79) as seedCamperAt spawns it with spawn seed 42 (its seeds and spawn jitter drawn on that stream). Sockets, bone angles and cone directions are in each cell's local frame (D98). Regenerate: evo-lab --save-gen0-genome <path> --seed 42.",
   "loci": [
     {
@@ -10,16 +10,17 @@
       },
       "component": {
         "activationBias": 1.000000,
-        "stemStateFuelWeight": 0.494452,
-        "tasteRadiusFactor": 0.680052,
-        "senseConeDirection": -0.027243,
-        "senseConeHalfAngle": 0.777974,
-        "senseConeRangeFactor": 1.377167,
+        "tasteRadiusFactor": 0.685973,
+        "senseConeDirection": -0.003392,
+        "senseConeHalfAngle": 0.782522,
+        "senseConeRangeFactor": 1.384719,
         "startingStore": 30.000000,
-        "biteBytes": 32.290874,
-        "cellGraceGene": 2.990158,
+        "biteBytes": 32.490910,
+        "cellGraceGene": 2.988998,
+        "selfWeight": 0.000000,
+        "senseThresholds": [32, 32, 32, 32, 32],
         "energyRegister": [
-          {"width": 61.658012, "expected": [32.112537, 31.540026, 30.893824, 30.549063, 30.913712, 33.272785, 33.255806, 30.599459, 30.154888], "drive": [0, 0, 0, 42, 11, 11, 0, 0], "emission": [1.000000, 1.000000, 1.000000]}
+          {"pattern": [63, 0, 0, 0, 63, 63, 63, 0, 0], "care": [63, 0, 0, 0, 63, 63, 63, 0, 0], "drive": [0, 0, 0, 42, 11, 11, 0, 0], "emission": [1.000000, 1.000000, 1.000000]}
         ]
       }
     },
@@ -31,16 +32,17 @@
       },
       "component": {
         "activationBias": 0.367695,
-        "stemStateFuelWeight": 0.513885,
-        "tasteRadiusFactor": 0.712029,
-        "senseConeDirection": -0.013145,
-        "senseConeHalfAngle": 0.792542,
-        "senseConeRangeFactor": 1.366268,
+        "tasteRadiusFactor": 0.680514,
+        "senseConeDirection": 0.029775,
+        "senseConeHalfAngle": 0.785253,
+        "senseConeRangeFactor": 1.417378,
         "startingStore": 15.000000,
-        "biteBytes": 32.698711,
-        "cellGraceGene": 2.927699,
+        "biteBytes": 32.546658,
+        "cellGraceGene": 2.970442,
+        "selfWeight": 0.000000,
+        "senseThresholds": [32, 32, 32, 32, 32],
         "energyRegister": [
-          {"width": 62.406624, "expected": [32.773354, 31.994270, 31.743149, 30.615236, 32.204006, 33.188599, 33.133305, 32.535683, 32.950100], "drive": [0, 63, 0, 4, 4, 4, 0, 0], "emission": [1.000000, 1.000000, 1.000000]}
+          {"pattern": [63, 63, 63, 0, 0, 0, 0, 0, 63], "care": [63, 63, 63, 0, 0, 0, 0, 0, 63], "drive": [0, 63, 0, 4, 4, 4, 0, 0], "emission": [1.000000, 1.000000, 1.000000]}
         ]
       }
     },
@@ -52,16 +54,17 @@
       },
       "component": {
         "activationBias": 0.904242,
-        "stemStateFuelWeight": 0.808278,
-        "tasteRadiusFactor": 0.717634,
-        "senseConeDirection": -1.938389,
-        "senseConeHalfAngle": 0.765204,
-        "senseConeRangeFactor": 1.404118,
+        "tasteRadiusFactor": 0.719509,
+        "senseConeDirection": -1.981488,
+        "senseConeHalfAngle": 0.768629,
+        "senseConeRangeFactor": 1.370178,
         "startingStore": 15.000000,
-        "biteBytes": 32.451702,
-        "cellGraceGene": 3.022971,
+        "biteBytes": 32.375767,
+        "cellGraceGene": 3.066546,
+        "selfWeight": 0.000000,
+        "senseThresholds": [32, 32, 32, 32, 32],
         "energyRegister": [
-          {"width": 64.473175, "expected": [32.267391, 31.459467, 31.267866, 31.751179, 29.694258, 30.747265, 31.321083, 30.574455, 32.366875], "drive": [0, 0, 0, 0, 0, 0, 0, 63], "emission": [1.000000, 1.000000, 1.000000]}
+          {"pattern": [63, 63, 0, 0, 0, 0, 0, 63, 63], "care": [63, 63, 0, 0, 0, 0, 0, 63, 63], "drive": [0, 0, 0, 0, 0, 0, 0, 63], "emission": [1.000000, 1.000000, 1.000000]}
         ]
       }
     },
@@ -73,17 +76,18 @@
       },
       "component": {
         "activationBias": 0.515096,
-        "stemStateFuelWeight": 0.505884,
-        "tasteRadiusFactor": 0.702851,
-        "senseConeDirection": 1.963989,
-        "senseConeHalfAngle": 0.782229,
-        "senseConeRangeFactor": 1.380250,
+        "tasteRadiusFactor": 0.718148,
+        "senseConeDirection": 1.978119,
+        "senseConeHalfAngle": 0.803476,
+        "senseConeRangeFactor": 1.386814,
         "startingStore": 172738.000000,
-        "biteBytes": 32.785370,
-        "cellGraceGene": 3.051155,
+        "biteBytes": 32.461166,
+        "cellGraceGene": 2.916055,
+        "selfWeight": 0.000000,
+        "senseThresholds": [32, 32, 32, 32, 32],
         "energyRegister": [
-          {"width": 18.338394, "expected": [31.646770, 8.472635, 9.760934, 9.281496, 8.330134, 7.330884, 10.714194, 8.147733, 9.850101], "drive": [63, 63, 63, 0, 0, 0, 1, 0], "emission": [1.000000, 1.000000, 1.000000]},
-          {"width": 17.955748, "expected": [32.412060, 31.482491, 32.990162, 31.179281, 32.122864, 30.809660, 29.824640, 31.025654, 32.366425], "drive": [0, 0, 0, 0, 0, 0, 0, 0], "emission": [1.000000, 1.000000, 1.000000]}
+          {"pattern": [63, 0, 0, 0, 0, 0, 0, 0, 0], "care": [63, 63, 63, 63, 0, 0, 0, 0, 0], "drive": [63, 63, 63, 0, 0, 0, 0, 0], "emission": [1.000000, 1.000000, 1.000000]},
+          {"pattern": [63, 63, 63, 63, 0, 0, 0, 0, 0], "care": [63, 63, 63, 63, 0, 0, 0, 0, 0], "drive": [0, 0, 0, 0, 0, 0, 0, 0], "emission": [1.000000, 1.000000, 1.000000]}
         ]
       }
     }
@@ -100,18 +104,15 @@
         "boneMuscle": true
       },
       "component": {
-        "believeWeightGene": -0.011419,
-        "believeLearnRate": 0.009910,
-        "ruleA": 1.014509,
-        "ruleB": 0.025695,
-        "ruleC": -0.001750,
-        "ruleD": 0.017175,
-        "feedWeightGene": 0.329985,
-        "feedLearnRate": 0.049823,
-        "stpUse": 0.031541,
-        "stpRecoveryTicks": 32.840012,
-        "stpFacilitationTicks": 0.249494,
-        "upkeepGraceGene": 3.009119
+        "believeWeightGene": 0.009321,
+        "believeLearnRate": 0.010263,
+        "ruleA": 0.997975,
+        "ruleB": -0.011419,
+        "ruleC": -0.009049,
+        "ruleD": 0.014509,
+        "feedWeightGene": 0.338479,
+        "feedLearnRate": 0.049913,
+        "upkeepGraceGene": 3.068599
       }
     },
     {
@@ -125,18 +126,15 @@
         "boneMuscle": true
       },
       "component": {
-        "believeWeightGene": -0.021516,
-        "believeLearnRate": 0.009854,
-        "ruleA": 0.981977,
-        "ruleB": -0.026764,
-        "ruleC": -0.028376,
-        "ruleD": -0.028124,
-        "feedWeightGene": 0.320365,
-        "feedLearnRate": 0.051275,
-        "stpUse": 0.031812,
-        "stpRecoveryTicks": 31.982401,
-        "stpFacilitationTicks": 0.252918,
-        "upkeepGraceGene": 3.000371
+        "believeWeightGene": 0.017175,
+        "believeLearnRate": 0.010000,
+        "ruleA": 0.996466,
+        "ruleB": 0.017992,
+        "ruleC": -0.000550,
+        "ruleD": 0.011671,
+        "feedWeightGene": 0.322900,
+        "feedLearnRate": 0.049272,
+        "upkeepGraceGene": 2.912932
       }
     },
     {
@@ -150,18 +148,15 @@
         "boneMuscle": true
       },
       "component": {
-        "believeWeightGene": -0.027969,
-        "believeLearnRate": 0.010204,
-        "ruleA": 1.000321,
-        "ruleB": 0.025187,
-        "ruleC": 0.010969,
-        "ruleD": 0.002786,
-        "feedWeightGene": 0.323647,
-        "feedLearnRate": 0.051194,
-        "stpUse": 0.030545,
-        "stpRecoveryTicks": 31.155359,
-        "stpFacilitationTicks": 0.246356,
-        "upkeepGraceGene": 2.945627
+        "believeWeightGene": -0.018023,
+        "believeLearnRate": 0.009732,
+        "ruleA": 0.971624,
+        "ruleB": -0.028124,
+        "ruleC": -0.029196,
+        "ruleD": 0.025496,
+        "feedWeightGene": 0.322550,
+        "feedLearnRate": 0.048680,
+        "upkeepGraceGene": 3.034536
       }
     },
     {
@@ -175,18 +170,15 @@
         "boneMuscle": true
       },
       "component": {
-        "believeWeightGene": -0.000651,
-        "believeLearnRate": 0.009758,
-        "ruleA": 0.973595,
-        "ruleB": -0.026301,
-        "ruleC": 0.024241,
-        "ruleD": 0.015253,
-        "feedWeightGene": 0.322370,
-        "feedLearnRate": 0.050865,
-        "stpUse": 0.031108,
-        "stpRecoveryTicks": 31.249866,
-        "stpFacilitationTicks": 0.255017,
-        "upkeepGraceGene": 3.077686
+        "believeWeightGene": -0.014576,
+        "believeLearnRate": 0.009720,
+        "ruleA": 1.020425,
+        "ruleB": 0.000321,
+        "ruleC": 0.025187,
+        "ruleD": 0.010969,
+        "feedWeightGene": 0.330919,
+        "feedLearnRate": 0.049037,
+        "upkeepGraceGene": 3.033419
       }
     },
     {
@@ -200,18 +192,15 @@
         "boneMuscle": true
       },
       "component": {
-        "believeWeightGene": 0.020682,
-        "believeLearnRate": 0.010092,
-        "ruleA": 1.008278,
-        "ruleB": -0.009148,
-        "ruleC": 0.009481,
-        "ruleD": -0.010231,
-        "feedWeightGene": 0.338220,
-        "feedLearnRate": 0.049104,
-        "stpUse": 0.031589,
-        "stpRecoveryTicks": 32.607735,
-        "stpFacilitationTicks": 0.246316,
-        "upkeepGraceGene": 3.022003
+        "believeWeightGene": 0.023874,
+        "believeLearnRate": 0.009955,
+        "ruleA": 0.976558,
+        "ruleB": 0.020067,
+        "ruleC": -0.000651,
+        "ruleD": -0.024223,
+        "feedWeightGene": 0.321286,
+        "feedLearnRate": 0.048685,
+        "upkeepGraceGene": 2.931743
       }
     },
     {
@@ -225,18 +214,15 @@
         "boneMuscle": true
       },
       "component": {
-        "believeWeightGene": -0.013155,
-        "believeLearnRate": 0.010250,
-        "ruleA": 1.011367,
-        "ruleB": -0.005000,
-        "ruleC": -0.029392,
-        "ruleD": 0.009888,
-        "feedWeightGene": 0.332077,
-        "feedLearnRate": 0.050788,
-        "stpUse": 0.030694,
-        "stpRecoveryTicks": 32.118568,
-        "stpFacilitationTicks": 0.247837,
-        "upkeepGraceGene": 3.002611
+        "believeWeightGene": 0.024241,
+        "believeLearnRate": 0.010153,
+        "ruleA": 0.976880,
+        "ruleB": 0.017301,
+        "ruleC": 0.010851,
+        "ruleD": 0.018992,
+        "feedWeightGene": 0.325137,
+        "feedLearnRate": 0.051034,
+        "upkeepGraceGene": 3.048728
       }
     },
     {
@@ -250,18 +236,15 @@
         "boneMuscle": true
       },
       "component": {
-        "believeWeightGene": 0.010970,
-        "believeLearnRate": 0.009806,
-        "ruleA": 1.022979,
-        "ruleB": 0.006473,
-        "ruleC": 0.017040,
-        "ruleD": -0.026495,
-        "feedWeightGene": 0.329091,
-        "feedLearnRate": 0.048570,
-        "stpUse": 0.030541,
-        "stpRecoveryTicks": 32.368916,
-        "stpFacilitationTicks": 0.246260,
-        "upkeepGraceGene": 2.936406
+        "believeWeightGene": 0.009186,
+        "believeLearnRate": 0.010083,
+        "ruleA": 0.990852,
+        "ruleB": 0.009481,
+        "ruleC": -0.010231,
+        "ruleD": 0.024908,
+        "feedWeightGene": 0.324088,
+        "feedLearnRate": 0.049111,
+        "upkeepGraceGene": 2.939848
       }
     },
     {
@@ -275,18 +258,15 @@
         "boneMuscle": true
       },
       "component": {
-        "believeWeightGene": 0.028348,
-        "believeLearnRate": 0.009908,
-        "ruleA": 0.984526,
-        "ruleB": -0.010899,
-        "ruleC": -0.006785,
-        "ruleD": 0.027406,
-        "feedWeightGene": 0.322172,
-        "feedLearnRate": 0.049923,
-        "stpUse": 0.030897,
-        "stpRecoveryTicks": 31.321095,
-        "stpFacilitationTicks": 0.246576,
-        "upkeepGraceGene": 2.945080
+        "believeWeightGene": 0.003705,
+        "believeLearnRate": 0.009913,
+        "ruleA": 0.986845,
+        "ruleB": 0.025030,
+        "ruleC": 0.011367,
+        "ruleD": -0.005000,
+        "feedWeightGene": 0.320301,
+        "feedLearnRate": 0.050494,
+        "upkeepGraceGene": 3.049143
       }
     },
     {
@@ -300,18 +280,15 @@
         "boneMuscle": true
       },
       "component": {
-        "believeWeightGene": 0.009618,
-        "believeLearnRate": 0.009805,
-        "ruleA": 1.000488,
-        "ruleB": -0.029735,
-        "ruleC": -0.020039,
-        "ruleD": -0.010032,
-        "feedWeightGene": 0.323387,
-        "feedLearnRate": 0.049830,
-        "stpUse": 0.030852,
-        "stpRecoveryTicks": 31.768871,
-        "stpFacilitationTicks": 0.248400,
-        "upkeepGraceGene": 2.920039
+        "believeWeightGene": 0.006293,
+        "believeLearnRate": 0.010158,
+        "ruleA": 0.977317,
+        "ruleB": 0.011529,
+        "ruleC": -0.014961,
+        "ruleD": 0.010970,
+        "feedWeightGene": 0.323594,
+        "feedLearnRate": 0.051149,
+        "upkeepGraceGene": 2.988619
       }
     },
     {
@@ -325,18 +302,15 @@
         "boneMuscle": true
       },
       "component": {
-        "believeWeightGene": -0.015075,
-        "believeLearnRate": 0.009792,
-        "ruleA": 0.985926,
-        "ruleB": -0.001240,
-        "ruleC": 0.012365,
-        "ruleD": 0.029062,
-        "feedWeightGene": 0.330721,
-        "feedLearnRate": 0.048738,
-        "stpUse": 0.031136,
-        "stpRecoveryTicks": 31.650715,
-        "stpFacilitationTicks": 0.257056,
-        "upkeepGraceGene": 3.034719
+        "believeWeightGene": 0.006473,
+        "believeLearnRate": 0.010170,
+        "ruleA": 0.973505,
+        "ruleB": -0.002756,
+        "ruleC": -0.028592,
+        "ruleD": -0.011284,
+        "feedWeightGene": 0.322999,
+        "feedLearnRate": 0.049315,
+        "upkeepGraceGene": 3.035093
       }
     },
     {
@@ -350,18 +324,15 @@
         "boneMuscle": true
       },
       "component": {
-        "believeWeightGene": 0.009074,
-        "believeLearnRate": 0.009718,
-        "ruleA": 1.028834,
-        "ruleB": 0.009700,
-        "ruleC": 0.016148,
-        "ruleD": 0.009598,
-        "feedWeightGene": 0.338045,
-        "feedLearnRate": 0.048608,
-        "stpUse": 0.032005,
-        "stpRecoveryTicks": 32.694759,
-        "stpFacilitationTicks": 0.246627,
-        "upkeepGraceGene": 2.946257
+        "believeWeightGene": 0.028348,
+        "believeLearnRate": 0.009908,
+        "ruleA": 0.984526,
+        "ruleB": -0.010899,
+        "ruleC": -0.006785,
+        "ruleD": 0.027406,
+        "feedWeightGene": 0.322172,
+        "feedLearnRate": 0.049923,
+        "upkeepGraceGene": 3.088502
       }
     },
     {
@@ -375,18 +346,15 @@
         "boneMuscle": true
       },
       "component": {
-        "believeWeightGene": -0.026949,
-        "believeLearnRate": 0.009894,
-        "ruleA": 1.004290,
-        "ruleB": -0.026079,
-        "ruleC": 0.019687,
-        "ruleD": 0.005098,
-        "feedWeightGene": 0.328027,
-        "feedLearnRate": 0.050000,
-        "stpUse": 0.032180,
-        "stpRecoveryTicks": 31.994081,
-        "stpFacilitationTicks": 0.253103,
-        "upkeepGraceGene": 2.917379
+        "believeWeightGene": -0.012740,
+        "believeLearnRate": 0.009928,
+        "ruleA": 0.993599,
+        "ruleB": 0.009618,
+        "ruleC": -0.019488,
+        "ruleD": 0.000488,
+        "feedWeightGene": 0.320187,
+        "feedLearnRate": 0.048998,
+        "upkeepGraceGene": 3.058578
       }
     }
   ],
@@ -425,9 +393,6 @@
           "ruleD": 0.000000,
           "feedWeightGene": 0.330000,
           "feedLearnRate": 0.050000,
-          "stpUse": 0.031250,
-          "stpRecoveryTicks": 32.000000,
-          "stpFacilitationTicks": 0.250000,
           "upkeepGraceGene": 3.000000
         }
       }
@@ -441,7 +406,6 @@
         },
         "component": {
           "activationBias": 0.500000,
-          "stemStateFuelWeight": 0.500000,
           "tasteRadiusFactor": 0.700000,
           "senseConeDirection": 0.000000,
           "senseConeHalfAngle": 0.785398,
@@ -449,9 +413,11 @@
           "startingStore": -1.000000,
           "biteBytes": 32.000000,
           "cellGraceGene": 3.000000,
+          "selfWeight": 0.000000,
+          "senseThresholds": [32, 32, 32, 32, 32],
           "energyRegister": [
-            {"width": 18.000000, "expected": [31.500000, 9.000000, 9.000000, 9.000000, 9.000000, 9.000000, 9.000000, 9.000000, 9.000000], "drive": [0, 0, 0, 0, 63, 0, 0, 0], "emission": [1.000000, 1.000000, 1.000000]},
-            {"width": 18.000000, "expected": [31.500000, 31.500000, 31.500000, 31.500000, 31.500000, 31.500000, 31.500000, 31.500000, 31.500000], "drive": [0, 0, 0, 0, 0, 0, 0, 0], "emission": [1.000000, 1.000000, 1.000000]}
+            {"pattern": [63, 0, 0, 0, 0, 0, 0, 0, 0], "care": [63, 63, 63, 63, 63, 63, 63, 63, 63], "drive": [0, 0, 0, 0, 63, 0, 0, 0], "emission": [1.000000, 1.000000, 1.000000]},
+            {"pattern": [63, 63, 63, 63, 63, 63, 63, 63, 63], "care": [63, 63, 63, 63, 63, 63, 63, 63, 63], "drive": [0, 0, 0, 0, 0, 0, 0, 0], "emission": [1.000000, 1.000000, 1.000000]}
           ]
         }
       },
@@ -474,9 +440,6 @@
           "ruleD": 0.000000,
           "feedWeightGene": 0.330000,
           "feedLearnRate": 0.050000,
-          "stpUse": 0.031250,
-          "stpRecoveryTicks": 32.000000,
-          "stpFacilitationTicks": 0.250000,
           "upkeepGraceGene": 3.000000
         }
       }

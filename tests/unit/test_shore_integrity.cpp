@@ -19,6 +19,7 @@
 #include "harness/FeedbagHarness.hpp"
 #include "sim/BarrenWorld.hpp"
 #include "sim/CampTopology.hpp"
+#include "sim/Capacities.hpp"
 #include "sim/CellConstants.hpp"
 #include "sim/CellPopulation.hpp"
 #include "sim/Chaos.hpp"
@@ -381,4 +382,81 @@ TEST_CASE("integrity 4: the seed-42 headless world runs 6,000 ticks with every c
   // 2026-11-28). The body step can still leave a jammed body overlapping (bones last, by design
   // since 2026-11-27), so this is a bound on coincidence, not D47's full diameter.
   CHECK(minOwn > 0.1f * diameter);
+}
+
+// QA 2026-12-02: when the shore jammed a body's change of shape, the fallback moved the whole
+// body by its root's travel from the tick's start to the internal solve's pose, so the body's
+// own forces moved a jammed body (D159: they never do). Now a jammed body keeps its start pose
+// and moves only by the external step. A kite pressed into a concave corner, then left to
+// contract with no external force: on every tick the shore jams it, its drag centre (every cell
+// wet: the plain mean) stays where it was. (On the other ticks the wall may stop part of a
+// change of shape, D97 (4), and the body push off it: printed, not asserted.)
+TEST_CASE("integrity 5: a body jammed in a concave corner is not moved by its own forces",
+          "[shore][steric][locomotion][law][gate1]") {
+  evolab::SimConfig config;
+  evolab::BarrenWorld world(config.seed, config.resolution, evolab::Tide(stillWater()));
+  const std::optional<Corner> found = findConcaveCorner(world, 8);
+  REQUIRE(found.has_value());
+  const Corner corner = *found;
+  evolab::ShoreBoundary shore;
+  REQUIRE(shore.update(world, kCell));
+  const float ux = corner.sx / std::sqrt(2.0f);
+  const float uz = corner.sz / std::sqrt(2.0f);
+  const float half = halfExtentOf(world);
+  float worstCreep = 0.0f;   // over the whole free run
+  float worstJamMove = 0.0f;  // the centre's move on a tick the shore jammed the body
+  std::uint64_t jams = 0;
+  for (const float yaw : {0.0f, 0.7f, 1.6f, 2.5f, -2.2f}) {
+    evolab::Organism kite = makeKite(world, corner.x - ux * 2.4f, corner.z - uz * 2.4f, yaw);
+    kite.disableTideAdvection = true;
+    evolab::Rng rng(11);
+    const auto contract = [&](int t) {
+      for (evolab::NeuralAxon& axon : kite.neuralAxons) {
+        axon.lastBandwidthBytes = 64;
+        axon.lastCarriedBytes = static_cast<std::uint32_t>((axon.id * 23 + t * 7) % 65);
+      }
+    };
+    const auto centre = [&](float& x, float& z) {
+      x = 0.0f;
+      z = 0.0f;
+      for (const evolab::SkeletonNode& n : kite.nodes) {
+        x += n.worldX / static_cast<float>(kite.nodes.size());
+        z += n.worldZ / static_cast<float>(kite.nodes.size());
+      }
+    };
+    // Pressed into the corner (an imposed external motion), contracting.
+    for (int t = 0; t < 60; ++t) {
+      contract(t);
+      kite.bodyDynamics.rootVelX = 0.3f * ux;
+      kite.bodyDynamics.rootVelZ = 0.3f * uz;
+      evolab::capacity::runLocomotion(kite, world, kCell, kHeight, half, rng, &shore);
+    }
+    // Then no external force: only its own.
+    float x0 = 0.0f;
+    float z0 = 0.0f;
+    centre(x0, z0);
+    const std::uint64_t jamsBefore = shore.jamCount();
+    float px = x0;
+    float pz = z0;
+    for (int t = 60; t < 360; ++t) {
+      contract(t);
+      const std::uint64_t jamsAtTick = shore.jamCount();
+      evolab::capacity::runLocomotion(kite, world, kCell, kHeight, half, rng, &shore);
+      float x = 0.0f;
+      float z = 0.0f;
+      centre(x, z);
+      worstCreep = std::max(worstCreep, std::hypot(x - x0, z - z0));
+      if (shore.jamCount() > jamsAtTick) {
+        worstJamMove = std::max(worstJamMove, std::hypot(x - px, z - pz));
+      }
+      px = x;
+      pz = z;
+    }
+    jams += shore.jamCount() - jamsBefore;
+  }
+  std::cout << "[integrity 5] jams with no external force " << jams
+            << ", worst drag-centre move on a jammed tick " << worstJamMove
+            << ", worst creep over the run " << worstCreep << '\n';
+  CHECK(jams > 0);  // the scenario exercises the jam fallback
+  CHECK(worstJamMove < kTol);
 }

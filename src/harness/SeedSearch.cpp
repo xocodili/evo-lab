@@ -3,6 +3,7 @@
 #include "sim/GenomeIO.hpp"
 
 #include <atomic>
+#include <cassert>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -91,6 +92,28 @@ std::vector<Stage1Evaluation> evaluateBatch(const std::vector<Genome>& genomes,
   return results;
 }
 
+bool varyIndividual(const Genome& parent, const SearchSpace& space, std::vector<float>& genes,
+                    float bitRate, Rng& rng, const std::string& seedArchitecture, Genome& out,
+                    std::string* error) {
+  out = parent;
+  if (!applyGenesOnto(out, space, genes, error)) {
+    return false;
+  }
+  mutateBits(out, space, bitRate, rng);
+  genes = readGenes(out, space);
+  // The guard: every individual of a search has the seed's architecture.
+  std::string why;
+  const bool same = sameArchitecture(seedArchitecture, out, &why);
+  assert(same && "the search changed a genome's architecture");
+  if (!same) {
+    if (error != nullptr) {
+      *error = "the search's variation changed a genome's architecture (refused): " + why;
+    }
+    return false;
+  }
+  return true;
+}
+
 std::vector<std::pair<std::string, std::string>> searchSettings(const Genome& seed,
                                                                 const SearchSpace& space,
                                                                 const SearchOptions& o) {
@@ -133,7 +156,9 @@ std::vector<std::pair<std::string, std::string>> searchSettings(const Genome& se
                   static_cast<double>(g.hi));
     genes += g.path + buf;
   }
-  return {
+  std::vector<std::pair<std::string, std::string>> out = {
+      // D158: the stage (a state written before stages were recorded is stage 1, readPopulation).
+      {"stage", std::to_string(o.stage1.stage)},
       // D137's trend score (D152): a state scored by D130's endpoint rule is another search.
       {"score_rule", "D137"},
       {"room_seeds", seeds},
@@ -157,6 +182,17 @@ std::vector<std::pair<std::string, std::string>> searchSettings(const Genome& se
       {"genes", std::to_string(space.genes.size()) + " " + hashText(genes)},
       {"seed_genome", hashText(genomeToJson(seed))},
   };
+  if (o.stage1.stage == 2) {
+    // D158: the behaviour test and its parameters (FoodPatch.hpp, Stage2.hpp).
+    out.push_back({"behaviour", std::string(1, static_cast<char>(o.stage1.patch.test))});
+    out.push_back({"patch_distance", exactFloatText(o.stage1.patch.distance)});
+    out.push_back({"patch_radius", exactFloatText(o.stage1.patch.radius)});
+    out.push_back({"ticks_behaviour", std::to_string(o.stage1.behaviourTicks)});
+    // Paul 2026-12-02: the objectives (a stage-2 state written with the single behaviour score
+    // is another search, refused on resume).
+    out.push_back({"objectives", "eaten_share,approach,life2"});
+  }
+  return out;
 }
 
 namespace {
@@ -191,6 +227,34 @@ std::string genName(int g) {
   return buf;
 }
 
+// The objectives of a stage, by name and value (D158; Paul 2026-12-02: stage 2 gives NSGA-II the
+// share of the patch eaten and the share of the gap closed as two objectives, never a blend, and
+// life 2), each the worst over rooms x rates, with the entry of `rooms` that gave it.
+std::vector<std::string> objectiveNames(int stage) {
+  return stage == 2 ? std::vector<std::string>{"eaten_share", "approach", "life2"}
+                    : std::vector<std::string>{"life1", "life2"};
+}
+std::vector<double> objectivesOf(const Stage1Evaluation& e, int stage) {
+  return stage == 2 ? std::vector<double>{e.eatenShare, e.approach, e.life2}
+                    : std::vector<double>{e.life1, e.life2};
+}
+std::vector<std::size_t> worstRoomsOf(const Stage1Evaluation& e, int stage) {
+  return stage == 2
+             ? std::vector<std::size_t>{e.eatenWorstRoom, e.approachWorstRoom, e.life2WorstRoom}
+             : std::vector<std::size_t>{e.life1WorstRoom, e.life2WorstRoom};
+}
+// "name v, name v, ..." for the log and the front genomes' notes.
+std::string objectivesText(const std::vector<double>& v, int stage) {
+  const std::vector<std::string> names = objectiveNames(stage);
+  std::string out;
+  for (std::size_t k = 0; k < names.size() && k < v.size(); ++k) {
+    char buf[40];
+    std::snprintf(buf, sizeof buf, "%.9g", v[k]);
+    out += (k == 0 ? "" : ", ") + names[k] + " " + buf;
+  }
+  return out;
+}
+
 // The columns of a search CSV: the leading fields, the genes, then the breakdown (opaque on
 // resume): the worst rooms and their rates, then per room and rate (s<seed>_e<rate>_...) both
 // scores and the per-cell breakdown of both rungs and the laws, then the laws over every room and
@@ -200,18 +264,37 @@ struct Layout {
   std::vector<std::pair<std::uint32_t, NeuronType>> cells;  // the seed's loci
   std::vector<std::uint64_t> rooms;
   std::vector<float> rates;
+  int stage = 1;  // D158: stage 2's objectives (objectiveNames) where stage 1 has life 1, life 2
 
   std::string header() const {
-    std::string h = "gen,id,parent_a,parent_b,born,rank,crowding,flagged,life1,life2";
+    std::string h = "gen,id,parent_a,parent_b,born,rank,crowding,flagged";
+    for (const std::string& name : objectiveNames(stage)) {
+      h += "," + name;
+    }
     for (const std::string& p : genePaths) {
       h += "," + p;
     }
-    h += ",life1_worst_room,life1_worst_rate,life2_worst_room,life2_worst_rate";
+    for (const std::string& name : objectiveNames(stage)) {
+      h += "," + name + "_worst_room," + name + "_worst_rate";
+    }
     for (const std::uint64_t seed : rooms) {
       for (const float rate : rates) {
         const std::string S = "s" + std::to_string(seed) + "_e" + entropyRateLabel(rate) + "_";
-        h += "," + S + "life1," + S + "life2";
+        for (const std::string& name : objectiveNames(stage)) {
+          h += "," + S + name;
+        }
+        if (stage == 2) {
+          const std::string B = S + "b_";
+          for (const char* f : {"gap_start", "gap_min", "gap_end",
+                                "eaten", "laid", "intake", "zone_drop", "first_eat_tick",
+                                "bearing", "centre_x", "centre_z", "alive"}) {
+            h += "," + B + f;
+          }
+        }
         for (const char* life : {"l1", "l2"}) {
+          if (stage == 2 && std::string(life) == "l1") {
+            continue;
+          }
           const std::string L = S + life;
           h += "," + L + "_regulated," + L + "_worst," + L + "_window_first," + L + "_window_last";
           for (const auto& [id, type] : cells) {
@@ -237,10 +320,28 @@ struct Layout {
                                       entropyRateLabel(e.rooms[k].entropyRate)
                                 : std::string(",");
     };
-    out += "," + seedOf(e.life1WorstRoom) + "," + seedOf(e.life2WorstRoom);
+    for (const std::size_t k : worstRoomsOf(e, stage)) {
+      out += "," + seedOf(k);
+    }
     for (const Stage1Room& room : e.rooms) {
-      out += "," + num(room.life1.score) + "," + num(room.life2.score);
+      if (stage == 2) {
+        out += "," + num(room.behaviour.eatenShare) + "," + num(room.behaviour.approach) + "," +
+               num(room.life2.score);
+      } else {
+        out += "," + num(room.life1.score) + "," + num(room.life2.score);
+      }
+      if (stage == 2) {
+        const BehaviourScore& b = room.behaviour;
+        out += "," + num(b.gapStart) + "," +
+               num(b.gapMin) + "," + num(b.gapEnd) + "," + num(b.eaten) + "," + num(b.laid) +
+               "," + num(b.intake) + "," + num(b.zoneDrop) + "," +
+               std::to_string(b.firstEatTick) + "," + num(b.bearing) + "," + num(b.centreX) +
+               "," + num(b.centreZ) + "," + (b.bodyAliveAtEnd ? "1" : "0");
+      }
       for (const RegulationScore* s : {&room.life1, &room.life2}) {
+        if (stage == 2 && s == &room.life1) {
+          continue;
+        }
         out += "," + std::string(s->regulated ? "1" : "0") + "," + num(s->worst) + "," +
                std::to_string(s->windowFirst) + "," + std::to_string(s->windowLast);
         for (const auto& [id, type] : cells) {
@@ -277,6 +378,9 @@ struct Layout {
 
 struct Row {
   nsga2::Individual x;
+  // D165: the individual's own genome: the seed's architecture, its bit genes (patterns, care
+  // masks) as the bit-flip operator left them, the searchable float genes x.genes set onto it.
+  Genome genome;
   bool ranked = false;
   std::string breakdown;  // the CSV tail from the gene columns on (starts with ',')
 };
@@ -289,7 +393,9 @@ std::string rowText(int gen, const Row& r) {
                       (std::isinf(r.x.crowding) ? std::string("inf") : exact(r.x.crowding))
                 : std::string(",");
   s += std::string(",") + (r.x.flagged ? "1" : "0");
-  s += "," + exact(r.x.objectives[0]) + "," + exact(r.x.objectives[1]);
+  for (const double v : r.x.objectives) {
+    s += "," + exact(v);
+  }
   for (const float g : r.x.genes) {
     s += "," + geneFloatText(geneDecimal(g));  // the value as applied (D121)
   }
@@ -352,6 +458,9 @@ bool readPopulation(const std::string& dir, const Layout& layout,
       // A setting not recorded is refused, the entropy rate (D138) as the supply (D141): a state
       // written before it is another search.
       const auto it = recorded.find(key);
+      if (it == recorded.end() && key == "stage" && value == "1") {
+        continue;  // D158: a state written before stages were recorded is a stage-1 search
+      }
       if (it == recorded.end()) {
         mismatches += "\n  " + key + ": not recorded (flags: " + value + ")";
       } else if (it->second != value) {
@@ -369,9 +478,16 @@ bool readPopulation(const std::string& dir, const Layout& layout,
     return fail("resume: no " + dir + "/population.csv");
   }
   const std::vector<std::string> header = splitCsv(line);
-  const std::size_t lead = 10;
+  const std::vector<std::string> names = objectiveNames(layout.stage);
+  const std::size_t lead = 8 + names.size();
   if (header.size() < lead + layout.genePaths.size()) {
     return fail("resume: population.csv has too few columns");
+  }
+  for (std::size_t k = 0; k < names.size(); ++k) {
+    if (header[8 + k] != names[k]) {
+      return fail("resume: population.csv's objectives differ (" + header[8 + k] + ", not " +
+                  names[k] + ")");
+    }
   }
   for (std::size_t g = 0; g < layout.genePaths.size(); ++g) {
     if (header[lead + g] != layout.genePaths[g]) {
@@ -396,8 +512,9 @@ bool readPopulation(const std::string& dir, const Layout& layout,
     r.x.crowding = std::strtod(cells[6].c_str(), nullptr);
     r.ranked = true;
     r.x.flagged = cells[7] == "1";
-    r.x.objectives = {std::strtod(cells[8].c_str(), nullptr),
-                      std::strtod(cells[9].c_str(), nullptr)};
+    for (std::size_t k = 0; k < names.size(); ++k) {
+      r.x.objectives.push_back(std::strtod(cells[8 + k].c_str(), nullptr));
+    }
     for (std::size_t g = 0; g < layout.genePaths.size(); ++g) {
       r.x.genes.push_back(std::strtof(cells[lead + g].c_str(), nullptr));
     }
@@ -435,6 +552,10 @@ bool runSeedSearch(const Genome& seed, const SearchSpace& space, const SearchOpt
   }
   layout.rooms = o.stage1.roomSeeds;
   layout.rates = o.stage1.entropyRates;
+  layout.stage = o.stage1.stage;
+  if (o.stage1.stage != 1 && o.stage1.stage != 2) {
+    return fail("stage must be 1 or 2");
+  }
   if (layout.rooms.empty()) {
     return fail("no room seeds");
   }
@@ -459,6 +580,14 @@ bool runSeedSearch(const Genome& seed, const SearchSpace& space, const SearchOpt
     seedGenes.push_back(g.seed);
   }
   const std::size_t n = static_cast<std::size_t>(std::max(1, o.population));
+  // The bit-flip operator's rate (D165): the search's mutation probability per gene (NSGA-II's,
+  // 1 / the number of float genes when not given). There is no structural operator (Paul
+  // 2026-12-02): every individual has the seed's architecture (checked: varyIndividual).
+  const std::string seedArchitecture = architectureText(seed);
+  const float mutationRate = static_cast<float>(
+      o.nsga.mutationProbability >= 0.0
+          ? o.nsga.mutationProbability
+          : 1.0 / static_cast<double>(std::max<std::size_t>(1, space.genes.size())));
 
   // Evaluate a batch of individuals in place (objectives and breakdown).
   const auto evaluate = [&](std::vector<Row>& rows) -> bool {
@@ -470,13 +599,16 @@ bool runSeedSearch(const Genome& seed, const SearchSpace& space, const SearchOpt
         v = geneDecimal(v);
       }
       std::string e;
-      if (!applyGenes(seed, space, rows[i].x.genes, genomes[i], &e)) {
+      if (!applyGenesOnto(rows[i].genome, space, rows[i].x.genes, &e)) {
         return fail(e);
       }
+      genomes[i] = rows[i].genome;
     }
     const std::vector<Stage1Evaluation> results = evaluateBatch(genomes, o.stage1, o.threads);
     for (std::size_t i = 0; i < rows.size(); ++i) {
-      rows[i].x.objectives = {results[i].life1, results[i].life2};
+      // D158, Paul 2026-12-02: stage 2's objectives are the share eaten, the share of the gap
+      // closed and life 2 (objectiveNames).
+      rows[i].x.objectives = objectivesOf(results[i], o.stage1.stage);
       rows[i].x.flagged = results[i].flagged();  // D130 (5): ranked last
       rows[i].breakdown = layout.breakdown(results[i]);
     }
@@ -509,16 +641,24 @@ bool runSeedSearch(const Genome& seed, const SearchSpace& space, const SearchOpt
       return fail("cannot write the CSVs in " + dir.string());
     }
     for (const Row* r : front) {
-      Genome genome;
+      const Genome& genome = r->genome;
       std::string e;
-      if (!applyGenes(seed, space, r->x.genes, genome, &e)) {
-        return fail(e);
-      }
-      const std::string note = "stage-1 search front, generation " + std::to_string(g) +
-                               ", individual " + std::to_string(r->x.id) + ": life1 " +
-                               num(r->x.objectives[0]) + ", life2 " + num(r->x.objectives[1]);
+      const std::string note = "stage-" + std::to_string(o.stage1.stage) +
+                               " search front, generation " + std::to_string(g) +
+                               ", individual " + std::to_string(r->x.id) + ": " +
+                               objectivesText(r->x.objectives, o.stage1.stage);
       if (!saveGenomeFile((dir / "front" / ("ind-" + std::to_string(r->x.id) + ".json")).string(),
                           genome, note, &e)) {
+        return fail(e);
+      }
+    }
+    // D165: every population genome (its bit genes are not in the CSV), read back by a resume.
+    fs::create_directories(dir / "population", ec);
+    for (const Row* r : pop) {
+      std::string e;
+      if (!saveGenomeFile((dir / "population" / ("ind-" + std::to_string(r->x.id) + ".json"))
+                              .string(),
+                          r->genome, "population genome", &e)) {
         return fail(e);
       }
     }
@@ -528,24 +668,26 @@ bool runSeedSearch(const Genome& seed, const SearchSpace& space, const SearchOpt
       state << key << ' ' << value << '\n';
     }
     if (log != nullptr) {
-      double best1 = 0.0, best2 = 0.0;
+      std::vector<double> best(objectiveNames(o.stage1.stage).size(), 0.0);
       int flaggedNow = 0;
       for (const Row& r : evaluated) {
         flaggedNow += r.x.flagged ? 1 : 0;
       }
       for (const Row& r : population) {
         if (!r.x.flagged) {
-          best1 = std::max(best1, r.x.objectives[0]);
-          best2 = std::max(best2, r.x.objectives[1]);
+          for (std::size_t k = 0; k < best.size() && k < r.x.objectives.size(); ++k) {
+            best[k] = std::max(best[k], r.x.objectives[k]);
+          }
         }
       }
       *log << genName(g) << ": evaluated " << evaluated.size() << " (" << flaggedNow
-           << " flagged), front " << front.size() << ", best life1 " << num(best1)
-           << ", best life2 " << num(best2) << " (worst over rooms " << layoutRooms
-           << ")\n";
+           << " flagged), front " << front.size() << ", best "
+           << objectivesText(best, o.stage1.stage) << " (each the worst over rooms "
+           << layoutRooms << ")\n";
       for (const Row* r : front) {
-        *log << "  front ind " << r->x.id << ": life1 " << num(r->x.objectives[0]) << ", life2 "
-             << num(r->x.objectives[1]) << (r->x.flagged ? " FLAGGED" : "") << '\n';
+        *log << "  front ind " << r->x.id << ": "
+             << objectivesText(r->x.objectives, o.stage1.stage)
+             << (r->x.flagged ? " FLAGGED" : "") << '\n';
       }
       log->flush();
     }
@@ -556,8 +698,10 @@ bool runSeedSearch(const Genome& seed, const SearchSpace& space, const SearchOpt
   const auto select = [&](std::vector<Row> pool, std::size_t count) {
     std::vector<nsga2::Individual> xs;
     std::map<std::uint64_t, std::string> tails;
+    std::map<std::uint64_t, Genome> genomesById;
     for (Row& r : pool) {
       tails[r.x.id] = r.breakdown;
+      genomesById[r.x.id] = std::move(r.genome);
       xs.push_back(std::move(r.x));
     }
     xs = nsga2::selectSurvivors(std::move(xs), count);
@@ -565,6 +709,7 @@ bool runSeedSearch(const Genome& seed, const SearchSpace& space, const SearchOpt
     for (nsga2::Individual& x : xs) {
       Row r;
       r.breakdown = tails[x.id];
+      r.genome = genomesById[x.id];
       r.x = std::move(x);
       r.ranked = true;
       out.push_back(std::move(r));
@@ -599,6 +744,22 @@ bool runSeedSearch(const Genome& seed, const SearchSpace& space, const SearchOpt
         }
       }
     }
+    // D165: each individual's genome as written (population/ind-<id>.json); a generation written
+    // before D165 has none, and its individuals take the seed's. A genome whose architecture is
+    // not the seed's (a run of the retired structural operator) is refused (Paul 2026-12-02).
+    for (Row& r : population) {
+      const fs::path file =
+          fs::path(o.resumeDir) / "population" / ("ind-" + std::to_string(r.x.id) + ".json");
+      std::string e;
+      if (!fs::exists(file) || !loadGenomeFile(file.string(), r.genome, &e)) {
+        r.genome = seed;
+      }
+      std::string why;
+      if (!sameArchitecture(seedArchitecture, r.genome, &why)) {
+        return fail("resume refused: individual " + std::to_string(r.x.id) + " in " +
+                    o.resumeDir + " does not have the seed's architecture (" + why + ")");
+      }
+    }
     // The population as it was written (its order and ranks are what the next generation's
     // tournaments draw from).
     if (log != nullptr) {
@@ -621,10 +782,21 @@ bool runSeedSearch(const Genome& seed, const SearchSpace& space, const SearchOpt
     nsga2::Rng rng(nsga2::generationSeed(o.seed, 0));
     std::vector<nsga2::Individual> first =
         nsga2::firstPopulation(seedGenes, bounds, o.nsga, n, nextId, rng);
+    // D165: every individual but the seed itself (the first) also takes the bit-flip operator at
+    // the mutation rate, on a stream drawn from the generation's.
+    Rng bitRng(rng.engine());
     std::vector<Row> rows;
-    for (nsga2::Individual& x : first) {
+    for (std::size_t i = 0; i < first.size(); ++i) {
       Row r;
-      r.x = std::move(x);
+      r.x = std::move(first[i]);
+      r.genome = seed;
+      if (i > 0) {
+        std::string e;
+        if (!varyIndividual(seed, space, r.x.genes, mutationRate, bitRng, seedArchitecture,
+                            r.genome, &e)) {
+          return fail(e);
+        }
+      }
       rows.push_back(std::move(r));
     }
     if (!evaluate(rows)) {
@@ -655,10 +827,23 @@ bool runSeedSearch(const Genome& seed, const SearchSpace& space, const SearchOpt
     }
     std::vector<nsga2::Individual> kids =
         nsga2::makeOffspring(parents, bounds, o.nsga, n, g, nextId, rng);
+    // D165: a child's bit genes are its first parent's, then the bit-flip operator at the
+    // mutation rate (on a stream drawn from the generation's); its architecture is the seed's.
+    Rng bitRng(rng.engine());
+    std::map<std::uint64_t, const Genome*> parentGenome;
+    for (const Row& r : population) {
+      parentGenome[r.x.id] = &r.genome;
+    }
     std::vector<Row> rows;
     for (nsga2::Individual& x : kids) {
       Row r;
       r.x = std::move(x);
+      const auto it = parentGenome.find(r.x.parentA);
+      std::string e;
+      if (!varyIndividual(it != parentGenome.end() ? *it->second : seed, space, r.x.genes,
+                          mutationRate, bitRng, seedArchitecture, r.genome, &e)) {
+        return fail(e);
+      }
       rows.push_back(std::move(r));
     }
     if (!evaluate(rows)) {

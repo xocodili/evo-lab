@@ -745,7 +745,11 @@ TEST_CASE("deletion 9: a dead cell's light goes out (D66): its outbound axons ca
     }
     return axons;
   };
-  // The living P lights its axons: at least one receiver reads a byte above 0.
+  // The living P lights its axons: at least one receiver reads a byte above 0. D165: its signal
+  // is one bit per sense; at rest in a barren world none of its readings reaches the seed
+  // threshold, so every threshold is set to 1 (any reading above 0 lights its bit; was: the
+  // weighted level of its fill, above 0).
+  population.front().findNode(P)->senseThresholds.fill(1);
   std::uint64_t tick = 1;
   for (; tick <= 5; ++tick) {
     evolab::stem::emitSignals(population.front(), tick, evolab::kEntropyRate, emitRng);
@@ -755,12 +759,10 @@ TEST_CASE("deletion 9: a dead cell's light goes out (D66): its outbound axons ca
   // The death tick: P emits as usual, then dies (the upkeep phase comes after emitSignals).
   evolab::stem::emitSignals(population.front(), tick, evolab::kEntropyRate, emitRng);
   int lit = 0;
-  std::vector<std::pair<float, float>> stpBefore;
   for (const evolab::NeuralAxon* axon : outboundOfP(population.front())) {
     REQUIRE(axon->lastReceived.valid);
     CHECK(axon->lastReceived.tick == tick);
     lit += axon->lastReceived.byte > 0 ? 1 : 0;
-    stpBefore.emplace_back(axon->stpResource, axon->stpFacilitation);
   }
   REQUIRE(lit > 0);
   evolab::Rng rng(3);
@@ -780,13 +782,10 @@ TEST_CASE("deletion 9: a dead cell's light goes out (D66): its outbound axons ca
   // On the death tick, before any receiver reads (the next phases and the next tick's).
   CHECK(readsZero(population.front(), "death tick") == 3);
   {
-    // Written through the ordinary path at the axon's last transmission tick: a 0 sent with no
-    // time elapsed neither depletes nor facilitates, so the short-term state is unchanged.
+    // Written through the ordinary path at the axon's last transmission tick.
     const auto axons = outboundOfP(population.front());
     for (std::size_t i = 0; i < axons.size(); ++i) {
       CHECK(axons[i]->lastReceived.tick == tick);
-      CHECK(axons[i]->stpResource == stpBefore[i].first);
-      CHECK(axons[i]->stpFacilitation == stpBefore[i].second);
     }
   }
   // Ticks after, while the dead cell is still a placeholder in the body.

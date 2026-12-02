@@ -277,6 +277,7 @@ void Organism::finalizeSpawn(float entropyRate, Rng& rng) {
     Rng graceRng = rng.fork(axon.id);
     axon.upkeepGraceGene = chaosJitterFloat(axon.upkeepGraceGene, entropyRate, graceRng);
   }
+  // D165: every cell's sense thresholds are their seed (SkeletonNode's default, no spawn jitter).
   // D121: every real gene the spawn seeded and jittered, held to 6 decimals (no draws), before
   // anything reads them (the plan, the endowment's prices), as spawnOrganismFromGenome holds them.
   holdBodyGeneDecimals(*this);

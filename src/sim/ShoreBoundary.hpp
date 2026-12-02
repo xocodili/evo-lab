@@ -3,8 +3,9 @@
 // The shore as a collision boundary (D97, 2026-11-28; claude/design/shore-collider-v1.md).
 //
 // World physics, settled by Paul: the waterline is a wall that moves with the tide, and it only
-// blocks. Each tick a cell's own move is swept against the wall's shape now and stopped at the
-// waterline, the rest of the move sliding along it. The wall never displaces a cell: when the
+// blocks. Each tick a body's own move is swept against the wall's shape now and stopped at the
+// waterline, the rest of the move sliding along it (the rigid move as a whole, the change of
+// shape cell by cell; resolveShoreContacts). The wall never displaces a cell: when the
 // tide goes out over a cell, the cell is left where it is (stranded), free to move back toward
 // the water but not deeper onto land. A wall only removes motion; it never creates any.
 //
@@ -67,16 +68,19 @@ struct NodeStartPose {
   void capture(const Organism& organism);
 };
 
-// Stop a body's own move at the shore (OrganismKinematics.cpp). Every node is swept from `start`
-// to where it is now; a node that would go deeper onto land than it started is stopped at the
-// waterline and slides. An articulated body's bones then carry the stop to its other cells, and
-// its own excluded volume holds against it (bone projections, the body's own exclusion and shore
-// stops in turn, the shore having the last word). If the stops still press two of its cells
-// closer than the body step left them and closer than a diameter, the body is jammed: it keeps
-// its start shape and moves by its root's travel clipped rigidly. Then its root yaw and joint
-// state are re-measured from the pose, and the part of its root velocity into the shore is
-// removed (an inelastic wall). A body without dynamics is stopped as a whole (its root's travel
-// clipped rigidly). Returns how many nodes the shore stopped.
+// Stop a body's own move at the shore (OrganismKinematics.cpp). After an overdamped body step
+// (D159) the move is in two parts and so is the stop (2026-12-01): (1) the change of shape (the
+// body's own forces, no net move or turn) is stopped cell by cell: every node swept from `start`
+// toward its shape and stopped at the waterline (sliding), the bones carrying the stop to its
+// other cells and its own excluded volume holding against it (if that still presses two of its
+// cells together, the body is jammed and keeps its start shape); (2) the body's rigid move (thrust,
+// current, the map edge) is stopped as a whole: it runs until the first cell meets the waterline,
+// and the rest loses what drives the touching cells into the wall (the translation's part along
+// the normal, so the rest slides; if need be the turn); the wall never adds motion. A body stepped
+// otherwise has its whole move stopped cell by cell as in (1). Then its root yaw and joint state
+// are re-measured from the pose (no velocity carries over to be stopped: the overdamped step,
+// D159, has none). A body without dynamics is stopped as a whole (its root's travel clipped
+// rigidly). Returns how many stops the shore made (0: the move was clear, the pose untouched).
 int resolveShoreContacts(Organism& organism, const ShoreBoundary& shore, const NodeStartPose& start,
                          const BarrenWorld& world, float cellSize, float heightScale);
 

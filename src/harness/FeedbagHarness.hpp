@@ -21,6 +21,10 @@ struct SkeletonNode;
 
 namespace evolab::harness {
 
+// The byte the bag's strings are made of (moved here from FeedbagHarness.cpp, 2026-12-01, so the
+// stage-2 food patch lays the same string; value unchanged).
+inline constexpr std::uint8_t kFeedbagFoodByte = 0xAA;
+
 // When the harness supplies food. Default: always. With offTicks > 0, food is on for onTicks,
 // then off for offTicks, repeating; offset shifts the cycle (e.g. out of phase with day/night).
 struct FoodSchedule {

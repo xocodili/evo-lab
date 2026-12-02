@@ -23,7 +23,9 @@ public:
     }
 
     const float radiusSq = radius * radius;
-    if (cells_.empty()) {
+    // Nothing indexed (never rebuilt, or the last rebuild found no grounded wet string): scan
+    // every string. The buckets themselves are kept between rebuilds, so their count says nothing.
+    if (!anyIndexed_) {
       for (const EnergonBlob& blob : blobs) {
         if (!blob.grounded || !blob.onWet) {
           continue;
@@ -108,6 +110,7 @@ private:
   float originZ_ = 0.0f;
   float cellSize_ = 1.2f;
   std::unordered_map<std::int64_t, std::vector<std::size_t>> cells_;
+  bool anyIndexed_ = false;  // the last rebuild put at least one string in a bucket
   mutable std::vector<std::uint32_t> visitStamp_;
   mutable std::uint32_t visitGeneration_ = 0;
 };

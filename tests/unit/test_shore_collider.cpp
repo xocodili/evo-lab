@@ -383,6 +383,7 @@ TEST_CASE("shore 3: a kite swimming at the shore stops at the waterline and slid
     REQUIRE(dryCells(kite, world) == 0);
     evolab::Rng rng = evolab::chaosSpawnRng(11, 1);
     const float wallU = site.wallX * site.ux + site.wallZ * site.uz;
+    const float wallV = site.wallX * site.vx + site.wallZ * site.vz;
     bool touched = false;
     float alongAfterTouch = 0.0f;
     for (int t = 0; t < 100; ++t) {
@@ -396,6 +397,13 @@ TEST_CASE("shore 3: a kite swimming at the shore stops at the waterline and slid
       locomote(kite, world, &shore, kStroke, rng);
       const float step = std::hypot(mouthOf(kite).worldX - x0, mouthOf(kite).worldZ - z0);
       CHECK(step <= free + kTol);  // the wall only takes motion away
+      // Whether every cell is still on the straight stretch (4 rows either side of the site):
+      // beyond it the shore bends, and sliding along it may lead off the stretch's normal.
+      bool onStretch = true;
+      for (const evolab::SkeletonNode& n : kite.nodes) {
+        onStretch = onStretch && std::abs(n.worldX * site.vx + n.worldZ * site.vz - wallV) <=
+                                     3.0f * kCell;
+      }
       for (std::size_t i = 0; i < kite.nodes.size(); ++i) {
         const evolab::SkeletonNode& n = kite.nodes[i];
         const float u = n.worldX * site.ux + n.worldZ * site.uz;
@@ -403,7 +411,7 @@ TEST_CASE("shore 3: a kite swimming at the shore stops at the waterline and slid
         CHECK(shore.field().distance({n.worldX, n.worldZ}) - evolab::cellColliderRadius(kCell) >=
               -kTol);
         CHECK(world.isWetWorld(n.worldX, n.worldZ, kCell));
-        if (touched) {
+        if (touched && onStretch) {
           CHECK(u >= u0[i] - 0.05f);  // no bounce off the wall
         }
       }
@@ -854,4 +862,143 @@ TEST_CASE("shore 9: a shove into the shore is clipped the same whatever the orde
   CHECK(sites >= 20);
   CHECK(clippedCases >= cases / 2);  // the shoves reach the shore
   CHECK(same == cases);
+}
+
+TEST_CASE("shore 10: the shore stops a swimming body as a whole (D159, D97 (4)): at real speeds "
+          "no bone leaves its rest, the body never folds through itself, no cell goes deeper "
+          "onto land, and the wall gives no motion",
+          "[shore][locomotion][part][gate1]") {
+  // Kites swimming at the coast at sites along it (straight stretches, corners and bays alike),
+  // head-on and at two slants, at about the gen-0 flagellum's top drive (11 units a tick, level
+  // 63) and at kStroke (72, far above what an actuator can pay). The body's rigid move is stopped
+  // at its first cell's contact and the rest slides; its change of shape (none here: no fibre
+  // carries energy) is all that is stopped cell by cell. Until 2026-12-01 every cell was stopped
+  // on its own, and a fast kite folded through itself at the waterline (a mirror flip).
+  evolab::SimConfig config;
+  evolab::BarrenWorld world(config.seed, config.resolution, evolab::Tide(stillWater()));
+  evolab::ShoreBoundary shore;
+  REQUIRE(shore.update(world, kCell));
+  const float radius = evolab::cellColliderRadius(kCell);
+  const int res = world.heightmap().resolution;
+  const float half = halfExtentOf(world);
+  // Which way round the diamond is (mouth, perceptor, computer): the sign of its area.
+  const auto handedness = [](const evolab::Organism& o) {
+    const evolab::SkeletonNode* m = nullptr;
+    const evolab::SkeletonNode* p = nullptr;
+    const evolab::SkeletonNode* c = nullptr;
+    for (const evolab::SkeletonNode& n : o.nodes) {
+      m = n.neuron == evolab::NeuronType::Mouth ? &n : m;
+      p = n.neuron == evolab::NeuronType::Perceptor ? &n : p;
+      c = n.neuron == evolab::NeuronType::Computer ? &n : c;
+    }
+    const float cross = (p->worldX - m->worldX) * (c->worldZ - m->worldZ) -
+                        (p->worldZ - m->worldZ) * (c->worldX - m->worldX);
+    return cross > 0.0f ? 1 : -1;
+  };
+  const int dirs[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+  int found = 0;
+  int sites = 0;
+  int touchedRuns = 0;
+  float worstBone = 0.0f;
+  float worstDepth = 0.0f;
+  float worstGain = 0.0f;
+  float closestCells = 1.0e9f;
+  int flips = 0;
+  for (int z = 4; z < res - 4 && sites < 12; ++z) {
+    for (int x = 4; x < res - 4 && sites < 12; ++x) {
+      if (!world.isWet(x, z)) {
+        continue;
+      }
+      int land = -1;
+      for (int d = 0; d < 4 && land < 0; ++d) {
+        land = world.isWet(x + dirs[d][0], z + dirs[d][1]) ? -1 : d;
+      }
+      if (land < 0 || found++ % 23 != 0) {
+        continue;
+      }
+      const float ux = static_cast<float>(dirs[land][0]);
+      const float uz = static_cast<float>(dirs[land][1]);
+      const float wallX = -half + (static_cast<float>(x) + 0.5f + 0.5f * ux) * kCell;
+      const float wallZ = -half + (static_cast<float>(z) + 0.5f + 0.5f * uz) * kCell;
+      bool siteUsed = false;
+      for (const float angle : {0.0f, 0.6f, -1.0f}) {
+        const float hx = ux * std::cos(angle) - uz * std::sin(angle);
+        const float hz = uz * std::cos(angle) + ux * std::sin(angle);
+        const float yaw = std::atan2(hx, hz);
+        const evolab::Organism built = makeKite(world, wallX - ux * 3.0f, wallZ - uz * 3.0f, yaw);
+        if (dryCells(built, world) != 0) {
+          continue;
+        }
+        siteUsed = true;
+        for (const std::uint32_t units : {11u, kStroke}) {
+          INFO("site " << x << "," << z << " angle " << angle << " units " << units);
+          evolab::Organism kite = built;
+          kite.disableTideAdvection = true;
+          // The free stroke: the same push in open water (overdamped: the same every tick).
+          evolab::Organism freeKite = built;
+          freeKite.disableTideAdvection = true;
+          evolab::Rng freeRng = evolab::chaosSpawnRng(11, 1);
+          float free = 0.0f;
+          for (int t = 0; t < 3; ++t) {
+            const evolab::Organism was = freeKite;
+            locomote(freeKite, world, nullptr, units, freeRng);
+            for (std::size_t i = 0; i < freeKite.nodes.size(); ++i) {
+              free = std::max(free, std::hypot(freeKite.nodes[i].worldX - was.nodes[i].worldX,
+                                               freeKite.nodes[i].worldZ - was.nodes[i].worldZ));
+            }
+          }
+          const int hand = handedness(kite);
+          evolab::Rng rng = evolab::chaosSpawnRng(11, 1);
+          const std::uint64_t stops0 = shore.stopCount();
+          for (int t = 0; t < 40; ++t) {
+            std::vector<float> floor;
+            for (const evolab::SkeletonNode& n : kite.nodes) {
+              floor.push_back(std::min(0.0f, shore.field().distance({n.worldX, n.worldZ}) - radius));
+            }
+            float maxStep = 0.0f;
+            std::vector<std::pair<float, float>> before;
+            for (const evolab::SkeletonNode& n : kite.nodes) {
+              before.emplace_back(n.worldX, n.worldZ);
+            }
+            locomote(kite, world, &shore, units, rng);
+            for (std::size_t i = 0; i < kite.nodes.size(); ++i) {
+              const evolab::SkeletonNode& n = kite.nodes[i];
+              maxStep = std::max(maxStep, std::hypot(n.worldX - before[i].first,
+                                                     n.worldZ - before[i].second));
+              worstDepth = std::max(
+                  worstDepth, floor[i] - (shore.field().distance({n.worldX, n.worldZ}) - radius));
+              for (std::size_t j = i + 1; j < kite.nodes.size(); ++j) {
+                closestCells = std::min(closestCells,
+                                        std::hypot(n.worldX - kite.nodes[j].worldX,
+                                                   n.worldZ - kite.nodes[j].worldZ));
+              }
+            }
+            // The wall gives no motion: no cell goes farther than the free stroke takes one.
+            worstGain = std::max(worstGain, maxStep - free);
+            for (const evolab::SkeletonLink& bone : kite.bonePairs()) {
+              const evolab::SkeletonNode* a = kite.findNode(bone.parentNodeId);
+              const evolab::SkeletonNode* b = kite.findNode(bone.childNodeId);
+              worstBone = std::max(worstBone, std::abs(std::hypot(a->worldX - b->worldX,
+                                                                  a->worldZ - b->worldZ) -
+                                                       bone.restLength));
+            }
+            flips += handedness(kite) != hand ? 1 : 0;
+          }
+          touchedRuns += shore.stopCount() > stops0 ? 1 : 0;
+        }
+      }
+      sites += siteUsed ? 1 : 0;
+    }
+  }
+  std::cout << "[shore 10] sites=" << sites << " touchedRuns=" << touchedRuns
+            << " worstBone=" << worstBone << " worstDepth=" << worstDepth
+            << " closestCells=" << closestCells << " flips=" << flips
+            << " worstGain=" << worstGain << '\n';
+  CHECK(sites >= 8);
+  CHECK(touchedRuns >= sites);  // the kites reach the shore
+  CHECK(worstBone < 1.0e-3f);   // the body is stopped whole: no bone pulled off its rest
+  CHECK(flips == 0);            // never folds through itself
+  CHECK(worstDepth < kTol);     // no cell deeper onto land than it was
+  CHECK(closestCells >= 2.0f * radius - kTol);
+  CHECK(worstGain < kTol);
 }

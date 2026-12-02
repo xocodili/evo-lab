@@ -23,12 +23,13 @@
 // Layout (sections loci / axons / organism / fruiting; each locus and axon split into its
 // assembly, how the part is put together, and its component, what the part is):
 //   {
-//     "format": "evolab.genome/2",
+//     "format": "evolab.genome/3",
 //     "note": "...",                          optional free text, ignored by the reader
 //     "loci": [ { "id", "type",
 //                 "assembly":  { "sockets" },
-//                 "component": { activationBias .. startingStore, "energyRegister": [
-//                                { "width", "expected": [own, s0..], "drive": [s0..] } ] } } ],
+//                 "component": { activationBias .. selfWeight, "senseThresholds": [6 levels],
+//                                "energyRegister": [ { "pattern": [own, s0..], "care": [own, s0..],
+//                                "drive": [s0..], "emission": [3] } ] } } ],
 //     "axons": [ { "src", "dst",
 //                  "assembly":  { srcSocket, dstSocket, boneRestLength, boneAngle, boneMuscle },
 //                  "component": { believeWeightGene .. upkeepGraceGene } } ],
@@ -45,7 +46,16 @@
 // of its type and range; anything else is an error naming the path. One exception (D148,
 // 2026-11-30): a locus component (or the placenta's cell) may leave out "selfWeight", which then
 // loads as its seed 0, so files written before the gene existed load and behave as before (no
-// format bump: the writer always writes it, and a written file round-trips bit for bit).
+// format bump: the writer always writes it, and a written file round-trips bit for bit). The same
+// for the four attention weights (D162), and see D165 below.
+//
+// D165 (2026-12-02, format bump to evolab.genome/3): templates hold "pattern" and "care" (6-bit
+// levels per input slot; "width" and "expected" are retired) and every cell "senseThresholds"
+// (six levels; "stemStateFuelWeight" and the attention weights are retired). A file of
+// evolab.genome/2 still loads: its retired keys are read and dropped, every cell takes the seed
+// thresholds, and each template's pattern is derived from its old expected levels at those
+// thresholds with care 0x3F on every wired slot (setTemplateFromLevels, genomeWiredSlots in
+// Genome.hpp). Such a genome is written back as evolab.genome/3.
 //
 // Law 3 (the genome census) covers this file: the writer and the reader unpack every Genome struct
 // with a structured binding of its exact field count, so a field added to the Genome does not
@@ -59,7 +69,9 @@
 
 namespace evolab {
 
-inline constexpr const char* kGenomeFormat = "evolab.genome/2";
+inline constexpr const char* kGenomeFormat = "evolab.genome/3";
+// The format before the bit fields (D165): read and converted (see above), never written.
+inline constexpr const char* kGenomeFormatLegacy = "evolab.genome/2";
 
 // The JSON text of a genome. Throws std::invalid_argument on a genome that cannot be written (a
 // non-finite value; loci and morphology loci that disagree).

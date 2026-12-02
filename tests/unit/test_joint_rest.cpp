@@ -88,8 +88,9 @@ TEST_CASE("joint rest 2: a bent hinge chain creeps back to its rest angles at th
     for (std::size_t j = 1; j < joints; ++j) {
       body.bodyDynamics.jointYawDelta[j] = 0.2f;
     }
-    // A bend written straight into the joint state is first re-measured by the step (its net turn
-    // is taken out about the root, D113); after that the bend only creeps.
+    // A bend written straight into the joint state is first re-measured by the step (its net
+    // move and turn are taken out about the drag centre, D159; D113's hold about the root is
+    // retired); after that the bend only creeps.
     constexpr int kSettle = 10;
     constexpr int kTicks = 10;
     for (int t = 0; t < kSettle; ++t) {

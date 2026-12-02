@@ -115,8 +115,7 @@ evolab::Organism bodyOf(const std::vector<evolab::SkeletonNode>& cells) {
 RegisterTemplate venting(std::initializer_list<std::pair<int, float>> drives,
                          std::array<float, evolab::kEmissionPatternBytes> pattern) {
   RegisterTemplate t;
-  t.expected.fill(3.5f);
-  t.width = 7.0f;
+  t.care.fill(0);  // D165: cares about no bit (a lone template wins anyway)
   for (const auto& [s, d] : drives) {
     t.drive[static_cast<std::size_t>(s)] = evolab::valveLevel(d);  // its level (D116)
   }
@@ -642,8 +641,11 @@ TEST_CASE("emission 5: a flagellum spends its units as work; 2% is thrust away f
     CHECK(j.z == Catch::Approx(-dz * impulse).margin(1e-6));
     // Equal and opposite: the parcel (one cell of water) moves cells x the body's move along the
     // socket's direction; the free string behind the socket within a radius goes with it.
-    const float parcelMove =
-        static_cast<float>(kite.nodes.size()) * impulse * evolab::kBodyInvMass;
+    // Overdamped (D159): the body of n wet cells moves impulse / (n x kCellWaterDrag), so the
+    // parcel moves impulse / kCellWaterDrag.
+    const float bodyMove =
+        impulse / (static_cast<float>(kite.nodes.size()) * evolab::kCellWaterDrag);
+    const float parcelMove = static_cast<float>(kite.nodes.size()) * bodyMove;
     CHECK(at(behind).first == Catch::Approx(behind0.first + dx * parcelMove).margin(1e-5));
     CHECK(at(behind).second == Catch::Approx(behind0.second + dz * parcelMove).margin(1e-5));
     CHECK(at(far) == far0);
@@ -660,7 +662,7 @@ TEST_CASE("emission 5: a flagellum spends its units as work; 2% is thrust away f
     const float forward = -(mx * dx + mz * dz);
     std::cout << "[emission 5] units=" << units << " impulse=" << impulse
               << " parcelMove=" << parcelMove << " bodyForward=" << forward << '\n';
-    CHECK(forward == Catch::Approx(impulse).epsilon(0.25));
+    CHECK(forward == Catch::Approx(bodyMove).epsilon(0.25));
     CHECK(kite.queuedImpulses.empty());
     CHECK(evolab::stem::organismLedgerDrift(kite) == 0);
   }

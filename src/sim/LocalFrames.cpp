@@ -207,11 +207,12 @@ void changePerSocket(Types& types, Reg& reg, float& cone, const SocketFrame& fro
   for (RegisterTemplate& t : reg.templates) {
     const RegisterTemplate old = t;
     for (std::size_t k = 0; k < oldTypes.size() && k < old.drive.size() &&
-                            1 + k < old.expected.size();
+                            1 + k < old.pattern.size() && 1 + k < old.care.size();
          ++k) {
       const std::uint8_t n = changeSocket(change, static_cast<std::uint8_t>(k));
       t.drive[n] = old.drive[k];
-      t.expected[1 + n] = old.expected[1 + k];
+      t.pattern[1 + n] = old.pattern[1 + k];  // D165: the slot's bits follow its socket
+      t.care[1 + n] = old.care[1 + k];
     }
   }
   cone = changeTurn(from, to, cone);

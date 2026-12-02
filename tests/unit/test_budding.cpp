@@ -187,8 +187,6 @@ bool axonGenesEqual(const evolab::AxonGenes& a, const evolab::AxonGenes& b) {
   return a.believeWeightGene == b.believeWeightGene && a.believeLearnRate == b.believeLearnRate &&
          a.ruleA == b.ruleA && a.ruleB == b.ruleB && a.ruleC == b.ruleC && a.ruleD == b.ruleD &&
          a.feedWeightGene == b.feedWeightGene && a.feedLearnRate == b.feedLearnRate &&
-         a.stpUse == b.stpUse && a.stpRecoveryTicks == b.stpRecoveryTicks &&
-         a.stpFacilitationTicks == b.stpFacilitationTicks &&
          // Bone genes (2026-11-26: every axon is a bone).
          a.boneRestLength == b.boneRestLength && a.boneAngle == b.boneAngle &&
          a.boneMuscle == b.boneMuscle;
@@ -207,7 +205,7 @@ void requireOrganismGenesEqual(const evolab::OrganismGenes& a, const evolab::Org
 }
 
 bool locusGenesEqual(const evolab::LocusGenes& a, const evolab::LocusGenes& b) {
-  return a.activationBias == b.activationBias && a.stemStateFuelWeight == b.stemStateFuelWeight &&
+  return a.activationBias == b.activationBias && a.senseThresholds == b.senseThresholds &&
          a.tasteRadiusFactor == b.tasteRadiusFactor &&
          a.senseConeDirection == b.senseConeDirection &&
          a.senseConeHalfAngle == b.senseConeHalfAngle &&
@@ -238,7 +236,7 @@ void requireGenomesEqual(const evolab::Genome& a, const evolab::Genome& b, float
     REQUIRE(ga != nullptr);
     REQUIRE(gb != nullptr);
     CHECK(ga->activationBias == gb->activationBias);
-    CHECK(ga->stemStateFuelWeight == gb->stemStateFuelWeight);
+    CHECK(ga->senseThresholds == gb->senseThresholds);  // D165 (was the fill weight)
     CHECK(ga->tasteRadiusFactor == gb->tasteRadiusFactor);
     CHECK(ga->senseConeDirection == gb->senseConeDirection);  // D94 sense cone
     CHECK(ga->senseConeHalfAngle == gb->senseConeHalfAngle);
@@ -594,10 +592,6 @@ TEST_CASE("budding 0: genome round trip, with and without entropy", "[budding][p
                            ? 0
                            : 1;
         outOfBounds +=
-            within(c.loci[k].stemStateFuelWeight, germline.loci[k].stemStateFuelWeight, r, false)
-                ? 0
-                : 1;
-        outOfBounds +=
             within(c.loci[k].tasteRadiusFactor, germline.loci[k].tasteRadiusFactor, r, false) ? 0
                                                                                               : 1;
         varied += c.loci[k].tasteRadiusFactor != germline.loci[k].tasteRadiusFactor ? 1 : 0;
@@ -621,7 +615,6 @@ TEST_CASE("budding 0: genome round trip, with and without entropy", "[budding][p
         outOfBounds += within(a.feedWeightGene, b.feedWeightGene, r, false) ? 0 : 1;
         outOfBounds += within(a.believeWeightGene, b.believeWeightGene, r, true) ? 0 : 1;
         outOfBounds += within(a.ruleA, b.ruleA, r, true) ? 0 : 1;
-        outOfBounds += within(a.stpRecoveryTicks, b.stpRecoveryTicks, r, false) ? 0 : 1;
         varied += a.believeWeightGene != b.believeWeightGene ? 1 : 0;
       }
       for (std::size_t k = 0; k < c.axons.size(); ++k) {
@@ -684,7 +677,7 @@ TEST_CASE("budding 0: genome round trip, with and without entropy", "[budding][p
     CHECK(f.placenta.storeCapacity == 345600.0f);  // 4 x 48 stem-cell days x 1,800 ticks x 1 B
     const evolab::SkeletonNode stemCell;  // what the placenta was before: a default stem cell
     CHECK(f.placenta.cell.activationBias == stemCell.activationBias);
-    CHECK(f.placenta.cell.stemStateFuelWeight == stemCell.stemStateFuelWeight);
+    CHECK(f.placenta.cell.senseThresholds == stemCell.senseThresholds);  // D165
     CHECK(f.placenta.cell.tasteRadiusFactor == stemCell.tasteRadiusFactor);
     // Push v2 (D57): the placenta is seeded with the computer's hungry / full pair (unjittered).
     // Its drives and socket types (Question 12 revisited with socket types, 2026-11-27 (e); was:
@@ -813,10 +806,8 @@ TEST_CASE("budding 0: genome round trip, with and without entropy", "[budding][p
           {q.cord.axon.feedWeightGene, p.cord.axon.feedWeightGene, false},
           {q.cord.axon.feedLearnRate, p.cord.axon.feedLearnRate, false},
           {q.cord.axon.believeWeightGene, p.cord.axon.believeWeightGene, true},
-          {q.cord.axon.stpRecoveryTicks, p.cord.axon.stpRecoveryTicks, false},
           {q.placenta.storeCapacity, p.placenta.storeCapacity, false},
           {q.placenta.cell.tasteRadiusFactor, p.placenta.cell.tasteRadiusFactor, false},
-          {q.placenta.cell.stemStateFuelWeight, p.placenta.cell.stemStateFuelWeight, false},
           {q.placenta.cell.activationBias, p.placenta.cell.activationBias, true},
           {q.placenta.feedAxon.feedWeightGene, p.placenta.feedAxon.feedWeightGene, false},
           {q.placenta.feedAxon.ruleA, p.placenta.feedAxon.ruleA, true}};
@@ -1079,7 +1070,7 @@ TEST_CASE("budding 0b: the chirality gene moves from 0 with entropy, and only th
 }
 
 TEST_CASE("budding 1: fed every tick, a camper buds, builds a child and abscises",
-          "[budding][part][gate2]") {
+          "[budding][part][.aspire]") {
   CleanRoom room;
   BirthTimeline timeline;
 
@@ -1151,7 +1142,7 @@ TEST_CASE("budding 1: fed every tick, a camper buds, builds a child and abscises
 }
 
 TEST_CASE("budding 2: food cut mid-gestation, the bud starves and the parent survives",
-          "[budding][part][gate2]") {
+          "[budding][part][.aspire]") {
   SECTION("food cut after the bud's first cell: outcome measured, physics gated") {
     CleanRoom room;
     // The forced bud's cord takes socket 2 (the first with room for its placenta since
@@ -1357,7 +1348,7 @@ TEST_CASE("budding 3: the passive cut fails at the world entropy rate", "[buddin
 }
 
 TEST_CASE("budding 4: one sac per computer: no second bud while its own is in progress",
-          "[budding][part][gate2]") {
+          "[budding][part][.aspire]") {
   // Test-only forcing: the capacity gate is skipped, so the sac is the gate that matters.
   evolab::ParthenogenesisPassOptions options;
   options.forceBudStart = true;
@@ -1728,7 +1719,7 @@ void prepareColonyBud(evolab::Organism& colony, const ColonyIds& ids, std::uint3
   REQUIRE(giveBudSite(colony, computer) >= 0);
 }
 
-TEST_CASE("budding 6: a failed cut makes a colony", "[budding][colony][part][gate2]") {
+TEST_CASE("budding 6: a failed cut makes a colony", "[budding][colony][part][.aspire]") {
   CleanRoom room;
   ColonyIds ids;
   const evolab::Organism colony = makeColony(room, ids);

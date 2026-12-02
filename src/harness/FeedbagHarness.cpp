@@ -11,12 +11,6 @@
 
 namespace evolab::harness {
 
-namespace {
-
-constexpr std::uint8_t kFeedbagFoodByte = 0xAA;
-
-}  // namespace
-
 bool FoodSchedule::foodOn(std::uint64_t tick) const {
   if (offTicks <= 0) {
     return true;

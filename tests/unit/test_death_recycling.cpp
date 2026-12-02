@@ -76,6 +76,9 @@ void setStore(evolab::SkeletonNode& node, std::size_t units) {
   resetLedger(node);
   node.store.assign(units, evolab::kNeuronConfidenceNeutral);
   node.ledgerBirthIn = units;
+  // With the tank that holds it (D157; 2026-12-02: a store above its tank pays to cover itself
+  // when bytes land, which would move this fixture's numbers).
+  evolab::stem::growTankTo(node, units);
 }
 
 // Stores + structural mass (D55) + heat + releases.
@@ -87,6 +90,8 @@ struct Snapshot {
   std::map<std::uint32_t, std::uint64_t> axonIn;
   std::map<std::uint32_t, std::uint64_t> axonOut;
   std::map<std::uint32_t, std::size_t> store;
+  std::map<std::uint32_t, std::uint64_t> builtOut;  // D157: what arriving bytes paid for the tank
+  std::map<std::uint32_t, std::uint32_t> tank;
   std::uint64_t heat = 0;
   std::uint64_t toField = 0;
 };
@@ -97,6 +102,8 @@ Snapshot snap(const evolab::Organism& organism) {
     s.axonIn[node.id] = node.ledgerAxonIn;
     s.axonOut[node.id] = node.ledgerAxonOut;
     s.store[node.id] = node.store.size();
+    s.builtOut[node.id] = node.ledgerBuiltOut;
+    s.tank[node.id] = node.tankBytes;
   }
   s.heat = organism.ledgerEntropy;
   s.toField = organism.ledgerReleasedToField;
@@ -190,7 +197,12 @@ TEST_CASE("recycle a: a dying peripheral passes its store to live neighbours, th
     INFO("neighbour " << id << " got=" << got << " bandwidth=" << b << " room=" << room[id]);
     CHECK(got <= b);
     CHECK(got <= room[id]);
-    CHECK(after.store[id] - before.store[id] == got);
+    // D157: what lands beyond a neighbour's tank grows it and pays its price from itself; the
+    // rest is in its store.
+    const std::uint64_t tankPrice = after.builtOut[id] - before.builtOut[id];
+    CHECK(tankPrice == evolab::stem::tankStructure(after.tank[id]) -
+                           evolab::stem::tankStructure(before.tank[id]));
+    CHECK(after.store[id] - before.store[id] == got - tankPrice);
     delivered += got;
   }
   const std::uint64_t released = dying->ledgerReleased;

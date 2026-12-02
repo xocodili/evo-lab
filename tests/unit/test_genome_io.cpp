@@ -210,9 +210,14 @@ TEST_CASE("genome io 3: the reader is strict: every deviation is refused with it
     const char* errorHas;
   };
   const std::vector<Bad> bads = {
-      {"wrong format", replaced(good, "evolab.genome/2", "evolab.genome/3"), "format"},
+      {"wrong format", replaced(good, "evolab.genome/3", "evolab.genome/4"), "format"},  // D165
       // Format 1 wrote valves as drives in [0, 1]; since D116 they are levels (format 2).
-      {"format 1", replaced(good, "evolab.genome/2", "evolab.genome/1"), "format"},
+      {"format 1", replaced(good, "evolab.genome/3", "evolab.genome/1"), "format"},
+      // D165: a pattern bit field past 6 bits is refused; a /3 file without the thresholds too.
+      {"a pattern past 63", replaced(good, "\"pattern\": [", "\"pattern\": [64, "),
+       "out of range"},
+      {"no thresholds", replaced(good, "\"senseThresholds\"", "\"senseThresholdsX\""),
+       "senseThresholds"},
       {"a valve as a fraction", replaced(good, "\"drive\": [0, ", "\"drive\": [0.5, "),
        "expected a non-negative integer"},
       {"a valve past 63", replaced(good, "\"drive\": [0, ", "\"drive\": [64, "), "out of range"},
@@ -411,21 +416,19 @@ TEST_CASE("genome io 5: every real gene holds at most 6 decimals (D121) through 
     int unheld = 0;
     const auto check = [&](float x) { unheld += evolab::geneDecimal(x) == x ? 0 : 1; };
     for (const evolab::SkeletonNode& n : body.nodes) {
-      for (float x : {n.activationBias, n.stemStateFuelWeight, n.tasteRadiusFactor,
+      for (float x : {n.activationBias, n.tasteRadiusFactor,
                       n.senseConeDirection, n.senseConeHalfAngle, n.senseConeRangeFactor,
                       n.startingStoreGene, n.biteBytesGene, n.cellGraceGene, n.selfWeight}) {
-        check(x);
+        check(x);  // D165: the fill and attention weights are retired (thresholds are levels)
       }
       for (const evolab::RegisterTemplate& t : n.energyRegister.templates) {
-        for (float e : t.expected) check(e);
-        check(t.width);
-        for (float e : t.emission) check(e);
+        for (float e : t.emission) check(e);  // D165: patterns and masks are bits
       }
     }
     for (const evolab::NeuralAxon& a : body.neuralAxons) {
       for (float x : {a.believeWeightGene, a.believeLearnRate, a.ruleA, a.ruleB, a.ruleC, a.ruleD,
-                      a.feedWeightGene, a.feedLearnRate, a.stpUse, a.stpRecoveryTicks,
-                      a.stpFacilitationTicks, a.upkeepGraceGene, a.boneRestLength, a.boneAngle}) {
+                      a.feedWeightGene, a.feedLearnRate, a.upkeepGraceGene, a.boneRestLength,
+                      a.boneAngle}) {
         check(x);
       }
     }

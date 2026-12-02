@@ -140,18 +140,18 @@ void objArray(std::string& out, int indent, const std::vector<T>& items, Fn each
 }
 
 void writeTemplate(std::string& out, int indent, const RegisterTemplate& t) {
-  const auto& [expected, width, drive, emission] = t;  // exact field count (law 3)
+  const auto& [pattern, care, drive, emission] = t;  // exact field count (law 3)
   (void)indent;
-  out += "{\"width\": " + geneFloatText(width) + ", \"expected\": " + floatList(expected) +
+  out += "{\"pattern\": " + levelList(pattern) + ", \"care\": " + levelList(care) +
          ", \"drive\": " + levelList(drive) + ", \"emission\": " +
          floatList(std::vector<float>(emission.begin(), emission.end())) + "}";
 }
 
 // A cell's genes; `type` is written for a morphology locus (the placenta's cell has none).
 void writeLocus(std::string& out, int indent, const LocusGenes& genes, const NeuronType* type) {
-  const auto& [locusId, activationBias, stemStateFuelWeight, tasteRadiusFactor, senseConeDirection,
+  const auto& [locusId, activationBias, tasteRadiusFactor, senseConeDirection,
                senseConeHalfAngle, senseConeRangeFactor, energyRegister, socketTypes,
-               startingStore, biteBytes, cellGraceGene, selfWeight] =
+               startingStore, biteBytes, cellGraceGene, selfWeight, senseThresholds] =
       genes;  // exact field count (law 3)
   const auto& [templates] = energyRegister;
   Obj o(out, indent);
@@ -173,7 +173,6 @@ void writeLocus(std::string& out, int indent, const LocusGenes& genes, const Neu
   {
     Obj c(out, o.inner());
     c.f("activationBias", activationBias);
-    c.f("stemStateFuelWeight", stemStateFuelWeight);
     c.f("tasteRadiusFactor", tasteRadiusFactor);
     c.f("senseConeDirection", senseConeDirection);
     c.f("senseConeHalfAngle", senseConeHalfAngle);
@@ -182,6 +181,8 @@ void writeLocus(std::string& out, int indent, const LocusGenes& genes, const Neu
     c.f("biteBytes", biteBytes);
     c.f("cellGraceGene", cellGraceGene);
     c.f("selfWeight", selfWeight);  // D148
+    c.raw("senseThresholds",
+          levelList(std::vector<std::uint8_t>(senseThresholds.begin(), senseThresholds.end())));
     c.key("energyRegister");
     objArray(out, c.inner(), templates, writeTemplate);
     c.close();
@@ -191,9 +192,8 @@ void writeLocus(std::string& out, int indent, const LocusGenes& genes, const Neu
 
 void writeAxon(std::string& out, int indent, const AxonGenes& genes) {
   const auto& [src, dst, believeWeightGene, believeLearnRate, ruleA, ruleB, ruleC, ruleD,
-               feedWeightGene, feedLearnRate, stpUse, stpRecoveryTicks, stpFacilitationTicks,
-               upkeepGraceGene, boneRestLength, boneAngle, boneMuscle, srcSocket, dstSocket] =
-      genes;  // exact field count (law 3)
+               feedWeightGene, feedLearnRate, upkeepGraceGene, boneRestLength, boneAngle,
+               boneMuscle, srcSocket, dstSocket] = genes;  // exact field count (law 3)
   Obj o(out, indent);
   o.raw("src", idText(src));
   o.raw("dst", idText(dst));
@@ -218,9 +218,6 @@ void writeAxon(std::string& out, int indent, const AxonGenes& genes) {
     c.f("ruleD", ruleD);
     c.f("feedWeightGene", feedWeightGene);
     c.f("feedLearnRate", feedLearnRate);
-    c.f("stpUse", stpUse);
-    c.f("stpRecoveryTicks", stpRecoveryTicks);
-    c.f("stpFacilitationTicks", stpFacilitationTicks);
     c.f("upkeepGraceGene", upkeepGraceGene);
     c.close();
   }
@@ -674,14 +671,29 @@ NeuronType readType(const std::string& s, const std::string& path) {
   throw ReadError(path + ": unknown cell type \"" + s + "\"");
 }
 
-RegisterTemplate readTemplate(const Json& v, const std::string& path) {
+// D165: reading a file of the format before it (evolab.genome/2): its templates' numeric patterns
+// (expected levels, one width) are kept here per cell (read order: the loci, then the placenta's
+// cell) and converted once the axons are read (setTemplateFromLevels needs the wiring).
+struct LegacyRead {
+  std::vector<std::vector<std::vector<float>>> levels;  // per cell read, per template
+};
+thread_local LegacyRead* tLegacy = nullptr;
+
+RegisterTemplate readTemplate(const Json& v, const std::string& path,
+                              std::vector<std::vector<float>>* legacyLevels) {
   In in(v, path);
   RegisterTemplate t;
-  auto& [expected, width, drive, emission] = t;  // exact field count (law 3)
-  width = in.f("width");
-  const std::vector<float> e = readFloatList(in, "expected");
+  auto& [pattern, care, drive, emission] = t;  // exact field count (law 3)
+  if (legacyLevels != nullptr) {
+    (void)in.f("width");  // the width gene is retired (D165)
+    legacyLevels->push_back(readFloatList(in, "expected"));
+  } else {
+    const std::vector<std::uint8_t> pt = readLevelList(in, "pattern");
+    const std::vector<std::uint8_t> cr = readLevelList(in, "care");
+    pattern.assign(pt.begin(), pt.end());
+    care.assign(cr.begin(), cr.end());
+  }
   const std::vector<std::uint8_t> d = readLevelList(in, "drive");
-  expected.assign(e.begin(), e.end());
   drive.assign(d.begin(), d.end());
   // The emission pattern (D73): exactly kEmissionPatternBytes values.
   const std::vector<float> p = readFloatList(in, "emission");
@@ -697,9 +709,9 @@ RegisterTemplate readTemplate(const Json& v, const std::string& path) {
 LocusGenes readLocus(const Json& v, const std::string& path, NeuronType* type) {
   In in(v, path);
   LocusGenes genes;
-  auto& [locusId, activationBias, stemStateFuelWeight, tasteRadiusFactor, senseConeDirection,
-         senseConeHalfAngle, senseConeRangeFactor, energyRegister, socketTypes, startingStore,
-         biteBytes, cellGraceGene, selfWeight] = genes;  // exact field count (law 3)
+  auto& [locusId, activationBias, tasteRadiusFactor, senseConeDirection, senseConeHalfAngle,
+         senseConeRangeFactor, energyRegister, socketTypes, startingStore, biteBytes,
+         cellGraceGene, selfWeight, senseThresholds] = genes;  // exact field count (law 3)
   auto& [templates] = energyRegister;
   locusId = in.id("id");
   if (type != nullptr) {
@@ -726,7 +738,9 @@ LocusGenes readLocus(const Json& v, const std::string& path, NeuronType* type) {
   {
     In c(in.at("component"), in.path("component"));
     activationBias = c.f("activationBias");
-    stemStateFuelWeight = c.f("stemStateFuelWeight");
+    if (tLegacy != nullptr) {
+      (void)c.f("stemStateFuelWeight");  // retired with the weighted state byte (D165)
+    }
     tasteRadiusFactor = c.f("tasteRadiusFactor");
     senseConeDirection = c.f("senseConeDirection");
     senseConeHalfAngle = c.f("senseConeHalfAngle");
@@ -739,11 +753,39 @@ LocusGenes readLocus(const Json& v, const std::string& path, NeuronType* type) {
     if (c.has("selfWeight")) {
       selfWeight = c.f("selfWeight");
     }
+    // D165: the thresholds replace D162's attention weights. A file of the format before
+    // (evolab.genome/2) carries the weights (all four, or none if written before D162) and no
+    // thresholds: the weights are read and dropped, and the cell takes the seed thresholds
+    // (LocusGenes{}).
+    if (tLegacy != nullptr) {
+      if (c.has("tasteWeight")) {
+        for (const char* key : {"tasteWeight", "touchWeight", "solidWeight", "lightWeight"}) {
+          (void)c.f(key);
+        }
+      }
+    } else {
+      std::vector<std::uint8_t> t = readLevelList(c, "senseThresholds");
+      // Written before 2026-12-02, one level per bit, touch's included: touch has no threshold
+      // now (yes or no), so its level is dropped.
+      if (t.size() == kSignalBits) {
+        t.erase(t.begin() + static_cast<std::ptrdiff_t>(SenseBit::Touch));
+      }
+      if (t.size() != senseThresholds.size()) {
+        throw ReadError(c.path("senseThresholds") + ": expected " +
+                        std::to_string(senseThresholds.size()) + " levels");
+      }
+      std::copy(t.begin(), t.end(), senseThresholds.begin());
+    }
     const Json& list = arrayAt(c, "energyRegister");
     templates.clear();
+    std::vector<std::vector<float>>* levels = nullptr;
+    if (tLegacy != nullptr) {
+      tLegacy->levels.emplace_back();
+      levels = &tLegacy->levels.back();
+    }
     for (std::size_t i = 0; i < list.items.size(); ++i) {
-      templates.push_back(
-          readTemplate(list.items[i], c.path("energyRegister") + "[" + std::to_string(i) + "]"));
+      templates.push_back(readTemplate(
+          list.items[i], c.path("energyRegister") + "[" + std::to_string(i) + "]", levels));
     }
     c.done();
   }
@@ -755,9 +797,8 @@ AxonGenes readAxon(const Json& v, const std::string& path) {
   In in(v, path);
   AxonGenes genes;
   auto& [src, dst, believeWeightGene, believeLearnRate, ruleA, ruleB, ruleC, ruleD,
-         feedWeightGene, feedLearnRate, stpUse, stpRecoveryTicks, stpFacilitationTicks,
-         upkeepGraceGene, boneRestLength, boneAngle, boneMuscle, srcSocket, dstSocket] =
-      genes;  // exact field count (law 3)
+         feedWeightGene, feedLearnRate, upkeepGraceGene, boneRestLength, boneAngle, boneMuscle,
+         srcSocket, dstSocket] = genes;  // exact field count (law 3)
   src = in.id("src");
   dst = in.id("dst");
   {
@@ -779,9 +820,13 @@ AxonGenes readAxon(const Json& v, const std::string& path) {
     ruleD = c.f("ruleD");
     feedWeightGene = c.f("feedWeightGene");
     feedLearnRate = c.f("feedLearnRate");
-    stpUse = c.f("stpUse");
-    stpRecoveryTicks = c.f("stpRecoveryTicks");
-    stpFacilitationTicks = c.f("stpFacilitationTicks");
+    // Retired with the axon's short-term plasticity (2026-12-02): files written before it (of
+    // either format) carry these three; they are read (still checked as numbers) and ignored.
+    for (const char* retired : {"stpUse", "stpRecoveryTicks", "stpFacilitationTicks"}) {
+      if (c.has(retired)) {
+        (void)c.f(retired);
+      }
+    }
     upkeepGraceGene = c.f("upkeepGraceGene");
     c.done();
   }
@@ -957,9 +1002,15 @@ bool genomeFromJson(std::string_view text, Genome& out, std::string* error) {
     const Json doc = Parser(text).document();
     In top(doc, "genome");
     const std::string format = top.s("format");
-    if (format != kGenomeFormat) {
+    LegacyRead legacyRead;
+    if (format == kGenomeFormatLegacy) {
+      tLegacy = &legacyRead;  // D165: the format before the bit fields, converted below
+    } else if (format != kGenomeFormat) {
       top.fail("format \"" + format + "\" is not \"" + kGenomeFormat + "\"");
     }
+    struct Reset {
+      ~Reset() { tLegacy = nullptr; }
+    } reset;
     if (top.has("note")) {
       (void)top.s("note");
     }
@@ -997,6 +1048,24 @@ bool genomeFromJson(std::string_view text, Genome& out, std::string* error) {
       l.done();
     }
     top.done();
+    // D165: a file of the format before: each template's pattern from its old expected levels at
+    // the cell's (seed) thresholds, care on every wired slot (setTemplateFromLevels).
+    if (tLegacy != nullptr) {
+      const auto convert = [&](LocusGenes& cell, std::uint32_t id,
+                               const std::vector<std::vector<float>>& levels) {
+        for (std::size_t t = 0; t < cell.energyRegister.templates.size() && t < levels.size(); ++t) {
+          RegisterTemplate& tpl = cell.energyRegister.templates[t];
+          setTemplateFromLevels(tpl, levels[t], genomeWiredSlots(genome, id, levels[t].size()),
+                                cell.senseThresholds);
+        }
+      };
+      for (std::size_t i = 0; i < loci.size() && i < legacyRead.levels.size(); ++i) {
+        convert(loci[i], loci[i].locusId, legacyRead.levels[i]);
+      }
+      if (legacyRead.levels.size() > loci.size()) {
+        convert(fruiting.placenta.cell, 0, legacyRead.levels[loci.size()]);
+      }
+    }
     // D121: a genome loaded has its real genes held to 6 decimals (a file this writer wrote
     // already holds them: then this changes nothing).
     holdGeneDecimals(genome);
