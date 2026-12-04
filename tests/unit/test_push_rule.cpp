@@ -14,6 +14,7 @@
 // [push]: unit gates. [push][cleanroom]: the clean-room measurement with the gen-0 seeds (fed
 // every tick, and fed half the time); the numbers are printed, only physics is gated.
 
+#include "support/BudProgram.hpp"
 #include "harness/FeedbagHarness.hpp"
 #include "sim/LocalFrames.hpp"
 #include "sim/AxonBones.hpp"
@@ -954,8 +955,9 @@ TEST_CASE("push 10: register templates are inherited: exact without entropy, jit
         evolab::kNeuronConfidenceNeutral);
     placenta->ledgerBirthIn += placenta->store.size();
     while (!evolab::budPlanComplete(mother.buds.front())) {
-      REQUIRE(evolab::tryBuildStep(mother, 0, evolab::kEntropyRate, buildRng));
+      REQUIRE(evolab::testsupport::growNextBudCell(mother, 0, evolab::kEntropyRate, buildRng));
     }
+    REQUIRE(evolab::testsupport::buildBudToLaunch(mother, 0, evolab::kEntropyRate, buildRng));  // D177: wired by its program
     std::vector<evolab::Organism> newborns;
     std::uint32_t nextId = 500;
     evolab::BudReleaseResult result;
@@ -1071,7 +1073,9 @@ TEST_CASE("push 10: register templates are inherited: exact without entropy, jit
     long valves = 0;
     long moved = 0;
     for (int i = 0; i < 50; ++i) {
-      evolab::Organism o = evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 0, 0, 1.0f);
+      evolab::Organism o = evolab::makeCamperOrganism(
+          1, 0.0f, 0.0f, 1.0f, 0, 0,
+          evolab::nominalBoneLength(evolab::kWorldCellSize));  // D177: a 1.0 side has no room
       evolab::Rng rng(static_cast<std::uint64_t>(i) + 501);
       o.finalizeSpawn(evolab::kEntropyRate, rng);
       for (const evolab::SkeletonNode& n : o.nodes) {
@@ -1571,7 +1575,7 @@ bool sameExceptDrives(const evolab::Genome& a, const evolab::Genome& b) {
     if (p.srcLocusId != q.srcLocusId || p.dstLocusId != q.dstLocusId ||
         p.feedWeightGene != q.feedWeightGene || p.ruleA != q.ruleA || p.ruleD != q.ruleD ||
         p.boneRestLength != q.boneRestLength ||
-        p.boneAngle != q.boneAngle || p.srcSocket != q.srcSocket || p.dstSocket != q.dstSocket) {
+        p.srcSocket != q.srcSocket || p.dstSocket != q.dstSocket) {  // D185: no angle gene
       return false;
     }
   }
@@ -1904,7 +1908,7 @@ TEST_CASE("push 16: power-up: a gen-0 cell starts switched on and pays nothing f
     for (const evolab::SkeletonNode& n : mother.nodes) {
       before.push_back(n.id);
     }
-    REQUIRE(evolab::tryBuildStep(mother, 0, evolab::kEntropyRate, buildRng));
+    REQUIRE(evolab::testsupport::growNextBudCell(mother, 0, evolab::kEntropyRate, buildRng));
     std::uint32_t built = 0;
     for (const evolab::SkeletonNode& n : mother.nodes) {
       if (n.alive && std::find(before.begin(), before.end(), n.id) == before.end()) {

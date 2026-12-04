@@ -12,6 +12,7 @@
 // frames 5: a body read back as a genome is unchanged by the read (exact), a re-anchored genome
 //           keeps its geometry, and the whole life cycle keeps the world ledger.
 
+#include "support/BudProgram.hpp"
 #include "harness/FeedbagHarness.hpp"
 #include "sim/AxonBones.hpp"
 #include "sim/BarrenWorld.hpp"
@@ -354,7 +355,8 @@ TEST_CASE("frames 1: the right-handed gen-0 kite is the kite of before; every ce
       if (g.srcLocusId == id && g.dstLocusId == parent.at(id)) {
         bonded = true;
         CHECK(g.srcSocket == 0);
-        CHECK(sameAngle(g.boneAngle, 0.0f));  // the bone runs along socket 0
+        // the bone runs along socket 0 (D185: along its socket)
+        CHECK(sameAngle(evolab::testsupport::geneBoneTurn(kite, g), 0.0f));
       }
     }
     CHECK(bonded);
@@ -402,8 +404,9 @@ TEST_CASE("frames 2: a left-handed kite is the exact mirror image of the right-h
   for (const evolab::AxonGenes& g : right.axons) {
     const evolab::SocketFrame fr = evolab::locusSocketFrame(right, rf, g.srcLocusId);
     const evolab::SocketFrame fl = evolab::locusSocketFrame(left, lf, g.srcLocusId);
-    CHECK(sameAngle(evolab::localToLinkTurn(fl, g.boneAngle),
-                    -evolab::localToLinkTurn(fr, g.boneAngle)));
+    // D185: each bone along its socket.
+    CHECK(sameAngle(evolab::localToLinkTurn(fl, evolab::testsupport::geneBoneTurn(left, g)),
+                    -evolab::localToLinkTurn(fr, evolab::testsupport::geneBoneTurn(right, g))));
   }
   // Spawned: the mirror of the right-handed body, by physical direction.
   Room room(Handedness::Left);
@@ -515,8 +518,9 @@ TEST_CASE("frames 4: a copy that flips the hand builds the mirror-image child",
     };
     while (!evolab::budPlanComplete(mother.buds.front())) {
       feed();
-      REQUIRE(evolab::tryBuildStep(mother, 0, evolab::kEntropyRate, rng));
+      REQUIRE(evolab::testsupport::growNextBudCell(mother, 0, evolab::kEntropyRate, rng));
     }
+    REQUIRE(evolab::testsupport::buildBudToLaunch(mother, 0, evolab::kEntropyRate, rng));  // D177: wired by its program
     const evolab::BudState& bud = mother.buds.front();
     const evolab::SkeletonNode& placenta = *mother.findNode(bud.placentaNodeId);
     std::map<std::uint32_t, const evolab::SkeletonNode*> cell;
@@ -564,10 +568,11 @@ TEST_CASE("frames 4: a copy that flips the hand builds the mirror-image child",
       onlyHand = g.axons[i].srcLocusId == germ.axons[i].srcLocusId &&
                  g.axons[i].dstLocusId == germ.axons[i].dstLocusId &&
                  g.axons[i].srcSocket == germ.axons[i].srcSocket &&
-                 g.axons[i].dstSocket == germ.axons[i].dstSocket &&
-                 g.axons[i].boneAngle == germ.axons[i].boneAngle;
+                 g.axons[i].dstSocket == germ.axons[i].dstSocket;  // D185: bones by socket
     }
     onlyHand = onlyHand && g.fruiting.placenta.cell.socketTypes == germ.fruiting.placenta.cell.socketTypes;
+    // and its program unchanged (D180, 2026-12-04: the program mutates at the structural dial)
+    onlyHand = onlyHand && evolab::build::sameProgram(g.program, germ.program);
     if (!onlyHand) {
       continue;
     }
@@ -595,11 +600,16 @@ TEST_CASE("frames 5: reading a genome off its body is exact; re-anchoring keeps 
           "[frames][budding][part][gate1]") {
   // A body built from a genome and unchanged reads back exactly: the born child of an exact copy.
   Room room;
-  const Genome germ = evolab::extractGenome(*room.camper());
+  const Genome germAll = evolab::extractGenome(*room.camper());
   SECTION("a re-anchored genome keeps its geometry: the kite with A built first") {
     // A transposition of the first two build steps (A, M, P, C): A becomes the first cell (its
     // socket 0 faces the placenta), M hangs off A, and each is re-counted from its new
     // attachment. The planned layout, relative to A, is unchanged.
+    // D177 (2026-12-04): a genome with a program takes the program's tree, which no build-order
+    // gene moves; the re-anchoring is exercised on the genome without it (its tree the guess,
+    // in build order), as a genome with no program is built.
+    Genome germ = germAll;
+    germ.program.clear();
     Genome moved = germ;
     const evolab::GenomeFrames before = evolab::genomeFrames(moved);
     std::swap(moved.fruiting.buildOrder[0], moved.fruiting.buildOrder[1]);
@@ -634,8 +644,9 @@ TEST_CASE("frames 5: reading a genome off its body is exact; re-anchoring keeps 
     Genome again = moved;
     evolab::reanchorGenome(again, evolab::genomeFrames(again));
     for (std::size_t i = 0; i < moved.axons.size(); ++i) {
-      CHECK(again.axons[i].boneAngle == moved.axons[i].boneAngle);
+      CHECK(again.axons[i].boneRestLength == moved.axons[i].boneRestLength);
       CHECK(again.axons[i].srcSocket == moved.axons[i].srcSocket);
+      CHECK(again.axons[i].dstSocket == moved.axons[i].dstSocket);
     }
   }
   SECTION("an exact copy, born, reads back exactly; ledger drift 0; two runs are identical") {
@@ -650,8 +661,9 @@ TEST_CASE("frames 5: reading a genome off its body is exact; re-anchoring keeps 
       while (!evolab::budPlanComplete(mother.buds.front())) {
         mother.findNode(mother.buds.front().placentaNodeId)
             ->store.assign(2000000, evolab::kNeuronConfidenceNeutral);
-        REQUIRE(evolab::tryBuildStep(mother, 0, evolab::kEntropyRate, rng));
+        REQUIRE(evolab::testsupport::growNextBudCell(mother, 0, evolab::kEntropyRate, rng));
       }
+      REQUIRE(evolab::testsupport::buildBudToLaunch(mother, 0, evolab::kEntropyRate, rng));  // D177: wired by its program
       const Genome bud = mother.buds.front().genome;
       std::vector<evolab::Organism> newborns;
       std::uint32_t nextId = 700;
@@ -677,7 +689,11 @@ TEST_CASE("frames 5: reading a genome off its body is exact; re-anchoring keeps 
       for (const evolab::AxonGenes& h : read.axons) {
         if (h.srcLocusId == g.srcLocusId && h.dstLocusId == g.dstLocusId) {
           ++matched;
-          CHECK(h.boneAngle == g.boneAngle);
+          // D185 (2026-12-04): a bone's direction is its socket's (no angle gene): the read
+          // back is exact in its length and sockets (was: its angle gene too).
+          INFO("axon " << g.srcLocusId << "->" << g.dstLocusId << " read " << h.boneRestLength
+                       << " bud " << g.boneRestLength);
+          CHECK(h.boneRestLength == g.boneRestLength);
           CHECK(h.srcSocket == g.srcSocket);
           CHECK(h.dstSocket == g.dstSocket);
         }
@@ -692,6 +708,14 @@ TEST_CASE("frames 5: reading a genome off its body is exact; re-anchoring keeps 
     const evolab::GenomeFrames frames = evolab::genomeFrames(bud);
     for (const evolab::SkeletonNode& n : child.nodes) {
       CHECK(n.socketFrameTurn == evolab::locusSocketFrame(bud, frames, n.id).turn);
+    }
+    // D185 (Paul 2026-12-04): every bone of the born child grows radially out of its source
+    // socket (GROW and WIRE alike), exactly.
+    for (const evolab::NeuralAxon& axon : child.neuralAxons) {
+      const evolab::SkeletonNode* src = child.findNode(axon.srcNodeId);
+      REQUIRE(src != nullptr);
+      CAPTURE(axon.srcNodeId, axon.dstNodeId);
+      CHECK(axon.boneAngle == evolab::radialBoneTurn(axon.srcSocket, evolab::socketCount(*src)));
     }
     std::int64_t drift2 = 0;
     const auto [bud2, child2] = bornChild(5, drift2);

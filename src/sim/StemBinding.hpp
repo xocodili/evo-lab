@@ -57,6 +57,10 @@ StemAssemblyPlan defaultCampStemAssemblyPlan();
 // (assemblyPlanFromGenome), the mouth as root, the body frame at `heading`, every cell at
 // (wx, wz, wy) until the spawn pose lays it out, and `storageBytes` water-filled across the
 // cells. Not built by a placenta: see docs/RESEARCH-LOG.md 2026-11-27 (i) for what D59 still needs.
+// D187 (2026-12-04): a genome with a program is built as if born by exactly the child's path
+// (build::buildAsIfBorn: its first cell at (wx, wz, wy) facing `heading`, every cell under its
+// locus id); one whose program gives no birth to a viable child gives no body (no cells). Only a
+// genome with no program takes the factory above.
 Organism assembleOrganismFromGenome(const Genome& genome, std::uint32_t id, float wx, float wz,
                                     float wy, std::size_t storageBytes,
                                     std::uint64_t createdAtTick, float heading);
@@ -72,10 +76,31 @@ Organism assembleOrganismFromGenome(const Genome& genome, std::uint32_t id, floa
 // records is for gen-0's spawn jitter). Its plan is a new plan (D129: plan ids are world-unique): it
 // gets a fresh plan id when identities are stamped, with the genome's plan id as its parent plan
 // id and the genome's generation. No draws. `entropyRate`: the world's (D138), which prices
-// the endowed structure (its entropy-priced capacities).
+// the endowed structure (its entropy-priced capacities). D187: with a program, as if born by the
+// child's path, booked as it is built (endowAsIfBorn); no body (no cells) if it gives no birth.
 Organism spawnOrganismFromGenome(const Genome& genome, std::uint32_t id, float wx, float wz,
                                  float wy, std::size_t storageBytes, std::uint64_t createdAtTick,
                                  float heading, float entropyRate);
+
+// The gen-0 spawn jitter of a body built by its program (D185, D187, 2026-12-04; called by
+// Organism::finalizeSpawn after it has jittered the assembly records' rest lengths, which are the
+// program's build tree, D177): the carried plan takes each jittered tree length on both axon genes
+// of that pair (the GROW's and its twin's), held to 6 decimals (D121); every other bonded pair's
+// two genes take the distance the program then places its cells at (so the bones agree, as the
+// records' straight lines did; measured on that plan's body built at the origin facing north, so
+// the genes do not depend on the spawn site), held; and the body is built again by that plan as if born
+// (assembleOrganismFromGenome) at its first cell's spot and its link frame. Its cells take the new
+// positions and frames, its axons are the new ones (no structure booked yet); every other cell
+// value (stores, genes) is kept. No draws. False if the body carries no program or the plan gives
+// no birth (the body is left as it was).
+bool rejitterProgramBody(Organism& organism);
+// The gen-0 endowment of a body built by its program (D117, D187; called by finalizeSpawn in place
+// of Organism::endowGen0Structure): the structure the as-if-born build of its carried plan books
+// (build::buildAsIfBorn with endowAsIfBorn at `entropyRate`, on a scratch body: what a body spawned
+// from that plan as a file books), added to its cells and axons and to its endowment. No draws.
+// False (nothing booked) if it carries no program, or the scratch build is not this body's cells
+// and axons.
+bool endowProgramBodyAsIfBorn(Organism& organism, float entropyRate);
 
 StemAssemblyPlan extractStemAssemblyPlan(const Organism& organism);
 

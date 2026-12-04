@@ -92,9 +92,14 @@ struct Stage1Params {
   // rate as stage 1 does, with the same bud-off fixture and life-2 schedule; its objectives are
   // the share of the patch eaten, the share of the gap closed (BehaviourScore: eatenShare,
   // approach; Paul 2026-12-02) and the life-2 score, each the worst over rooms x rates.
+  // Stage 3 (D182, reproduction; Stage3.hpp): one reproduction run per room and rate, budding
+  // NOT blocked (blockBudding is not read), the parent fed every tick; objectives the graded
+  // reproductive progress and the parent's homeostasis on the same run.
   int stage = 1;
   PatchParams patch{};                       // stage 2: the food patch (test, distance, radius)
   std::uint64_t behaviourTicks = kTicksPerDay;  // stage 2: the behaviour run's horizon (1 day)
+  std::uint64_t reproTicks = 3ull * kTicksPerDay;    // stage 3: the run's length (3 days)
+  std::uint64_t childHorizonTicks = kTicksPerDay;    // stage 3: the child's horizon (D151; 1 day)
 };
 
 // A rate as it names a column or a file ("0.03"; %g: distinct for the rates a search takes).
@@ -129,10 +134,12 @@ struct Stage1Room {
   RegulationScore life1;  // stage 1 only
   RegulationScore life2;
   BehaviourScore behaviour;  // stage 2 only
+  ReproOutcome repro;        // stage 3 only: the reproduction run's breakdown
+  RegulationScore parent;    // stage 3 only: the parent's homeostasis on that run
   // The laws over both runs (every tick): world ledger drift and cell ledger imbalances.
   std::uint64_t auditBadTicks = 0;
   std::uint64_t ledgerBadCellTicks = 0;
-  std::uint64_t sacByteTicks = 0;  // 0 when the bud-off fixture held
+  std::uint64_t sacByteTicks = 0;  // 0 when the bud-off fixture held (stage 3: not counted)
   std::uint64_t ticks = 0;
 };
 
@@ -148,6 +155,11 @@ struct Stage1Evaluation {
   double approach = 0.0;    // the lowest share of the gap closed over rooms x rates
   std::size_t eatenWorstRoom = 0;
   std::size_t approachWorstRoom = 0;
+  // Stage 3 (D182): the reproductive progress score and the parent's homeostasis.
+  double progress = 0.0;     // the lowest progress score over rooms x rates
+  double homeostasis = 0.0;  // the lowest parent regulation score over rooms x rates
+  std::size_t progressWorstRoom = 0;
+  std::size_t homeostasisWorstRoom = 0;
   std::size_t life1WorstRoom = 0;  // the entry of `rooms` that gave it (the first, on a tie)
   std::size_t life2WorstRoom = 0;
   // The laws, summed over every room and both runs.
@@ -156,7 +168,8 @@ struct Stage1Evaluation {
   std::uint64_t sacByteTicks = 0;
   std::uint64_t ticks = 0;
   double milliseconds = 0.0;  // wall time of the evaluation (every run)
-  // A law broke or the fixture leaked in some run (D130 (5)): the search ranks it last.
+  // A law broke or the fixture leaked in some run (D130 (5)): the search ranks it last. Stage 3
+  // has no fixture (its sac bytes are not counted here).
   bool flagged() const { return auditBadTicks > 0 || ledgerBadCellTicks > 0 || sacByteTicks > 0; }
 };
 
@@ -164,13 +177,14 @@ struct Stage1Evaluation {
 void finishStage1(Stage1Evaluation& e);
 
 // One room at one rate: both runs and both scores. `life1Csv` / `life2Csv`: write the raw
-// per-cell per-tick series there (empty: do not write).
+// per-cell per-tick series there (empty: do not write). Stage 3: the reproduction run, its
+// progress series to `life1Csv` and the parent's cells to `life2Csv`.
 Stage1Room evaluateStage1Room(const Genome& genome, const Stage1Params& params,
                               std::uint64_t roomSeed, float entropyRate,
                               const std::string& life1Csv = {}, const std::string& life2Csv = {});
 // Every room at every rate in turn on this thread. `csvPrefix` non-empty: write
-// <prefix>_room<seed>_e<rate>_life1.csv and _life2.csv for each (entropyRateLabel). Refuses an
-// empty list of rooms or of rates.
+// <prefix>_room<seed>_e<rate>_life1.csv and _life2.csv for each (entropyRateLabel; stage 3:
+// _repro.csv and _parent.csv). Refuses an empty list of rooms or of rates.
 Stage1Evaluation evaluateStage1(const Genome& genome, const Stage1Params& params,
                                 const std::string& csvPrefix = {});
 

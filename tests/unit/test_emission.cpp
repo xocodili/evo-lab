@@ -696,9 +696,9 @@ TEST_CASE("emission 6: an open axon bleeds at its tip: its length's hop loss and
   const float reach = 2.0f * evolab::nominalBoneLength(kCell);
   evolab::AxonGenes genes = evolab::axonGenesAtSeed();
   genes.boneRestLength = reach;
-  genes.boneAngle = 3.14159265f / 2.0f;  // east
   genes.srcSocket = 2;
   evolab::NeuralAxon axon = evolab::buildAxon(genes, 1, 0);
+  axon.boneAngle = 3.14159265f / 2.0f;  // east (its socket 2 of 8; D185: no angle gene)
   const evolab::AxonGrowthResult grown = evolab::growAxon(o, axon, kCell);
   REQUIRE(grown.outcome == evolab::AxonGrowthOutcome::Nothing);
   // Open at its far end, as the factory leaves a loose axon (assembleOrganismFromGenome).

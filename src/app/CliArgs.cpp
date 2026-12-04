@@ -181,6 +181,12 @@ CliArgs parseCliArgs(int argc, char** argv) {
         throw std::runtime_error("Missing value for --save-gen0-genome");
       }
       args.saveGen0GenomePath = argv[++i];
+    } else if (arg == "--convert-genome") {
+      if (i + 2 >= argc) {
+        throw std::runtime_error("--convert-genome needs IN and OUT");
+      }
+      args.convertGenomeIn = argv[++i];
+      args.convertGenomeOut = argv[++i];
     } else if (arg == "--render-debug") {
       args.renderDebug = true;
     } else {
@@ -212,9 +218,11 @@ void printHelp() {
             << "  --debug MS           Session debug log interval (evo-lab.session.log)\n"
             << "  --feedbag            Feedbag harness: keep food at the first camper's mouth\n"
             << "  --render-debug       Billboards-only campers; cap energon draw for clarity\n"
-            << "  --genome PATH        Headless: seed every organism from this genome file\n"
+            << "  --genome PATH        Seed every organism from this genome file\n"
             << "  --save-genomes DIR   Headless: at the end, save every live organism's genome\n"
             << "  --save-gen0-genome P Write the gen-0 kite's genome (spawn seed --seed) and exit\n"
+            << "  --convert-genome IN OUT  Convert a legacy /2 or /3 genome file to /4 by the\n"
+            << "                       general rule (D183) and exit\n"
             << "  --exit               Exit after headless run (for smoke tests)\n"
             << "  --version            Print version and exit\n"
             << "  --help               Show this help\n\n"

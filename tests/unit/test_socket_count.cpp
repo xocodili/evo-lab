@@ -11,6 +11,8 @@
 //
 // Rules as built: Genome.cpp (applySocketCountErrors and the comment above it), LocalFrames.hpp.
 
+#include "support/BudProgram.hpp"
+#include "sim/BuildProgram.hpp"
 #include "harness/FeedbagHarness.hpp"
 #include "sim/Capacities.hpp"
 #include "sim/NeuronSignal.hpp"
@@ -350,6 +352,8 @@ TEST_CASE("sockets 2: duplication, insertion and deletion of a socket: each at t
     long duplications = 0;
     long insertions = 0;
     long undeletable = 0;  // per copy: socket 0 of each cell and every held socket
+    int builtChanged = 0;   // copies with a changed socket list built as if born (D188)
+    int unbornChanged = 0;  // and not born
     for (const evolab::LocusGenes& l : germ.loci) {
       for (std::size_t k = 0; k < l.socketTypes.size(); ++k) {
         undeletable += k == 0 || occupied(germ, l.locusId, static_cast<std::uint8_t>(k)) ? 1 : 0;
@@ -382,13 +386,37 @@ TEST_CASE("sockets 2: duplication, insertion and deletion of a socket: each at t
         grown += static_cast<long>(l.socketTypes.size()) - 8;
       }
       CHECK(grown == report.socketsDuplicated + report.socketsInserted - report.socketsDeleted);
-      // Socket 0 never moves: every cell keeps its attachment bond in socket 0 (A, P and C hang
-      // off M or A; the genome's own frames say which), and every bond still sits on a junction.
-      for (const evolab::LocusFrame& f : evolab::genomeFrames(g)) {
-        if (f.parentId != 0) {
-          CHECK(socketAt(g, f.locusId, f.parentId) == 0);
+      // D188 (Paul 2026-12-04): a socket-count change that moves where the program's relative
+      // pointer turns land is the mutation's effect ("a failure of geometry", like a GROW with no
+      // room). So the program then grows and wires by each cell's new count, whatever body that
+      // makes: every growth of its dry run is on a socket of its parent's new count, and the body
+      // it builds as if born (when it is born) has every axon end in a socket of its cell's new
+      // count, each bone radially out of its source socket at 360/n (D100, D185). (Until D188 this
+      // asserted that every cell kept its attachment bond in socket 0, the old body.)
+      for (const evolab::ProgramGrowth& growth : evolab::programGrowths(g)) {
+        if (growth.parentId != 0) {
+          CHECK(growth.parentSocket < genes(g, growth.parentId)->socketTypes.size());
         }
       }
+      if (!report.socketListsChanged.empty() && builtChanged + unbornChanged < 400) {
+        evolab::Organism body;
+        if (evolab::build::buildAsIfBorn(body, g, 0.0f, 0.0f, 0.0f, false, 0.0f).built) {
+          ++builtChanged;
+          for (const evolab::NeuralAxon& a : body.neuralAxons) {
+            const evolab::SkeletonNode* src = body.findNode(a.srcNodeId);
+            REQUIRE(src != nullptr);
+            CHECK(src->socketTypes.size() == genes(g, src->id)->socketTypes.size());
+            CHECK(a.srcSocket < evolab::socketCount(*src));
+            CHECK(a.boneAngle == evolab::radialBoneTurn(a.srcSocket, evolab::socketCount(*src)));
+            if (const evolab::SkeletonNode* dst = body.findNode(a.dstNodeId)) {
+              CHECK(a.dstSocket < evolab::socketCount(*dst));
+            }
+          }
+        } else {
+          ++unbornChanged;
+        }
+      }
+      // Every bond still sits on a junction.
       for (const evolab::AxonGenes& a : g.axons) {
         CHECK(evolab::genomeLocusGenes(g, a.srcLocusId)->socketTypes[a.srcSocket] ==
               SocketType::Junction);
@@ -396,7 +424,10 @@ TEST_CASE("sockets 2: duplication, insertion and deletion of a socket: each at t
     }
     std::cout << "[sockets 2] " << kCopies << " copies of the 40 sockets: events " << events << "/"
               << trials << ", deletions " << deletions << " (lost " << lost
-              << "), duplications " << duplications << ", insertions " << insertions << '\n';
+              << "), duplications " << duplications << ", insertions " << insertions
+              << "; changed copies built as if born " << builtChanged << ", not born "
+              << unbornChanged << '\n';
+    CHECK(builtChanged > 0);
     CHECK(binomialOk(events, trials, s));
     CHECK(binomialOk(deletions, events, 0.50));
     CHECK(binomialOk(duplications, events, 0.35));
@@ -625,7 +656,7 @@ Gestation gestate(const evolab::Organism& parent, const Genome& genome, std::uin
   while (!evolab::budPlanComplete(out.mother.buds.front())) {
     out.mother.findNode(placentaId)->store.assign(2000000, evolab::kNeuronConfidenceNeutral);
     bool blocked = false;
-    if (!evolab::tryBuildStep(out.mother, 0, evolab::kEntropyRate, rng, &blocked)) {
+    if (!evolab::testsupport::growNextBudCell(out.mother, 0, evolab::kEntropyRate, rng, &blocked)) {
       out.blocked = blocked;
       break;
     }
@@ -936,7 +967,7 @@ TEST_CASE("sockets 7: 2,000 gen-0 bud copies: how many children have a socket co
     bool blocked = false;
     while (!evolab::budPlanComplete(m.buds.front())) {
       m.findNode(placentaId)->store.assign(2000000, evolab::kNeuronConfidenceNeutral);
-      if (!evolab::tryBuildStep(m, 0, evolab::kEntropyRate, rng, &blocked)) {
+      if (!evolab::testsupport::growNextBudCell(m, 0, evolab::kEntropyRate, rng, &blocked)) {
         break;
       }
     }

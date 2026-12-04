@@ -1,0 +1,457 @@
+{
+  "format": "evolab.genome/3",
+  "note": "stage-1 search front, generation 32, individual 1295: life1 0.993068811, life2 0.793425967",
+  "loci": [
+    {
+      "id": 1,
+      "type": "mouth",
+      "assembly": {
+        "sockets": "VVVJJJVV"
+      },
+      "component": {
+        "activationBias": 0.996611,
+        "tasteRadiusFactor": 1.191463,
+        "senseConeDirection": -0.003392,
+        "senseConeHalfAngle": 0.782522,
+        "senseConeRangeFactor": 1.384719,
+        "startingStore": 30.000000,
+        "biteBytes": 26.704445,
+        "cellGraceGene": 3.848044,
+        "selfWeight": 0.000213,
+        "senseThresholds": [33, 45, 32, 32, 32],
+        "energyRegister": [
+          {"pattern": [59, 0, 0, 0, 55, 63, 63, 0, 0], "care": [63, 0, 0, 0, 31, 63, 63, 0, 0], "drive": [0, 0, 0, 45, 23, 16, 0, 1], "emission": [6.320632, 14.646996, 1.000000]}
+        ]
+      }
+    },
+    {
+      "id": 2,
+      "type": "actuator",
+      "assembly": {
+        "sockets": "JJVVFVVJ"
+      },
+      "component": {
+        "activationBias": 0.430806,
+        "tasteRadiusFactor": 0.680514,
+        "senseConeDirection": 0.029775,
+        "senseConeHalfAngle": 0.785253,
+        "senseConeRangeFactor": 1.417378,
+        "startingStore": 15.000000,
+        "biteBytes": 32.546658,
+        "cellGraceGene": 3.597579,
+        "selfWeight": 0.013821,
+        "senseThresholds": [36, 34, 32, 32, 32],
+        "energyRegister": [
+          {"pattern": [63, 63, 59, 0, 0, 0, 0, 0, 47], "care": [31, 63, 63, 0, 0, 0, 0, 0, 31], "drive": [2, 63, 0, 4, 2, 5, 7, 1], "emission": [1.000000, 1.000000, 1.701343]}
+        ]
+      }
+    },
+    {
+      "id": 3,
+      "type": "perceptor",
+      "assembly": {
+        "sockets": "JVVVVVJJ"
+      },
+      "component": {
+        "activationBias": 0.961955,
+        "tasteRadiusFactor": 0.719509,
+        "senseConeDirection": -2.856701,
+        "senseConeHalfAngle": 0.774330,
+        "senseConeRangeFactor": 0.994825,
+        "startingStore": 15.000000,
+        "biteBytes": 32.375767,
+        "cellGraceGene": 2.641352,
+        "selfWeight": -0.109884,
+        "senseThresholds": [28, 30, 37, 33, 33],
+        "energyRegister": [
+          {"pattern": [55, 55, 0, 0, 0, 0, 0, 63, 62], "care": [63, 61, 0, 0, 0, 0, 0, 61, 31], "drive": [0, 0, 0, 0, 0, 0, 1, 57], "emission": [9.769372, 1.958994, 5.514493]}
+        ]
+      }
+    },
+    {
+      "id": 4,
+      "type": "computer",
+      "assembly": {
+        "sockets": "JJJVVBVV"
+      },
+      "component": {
+        "activationBias": 0.525932,
+        "tasteRadiusFactor": 0.606353,
+        "senseConeDirection": 1.978119,
+        "senseConeHalfAngle": 0.803476,
+        "senseConeRangeFactor": 1.386814,
+        "startingStore": 172738.000000,
+        "biteBytes": 32.461166,
+        "cellGraceGene": 3.139553,
+        "selfWeight": 0.233431,
+        "senseThresholds": [24, 32, 28, 32, 32],
+        "energyRegister": [
+          {"pattern": [63, 4, 0, 0, 0, 0, 0, 0, 0], "care": [63, 59, 63, 31, 0, 0, 0, 0, 0], "drive": [62, 58, 63, 0, 0, 0, 0, 0], "emission": [1.583132, 1.283839, 12.915385]},
+          {"pattern": [63, 63, 55, 61, 0, 0, 0, 0, 0], "care": [63, 63, 63, 63, 0, 0, 0, 0, 0], "drive": [0, 0, 0, 1, 7, 0, 3, 0], "emission": [12.842241, 20.322727, 1.107957]}
+        ]
+      }
+    }
+  ],
+  "axons": [
+    {
+      "src": 1,
+      "dst": 2,
+      "assembly": {
+        "srcSocket": 4,
+        "dstSocket": 0,
+        "boneRestLength": 1.738897,
+        "boneAngle": 3.141592,
+        "boneMuscle": true
+      },
+      "component": {
+        "believeWeightGene": 0.143882,
+        "believeLearnRate": 0.010230,
+        "ruleA": 1.044544,
+        "ruleB": 0.133504,
+        "ruleC": -0.153706,
+        "ruleD": 0.032564,
+        "feedWeightGene": 0.418667,
+        "feedLearnRate": 0.014373,
+        "upkeepGraceGene": 3.529176
+      }
+    },
+    {
+      "src": 1,
+      "dst": 3,
+      "assembly": {
+        "srcSocket": 5,
+        "dstSocket": 6,
+        "boneRestLength": 1.237704,
+        "boneAngle": -2.356195,
+        "boneMuscle": true
+      },
+      "component": {
+        "believeWeightGene": 0.013642,
+        "believeLearnRate": 0.010028,
+        "ruleA": 1.181864,
+        "ruleB": -0.037862,
+        "ruleC": -0.034223,
+        "ruleD": -0.065447,
+        "feedWeightGene": 0.517422,
+        "feedLearnRate": 0.128703,
+        "upkeepGraceGene": 2.850531
+      }
+    },
+    {
+      "src": 1,
+      "dst": 4,
+      "assembly": {
+        "srcSocket": 3,
+        "dstSocket": 2,
+        "boneRestLength": 1.271100,
+        "boneAngle": 2.356195,
+        "boneMuscle": true
+      },
+      "component": {
+        "believeWeightGene": -0.227443,
+        "believeLearnRate": 0.009360,
+        "ruleA": 0.931950,
+        "ruleB": -0.112315,
+        "ruleC": -0.455109,
+        "ruleD": -0.051618,
+        "feedWeightGene": 0.322810,
+        "feedLearnRate": 0.050446,
+        "upkeepGraceGene": 2.808796
+      }
+    },
+    {
+      "src": 2,
+      "dst": 1,
+      "assembly": {
+        "srcSocket": 0,
+        "dstSocket": 4,
+        "boneRestLength": 1.738897,
+        "boneAngle": -0.000000,
+        "boneMuscle": true
+      },
+      "component": {
+        "believeWeightGene": -0.328368,
+        "believeLearnRate": 0.009069,
+        "ruleA": 0.815647,
+        "ruleB": -0.005642,
+        "ruleC": 0.131287,
+        "ruleD": -0.134835,
+        "feedWeightGene": 0.355357,
+        "feedLearnRate": 0.099466,
+        "upkeepGraceGene": 1.959272
+      }
+    },
+    {
+      "src": 2,
+      "dst": 3,
+      "assembly": {
+        "srcSocket": 7,
+        "dstSocket": 0,
+        "boneRestLength": 1.229612,
+        "boneAngle": -0.792001,
+        "boneMuscle": true
+      },
+      "component": {
+        "believeWeightGene": 0.101984,
+        "believeLearnRate": 0.007832,
+        "ruleA": 1.009787,
+        "ruleB": -0.149256,
+        "ruleC": -0.121826,
+        "ruleD": -0.090513,
+        "feedWeightGene": 0.174437,
+        "feedLearnRate": 0.022166,
+        "upkeepGraceGene": 4.622162
+      }
+    },
+    {
+      "src": 2,
+      "dst": 4,
+      "assembly": {
+        "srcSocket": 1,
+        "dstSocket": 0,
+        "boneRestLength": 1.230285,
+        "boneAngle": 0.819148,
+        "boneMuscle": true
+      },
+      "component": {
+        "believeWeightGene": 0.126783,
+        "believeLearnRate": 0.009550,
+        "ruleA": 1.066029,
+        "ruleB": -0.151168,
+        "ruleC": -0.078803,
+        "ruleD": 0.099379,
+        "feedWeightGene": 0.367948,
+        "feedLearnRate": 0.003609,
+        "upkeepGraceGene": 3.108496
+      }
+    },
+    {
+      "src": 3,
+      "dst": 1,
+      "assembly": {
+        "srcSocket": 6,
+        "dstSocket": 5,
+        "boneRestLength": 1.237704,
+        "boneAngle": -1.570797,
+        "boneMuscle": true
+      },
+      "component": {
+        "believeWeightGene": -0.111945,
+        "believeLearnRate": 0.014180,
+        "ruleA": 0.981638,
+        "ruleB": 0.097440,
+        "ruleC": 0.005299,
+        "ruleD": -0.000917,
+        "feedWeightGene": 0.227174,
+        "feedLearnRate": 0.059301,
+        "upkeepGraceGene": 3.488163
+      }
+    },
+    {
+      "src": 3,
+      "dst": 2,
+      "assembly": {
+        "srcSocket": 0,
+        "dstSocket": 7,
+        "boneRestLength": 1.229612,
+        "boneAngle": -0.006604,
+        "boneMuscle": true
+      },
+      "component": {
+        "believeWeightGene": 0.273700,
+        "believeLearnRate": 0.005044,
+        "ruleA": 0.853884,
+        "ruleB": 0.040895,
+        "ruleC": -0.132465,
+        "ruleD": 0.025506,
+        "feedWeightGene": 0.401900,
+        "feedLearnRate": 0.010926,
+        "upkeepGraceGene": 2.862044
+      }
+    },
+    {
+      "src": 3,
+      "dst": 4,
+      "assembly": {
+        "srcSocket": 7,
+        "dstSocket": 1,
+        "boneRestLength": 1.774149,
+        "boneAngle": -0.772088,
+        "boneMuscle": true
+      },
+      "component": {
+        "believeWeightGene": 0.037643,
+        "believeLearnRate": 0.007713,
+        "ruleA": 1.081435,
+        "ruleB": 0.160109,
+        "ruleC": -0.029619,
+        "ruleD": -0.015607,
+        "feedWeightGene": 0.383078,
+        "feedLearnRate": 0.037517,
+        "upkeepGraceGene": 2.712135
+      }
+    },
+    {
+      "src": 4,
+      "dst": 1,
+      "assembly": {
+        "srcSocket": 2,
+        "dstSocket": 3,
+        "boneRestLength": 1.271100,
+        "boneAngle": 1.570797,
+        "boneMuscle": true
+      },
+      "component": {
+        "believeWeightGene": -0.012376,
+        "believeLearnRate": 0.010383,
+        "ruleA": 0.950628,
+        "ruleB": 0.084485,
+        "ruleC": -0.071661,
+        "ruleD": -0.156819,
+        "feedWeightGene": 0.305722,
+        "feedLearnRate": 0.043386,
+        "upkeepGraceGene": 3.095940
+      }
+    },
+    {
+      "src": 4,
+      "dst": 2,
+      "assembly": {
+        "srcSocket": 0,
+        "dstSocket": 1,
+        "boneRestLength": 1.230285,
+        "boneAngle": 0.033750,
+        "boneMuscle": true
+      },
+      "component": {
+        "believeWeightGene": 0.020680,
+        "believeLearnRate": 0.009533,
+        "ruleA": 0.897317,
+        "ruleB": 0.052796,
+        "ruleC": -0.078238,
+        "ruleD": 0.116708,
+        "feedWeightGene": 0.192439,
+        "feedLearnRate": 0.035435,
+        "upkeepGraceGene": 4.138817
+      }
+    },
+    {
+      "src": 4,
+      "dst": 3,
+      "assembly": {
+        "srcSocket": 1,
+        "dstSocket": 7,
+        "boneRestLength": 1.774149,
+        "boneAngle": 0.798709,
+        "boneMuscle": true
+      },
+      "component": {
+        "believeWeightGene": 0.336822,
+        "believeLearnRate": 0.009366,
+        "ruleA": 0.534465,
+        "ruleB": 0.133801,
+        "ruleC": 0.000663,
+        "ruleD": 0.151447,
+        "feedWeightGene": 0.409342,
+        "feedLearnRate": 0.040342,
+        "upkeepGraceGene": 2.182701
+      }
+    }
+  ],
+  "organism": {
+    "peripheralStoreCapFactor": 0.999733,
+    "hubStoreCapFactor": 0.953014,
+    "tumbleRateFactor": 0.985083,
+    "tumbleTurnFactor": 0.975621,
+    "tumbleChiralityBias": -0.000319,
+    "perceptorLightWeight": 0.500276,
+    "eligibilityTicks": 25.010511,
+    "forgetTicks": 1871.036621,
+    "handedness": "right"
+  },
+  "fruiting": {
+    "buildOrder": [1, 2, 3, 4],
+    "cord": {
+      "restLength": 1.260000,
+      "exitSocket": 0,
+      "axon": {
+        "src": null,
+        "dst": null,
+        "assembly": {
+          "srcSocket": null,
+          "dstSocket": null,
+          "boneRestLength": 1.260000,
+          "boneAngle": 0.000000,
+          "boneMuscle": false
+        },
+        "component": {
+          "believeWeightGene": 0.000000,
+          "believeLearnRate": 0.010000,
+          "ruleA": 1.000000,
+          "ruleB": 0.000000,
+          "ruleC": 0.000000,
+          "ruleD": 0.000000,
+          "feedWeightGene": 0.330000,
+          "feedLearnRate": 0.050000,
+          "upkeepGraceGene": 3.000000
+        }
+      }
+    },
+    "placenta": {
+      "storeCapacity": 345600.000000,
+      "cell": {
+        "id": null,
+        "assembly": {
+          "sockets": "JVVVJVVV"
+        },
+        "component": {
+          "activationBias": 0.500000,
+          "tasteRadiusFactor": 0.700000,
+          "senseConeDirection": 0.000000,
+          "senseConeHalfAngle": 0.785398,
+          "senseConeRangeFactor": 1.400000,
+          "startingStore": -1.000000,
+          "biteBytes": 32.000000,
+          "cellGraceGene": 3.000000,
+          "selfWeight": 0.000000,
+          "senseThresholds": [32, 32, 32, 32, 32],
+          "energyRegister": [
+            {"pattern": [63, 0, 0, 0, 0, 0, 0, 0, 0], "care": [63, 63, 63, 63, 63, 63, 63, 63, 63], "drive": [0, 0, 0, 0, 63, 0, 0, 0], "emission": [1.000000, 1.000000, 1.000000]},
+            {"pattern": [63, 63, 63, 63, 63, 63, 63, 63, 63], "care": [63, 63, 63, 63, 63, 63, 63, 63, 63], "drive": [0, 0, 0, 0, 0, 0, 0, 0], "emission": [1.000000, 1.000000, 1.000000]}
+          ]
+        }
+      },
+      "feedAxon": {
+        "src": null,
+        "dst": null,
+        "assembly": {
+          "srcSocket": 4,
+          "dstSocket": null,
+          "boneRestLength": 1.260000,
+          "boneAngle": 0.000000,
+          "boneMuscle": false
+        },
+        "component": {
+          "believeWeightGene": 0.000000,
+          "believeLearnRate": 0.010000,
+          "ruleA": 1.000000,
+          "ruleB": 0.000000,
+          "ruleC": 0.000000,
+          "ruleD": 0.000000,
+          "feedWeightGene": 0.330000,
+          "feedLearnRate": 0.050000,
+          "upkeepGraceGene": 3.000000
+        }
+      }
+    }
+  },
+  "assemblyRecords": {
+    "binds": [],
+    "chains": []
+  },
+  "lineage": {
+    "generation": 0,
+    "planId": 0,
+    "parentPlanId": 0
+  }
+}

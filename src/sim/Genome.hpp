@@ -255,7 +255,7 @@ struct LocusGenes {
   // Passive taste radius in cell sizes (D42, 2026-11-25); copied with multiplicative jitter.
   float tasteRadiusFactor = kStemTasteRadiusSeedFactor;
   // Sense cone (D94): direction (radians, a signed turn from the cell's socket 0, counted in its
-  // hand: its local frame, D98, LocalFrames.hpp; additive jitter, like boneAngle), half-angle (radians, multiplicative jitter, kept in [0, pi]) and
+  // hand: its local frame, D98, LocalFrames.hpp; additive jitter), half-angle (radians, multiplicative jitter, kept in [0, pi]) and
   // range (cell sizes, multiplicative jitter, >= 0).
   float senseConeDirection = 0.0f;
   float senseConeHalfAngle = kPerceptorFocusHalfAngle;
@@ -332,11 +332,13 @@ struct AxonGenes {
   // axons built without genes. Copied with multiplicative jitter, drawn after every other draw
   // of the copy.
   float upkeepGraceGene = 1.0f;
-  // Bone genes. Rest length (world units); direction src -> dst at the source cell, as a turn
-  // from the source's socket 0 counted in its hand (its local frame, D98, LocalFrames.hpp);
-  // whether the joint follows the fibre bundle. Seeds: the gen-0 bones (AxonBones.hpp).
+  // Bone genes. Rest length (world units, its planned length; a WIRE's reach); whether the joint
+  // follows the fibre bundle. Seeds: the gen-0 bones (AxonBones.hpp). No direction gene (D185,
+  // Paul 2026-12-04: a bone grows radially outward from its socket, perpendicular to the
+  // membrane): every bone runs along its source socket's direction (radialBoneTurn). Until D185 a
+  // bone-angle gene (a turn from the source's socket 0) was carried, jittered and saved, but no
+  // build since the program (D177) laid a bone at it.
   float boneRestLength = nominalBoneLength(kWorldCellSize);
-  float boneAngle = 0.0f;
   bool boneMuscle = false;
   // The socket each end sits in on its cell, in that cell's own count (D98;
   // 0..that cell's socket count - 1; kNoSocket = not seated).
@@ -433,6 +435,103 @@ struct PlanLineage {
   std::uint64_t parentPlanId = 0;  // 0: none (gen-0)
 };
 
+// --- The build program (D173, D177; Paul 2026-12-04) ------------------------------------------
+// The build plan is a parts library plus a program (design claude/design/developmental-genome-v1.md
+// v2; the interpreter is src/sim/BuildProgram.hpp). The program's data types live here because
+// the Genome holds the program; the machine that runs it is BuildProgram's.
+//
+// The parts library is the Genome's own records, by index:
+//   - cell recipe i < loci.size(): locus loci[i] (today's per-locus genes); recipe loci.size():
+//     the placenta's cell (fruiting.placenta.cell; never grown by the program: D146). A cell
+//     recipe's planned bone length at socket s (length[@]) is the rest length of its first
+//     outbound axon gene seated at s (recipePlannedLengths); no gene there: none planned. So a
+//     planned length is an axon gene's bone length and copies exactly as it does today.
+//   - axon recipe j < axons.size(): axon gene axons[j] (today's axon genes; its ends are the old
+//     builder's and are ignored by the program); recipe axons.size(): the placenta's feed axon.
+// Recipe names (for files and reports; not stored): cells by kind ("mouth", "actuator", ...; a
+// second of a kind "#2", ...), "placenta"; axons "kite" (recipe 0; a historical name only: the
+// kite program that wired with it is deleted, D183), "axon#2" .. "axon#n", "feed".
+//
+// The build tree is the program's (D177): each locus hangs off the cell the head stood on when the
+// program first grew it (programGrowths). It is no longer guessed from bone lengths when the
+// genome carries a program (chooseBuildAttach); a genome with no program (a body read by
+// extractGenome, a test genome) still uses the guess.
+namespace build {
+
+enum class Op : std::uint8_t {
+  // The 17 operations of design section 4, and RX (added 2026-12-04).
+  Ptr,    // PTR k: turn the pointer by k sockets (wraps by the cursor cell's socket count)
+  To,     // TO: step across the pointer socket to the cell bonded there (fizzles if none)
+  Back,   // BACK: step to the cell the cursor grew from (across its socket 0; fizzles if none)
+  Grow,   // GROW r, a
+  Wire,   // WIRE a
+  Bit,    // BIT b        (test)
+  Is,     // IS t         (test)
+  Has,    // HAS [a]      (test; a: the axon recipe whose reach is looked along, default 0)
+  Kind,   // KIND k       (test)
+  Ge,     // GE g, v      (test)
+  Do,     // DO: execute the next instruction only if the flag is set
+  Jmp,    // JMP t
+  JmpIf,  // JMP? t
+  Set,    // SET g, v
+  Add,    // ADD g, d
+  Loop,   // LOOP n {
+  Birth,  // BIRTH
+  Rx,     // RX b (test): bit b of the signal arriving at the pointer socket
+  // Structure (instructions of the program, executed like the others).
+  Label,    // LABEL t (a no-op when executed)
+  LoopEnd,  // } closing the innermost open LOOP
+};
+inline constexpr int kOpCount = static_cast<int>(Op::LoopEnd) + 1;
+
+enum class TestMode : std::uint8_t { If, And, Or };
+inline constexpr int kTestModeCount = 3;
+
+// A gene of the cursor cell, addressed from where the head stands (design section 3).
+enum class GeneKind : std::uint8_t { Type, Length, Drive, Threshold };
+inline constexpr int kGeneKindCount = 4;
+struct GenePath {
+  GeneKind kind = GeneKind::Type;
+  int offset = 0;  // socket offset from the pointer (@ + offset), for type, length, drive
+  int index = 0;   // drive: template t (from the top of the stack, templates[0]); threshold: sense bit
+};
+
+struct Instruction {
+  Op op = Op::Label;
+  int a = 0;        // PTR k; GROW r; WIRE a; HAS a; BIT b; IS t; KIND k; LOOP n; LABEL / JMP t
+  int b = 0;        // GROW a
+  float value = 0;  // SET v; ADD d; GE v
+  GenePath gene;    // SET, ADD, GE
+  TestMode mode = TestMode::If;
+  bool invert = false;  // NOT
+  int line = 0;         // the design's line number (Appendix A), for reports only (not a gene)
+};
+
+using Program = std::vector<Instruction>;
+
+// Which fields an operation reads (the rest are held at their defaults: canonicalInstruction).
+bool opIsTest(Op op);
+bool opUsesA(Op op);
+bool opUsesB(Op op);
+bool opUsesGene(Op op);  // gene and value
+bool opIsLabelled(Op op);  // LABEL, JMP, JMP?: `a` is a 4-bit template
+// The instruction with every field its operation does not read reset to its default, a label
+// template masked to 4 bits (`line` kept). Every program a genome holds is canonical.
+Instruction canonicalInstruction(Instruction in);
+// Field-for-field equality, reals compared bit for bit (`line` included).
+bool sameInstruction(const Instruction& x, const Instruction& y);
+bool sameProgram(const Program& x, const Program& y);
+
+inline constexpr int kLabelTemplateBits = 4;
+inline constexpr int kLabelTemplateMask = (1 << kLabelTemplateBits) - 1;
+// The template a LABEL must carry for JMP t to land on it (its complement).
+inline constexpr int complementTemplate(int t) { return ~t & kLabelTemplateMask; }
+// The jump's landing (Tierra, Ray 1991): the index of the nearest LABEL carrying the complement of
+// `templ`, searching outward from `from` (forward first at equal distance), or -1 (fizzles).
+int findLabel(const Program& program, int from, int templ);
+
+}  // namespace build
+
 struct Genome {
   StemAssemblyPlan morphology;
   std::vector<LocusGenes> loci;  // same order as morphology.loci
@@ -440,7 +539,57 @@ struct Genome {
   OrganismGenes organism;
   FruitingGenes fruiting;
   PlanLineage lineage;
+  // The build program (D173): run by the builder head during gestation (BuildProgram.hpp). Empty:
+  // a genome with no program (built by the old builder alone; its tree guessed).
+  build::Program program;
 };
+
+// --- Recipes and the program's build tree (D173, D177) --------------------------------------
+std::size_t cellRecipeCount(const Genome& genome);  // loci + the placenta's cell
+std::size_t axonRecipeCount(const Genome& genome);  // axon genes + the feed axon
+std::size_t placentaRecipeIndex(const Genome& genome);  // == loci.size()
+std::size_t feedRecipeIndex(const Genome& genome);      // == axons.size()
+std::string cellRecipeName(const Genome& genome, std::size_t recipe);
+std::string axonRecipeName(const Genome& genome, std::size_t recipe);
+int cellRecipeByName(const Genome& genome, const std::string& name);  // -1 if none
+int axonRecipeByName(const Genome& genome, const std::string& name);  // -1 if none
+// A cell recipe's planned bone length per socket (its own count; < 0: none planned): the rest
+// length of its first outbound axon gene (a capped one, not to itself) on each socket; the
+// placenta's: the feed length (placentaFeedLength) at the plan's feed socket.
+std::vector<float> recipePlannedLengths(const Genome& genome, std::size_t recipe);
+// The axon genes of an axon recipe (its ends cleared: srcLocusId, dstLocusId 0, sockets
+// kNoSocket); the feed recipe's reach is the feed length and it is never a muscle.
+AxonGenes axonRecipeGenes(const Genome& genome, std::size_t recipe);
+
+// The program's build tree (D177): a dry run of the head over the plan (no geometry, no store),
+// recording, for each locus the program grows, the cell the head stood on when it first grew it
+// (0: the placenta) and that cell's socket. The dry run starts on the placenta, pointer on its
+// cord (socket 0), and executes the program as the machine does with these readings of what only
+// a body would know: one cell per locus (a second GROW of a grown recipe, or of the placenta,
+// fizzles); GROW needs the pointer socket free and a length planned there; WIRE bonds where the
+// plan has an axon gene with an end on the pointer socket to a grown cell (else it stays loose);
+// HAS is true where WIRE would bond; TO and BACK follow the bonds made; BIT and RX read nothing
+// (a bud's signals are not known before it lives: false); IS, KIND and GE read the recipe genes
+// as SET and ADD leave them. It stops at BIRTH, off the end, when every locus is grown, or when
+// the head's state and the body's discrete state repeat (lengths are not part of that state: a
+// loop that only lengthens bones stops there). No draws.
+struct ProgramGrowth {
+  std::uint32_t locusId = 0;
+  std::uint32_t parentId = 0;  // 0: the placenta
+  std::uint8_t parentSocket = kNoSocket;
+};
+std::vector<ProgramGrowth> programGrowths(const Genome& genome);
+// D181: each locus's settable genes as the program leaves them at BIRTH: the same dry run, as if
+// born (D187: BIT fill and RX fill read true, as BuildMachine::setAsIfBorn reads them; every other
+// signal false), run on past the growth to BIRTH, SET and ADD applied to the cells it grew. Empty
+// when the run never reaches BIRTH (off the end, or the state repeats). No draws.
+struct ProgramCellValues {
+  std::uint32_t locusId = 0;
+  SocketTypes types;
+  std::vector<SocketLevels> drives;  // per template
+  SenseThresholds thresholds{};
+};
+std::vector<ProgramCellValues> programBirthValues(const Genome& genome);
 
 // Entropy of the copy: the world's rates (worldCopyRates, D138); tests may pass zero (no
 // entropy). No default: a copy's rates are always given (a world's, or a test's).
@@ -448,8 +597,11 @@ struct GenomeCopyRates {
   GenomeCopyRates(float jitterRate, float structuralRate)
       : jitter(jitterRate), structural(structuralRate) {}
   float jitter;      // multiplicative ±rate; additive ±rate for signed genes
-  // Per record: duplication / deletion / insertion. Per copy: one transposition of two adjacent
-  // build steps, and one shift of the cord's exit socket.
+  // The structural rate: per 64-instruction block of the program, its one trial, and in a breached
+  // block per instruction its point change or duplication / deletion / insertion (D184); per template, per socket and per socket count of the recipes; one
+  // handedness flip and one shift of the cord's exit socket per copy. Since D180 (2026-12-04) it no
+  // longer duplicates, deletes or inserts loci or axon genes, reverses axons, transposes build
+  // steps or migrates bonds: structure comes from the program mutating.
   float structural;
 };
 // A copy's rates in a world of entropy rate `entropyRate`: jitter chaosJitterRate, structural
@@ -476,7 +628,7 @@ void normaliseSocketTypes(Genome& genome);
 // cellGraceGene, selfWeight, and per register template its emission values (its pattern and care
 // bits, its drives and the sense thresholds are integer genes, D116, D165); per axon gene (the loci's, the cord's, the placenta's feed axon) believeWeightGene,
 // believeLearnRate, ruleA..ruleD, feedWeightGene, feedLearnRate, upkeepGraceGene,
-// boneRestLength, boneAngle; the organism genes
+// boneRestLength; the organism genes
 // peripheralStoreCapFactor, hubStoreCapFactor, tumbleRateFactor, tumbleTurnFactor,
 // tumbleChiralityBias, perceptorLightWeight, eligibilityTicks, forgetTicks; the fruiting genes
 // cord.restLength and placenta.storeCapacity; the legacy assembly records' restLength and
@@ -513,7 +665,17 @@ std::uint8_t flipBits(std::uint8_t bits, float rate, Rng& rng);
 // attached), the capped axons among them (each with its bone), every open axon of one of them with
 // a free tip as an unended axon gene (D102: dst 0), and the organism genes. Learned state, stores
 // and positions are not part of it.
-Genome extractGenome(const Organism& organism, const std::vector<std::uint32_t>& exclude = {});
+// D181 (Paul 2026-12-04): a body built by its plan's program lives on the values the program's
+// setters laid in (its adult values), while the plan's recipes hold the values it was built on (its
+// gestation values). When the plan's program is read with the genome (below), a settable gene of a
+// cell (a socket type, a drive, a sense threshold) that holds exactly the value the program leaves
+// there at BIRTH (programBirthValues) is read back as the plan's recipe value: the build's inverse,
+// so a body built from a genome and unchanged since reads back as that genome. Any other value is
+// the body's. SetterRead::Body reads every value as the body holds it (gen-0's plan, read off its
+// seeded body, whose seeds are its adult values: finalizeSpawn).
+enum class SetterRead : std::uint8_t { Recipe, Body };
+Genome extractGenome(const Organism& organism, const std::vector<std::uint32_t>& exclude = {},
+                     SetterRead read = SetterRead::Recipe);
 
 // --- Copy with entropy ----------------------------------------------------------------------
 // Where the factory's placenta will sit relative to the child's plan, when known (natural births:
@@ -555,10 +717,24 @@ struct GenomeCopyReport {
   // and of those, the attachment bonds whose limb swung with it.
   int bondsTurnedByCount = 0;
   int limbsSwungByCount = 0;
+  // The program (D173): events per instruction of the source program, by kind.
+  int programPointMutations = 0;
+  int programDuplications = 0;
+  int programDeletions = 0;
+  int programInsertions = 0;
+  // The program's copy blocks whose one trial tripped (D184; a breached block may still copy
+  // exactly).
+  int programBlocksBreached = 0;
 };
+// D180 (Paul 2026-12-04): structural change comes only from the program mutating. The copy no
+// longer duplicates, deletes or inserts loci, duplicates, deletes or reverses axon genes,
+// transposes build steps or moves a planned bond off a mutated junction (D72/D83); those draws
+// are still made, and discarded, where they were. It keeps: the template stacks' structural errors
+// (D165), the handedness flip (D67), the socket types (D72's flips), the socket counts (D92), the
+// cord's exit socket and every real and level gene.
 // Draw order of one copy: organism, per-cell and per-axon jitter, bone jitter; the handedness
 // flip (moved here on 2026-11-27 so the structural errors are seated in the child's hand); the
-// structural errors (seated in the child's hand, with `placenta` in the layout when known);
+// structural errors (since D180 only the template stacks', and the discarded draws);
 // the fruiting genes; then, appended last, one draw per socket per cell for its type (the
 // genome's loci in order, then the placenta's cell), at the structural rate; the grace genes;
 // then, appended last, the socket-count errors (D92: per socket per cell, the loci in genome
@@ -567,7 +743,8 @@ struct GenomeCopyReport {
 // (D165: six per cell, same order); then every template's pattern and care bits (D165: one draw
 // per bit, same order; the retired numeric pattern's draws are still made, and discarded, where
 // they were). No draw at rate 0. After the type draws, a planned bond whose
-// socket is no longer a junction re-seats (no draws).
+// socket is no longer a junction re-seats (no draws). Then, appended last (D173), the program's
+// copy errors (copyProgramWithEntropy); a genome with no program draws nothing there.
 Genome copyGenomeWithEntropy(const Genome& source, Rng& rng, const GenomeCopyRates& rates,
                              const PlacentaPlan& placenta = {}, GenomeCopyReport* report = nullptr);
 // Structural copy errors of one template stack, as the copy applies them (D61, D165: exposed for
@@ -575,6 +752,34 @@ Genome copyGenomeWithEntropy(const Genome& source, Rng& rng, const GenomeCopyRat
 // when it fires, deletion (never the last template), duplication, insertion of a novel template
 // (its pattern bits redrawn) or copy (gene conversion). Rule in Genome.cpp. No draws at rate 0.
 void applyRegisterStructuralErrors(EnergyRegister& reg, float rate, Rng& rng);
+// The program's copy errors (D173, D184; exposed for tests; the copy calls it last), at the
+// entropy rate (rates.structural for each trial, rates.jitter for a real value's jitter).
+// Blocks (D184, Paul 2026-12-04: like telomeres, a shield that holds until it frays): the source
+// program is split into consecutive blocks of 64 instructions (kAxonChannelCapacity, the world's
+// 64, D110; the last block may be shorter). Each block has one trial; untripped, it copies exactly.
+// A tripped block is breached: each of its instructions has one chance; when it fires, a point
+// mutation (1) or a structural error (2), with equal odds. Every error stays inside its block: a
+// run is cut at the block's end, an insertion or duplication is written at its position. Draws,
+// in program order: a block's trial; in a breached block, per instruction its chance, then the
+// point-or-structure coin and the operator's own draws.
+//   1. point mutation: one of the instruction's sites, drawn
+//      with equal odds, changes: the opcode (any other of the kOpCount, the instruction then made
+//      canonical: the new operation keeps the arguments it shares with the old one), a test's
+//      mode (either other mode) or its NOT (flipped), an integer argument one step up or down with
+//      equal odds, reflecting at its bounds (cell recipe 0..cellRecipeCount-1, axon recipe
+//      0..axonRecipeCount-1, sense bit 0..5, socket type 0..3, cell kind 0..4, loop count >= 0,
+//      template index >= 0; a pointer turn or socket offset is unbounded: it wraps when run), a
+//      label template (one of its 4 bits flipped), a gene path's kind (any other kind), or a real
+//      value jittered as genes are (an integer gene's value one level, reflecting at the gene's
+//      bounds, settableGenes-style; a length multiplicatively; ADD's step additively);
+//   2. structure: the op is drawn with the locus and axon mix (drawStructuralOp: deletion,
+//      duplication, insertion) and acts on a run: the instruction, or a LOOP with its body through
+//      its matching `}` if that is in the same block (else the LOOP alone). Deletion removes the run; duplication writes it twice; insertion writes a
+//      novel instruction before it (a copy of the instruction with its opcode redrawn, as the
+//      template stack inserts a novel template) and then the instruction itself.
+// Real values are held to 6 decimals (D121). No draws at rate 0 or with no program.
+void copyProgramWithEntropy(Genome& genome, const GenomeCopyRates& rates, Rng& rng,
+                            GenomeCopyReport* report = nullptr);
 // One structural copy error, as the copy applies it (exposed for tests): a duplication of
 // `sourceId` / an insertion of a new locus off `sourceId`, each seated by geometry at the nearest
 // socket with room in the genome's planned layout, searched around the clock in the genome's hand
@@ -618,15 +823,21 @@ struct BuildAttachChoice {
   std::uint32_t attachLocusId = 0;
   float restLength = 0.0f;
 };
+// D177: a genome that carries a program takes the program's tree instead (programGrowths): the
+// locus hangs off the cell the program grows it from, when that cell is built (restLength the
+// pair's mean as before); grown off the placenta: none found (it hangs off the placenta). A locus
+// the program does not grow, or whose program parent is not built yet, falls back to the guess.
+// `growths`: the genome's programGrowths when the caller has them (computed here otherwise).
 BuildAttachChoice chooseBuildAttach(const Genome& genome, std::uint32_t locusId,
-                                    const std::function<bool(std::uint32_t)>& built);
+                                    const std::function<bool(std::uint32_t)>& built,
+                                    const std::vector<ProgramGrowth>* growths = nullptr);
 // Where a build step places a locus (D33; the rule a fruiting build step uses, shared with the
 // gen-0 factory, D59): its bones are the plan's axons between it and cells already built, and the
 // edge to a built cell is the mean of those (D52). It is placed off the built cell whose edge is
 // shortest (the edge the kinematic tree takes; ties: the first in genome axon order), one mean
-// rest length out along that edge's mean direction (built cell -> new cell, a turn from the
-// genome's frame: each bone read in its source cell's local frame, the first cell's socket 0 at
-// turn 0; LocalFrames.hpp). `builtNode(locusId)` gives the node a built locus is on (0 = not built, or not
+// rest length out along the built cell's socket that holds the pair (D185: radially out of that
+// socket, as GROW lays a cell; a turn from the genome's frame, the first cell's socket 0 at turn 0;
+// LocalFrames.hpp; until D185 the mean of the pair's bone-angle genes). `builtNode(locusId)` gives the node a built locus is on (0 = not built, or not
 // alive). found = false: no plan axon to a built cell.
 struct BuildAttach {
   bool found = false;
@@ -641,8 +852,11 @@ const StemLocusSpec* genomeLocus(const Genome& genome, std::uint32_t locusId);
 const LocusGenes* genomeLocusGenes(const Genome& genome, std::uint32_t locusId);
 // A fresh cell for one locus: type and per-cell genes; empty store, zero ledger.
 SkeletonNode buildCell(const Genome& genome, const StemLocusSpec& locus, std::uint32_t nodeId);
-// A fresh axon carrying the gene values, its bone included (learned state at the gene).
-NeuralAxon buildAxon(const AxonGenes& genes, std::uint32_t srcNodeId, std::uint32_t dstNodeId);
+// A fresh axon carrying the gene values, its bone included (learned state at the gene). Its bone
+// runs along its source socket (D185: radialBoneTurn of genes.srcSocket in `srcSocketCount`, its
+// source cell's socket count; 0 when not given: the caller lays the bone).
+NeuralAxon buildAxon(const AxonGenes& genes, std::uint32_t srcNodeId, std::uint32_t dstNodeId,
+                     std::size_t srcSocketCount = 0);
 // Gen-0 seed of a cell's per-cell genes (state-byte fuel weight, taste radius and the energy
 // register; the first and last depend on its type, and the register's routing on which cell types
 // sit in which of its sockets), jittered. Called where gen-0 campers are spawned, once the axons'

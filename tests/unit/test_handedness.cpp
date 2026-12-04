@@ -10,6 +10,7 @@
 // - Every socket tie follows the hand: right takes the clockwise candidate (the old negative-turn
 //   rule, so the gen-0 torpedo seats as before), left the anticlockwise one.
 
+#include "support/BudProgram.hpp"
 #include "sim/AxonBones.hpp"
 #include "sim/BarrenWorld.hpp"
 #include "sim/CampTopology.hpp"
@@ -128,8 +129,7 @@ bool sameOtherGenes(const Genome& x, const Genome& y, Seated seated, float angle
       return false;
     }
     if (!seated(p.srcLocusId, p.dstLocusId) &&
-        (std::fabs(normalizeAngle(p.boneAngle - q.boneAngle)) > angleTol ||
-         p.srcSocket != q.srcSocket || p.dstSocket != q.dstSocket)) {
+        (p.srcSocket != q.srcSocket || p.dstSocket != q.dstSocket)) {  // D185: bones by socket
       return false;
     }
   }
@@ -145,7 +145,9 @@ bool sameOtherGenes(const Genome& x, const Genome& y) {
 }
 
 // The new locus (the last in the morphology) sits clear in the planned layout, and each of its
-// bones agrees with where its two cells are laid out.
+// bones agrees with where its two cells are laid out: its length always, its direction (D185: its
+// source socket's) on its seat bond (the bond in the new cell's socket 0). Its other bones run
+// along the sockets nearest their straight lines (was: every bone's angle gene on its line).
 void requireSeatedClear(const Genome& g) {
   const std::uint32_t id = g.morphology.loci.back().nodeId;
   evolab::Organism lay;
@@ -166,8 +168,15 @@ void requireSeatedClear(const Genome& g) {
     const evolab::SkeletonNode* d = lay.findNode(a.dstLocusId);
     REQUIRE(s != nullptr);
     REQUIRE(d != nullptr);
+    CHECK(std::fabs(std::hypot(d->worldX - s->worldX, d->worldZ - s->worldZ) - a.boneRestLength) <
+          1.0e-3f);
+    const bool seat = a.srcLocusId == id ? a.srcSocket == 0 : a.dstSocket == 0;
+    if (!seat) {
+      continue;
+    }
     // The bone is written in its source cell's frame (D98).
-    const float turn = evolab::localToLinkTurn(evolab::cellSocketFrame(*s), a.boneAngle);
+    const float turn = evolab::localToLinkTurn(evolab::cellSocketFrame(*s),
+                                               evolab::testsupport::geneBoneTurn(g, a));
     CHECK(std::fabs(s->worldX + std::sin(turn) * a.boneRestLength - d->worldX) < 1.0e-3f);
     CHECK(std::fabs(s->worldZ + std::cos(turn) * a.boneRestLength - d->worldZ) < 1.0e-3f);
   }
@@ -292,8 +301,8 @@ TEST_CASE("hand 2: a duplicated or inserted locus is seated at the nearest socke
     CHECK(socketAt(germ, P, f->parentId) == 0);
   }
 
-  SECTION("a duplicate of any kite cell is seated by the cell alone; its axons blocked by the "
-          "diamond end at the cell that blocks them") {
+  SECTION("a duplicate of any kite cell is seated by the cell alone; its other axons grow from "
+          "their sockets (D185) and some do not reach their targets") {
     // D67 stands for the cell itself (D99, 2026-11-28): the duplicate needs a socket of its attach
     // cell with room for it and its seat bone; its other axons grow by ray cast at placement. A
     // duplicate copies its source's wiring (three neighbours), and wherever it sits round the
@@ -318,12 +327,17 @@ TEST_CASE("hand 2: a duplicated or inserted locus is seated at the nearest socke
             CHECK(std::hypot(n.worldX - cell->worldX, n.worldZ - cell->worldZ) >= kDiameter - kTouch);
           }
         }
-        // Grown at the plan: every axon of the duplicate reaches its target or stops at the first
-        // cell in its way (a gen-0 cell has no free junction, so none bonds there), and at least
-        // one is blocked.
+        // Grown at the plan: every axon of the duplicate grows by ray cast from its socket (D99)
+        // and none bonds into another cell (a gen-0 cell has no free junction). D185 (Paul
+        // 2026-12-04: a bone grows radially out of its socket): the duplicate carries its source's
+        // sockets, so its axons other than its seat grow along those sockets in its own frame,
+        // not straight at their targets: each reaches its target, stops at the first cell in its
+        // way, or grows loose to its reach. (Until D185 each ran straight at its target, by its
+        // bone-angle gene, and at least one was blocked by the diamond: that premise was the
+        // straight bone.)
         std::vector<evolab::AxonGrowthResult> growth;
         evolab::growGenomeAtPlan(g, &growth);
-        int blocked = 0;
+        int notPlanned = 0;
         for (std::size_t i = 0; i < g.axons.size(); ++i) {
           const evolab::AxonGenes& a = g.axons[i];
           if (a.srcLocusId != dup && a.dstLocusId != dup) {
@@ -331,15 +345,17 @@ TEST_CASE("hand 2: a duplicated or inserted locus is seated at the nearest socke
           }
           CAPTURE(a.srcLocusId, a.dstLocusId);
           REQUIRE(growth[i].grown);
-          CHECK(growth[i].outcome != evolab::AxonGrowthOutcome::Nothing);
           CHECK(growth[i].outcome != evolab::AxonGrowthOutcome::OtherCell);
           if (growth[i].outcome == evolab::AxonGrowthOutcome::Surface) {
-            ++blocked;
             CHECK(growth[i].hitNodeId != a.dstLocusId);
             CHECK(growth[i].grownLength < a.boneRestLength);
           }
+          if (growth[i].outcome == evolab::AxonGrowthOutcome::Nothing) {
+            CHECK(std::fabs(growth[i].grownLength - a.boneRestLength) <= 1.0e-4f);
+          }
+          notPlanned += growth[i].outcome != evolab::AxonGrowthOutcome::Target ? 1 : 0;
         }
-        CHECK(blocked >= 1);
+        CHECK(notPlanned >= 1);  // wherever it sits, some of its source's wiring cannot reach
       }
     }
   }
@@ -380,7 +396,8 @@ TEST_CASE("hand 2: a duplicated or inserted locus is seated at the nearest socke
       CHECK(bone.dstLocusId == id);
       CHECK(bone.boneMuscle);
       CHECK(bone.srcSocket == expected);
-      CHECK(sameAngle(bone.boneAngle, evolab::socketLocalTurn(expected, evolab::kRegisterSocketCount)));  // in P's frame
+      CHECK(sameAngle(evolab::testsupport::geneBoneTurn(g, bone),
+                      evolab::socketLocalTurn(expected, evolab::kRegisterSocketCount)));  // in P's frame
       CHECK(bone.dstSocket == 0);  // the new cell counts from P: its end there is its socket 0
       requireSeatedClear(g);
       // normaliseAxonSockets finds nothing to move.
@@ -418,13 +435,11 @@ TEST_CASE("hand 3: with no socket with room the duplication or insertion is lost
     evolab::AxonGenes out = evolab::axonGenesAtSeed();
     out.srcLocusId = 1;
     out.dstLocusId = 2 + k;
-    out.boneAngle = normalizeAngle(evolab::hubSocketAngleRad(0.0f, socket));
     out.srcSocket = socket;
     out.dstSocket = static_cast<std::uint8_t>((socket + 4) % 8);
     evolab::AxonGenes in = out;
     std::swap(in.srcLocusId, in.dstLocusId);
     std::swap(in.srcSocket, in.dstSocket);
-    in.boneAngle = normalizeAngle(out.boneAngle + 3.14159265f);
     g.axons.push_back(out);
     g.axons.push_back(in);
   }
@@ -563,225 +578,5 @@ TEST_CASE("hand 4: socket ties run along the cell's count; the gen-0 kite seats 
   }
 }
 
-TEST_CASE("hand 5: 2,000 gen-0 bud copies: every added locus has room in the child's planned "
-          "layout with the placenta in it; nothing is seated on the placenta's spot",
-          "[handedness][growth][budding][part][.aspire]") {
-  Gen0 room;
-  const evolab::Organism& parent = room.camper();
-  const Genome germ = evolab::extractGenome(parent);
-  std::uint32_t germMax = 0;
-  for (const evolab::StemLocusSpec& l : germ.morphology.loci) {
-    germMax = std::max(germMax, l.nodeId);
-  }
-  int copiesAdding = 0;
-  int addedLoci = 0;
-  int addedUnclear = 0;
-  int blockedPlans = 0;
-  int blockedOnAddedLocus = 0;
-  int blockedOnPlacenta = 0;
-  int blockedDisconnected = 0;
-  int flips = 0;
-  int typeFlips = 0;
-  int bondsReseated = 0;
-  int bondsFailed = 0;
-  int copiesWithFailedBond = 0;
-  // Copies left with no bud site at all.
-  int copiesWithoutBudSite = 0;
-  // In copies where something removed after the seating changed the layout: a bond that failed
-  // (D72), or a locus or axon deletion drawn later in the same copy.
-  int addedUnclearAfterFailure = 0;
-  int blockedWithFailedBond = 0;
-  // Blocked plans with no failed bond, no removal after the seating and a bone to a built cell:
-  // nothing the copy did explains the block.
-  int blockedUnexplained = 0;
-  // Since 2026-11-27 (e) the forced start picks its bud site before the copy, so the copy knows
-  // where the placenta will be: the gen-0 computer's bud site (read off the body: its socket in
-  // the computer's own count since D98; it was the literal 2).
-  const evolab::PlacentaPlan placenta{
-      true, evolab::testsupport::budSiteSocket(parent, parent.computerNodeId)};
-  for (int seed = 1; seed <= 2000; ++seed) {
-    evolab::Organism m = parent;
-    evolab::Rng rng(static_cast<std::uint64_t>(seed));
-    evolab::ParthenogenesisPassOptions options;
-    options.forceBudStart = true;
-    bool failedBond = false;
-    bool swungLimb = false;
-    {
-      // The same copy as the start makes (the copy is its first draw), with its report.
-      evolab::Rng same(static_cast<std::uint64_t>(seed));
-      evolab::GenomeCopyReport report;
-      evolab::copyGenomeWithEntropy(germ, same, evolab::worldCopyRates(evolab::kEntropyRate),
-                                    placenta, &report);
-      failedBond = report.bondsFailed > 0;
-      // A limb swung by a socket-count change (D100, 2026-11-28) is the same kind of change.
-      swungLimb = report.limbsSwung > 0 || report.limbsSwungByCount > 0;
-      typeFlips += report.socketTypeFlips;
-      bondsReseated += report.bondsReseated;
-      bondsFailed += report.bondsFailed;
-      copiesWithFailedBond += report.bondsFailed > 0 ? 1 : 0;
-    }
-    REQUIRE(evolab::initiateBud(m, m.computerNodeId, kCell, 0, evolab::kEntropyRate, rng, options));
-    REQUIRE(m.buds.front().hubNodeId == m.computerNodeId);
-    REQUIRE(m.findNeuralAxonById(m.buds.front().cordAxonId)->srcSocket == placenta.hubSocket);
-    const Genome g = m.buds.front().genome;
-    flips += g.organism.handedness != germ.organism.handedness;
-    copiesWithoutBudSite +=
-        std::none_of(g.loci.begin(), g.loci.end(), [](const evolab::LocusGenes& l) {
-          return std::find(l.socketTypes.begin(), l.socketTypes.end(),
-                           evolab::SocketType::BudSite) != l.socketTypes.end();
-        })
-            ? 1
-            : 0;
-
-    // The guarantee of the rule: in the child's own planned layout, with the placenta in it,
-    // every locus the copy added is a diameter clear of every other cell (the placenta included),
-    // and it and its bones overlap nothing. A bond that fails later in the same copy (D72), or a
-    // locus or axon deletion drawn after the seating, can change the layout (counted apart).
-    std::size_t germAxonsKept = 0;
-    bool germLociKept = true;
-    for (const evolab::StemLocusSpec& l : germ.morphology.loci) {
-      germLociKept = germLociKept && evolab::genomeLocus(g, l.nodeId) != nullptr;
-    }
-    for (const evolab::AxonGenes& a : g.axons) {
-      germAxonsKept += a.srcLocusId <= germMax && a.dstLocusId <= germMax ? 1 : 0;
-    }
-    // A limb swung by a migrating attachment bond (2026-11-28, Paul) moves cells after the
-    // seating too; room for it is judged at placement, where a blocked step waits.
-    const bool removedAfter =
-        failedBond || swungLimb || !germLociKept || germAxonsKept < germ.axons.size();
-    evolab::Organism lay;
-    REQUIRE(evolab::plannedLayout(g, g.fruiting.buildOrder.front(), lay, placenta));
-    bool adds = false;
-    for (const evolab::StemLocusSpec& l : g.morphology.loci) {
-      if (l.nodeId <= germMax) {
-        continue;
-      }
-      adds = true;
-      ++addedLoci;
-      const evolab::SkeletonNode* cell = lay.findNode(l.nodeId);
-      // D67 stands for the cell itself (D99, 2026-11-28): the cell and its seat (its bones to the
-      // cell it hangs off) must have room; its other axons grow by ray cast at placement, so they
-      // are left out of the room test (until 2026-11-28 every bone of the cell was in it).
-      Genome seatOnly = g;
-      {
-        const evolab::GenomeFrames frames = evolab::genomeFrames(g);  // outlives f (QA M-7)
-        const evolab::LocusFrame* f = evolab::findLocusFrame(frames, l.nodeId);
-        const std::uint32_t attach = f != nullptr ? f->parentId : 0u;
-        std::erase_if(seatOnly.axons, [&](const evolab::AxonGenes& a) {
-          const bool mine = a.srcLocusId == l.nodeId || a.dstLocusId == l.nodeId;
-          const bool seat = (a.srcLocusId == l.nodeId && a.dstLocusId == attach) ||
-                            (a.dstLocusId == l.nodeId && a.srcLocusId == attach);
-          return mine && !seat;
-        });
-      }
-      evolab::Organism seatLay;
-      REQUIRE(evolab::plannedLayout(seatOnly, seatOnly.fruiting.buildOrder.front(), seatLay,
-                                    placenta));
-      bool clear = cell != nullptr && evolab::newCellClear(seatLay, l.nodeId, kCell);
-      for (const evolab::SkeletonNode& n : lay.nodes) {
-        if (cell != nullptr && n.id != l.nodeId &&
-            std::hypot(n.worldX - cell->worldX, n.worldZ - cell->worldZ) < kDiameter - kTouch) {
-          clear = false;
-        }
-      }
-      (removedAfter ? addedUnclearAfterFailure : addedUnclear) += clear ? 0 : 1;
-    }
-    copiesAdding += adds ? 1 : 0;
-
-    // Gestation, statically (the 2026-11-27 (a) measurement): the parent at rest, the placenta
-    // given every step's store, every step tried.
-    const std::uint32_t placentaId = m.buds.front().placentaNodeId;
-    bool blocked = false;
-    while (!evolab::budPlanComplete(m.buds.front())) {
-      m.findNode(placentaId)->store.assign(2000000, evolab::kNeuronConfidenceNeutral);
-      if (!evolab::tryBuildStep(m, 0, evolab::kEntropyRate, rng, &blocked)) {
-        break;
-      }
-    }
-    if (!blocked) {
-      continue;
-    }
-    ++blockedPlans;
-    blockedWithFailedBond += failedBond ? 1 : 0;
-    const evolab::BudState& bud = m.buds.front();
-    const std::uint32_t locus = g.fruiting.buildOrder[bud.nextStep];
-    blockedOnAddedLocus += locus > germMax ? 1 : 0;
-    // Where the step would put the cell (planNextStep's rule, planBuildAttach: off the built cell
-    // whose edge, the mean of the plan's bones on the pair, is shortest; along their mean
-    // direction, each bone read in its source cell's frame, D98). Until D98 this test summed the
-    // bone turns itself, as turns of one body frame.
-    const auto builtNode = [&](std::uint32_t nb) -> std::uint32_t {
-      for (std::size_t i = 0; i < g.morphology.loci.size(); ++i) {
-        if (g.morphology.loci[i].nodeId == nb) {
-          const std::uint32_t id = bud.builtNodeIds[i];
-          return id != 0 && m.findNode(id) != nullptr && m.findNode(id)->alive ? id : 0u;
-        }
-      }
-      return 0u;
-    };
-    const evolab::BuildAttach best = evolab::planBuildAttach(g, locus, builtNode);
-    if (!best.found) {
-      // No plan bone reaches a built cell: the locus hangs off the placenta along the cord,
-      // which is the first cell's spot (a plan left in pieces, e.g. by a bond that failed).
-      ++blockedDisconnected;
-      continue;
-    }
-    blockedUnexplained += failedBond || removedAfter ? 0 : 1;
-    const float length = best.restLength;
-    // In the child's frame (D88, 2026-11-27): the parent's turned by the direction of the
-    // placenta's planned feed socket + pi (D122, 2026-11-29; was the cord's direction, the same
-    // for the seeded feed socket), so the child's north points back to the placenta.
-    const evolab::SkeletonNode* attach = m.findNode(best.attachNodeId);
-    const evolab::SkeletonNode* placenta = m.findNode(placentaId);
-    REQUIRE(attach != nullptr);
-    REQUIRE(placenta != nullptr);
-    REQUIRE(bud.placentaFeedSocket < evolab::socketCount(*placenta));
-    const float childFrame = normalizeAngle(
-        evolab::socketLinkTurn(evolab::cellSocketFrame(*placenta), bud.placentaFeedSocket) +
-        3.14159265f);
-    const float turn = normalizeAngle(best.turn + childFrame);
-    const float dir = evolab::frameTurnToWorldDirection(m, best.attachNodeId, turn);
-    const float x = attach->worldX + std::sin(dir) * length;
-    const float z = attach->worldZ + std::cos(dir) * length;
-    blockedOnPlacenta += std::hypot(placenta->worldX - x, placenta->worldZ - z) < kDiameter ? 1 : 0;
-  }
-  std::cout << "[hand 5] copies adding a locus " << copiesAdding << ", loci added " << addedLoci
-            << ", added without room for the cell and its seat " << addedUnclear
-            << "; gestation: plans with a "
-            << "blocked step " << blockedPlans << " (was 104, then 28), on an added locus "
-            << blockedOnAddedLocus << ", spot on the placenta " << blockedOnPlacenta
-            << ", locus with no bone to a built cell " << blockedDisconnected << "; hand flips "
-            << flips << "; socket-type flips " << typeFlips << ", bonds re-seated "
-            << bondsReseated << " (was 78), bonds failed " << bondsFailed << " (in "
-            << copiesWithFailedBond << " copies; was 663 in 583)"
-            << "; added loci unclear after a later removal or a limb swing " << addedUnclearAfterFailure
-            << "; blocked plans with a failed bond " << blockedWithFailedBond << ", without "
-            << blockedPlans - blockedWithFailedBond << " (blocked plans were 240 before the "
-            << "migration); copies with no bud site " << copiesWithoutBudSite
-            << " (76 from (g) to (h), when the vacated socket kept its mutated type)"
-            << "; blocked plans not explained by a failed bond, a later removal, a limb swing or a "
-            << "disconnected step " << blockedUnexplained << '\n';
-  CHECK(addedLoci > 50);
-  CHECK(addedUnclear == 0);
-  // With the placenta in the planned layout (2026-11-27 (e)), no locus is seated where the
-  // placenta sits during gestation (before: all 28 blocked plans were).
-  CHECK(blockedOnPlacenta == 0);
-  // What the seating left blocked is gone: a plan with no failed bond blocks only where an axon
-  // deletion put a tree bone across a cell or left a step with no bone to a built cell (before:
-  // 28, every one on the placenta). Until 2026-11-28 this was a ratchet against a past count
-  // (blockedPlans - blockedWithFailedBond < 28); it now asserts the explanation itself: every
-  // blocked plan has a failed bond, a removal after the seating, or a step with no bone to a
-  // built cell (audit 2026-11-27).
-  CHECK(blockedUnexplained == 0);
-  // Type mutation (D71, D72): before 2026-11-27 (g) a mutated junction re-seated only onto an
-  // empty junction, gen-0 cells have none spare, and 663 bonds failed in 583 copies, leaving 240
-  // plans with a step the factory could not place (this asserted bondsFailed > 0). Since (g) the
-  // bond migrates to the nearest socket with room of any type, and every gen-0 cell has one, so
-  // no bond fails and no plan is blocked by a failed bond.
-  CHECK(bondsReseated > 0);
-  CHECK(bondsFailed == 0);
-  CHECK(blockedWithFailedBond == 0);
-  // From (g) to (h) this asserted that no migration took a cell's only bud site (budSitesTaken
-  // 0). D83 (h) has no bud-site preference, and the types swap, so a migration that takes a bud
-  // site moves it to the vacated socket: the unit cases in socket 3 check that.
-}
+// "hand 5:..." retired 2026-12-04 (D180: the copy no longer makes that structural
+// change); its text is in tests/retired/test_d180_structural_copy.cpp.

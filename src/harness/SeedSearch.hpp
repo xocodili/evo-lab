@@ -5,6 +5,9 @@
 // life-1 and life-2 scores (Stage1.hpp), both maximised; budding blocked by the bud-off fixture.
 // Stage 2 (D158; Paul 2026-12-02): three objectives, the share of the patch eaten, the share of
 // the gap closed and life 2 (Stage2.hpp), the first two never blended.
+// Stage 3 (D182, 2026-12-04): two objectives, the graded reproductive progress and the parent's
+// homeostasis on the same run (Stage3.hpp), budding on; values only (the recipes' values and the
+// program's SET and ADD values, D190; the program's structure is architecture, D178).
 // Every evaluation is a fresh, deterministic clean-room run of its own genome (the same spawn
 // seed for every individual: common random numbers, so a score is a function of the genome); the
 // evaluations of a generation run in parallel on std::thread. The rooms (D135) are resolved once

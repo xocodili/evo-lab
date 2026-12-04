@@ -82,6 +82,10 @@ float linkToLocalTurn(const SocketFrame& frame, float linkTurn);
 // count), as a link-frame turn.
 float socketLocalTurn(std::uint8_t socket, std::size_t count);
 float socketLinkTurn(const SocketFrame& frame, std::uint8_t socket);
+// A bone's direction at its source (D185, Paul 2026-12-04: a bone grows radially outward from its
+// socket, perpendicular to the membrane): its source socket's direction, a local turn normalised
+// to (-pi, pi] as every bone turn is held; 0 for an unseated socket (kNoSocket or past the count).
+float radialBoneTurn(std::uint8_t socket, std::size_t count);
 
 SocketFrame cellSocketFrame(const SkeletonNode& cell);
 void setCellSocketFrame(SkeletonNode& cell, const SocketFrame& frame);

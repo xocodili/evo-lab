@@ -6,6 +6,7 @@
 // reproduction pass creates no energy, the cut fails at the world rate, one bud per computer
 // at a time (the sac is the clock). How fast a camper reproduces is measured and printed, not tuned.
 
+#include "support/BudProgram.hpp"
 #include "harness/FeedbagHarness.hpp"
 #include "sim/BarrenWorld.hpp"
 #include "sim/Capacities.hpp"
@@ -35,6 +36,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <iomanip>
 #include <iostream>
 #include <map>
 #include <memory>
@@ -187,9 +189,9 @@ bool axonGenesEqual(const evolab::AxonGenes& a, const evolab::AxonGenes& b) {
   return a.believeWeightGene == b.believeWeightGene && a.believeLearnRate == b.believeLearnRate &&
          a.ruleA == b.ruleA && a.ruleB == b.ruleB && a.ruleC == b.ruleC && a.ruleD == b.ruleD &&
          a.feedWeightGene == b.feedWeightGene && a.feedLearnRate == b.feedLearnRate &&
-         // Bone genes (2026-11-26: every axon is a bone).
-         a.boneRestLength == b.boneRestLength && a.boneAngle == b.boneAngle &&
-         a.boneMuscle == b.boneMuscle;
+         // Bone genes (2026-11-26: every axon is a bone; D185: no angle gene, a bone runs along
+         // its source socket, compared with the sockets in requireGenomesEqual).
+         a.boneRestLength == b.boneRestLength && a.boneMuscle == b.boneMuscle;
 }
 
 void requireOrganismGenesEqual(const evolab::OrganismGenes& a, const evolab::OrganismGenes& b) {
@@ -251,7 +253,16 @@ void requireGenomesEqual(const evolab::Genome& a, const evolab::Genome& b, float
   for (const auto& [key, genes] : ea) {
     const auto it = eb.find(key);
     REQUIRE(it != eb.end());
+    // Which axon differs, and its bone (a diagnostic only; the check is unchanged).
+    INFO(std::setprecision(9) << "axon " << std::get<0>(key) << "->" << std::get<1>(key)
+                              << ": bone length " << genes.boneRestLength << " vs "
+                              << it->second.boneRestLength << ", sockets "
+                              << int(genes.srcSocket) << "/" << int(genes.dstSocket) << " vs "
+                              << int(it->second.srcSocket) << "/" << int(it->second.dstSocket));
     CHECK(axonGenesEqual(genes, it->second));
+    // D185: its direction is its source socket's, so the sockets carry the bone's geometry.
+    CHECK(genes.srcSocket == it->second.srcSocket);
+    CHECK(genes.dstSocket == it->second.dstSocket);
   }
   // Bones are axon genes since 2026-11-26 (compared with the axons above); a genome carries no
   // bind or chain records.
@@ -388,9 +399,9 @@ void startProvisionAndBuild(evolab::Organism& parent, std::uint64_t simTick, evo
       evolab::testsupport::provisionForBuild(parent),
       evolab::kNeuronConfidenceNeutral);
   placenta->ledgerBirthIn += placenta->store.size();
-  while (!evolab::budPlanComplete(parent.buds.front())) {
-    REQUIRE(evolab::tryBuildStep(parent, 0, evolab::kEntropyRate, rng));
-  }
+  // The bud's program to its launch (D177: the program builds it; the old builder is gone).
+  REQUIRE(evolab::testsupport::buildBudToLaunch(parent, 0, evolab::kEntropyRate, rng));
+  REQUIRE(evolab::budPlanComplete(parent.buds.front()));
   REQUIRE(evolab::stem::ledgerImbalancedNodes(parent) == 0);
 }
 
@@ -408,7 +419,10 @@ void printBudState(const char* label, const CleanRoom& room) {
     const evolab::SkeletonNode* placenta = camper->findNode(bud.placentaNodeId);
     std::cout << " | placentaStore=" << (placenta != nullptr ? placenta->store.size() : 0)
               << " step=" << bud.nextStep << "/" << bud.genome.morphology.loci.size()
-              << " need=" << evolab::nextBuildStepNeed(*camper, bud, evolab::kEntropyRate)
+              << " need="
+              << evolab::build::budNextNeed(
+                     *camper, static_cast<std::size_t>(&bud - camper->buds.data()),
+                     evolab::kEntropyRate)
               << " cells=";
     for (std::uint32_t id : bud.builtNodeIds) {
       const evolab::SkeletonNode* cell = id != 0 ? camper->findNode(id) : nullptr;
@@ -623,24 +637,26 @@ TEST_CASE("budding 0: genome round trip, with and without entropy", "[budding][p
                               false)
                            ? 0
                            : 1;
-        const float turn = std::abs(engine::core::kinematics::normalizeAngle(
-            c.axons[k].boneAngle - germline.axons[k].boneAngle));
-        outOfBounds += turn <= r + 1.0e-5f ? 0 : 1;
+        // D185: no bone-angle gene; a bone runs along its socket, which jitter never moves.
+        outOfBounds += c.axons[k].srcSocket == germline.axons[k].srcSocket &&
+                               c.axons[k].dstSocket == germline.axons[k].dstSocket
+                           ? 0
+                           : 1;
       }
     }
     INFO("varied=" << varied);
     CHECK(outOfBounds == 0);
     CHECK(varied > 1000);
 
-    // Structural copy errors happen (each record has a misalignmentRate chance).
-    // Since 2026-11-27 (e) the copy also mutates socket types at the structural rate, and a bond
-    // whose junction mutated and finds no socket with room fails (D72): those axons are counted by
-    // the copy's report and added back, so this still counts the structural errors alone. Since
-    // (g) the bond migrates to any socket with room, so in gen-0 copies none fails (this asserted
-    // bondsFailed > 0 when only an existing junction would do).
+    // Structural copy errors (D180, Paul 2026-12-04): structural change comes only from the
+    // program mutating. The copy changes no locus or axon record and moves no bond (until then:
+    // each record at the dial, a changed record set in 60..220 of 400 copies, bonds re-seated);
+    // the program changes at the dial per instruction, so most copies' programs differ.
     int structural = 0;
     int bondsFailed = 0;
     int bondsReseated = 0;
+    int programChanged = 0;
+    int programBreached = 0;
     for (int i = 0; i < 400; ++i) {
       evolab::Rng rng(static_cast<std::uint64_t>(i) + 9000);
       evolab::GenomeCopyReport report;
@@ -655,15 +671,29 @@ TEST_CASE("budding 0: genome round trip, with and without entropy", "[budding][p
                         : 0;
       bondsFailed += report.bondsFailed;
       bondsReseated += report.bondsReseated;
+      programChanged += evolab::build::sameProgram(c.program, germline.program) ? 0 : 1;
+      programBreached += report.programBlocksBreached > 0 ? 1 : 0;
     }
     INFO("bondsFailed=" << bondsFailed << " bondsReseated=" << bondsReseated);
-    CHECK(bondsReseated > 0);
+    CHECK(bondsReseated == 0);
     CHECK(bondsFailed == 0);
-    // P(change) per copy = 1 - (1 - rate)^(loci + axons) ~ 0.39 at gen 0 (since D46 the reversal
-    // of an edge whose reverse exists adds a twin, so it counts too).
-    INFO("structural=" << structural << "/400");
-    CHECK(structural > 60);
-    CHECK(structural < 220);
+    INFO("structural=" << structural << "/400 programChanged=" << programChanged << "/400");
+    CHECK(structural == 0);
+    REQUIRE_FALSE(germline.program.empty());
+    // D184 (2026-12-04): the program is copied in 64-instruction blocks, one copy-error trial per
+    // block at the structural rate; only a breached block's instructions are checked, so a program
+    // changes only in a breached copy. The founder is one block: about 3% of copies are breached
+    // (binomial, within 5 sd). (Until D184: per-instruction trials, P(changed) = 1 - (1 - rate)^(2 x
+    // instructions), more than 300 of 400.)
+    const double blocks = std::ceil(static_cast<double>(germline.program.size()) / 64.0);
+    const double pBreach =
+        1.0 - std::pow(1.0 - static_cast<double>(evolab::misalignmentRate(evolab::kEntropyRate)),
+                       blocks);
+    INFO("breached=" << programBreached << "/400 expected " << 400.0 * pBreach);
+    CHECK(std::fabs(programBreached - 400.0 * pBreach) <=
+          5.0 * std::sqrt(400.0 * pBreach * (1.0 - pBreach)));
+    CHECK(programChanged <= programBreached);
+    CHECK(programChanged > 0);
   }
 
   // --- Fruiting factory genes (D33, 2026-11-26) ---------------------------------------------
@@ -828,9 +858,10 @@ TEST_CASE("budding 0: genome round trip, with and without entropy", "[budding][p
     CHECK(outOfBounds == 0);
     CHECK(varied > 2500);  // 15 continuous genes x 200 copies, nearly all moved
 
-    // Build order: one transposition of two adjacent steps per copy at misalignmentRate (the
-    // world entropy rate). Counted on the source's own loci, so locus deletions and
-    // duplications (which only drop or append steps) do not count.
+    // Build order: since D180 (Paul 2026-12-04) the copy no longer transposes build steps (the
+    // program's order is the build order; its draws are still made and discarded): no copy is
+    // transposed. Until then one transposition of two adjacent steps per copy at
+    // misalignmentRate. The cord's exit socket still shifts at that rate.
     constexpr int kCopies = 4000;
     int transposed = 0;
     int socketMoved = 0;
@@ -870,10 +901,7 @@ TEST_CASE("budding 0: genome round trip, with and without entropy", "[budding][p
     std::cout << "[budding 0 order] copies=" << kCopies << " transposed=" << transposed
               << " socketMoved=" << socketMoved << " expected=" << mean << " sd=" << sd << '\n';
     CHECK(outOfBounds == 0);
-    // A swap of an original step with a step appended by a duplication is not seen, so the
-    // observed count may sit a little under the rate.
-    CHECK(transposed >= mean - 5.0 * sd);
-    CHECK(transposed <= mean + 4.0 * sd);
+    CHECK(transposed == 0);  // D180: was within the rate's band (mean - 5 sd .. mean + 4 sd)
     CHECK(std::abs(static_cast<double>(socketMoved) - mean) <= 4.0 * sd);
   }
 
@@ -911,7 +939,7 @@ TEST_CASE("budding 0: genome round trip, with and without entropy", "[budding][p
     while (!evolab::budPlanComplete(mother.buds.front())) {
       const evolab::BudState& bud = mother.buds.front();
       const std::uint64_t outBefore = mother.findNode(bud.placentaNodeId)->ledgerBirthOut;
-      REQUIRE(evolab::tryBuildStep(mother, 0, evolab::kEntropyRate, rng));
+      REQUIRE(evolab::testsupport::growNextBudCell(mother, 0, evolab::kEntropyRate, rng));
       // The cell just built: the one whose node id is newest.
       std::uint32_t locus = 0;
       std::uint32_t newest = 0;
@@ -930,7 +958,17 @@ TEST_CASE("budding 0: genome round trip, with and without entropy", "[budding][p
       CHECK(cell->ledgerBirthIn <= share[locus]);  // less the hop's entropy
       CHECK(static_cast<double>(cell->ledgerBirthIn) >= share[locus] * 0.9);
     }
-    CHECK(builtLoci == order);
+    // D177 (2026-12-04): the cells are built in the order the bud's program grows them (its
+    // build tree, programGrowths), not in the build-order gene's: that gene no longer orders the
+    // build (the old builder read it). Was CHECK(builtLoci == order).
+    {
+      std::vector<std::uint32_t> programOrder;
+      for (const evolab::ProgramGrowth& g : evolab::programGrowths(mother.buds.front().genome)) {
+        programOrder.push_back(g.locusId);
+      }
+      CHECK(builtLoci == programOrder);
+      CHECK(mother.buds.front().genome.fruiting.buildOrder == order);  // still inherited as is
+    }
     CHECK(evolab::stem::ledgerImbalancedNodes(mother) == 0);
   }
 
@@ -998,7 +1036,7 @@ TEST_CASE("budding 0: genome round trip, with and without entropy", "[budding][p
     evolab::SkeletonNode* p = child.findNode(bud.placentaNodeId);
     p->store.assign(200000u, evolab::kNeuronConfidenceNeutral);
     p->ledgerBirthIn += p->store.size();
-    REQUIRE(evolab::tryBuildStep(child, 0, evolab::kEntropyRate, rng));
+    REQUIRE(evolab::testsupport::growNextBudCell(child, 0, evolab::kEntropyRate, rng));
     bool fedByFeedGene = false;
     for (const evolab::NeuralAxon& a : child.neuralAxons) {
       fedByFeedGene = fedByFeedGene || (a.srcNodeId == bud.placentaNodeId && !a.cord &&
@@ -1055,7 +1093,9 @@ TEST_CASE("budding 0b: the chirality gene moves from 0 with entropy, and only th
     int moved = 0;
     int outOfBounds = 0;
     for (int i = 0; i < 200; ++i) {
-      evolab::Organism o = evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 0, 0, 1.0f);
+      evolab::Organism o = evolab::makeCamperOrganism(
+          1, 0.0f, 0.0f, 1.0f, 0, 0,
+          evolab::nominalBoneLength(kCell));  // D177: a 1.0 side has no room to grow
       evolab::Rng rng(static_cast<std::uint64_t>(i) + 501);
       o.finalizeSpawn(evolab::kEntropyRate, rng);
       moved += o.tumbleChiralityBias != 0.0f ? 1 : 0;
@@ -1950,86 +1990,5 @@ TEST_CASE("law 7: plans live in cells (D123): in a colony each half's computer b
     CHECK(evolab::stem::organismLedgerDrift(again) == evolab::stem::organismLedgerDrift(colony));
   }
 }
-TEST_CASE("budding 7: a reversed-axon insertion can create a twin, a wire of its own",
-          "[budding][twins][part][gate1]") {
-  CleanRoom room;
-  const evolab::Genome germline = evolab::extractGenome(*room.camper());
-  const auto edgeCount = [](const evolab::Genome& g, std::uint32_t s, std::uint32_t d) {
-    return std::count_if(g.axons.begin(), g.axons.end(), [&](const evolab::AxonGenes& a) {
-      return a.srcLocusId == s && a.dstLocusId == d;
-    });
-  };
-  // Find a copy whose only structural change is one reversed insertion: one extra record, on an
-  // edge whose reverse is in the genome, carrying the reverse edge's genes (a duplication would
-  // carry its own edge's genes; every gen-0 axon's genes differ).
-  std::optional<evolab::Genome> found;
-  evolab::AxonGenes inserted;
-  for (int i = 0; i < 20000 && !found; ++i) {
-    evolab::Rng rng(static_cast<std::uint64_t>(i) + 70000);
-    const evolab::Genome c = evolab::copyGenomeWithEntropy(
-        germline, rng,
-        evolab::GenomeCopyRates{0.0f, evolab::misalignmentRate(evolab::kEntropyRate)});
-    if (c.morphology.loci.size() != germline.morphology.loci.size() ||
-        c.axons.size() != germline.axons.size() + 1) {
-      continue;
-    }
-    const evolab::AxonGenes& extra = c.axons.back();
-    const evolab::AxonGenes* reverseSource = nullptr;
-    for (const evolab::AxonGenes& a : germline.axons) {
-      if (a.srcLocusId == extra.dstLocusId && a.dstLocusId == extra.srcLocusId) {
-        reverseSource = &a;
-      }
-    }
-    // The reverse edge's genes, its bone run the other way (bones are axons, 2026-11-26).
-    evolab::AxonGenes reversed;
-    if (reverseSource != nullptr) {
-      reversed = *reverseSource;
-      // Held to 6 decimals, as the copy holds every real gene (D121).
-      reversed.boneAngle = evolab::geneDecimal(engine::core::kinematics::normalizeAngle(
-          reversed.boneAngle + engine::core::kinematics::kPi));
-    }
-    if (reverseSource != nullptr && axonGenesEqual(reversed, extra) &&
-        edgeCount(c, extra.srcLocusId, extra.dstLocusId) == 2) {
-      found = c;
-      inserted = extra;
-    }
-  }
-  REQUIRE(found.has_value());
-  const std::uint32_t s = inserted.srcLocusId;
-  const std::uint32_t d = inserted.dstLocusId;
-  CHECK(edgeCount(germline, s, d) == 1);
-
-  // Built: two wires on (s, d), two ids, and both carry energy.
-  evolab::Organism body = evolab::buildBodyFromGenome(*found);
-  std::vector<std::uint32_t> twinIds;
-  for (const evolab::NeuralAxon& a : body.neuralAxons) {
-    if (a.srcNodeId == s && a.dstNodeId == d) {
-      twinIds.push_back(a.id);
-    }
-  }
-  REQUIRE(twinIds.size() == 2);
-  CHECK(twinIds[0] != twinIds[1]);
-  for (evolab::SkeletonNode& n : body.nodes) {  // every cell full (booked as a birth credit)
-    const std::size_t cap = evolab::capacity::storeCapacity(body, n);
-    n.store.assign(cap, evolab::kNeuronConfidenceNeutral);
-    n.ledgerBirthIn += cap;
-  }
-  evolab::SkeletonNode* receiver = body.findNode(d);
-  evolab::stem::spendFromCell(body, *receiver, static_cast<std::uint32_t>(receiver->store.size()));
-  REQUIRE(body.findNode(s)->store.size() > 0);
-  // The twins share one socket at the sender; it drives it (a mutant gene value, push v2).
-  const std::uint8_t socket = body.findNeuralAxonById(twinIds[0])->srcSocket;
-  CHECK(body.findNeuralAxonById(twinIds[1])->srcSocket == socket);
-  for (evolab::RegisterTemplate& t : body.findNode(s)->energyRegister.templates) {
-    t.drive[socket] = evolab::valveLevel(1.0f);
-  }
-  evolab::Rng rng(3);
-  evolab::stem::push(body, 1, evolab::kEntropyRate, rng);
-  for (std::uint32_t id : twinIds) {
-    INFO("twin id " << id);
-    CHECK(body.findNeuralAxonById(id)->lastCarriedBytes > 0);
-  }
-  CHECK(evolab::stem::ledgerImbalancedNodes(body) == 0);
-  // The round trip keeps both.
-  CHECK(edgeCount(evolab::extractGenome(body), s, d) == 2);
-}
+// "budding 7:..." retired 2026-12-04 (D180: the copy no longer makes that structural
+// change); its text is in tests/retired/test_d180_structural_copy.cpp.

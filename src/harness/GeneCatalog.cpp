@@ -1,6 +1,7 @@
 #include "harness/GeneCatalog.hpp"
 
 #include "harness/MiniJson.hpp"
+#include "sim/BuildProgram.hpp"
 #include "sim/CellConstants.hpp"
 #include "sim/Chaos.hpp"
 #include "sim/GenomeIO.hpp"
@@ -12,6 +13,7 @@
 #include <cmath>
 #include <fstream>
 #include <limits>
+#include <cstring>
 #include <map>
 #include <set>
 #include <sstream>
@@ -67,6 +69,12 @@ const char* const kWhyBone =
 const char* const kWhyStartingStore =
     "read only by a placenta's build step (budding blocked in stage 1); gen-0's spawn store is "
     "drawn by the spawn, not read from this gene";
+const char* const kWhyPlacentaStore =
+    "the placenta is built from its sac (D146) and never grown by the program, so its "
+    "starting-store gene is not read";
+const char* const kWhyChildStore =
+    "the child cell's starting store, moved into it by its GROW from the placenta (D33, D151, "
+    "D176): searched in stage 3 (reproduction)";
 const char* const kWhyTumble =
     "locomotion with no energy flow in the clean room (the feed bag follows the mouth); a "
     "foraging (stage 3) gene";
@@ -102,6 +110,9 @@ struct CellContext {
 
 struct Walker {
   std::vector<GeneEntry> out;
+  int stage = 1;
+  // Stage 3 (reproduction, D182) runs with budding on: the budding genes are expressed there.
+  bool budding() const { return stage >= 3; }
 
   GeneEntry& add(const std::string& path, GeneKind kind, CopyRule rule, std::string seedText,
                  bool searchable, std::string reason) {
@@ -219,7 +230,7 @@ struct Walker {
       std::string fixed = cellFixed;
       if (fixed.empty()) {
         const SocketType type = s < types.size() ? types[s] : SocketType::Vent;
-        if (type == SocketType::BudSite) {
+        if (type == SocketType::BudSite && !budding()) {
           fixed = "bud-site drive: forced to 0 by the bud-off fixture in stage 1 (D106): it "
                   "copies and jitters in the world but is not selected on here";
         } else if (cell.outbound.count(s) == 0 && type == SocketType::Junction) {
@@ -243,7 +254,7 @@ struct Walker {
   void walk(const std::string& p, LocusGenes& l, const CellContext& cell) {
     auto& [id, bias, taste, coneDir, coneHalf, coneRange, reg, types, start, bite, cellGrace,
            self, thresholds] = l;
-    const std::string cellFixed = cell.placenta ? kWhyBudding : "";
+    const std::string cellFixed = cell.placenta && !budding() ? kWhyBudding : "";
     add(p + ".locusId", GeneKind::Index, CopyRule::Exact, std::to_string(id), false,
         kWhyStructure);
     real(p + ".activationBias", bias, CopyRule::Signed, 0.0f, 1.0f, cellFixed,
@@ -279,7 +290,10 @@ struct Walker {
     add(p + ".socketTypes", GeneKind::Structure, CopyRule::Structural, typesText(types), false,
         kWhyStructure);
     real(p + ".startingStore", start, CopyRule::Scale, 0.0f, kInf,
-         cell.placenta ? kWhyBudding : kWhyStartingStore, "");
+         cell.placenta ? (budding() ? kWhyPlacentaStore : kWhyBudding)
+         : budding()   ? ""
+                       : kWhyStartingStore,
+         kWhyChildStore);
     real(p + ".biteBytes", bite, CopyRule::Scale, kBiteBytesMin, kBiteBytesMax,
          !cellFixed.empty() ? cellFixed
          : cell.type == NeuronType::Mouth
@@ -314,10 +328,14 @@ struct Walker {
     }
   }
 
+  // `planAxon`: an axon gene of the loci (a recipe); otherwise the cord's or the placenta's feed
+  // axon, whose values are expressed only when budding is (stage 3) and whose bones are never
+  // searched (stage 3: bone geometry, as a plan axon's).
   void walk(const std::string& p, AxonGenes& a, bool planAxon) {
     auto& [src, dst, believe, believeRate, ruleA, ruleB, ruleC, ruleD, feed, feedRate, grace,
-           boneLength, boneAngle, boneMuscle, srcSocket, dstSocket] = a;
-    const std::string fixed = planAxon ? "" : kWhyBudding;
+           boneLength, boneMuscle, srcSocket, dstSocket] = a;
+    const std::string fixed = planAxon || budding() ? "" : kWhyBudding;
+    const char* const boneFixed = planAxon || budding() ? kWhyBone : kWhyBudding;
     add(p + ".srcLocusId", GeneKind::Index, CopyRule::Exact, std::to_string(src), false,
         kWhyStructure);
     add(p + ".dstLocusId", GeneKind::Index, CopyRule::Exact, std::to_string(dst), false,
@@ -338,11 +356,10 @@ struct Walker {
          "unpaid rent the axon tolerates before it is pruned, in ticks of its paying cell's "
          "upkeep (D95, D133)");
     real(p + ".boneRestLength", boneLength, planAxon ? CopyRule::Scale : CopyRule::Exact, 0.0f,
-         kInf, planAxon ? kWhyBone : kWhyBudding, "");
-    real(p + ".boneAngle", boneAngle, planAxon ? CopyRule::Angle : CopyRule::Exact, -kInf, kInf,
-         planAxon ? kWhyBone : kWhyBudding, "");
+         kInf, boneFixed, "");
+    // No bone-angle gene since D185 (2026-12-04): a bone runs along its socket.
     add(p + ".boneMuscle", GeneKind::Bool, CopyRule::Exact, boneMuscle ? "true" : "false", false,
-        planAxon ? kWhyBone : kWhyBudding);
+        boneFixed);
     add(p + ".srcSocket", GeneKind::Index, CopyRule::Exact, std::to_string(srcSocket), false,
         kWhyStructure);
     add(p + ".dstSocket", GeneKind::Index, CopyRule::Exact, std::to_string(dstSocket), false,
@@ -373,22 +390,23 @@ struct Walker {
         "the body's hand (D67): flips the whole plan; structural");
   }
 
-  void walk(FruitingGenes& f) {
+  // `placentaCell`: the placenta cell's context (its wired slots and feed socket, stage 3).
+  void walk(FruitingGenes& f, const CellContext& placentaCell) {
     auto& [cord, placenta, order] = f;
     {
       auto& [length, exit, axon] = cord;
-      real("fruiting.cord.restLength", length, CopyRule::Scale, 0.0f, kInf, kWhyBudding, "");
+      real("fruiting.cord.restLength", length, CopyRule::Scale, 0.0f, kInf,
+           budding() ? kWhyBone : kWhyBudding, "");
       add("fruiting.cord.exitSocket", GeneKind::Index, CopyRule::Structural,
           std::to_string(exit), false, kWhyBudding);
       walk("fruiting.cord.axon", axon, false);
     }
     {
       auto& [capacity, cell, feedAxon] = placenta;
-      real("fruiting.placenta.storeCapacity", capacity, CopyRule::Scale, 1.0f, kInf, kWhyBudding,
-           "");
-      CellContext ctx;
-      ctx.placenta = true;
-      walk("fruiting.placenta.cell", cell, ctx);
+      real("fruiting.placenta.storeCapacity", capacity, CopyRule::Scale, 1.0f, kInf,
+           budding() ? "" : kWhyBudding,
+           "the placenta's store capacity: what it can hold to pay its bud's program");
+      walk("fruiting.placenta.cell", cell, placentaCell);
       walk("fruiting.placenta.feedAxon", feedAxon, false);
     }
     std::string text;
@@ -398,13 +416,85 @@ struct Walker {
     add("fruiting.buildOrder", GeneKind::Structure, CopyRule::Structural, text, false,
         kWhyBudding);
   }
+
+  // D190: the value argument of a SET or ADD instruction, by its position in the program. The
+  // instruction itself (its op, its gene's kind, offset and index) is architecture (D178).
+  void walk(std::size_t i, build::Instruction& in) {
+    const build::GeneSpec* spec = build::geneSpec(in.gene.kind);
+    if (spec == nullptr) {
+      return;
+    }
+    const bool add = in.op == build::Op::Add;
+    std::string target;
+    const auto at = [&](int offset) {
+      return offset == 0 ? std::string("@")
+                         : std::string("@") + (offset > 0 ? "+" : "") + std::to_string(offset);
+    };
+    switch (in.gene.kind) {
+      case build::GeneKind::Type: target = "type[" + at(in.gene.offset) + "]"; break;
+      case build::GeneKind::Length: target = "length[" + at(in.gene.offset) + "]"; break;
+      case build::GeneKind::Drive:
+        target = "drive[t" + std::to_string(in.gene.index) + "," + at(in.gene.offset) + "]";
+        break;
+      case build::GeneKind::Threshold: {
+        static const char* const kSense[kSignalBits] = {"fill", "taste", "touch",
+                                                        "acting", "solid", "light"};
+        target = "threshold[" +
+                 (in.gene.index >= 0 && in.gene.index < static_cast<int>(kSignalBits)
+                      ? std::string(kSense[in.gene.index])
+                      : std::to_string(in.gene.index)) +
+                 "]";
+        break;
+      }
+    }
+    std::string fixed;
+    if (in.gene.kind == build::GeneKind::Type) {
+      fixed = "a socket type: structural (D167), as the recipes' socket types; Paul to decide "
+              "whether D190 opens it";
+    } else if (in.gene.kind == build::GeneKind::Length) {
+      fixed = kWhyBone;
+    }
+    const std::string path =
+        "program[" + std::to_string(i) + "]." + (add ? "ADD." : "SET.") + target;
+    GeneEntry& e = this->add(path, GeneKind::Float, add ? CopyRule::Signed
+                                                   : spec->integer ? CopyRule::Level
+                                                                   : CopyRule::Scale,
+                             geneFloatText(in.value), fixed.empty(),
+                             fixed.empty()
+                                 ? std::string("the value ") + (add ? "an ADD adds to " : "a SET "
+                                                                                          "writes to ") +
+                                       target + " (D190; its target and place are architecture)"
+                                 : fixed);
+    e.value = &in.value;
+    e.integer = spec->integer;
+    const float v = in.value;
+    if (spec->hi >= spec->lo) {
+      const float span = spec->hi - spec->lo;
+      e.lo = add ? -span : spec->lo;
+      e.hi = add ? span : spec->hi;
+    } else if (add) {
+      e.lo = v - kSignedSpan;
+      e.hi = v + kSignedSpan;
+    } else if (v > 0.0f) {
+      e.lo = std::max(spec->lo, v / kScaleSpan);
+      e.hi = v * kScaleSpan;
+    } else {
+      e.lo = e.hi = v;
+    }
+    if (!e.searchable) {
+      e.lo = e.hi = v;
+    }
+    e.lo = std::min(e.lo, v);
+    e.hi = std::max(e.hi, v);
+  }
 };
 
 }  // namespace
 
-std::vector<GeneEntry> catalogGenes(Genome& genome) {
+std::vector<GeneEntry> catalogGenes(Genome& genome, int stage) {
   Walker w;
-  auto& [morphology, loci, axons, organism, fruiting, lineage] = genome;
+  w.stage = stage;
+  auto& [morphology, loci, axons, organism, fruiting, lineage, program] = genome;
   (void)lineage;  // the plan's lineage (D129): not genes, so not in the catalog
   {
     auto& [specs, binds, chains] = morphology;
@@ -449,11 +539,34 @@ std::vector<GeneEntry> catalogGenes(Genome& genome) {
     w.walk(name, a, true);
   }
   w.walk(organism);
-  w.walk(fruiting);
+  // The placenta cell's context: every input slot wired (its bud cells' return axons land on any
+  // socket: genomeWiredSlots), its feed socket outbound (the socket its recipe plans the feed
+  // bone at, recipePlannedLengths).
+  CellContext placentaCell;
+  placentaCell.placenta = true;
+  for (std::size_t s = 0; s < fruiting.placenta.cell.socketTypes.size(); ++s) {
+    placentaCell.inbound.insert(s);
+  }
+  {
+    const std::vector<float> planned = recipePlannedLengths(genome, placentaRecipeIndex(genome));
+    for (std::size_t s = 0; s < planned.size(); ++s) {
+      if (planned[s] >= 0.0f) {
+        placentaCell.outbound.insert(s);
+      }
+    }
+  }
+  w.walk(fruiting, placentaCell);
+  // D190: the program's SET and ADD values, in program order (after every other gene, so the
+  // paths before them are the same as a catalog written before D190).
+  for (std::size_t i = 0; i < program.size(); ++i) {
+    if (program[i].op == build::Op::Set || program[i].op == build::Op::Add) {
+      w.walk(i, program[i]);
+    }
+  }
   return std::move(w.out);
 }
 
-std::vector<WorldConstantEntry> stage1WorldConstants(float entropyRate) {
+std::vector<WorldConstantEntry> stage1WorldConstants(float entropyRate, int stage) {
   const auto n = [](double v) {
     std::ostringstream s;
     s << v;
@@ -484,14 +597,19 @@ std::vector<WorldConstantEntry> stage1WorldConstants(float entropyRate) {
       {"kTicksPerDay", n(kTicksPerDay), "the day: physics; sets the life-2 feeding period"},
       {"feed schedule (life 2)", "on kTicksPerDay/2, off kTicksPerDay/2",
        "fixture (method), not physics or a gene: a harness parameter (Paul to confirm)"},
-      {"bud-off fixture", "on", "fixture (method, D106): the bud-site drive forced to 0 in the "
-                                "running body; the genome is untouched"},
+      stage >= 3
+          ? WorldConstantEntry{"bud-off fixture", "off",
+                               "stage 3 (reproduction, D182): budding is the test, so the bud "
+                               "site is free"}
+          : WorldConstantEntry{"bud-off fixture", "on",
+                               "fixture (method, D106): the bud-site drive forced to 0 in the "
+                               "running body; the genome is untouched"},
       {"spawn seed", "42", "the clean room's spawn stream: a run parameter, not a gene"},
   };
 }
 
 std::string geneListToJson(const std::vector<GeneEntry>& genes, const std::string& seedGenomePath,
-                           const std::string& note, float entropyRate) {
+                           const std::string& note, float entropyRate, int stage) {
   std::ostringstream out;
   int searchable = 0;
   for (const GeneEntry& g : genes) {
@@ -524,7 +642,7 @@ std::string geneListToJson(const std::vector<GeneEntry>& genes, const std::strin
         << "\n";
   }
   out << "  ],\n  \"notGenes\": [\n";
-  const std::vector<WorldConstantEntry> constants = stage1WorldConstants(entropyRate);
+  const std::vector<WorldConstantEntry> constants = stage1WorldConstants(entropyRate, stage);
   for (std::size_t i = 0; i < constants.size(); ++i) {
     out << "    {\"name\": " << json::quote(constants[i].name)
         << ", \"value\": " << json::quote(constants[i].value)
@@ -679,7 +797,8 @@ bool applyGenes(const Genome& seed, const SearchSpace& space, const std::vector<
     }
     const float v = std::clamp(values[i], space.genes[i].lo, space.genes[i].hi);
     if (it->second->value != nullptr) {
-      *it->second->value = v;
+      // D190: a SET or ADD value on an integer gene is applied rounded (as the machine reads it).
+      *it->second->value = it->second->integer ? std::round(v) : v;
     } else {
       *it->second->level = static_cast<std::uint8_t>(std::clamp(
           std::lround(v), 0L, static_cast<long>(kSignalLevelMax)));
@@ -715,7 +834,8 @@ bool applyGenesOnto(Genome& genome, const SearchSpace& space, const std::vector<
     }
     const float v = std::clamp(values[i], space.genes[i].lo, space.genes[i].hi);
     if (it->second->value != nullptr) {
-      *it->second->value = v;
+      // D190: a SET or ADD value on an integer gene is applied rounded (as the machine reads it).
+      *it->second->value = it->second->integer ? std::round(v) : v;
     } else {
       *it->second->level = static_cast<std::uint8_t>(
           std::clamp(std::lround(v), 0L, static_cast<long>(kSignalLevelMax)));
@@ -749,6 +869,26 @@ std::string architectureText(const Genome& genome) {
       out += " = " + g.seedText;
     }
     out += '\n';
+  }
+  // D178 (Paul 2026-12-04): the whole build program is architecture (it is the plan of the
+  // architecture), every argument included: the search never changes it, so it is part of the
+  // text the guard compares (every field of every instruction, reals by their bits; the report
+  // line is not a gene and is left out).
+  for (std::size_t i = 0; i < genome.program.size(); ++i) {
+    const build::Instruction& in = genome.program[i];
+    std::uint32_t valueBits = 0;
+    // D190 (Paul 2026-12-04, amends D178): a SET's or ADD's value argument is a searchable value,
+    // not architecture (it is a catalog gene, program[<i>].SET|ADD.<gene>); every other field,
+    // the GE's value included, is.
+    const bool searchableValue = in.op == build::Op::Set || in.op == build::Op::Add;
+    if (!searchableValue) {
+      std::memcpy(&valueBits, &in.value, sizeof valueBits);
+    }
+    out += "program[" + std::to_string(i) + "] = " + std::to_string(static_cast<int>(in.op)) +
+           " " + std::to_string(in.a) + " " + std::to_string(in.b) + " " +
+           std::to_string(valueBits) + " " + std::to_string(static_cast<int>(in.gene.kind)) + " " +
+           std::to_string(in.gene.offset) + " " + std::to_string(in.gene.index) + " " +
+           std::to_string(static_cast<int>(in.mode)) + " " + (in.invert ? "1" : "0") + "\n";
   }
   return out;
 }

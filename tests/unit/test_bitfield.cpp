@@ -311,7 +311,7 @@ TEST_CASE("bitfield 5: the genome file round-trips thresholds, patterns and care
           "the format before loads with seed thresholds and patterns converted from its levels",
           "[bitfield][genome][part][gate1]") {
   using namespace evolab;
-  // Round trip (evolab.genome/3).
+  // Round trip (evolab.genome/4 since D173, 2026-12-04; was /3).
   Genome g = gen0SpawnGenome(42, kCell, kEntropyRate);
   std::uint8_t v = 3;
   for (LocusGenes& l : g.loci) {
@@ -327,7 +327,7 @@ TEST_CASE("bitfield 5: the genome file round-trips thresholds, patterns and care
   }
   g.fruiting.placenta.cell.senseThresholds[senseThresholdSlot(SenseBit::Light)] = 9;
   const std::string text = genomeToJson(g);
-  CHECK(text.find("\"format\": \"evolab.genome/3\"") != std::string::npos);
+  CHECK(text.find("\"format\": \"evolab.genome/4\"") != std::string::npos);  // D173 (was /3)
   CHECK(text.find("\"width\"") == std::string::npos);
   CHECK(text.find("\"expected\"") == std::string::npos);
   Genome back;

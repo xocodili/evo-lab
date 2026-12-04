@@ -7,6 +7,7 @@
 // kite (since 2026-11-27, D79; before, the colinear torpedo chain M-P-C-A) at every heading, and
 // so is a budded child whatever way its parent faces.
 
+#include "support/BudProgram.hpp"
 #include "sim/BarrenWorld.hpp"
 #include "sim/CampTopology.hpp"
 #include "sim/Chaos.hpp"
@@ -208,8 +209,14 @@ TEST_CASE("spawn pose: a budded child is the kite whatever its parent's facing",
       hub->store.insert(hub->store.end(), topUp, evolab::kNeuronConfidenceNeutral);
       hub->ledgerBirthIn += topUp;
       evolab::Rng rng(11);
-      REQUIRE(
-          evolab::initiateBud(parent, parent.computerNodeId, kCell, 0, evolab::kEntropyRate, rng));
+      // The copy's structural dial 0 (jitter at the world's): since D180 (2026-12-04) the program
+      // mutates at the structural dial (about 85% of world-rate copies change it, and most changed
+      // programs do not build the kite); this test is about the child's pose, not its program.
+      evolab::ParthenogenesisPassOptions jitterOnly;
+      jitterOnly.copyRates =
+          evolab::GenomeCopyRates{evolab::chaosJitterRate(evolab::kEntropyRate), 0.0f};
+      REQUIRE(evolab::initiateBud(parent, parent.computerNodeId, kCell, 0, evolab::kEntropyRate,
+                                  rng, jitterOnly));
       REQUIRE(parent.buds.size() == 1);
       evolab::SkeletonNode* placenta = parent.findNode(parent.buds.front().placentaNodeId);
       REQUIRE(placenta != nullptr);
@@ -218,8 +225,14 @@ TEST_CASE("spawn pose: a budded child is the kite whatever its parent's facing",
           evolab::kNeuronConfidenceNeutral);
       placenta->ledgerBirthIn += placenta->store.size();
       while (!evolab::budPlanComplete(parent.buds.front())) {
-        REQUIRE(evolab::tryBuildStep(parent, 0, evolab::kEntropyRate, rng));
+        bool blocked = false;
+        const bool grown =
+            evolab::testsupport::growNextBudCell(parent, 0, evolab::kEntropyRate, rng, &blocked);
+        INFO("cells grown " << parent.buds.front().nextStep << ", the GROW fizzled " << blocked
+                            << ", head at instruction " << parent.buds.front().builder.head.pc);
+        REQUIRE(grown);
       }
+      REQUIRE(evolab::testsupport::buildBudToLaunch(parent, 0, evolab::kEntropyRate, rng));  // D177: wired by its program
       // The attached bud hangs off the hub; the parent's own kite keeps its shape. Its other
       // pairs: the cord, the placenta's one feed bone into the child's M (D89) and the child's
       // six (was requireKite(parent), never reached while no kite bud could be built).

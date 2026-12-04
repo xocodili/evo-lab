@@ -18,6 +18,13 @@
 
 namespace evolab::testsupport {
 
+// An axon gene's bone direction at its source (D185: no angle gene; a bone runs radially out of
+// its source socket): radialBoneTurn of its source socket in its source locus's count.
+inline float geneBoneTurn(const Genome& genome, const AxonGenes& a) {
+  const LocusGenes* src = genomeLocusGenes(genome, a.srcLocusId);
+  return radialBoneTurn(a.srcSocket, src != nullptr ? socketCount(*src) : 0);
+}
+
 // The first socket of `cellId` whose type is a bud site (D71), kNoSocket if it has none.
 inline std::uint8_t budSiteSocket(const Organism& organism, std::uint32_t cellId) {
   const SkeletonNode* cell = organism.findNode(cellId);

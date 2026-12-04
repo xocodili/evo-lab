@@ -14,6 +14,7 @@
 // Fractions are paid in whole bytes by stochastic rounding on the caller's keyed stream (as the
 // register's 0.03-per-slot upkeep), so the means are exact; the ledger balances every tick.
 
+#include "support/BudProgram.hpp"
 #include "harness/FeedbagHarness.hpp"
 #include "sim/BarrenWorld.hpp"
 #include "sim/Capacities.hpp"
@@ -278,7 +279,7 @@ TEST_CASE("rent 2: a build step pays 8 for its cell and 8 x length / 1.26 for ea
     evolab::SkeletonNode* placenta = o.findNode(o.buds.front().placentaNodeId);
     const std::uint64_t builtOut = placenta->ledgerBuiltOut;
     const std::size_t axonsBefore = o.neuralAxons.size();
-    REQUIRE(evolab::tryBuildStep(o, 0, evolab::kEntropyRate, r));
+    REQUIRE(evolab::testsupport::growNextBudCell(o, 0, evolab::kEntropyRate, r));
     paid = o.findNode(o.buds.front().placentaNodeId)->ledgerBuiltOut - builtOut;
     const evolab::SkeletonNode& cell = o.nodes.back();
     // The cell: flat, and its capacities on top (D125, D126, 2026-11-29: kParthenogenesisStepBasalCost
@@ -329,7 +330,7 @@ TEST_CASE("rent 2: a build step pays 8 for its cell and 8 x length / 1.26 for ea
   }
 
   SECTION("step 2: A off M by the diagonal: its axons ~11.3 each (exact in the mean), the bone too") {
-    REQUIRE(evolab::tryBuildStep(mother, 0, evolab::kEntropyRate, rng));  // step 1 (M)
+    REQUIRE(evolab::testsupport::growNextBudCell(mother, 0, evolab::kEntropyRate, rng));  // step 1 (M)
     const evolab::Organism afterStep1 = mother;
     // Over many streams: each axon's mass is its cost rounded stochastically, never further.
     constexpr int kRuns = 4000;
@@ -344,7 +345,10 @@ TEST_CASE("rent 2: a build step pays 8 for its cell and 8 x length / 1.26 for ea
       std::uint64_t paid = 0;
       buildOne(o, r, placed, paid);
       REQUIRE(o.nodes.back().neuron == NeuronType::Actuator);
-      REQUIRE(placed.size() == 2);  // M->A and A->M (the diagonal); no feed axon (D89)
+      // M->A only: the GROW's joining axon, which carries the step's bone (D177, 2026-12-04: the
+      // program wires A->M later, by its WIRE loop; the old builder placed both here). No feed
+      // axon (D89).
+      REQUIRE(placed.size() == 1);
       massSum.resize(placed.size(), 0.0);
       costSum.resize(placed.size(), 0.0);
       double cost = evolab::kParthenogenesisStepBasalCost;
@@ -388,8 +392,8 @@ TEST_CASE("rent 2: a build step pays 8 for its cell and 8 x length / 1.26 for ea
   }
 
   SECTION("round trip: the bud's tissue dies; every byte its build booked is released, no more") {
-    REQUIRE(evolab::tryBuildStep(mother, 0, evolab::kEntropyRate, rng));  // M
-    REQUIRE(evolab::tryBuildStep(mother, 0, evolab::kEntropyRate, rng));  // A, by the diagonal
+    REQUIRE(evolab::testsupport::growNextBudCell(mother, 0, evolab::kEntropyRate, rng));  // M
+    REQUIRE(evolab::testsupport::growNextBudCell(mother, 0, evolab::kEntropyRate, rng));  // A, by the diagonal
     const evolab::BudState bud = mother.buds.front();
     std::unordered_set<std::uint32_t> dying{placentaId};
     for (std::uint32_t id : bud.builtNodeIds) {

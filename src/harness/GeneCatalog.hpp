@@ -46,6 +46,9 @@ struct GeneEntry {
   // mask: kind Bits). A sense threshold is a level (a Float gene with `level`), searched by the
   // numeric operator only (Paul 2026-12-02: no bit flips on a threshold).
   std::uint8_t* bits = nullptr;
+  // A real-stored gene the world reads as an integer (D190: the value argument of a SET or ADD on
+  // an integer gene, a drive or a threshold): searched as a number, applied rounded.
+  bool integer = false;
   std::string seedText;    // the seed as text (a float in its shortest exact decimal; a word)
   float lo = 0.0f;         // proposed search range (Float genes)
   float hi = 0.0f;
@@ -54,7 +57,20 @@ struct GeneEntry {
 };
 
 // Every heritable value of `genome` (pointers into it: keep the genome alive and unmoved).
-std::vector<GeneEntry> catalogGenes(Genome& genome);
+// `stage`: whose draft searchable flags (the paths, kinds, ranges and pointers are the same for
+// every stage). Stages 1 and 2 block budding, so the budding genes are fixed there; stage 3
+// (reproduction, D182) unblocks them: the bud-site drives, the loci's starting stores (D151), the
+// placenta's cell, store capacity, cord and feed axon values (their bone geometry stays fixed, as
+// the loci's).
+//
+// The build program (D178, D190): only the value argument of each SET and ADD instruction is a
+// gene, listed by its position, program[<i>].SET.<gene> or program[<i>].ADD.<gene> (the gene as
+// the instruction addresses it, e.g. drive[t0,@+1]: the target is architecture and stays fixed).
+// Nothing else of the program is catalogued (it is architecture: architectureText). Draft flags:
+// a drive or threshold value is searchable in every stage's list; a socket type value is not
+// (socket types are structural, D167) and neither is a length value (bone geometry, as the
+// recipes' bone rest lengths).
+std::vector<GeneEntry> catalogGenes(Genome& genome, int stage = 1);
 
 // A world constant that bounds stage 1 and is not a gene (listed so the gene list is complete).
 struct WorldConstantEntry {
@@ -63,11 +79,12 @@ struct WorldConstantEntry {
   std::string reason;
 };
 // At the world's entropy rate (D138): the entropy-priced entries are its values.
-std::vector<WorldConstantEntry> stage1WorldConstants(float entropyRate);
+// `stage` 3: the bud-off fixture is off (D182).
+std::vector<WorldConstantEntry> stage1WorldConstants(float entropyRate, int stage = 1);
 
 // The draft gene list as JSON ("evolab.search-genes/1").
 std::string geneListToJson(const std::vector<GeneEntry>& genes, const std::string& seedGenomePath,
-                           const std::string& note, float entropyRate);
+                           const std::string& note, float entropyRate, int stage = 1);
 
 // --- The search space read back from a gene list -------------------------------------------
 
@@ -124,8 +141,9 @@ int mutateBits(Genome& genome, const SearchSpace& space, float rate, Rng& rng);
 // A genome's architecture as text: every catalog path (so every cell, socket, template, input
 // slot, drive and axon, in order) and the value of every entry that is not a searched value (not
 // a Float or Bits gene): locus ids, socket types, template counts, slot sizes, axon ends and
-// sockets, bone muscles, the hand, the build order, the morphology. Two genomes have the same
-// architecture iff their texts are equal.
+// sockets, bone muscles, the hand, the build order, the morphology; and the whole build program
+// (D178), every field of every instruction except the value argument of a SET or ADD (D190: a
+// searchable value). Two genomes have the same architecture iff their texts are equal.
 std::string architectureText(const Genome& genome);
 // True iff `genome` has the architecture `seedText` (architectureText of the seed); otherwise
 // false and `why` names the first difference.

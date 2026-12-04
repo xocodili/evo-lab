@@ -5,6 +5,8 @@
 #include "sim/BarrenWorld.hpp"
 #include "sim/CampTopology.hpp"
 #include "sim/CellConstants.hpp"
+#include "sim/GenomeIO.hpp"
+#include "sim/GrowthPlacement.hpp"
 #include "sim/NeuralAxon.hpp"
 #include "sim/NeuronSignal.hpp"
 #include "sim/NeuronStem.hpp"
@@ -72,9 +74,17 @@ Organism makeActuatorOrganism(std::uint32_t id, float wx, float wz, float wy,
 Organism makeCamperOrganism(std::uint32_t id, float wx, float wz, float wy,
                              std::size_t storageBytes, std::uint64_t createdAtTick,
                              float boneLength, float spawnWorldYaw) {
-  // Gen-0 is the kite, built from its genome (D59, D79; StemBinding.hpp).
-  return assembleOrganismFromGenome(gen0KiteGenome(boneLength), id, wx, wz, wy, storageBytes,
-                                    createdAtTick, spawnWorldYaw);
+  // Gen-0 is the kite, built from its genome (D59, D79; StemBinding.hpp) by its program (D177,
+  // 2026-12-04): the authored genome given its program as a file of the format before the program
+  // is (convertToProgramGenome: the general rule, D183), built as if born by the child's path
+  // (D187: a stand-in placenta runs the whole program; BIRTH releases it without a parent).
+  // Its placenta's feed socket is seated at its gen-0 seed first (seatPlacentaFeed, D122: what
+  // seedGen0FruitingGenes seeds), as the converter needs it.
+  Genome kite = gen0KiteGenome(boneLength);
+  seatPlacentaFeed(kite);
+  convertToProgramGenome(kite);
+  return assembleOrganismFromGenome(kite, id, wx, wz, wy, storageBytes, createdAtTick,
+                                    spawnWorldYaw);
 }
 
 Organism makeDualComputerCampOrganism(std::uint32_t id, float wx, float wz, float wy,

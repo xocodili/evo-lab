@@ -269,7 +269,8 @@ TEST_CASE("perceptor 2: the gen-0 seeds: a quarter disc at taste's price, toward
     if (a.srcLocusId == kCampMouthId && a.dstLocusId == kCampPerceptorId) {
       // The bone through the mouth's frame (D98).
       const float turn =
-          localToLinkTurn(locusSocketFrame(kite, kiteFrames, kCampMouthId), a.boneAngle);
+          localToLinkTurn(locusSocketFrame(kite, kiteFrames, kCampMouthId),
+                          evolab::testsupport::geneBoneTurn(kite, a));  // D185: its socket's
       const float px = std::sin(turn) * a.boneRestLength;
       const float pz = std::cos(turn) * a.boneRestLength;
       const float bond = nominalBoneLength(kCell);

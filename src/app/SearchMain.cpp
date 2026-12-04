@@ -4,14 +4,15 @@
 //                  [--resume DIR/gen-gggg] [--genome PATH] [--genes PATH]
 //                  [--supply X] [--ticks1 N] [--ticks2 N] [--feed-on N] [--feed-off N]
 //                  [--seeds N] [--rooms S1,S2,...] [--entropy-rates X1,X2,... | --entropy-rate X]
-//                  [--stage 1|2] [--behaviour A|B] [--patch-distance X] [--patch-radius X]
-//                  [--ticks-behaviour N]
-//   evo-lab-search --write-gene-list PATH [--genome PATH]   the draft gene list, then exit
+//                  [--stage 1|2|3] [--behaviour A|B] [--patch-distance X] [--patch-radius X]
+//                  [--ticks-behaviour N] [--ticks-repro N] [--child-horizon N]
+//   evo-lab-search --write-gene-list PATH [--genome PATH] [--stage N]   the draft gene list, then exit
 //   evo-lab-search --measure [--genome PATH] [--csv PREFIX] [--seed S] [--seeds N] [--rooms ...]
 //                                                  one evaluation, single thread
 //
 // Paths default to the repository layout (run from the repository root):
-// data/genomes/gen0-kite.json and data/search/stage1-genes.json.
+// data/genomes/gen0-kite.json and data/search/stage1-genes.json (stage 3: the seed genome's own
+// stage-3 draft gene list, catalogGenes(seed, 3), unless --genes gives one).
 
 #include "harness/GeneCatalog.hpp"
 #include "harness/SeedSearch.hpp"
@@ -31,8 +32,9 @@ namespace {
 
 void printUsage() {
   std::cout
-      << "evo-lab-search: the stage-1 seed search (NSGA-II over the gene list; objectives life 1\n"
-         "and life 2 regulation scores, both maximised; budding blocked)\n"
+      << "evo-lab-search: the seed search (NSGA-II over the gene list, values only). Stage 1:\n"
+         "objectives life 1 and life 2 regulation scores, budding blocked; stage 2: behaviour;\n"
+         "stage 3: reproduction (budding on)\n"
          "  --population N      population size (default 32)\n"
          "  --generations G     offspring generations after the first population (default 10)\n"
          "  --threads T         evaluation threads (default 1)\n"
@@ -40,7 +42,9 @@ void printUsage() {
          "  --out DIR           output directory (default search-out)\n"
          "  --resume DIR        continue from a generation directory (DIR = <out>/gen-gggg)\n"
          "  --genome PATH       seed genome (default data/genomes/gen0-kite.json)\n"
-         "  --genes PATH        gene list (default data/search/stage1-genes.json)\n"
+         "  --genes PATH        gene list (default data/search/stage1-genes.json; stage 3: the\n"
+         "                      seed genome's stage-3 draft list, as --write-gene-list --stage 3\n"
+         "                      writes it)\n"
          "  --supply X          the world's sunfall supply, energon value a tick at full sun\n"
          "                      (default the seed, D141). The clean room has no sunfall, so it\n"
          "                      changes no run; it is recorded, and a resume must match it\n"
@@ -62,21 +66,30 @@ void printUsage() {
          "                      other rates is refused)\n"
          "  --entropy-rates X1,X2,...  the rates explicitly, each in (0, 1), the first the world's\n"
          "                      (one rate alone: a single-rate run, for measures)\n"
-         "  --stage N           1 (homeostasis: life 1, life 2; default) or 2 (behaviour, D158:\n"
+         "  --stage N           1 (homeostasis: life 1, life 2; default), 2 (behaviour, D158:\n"
          "                      the behaviour run with a food patch and life 2; objectives the\n"
          "                      share of the patch eaten, the share of the gap closed and\n"
-         "                      life 2, never blended). Recorded in state.txt\n"
+         "                      life 2, never blended) or 3 (reproduction, D182: one fed\n"
+         "                      clean-room run per room and rate with budding on; objectives\n"
+         "                      the graded reproductive progress, 1 = a viable child alive at\n"
+         "                      the child horizon, and the parent's homeostasis on the same\n"
+         "                      run). Recorded in state.txt\n"
          "  --behaviour A|B     stage 2's test: A first steps (patch straight ahead of the mouth,\n"
          "                      default), B find the bearing (patch on a bearing drawn per room)\n"
          "  --patch-distance X  stage 2: the mouth at spawn to the patch's centre (default 4)\n"
          "  --patch-radius X    stage 2: the disk the patch's strings land in (default 1.2)\n"
          "  --ticks-behaviour N stage 2: the behaviour run's length (default 1800 = 1 day)\n"
+         "  --ticks-repro N     stage 3: the reproduction run's length (default 5400 = 3 days);\n"
+         "                      a child born within it is followed for the child horizon\n"
+         "  --child-horizon N   stage 3: ticks a child must live after its birth (default 1800\n"
+         "                      = 1 day, D151)\n"
          "  --eta-c X, --eta-m X, --p-cross X, --p-mut X   NSGA-II operator parameters\n"
          "  --write-gene-list PATH   write the draft gene list of the seed genome and exit\n"
          "  --measure           evaluate the seed genome once (every room at every rate) and\n"
          "                      print the cost;\n"
          "                      the rooms as a search's (--seed, --seeds, --rooms)\n"
-         "  --csv PREFIX        with --measure: write PREFIX_room<S>_life1.csv and _life2.csv\n";
+         "  --csv PREFIX        with --measure: write PREFIX_room<S>_e<rate>_life1.csv and\n"
+         "                      _life2.csv (stage 3: _repro.csv and _parent.csv)\n";
 }
 
 }  // namespace
@@ -86,6 +99,7 @@ int main(int argc, char** argv) {
   h::SearchOptions options;
   std::string genomePath = "data/genomes/gen0-kite.json";
   std::string genesPath = "data/search/stage1-genes.json";
+  bool genesGiven = false;
   std::string writeGeneList;
   std::string csvPrefix;
   bool measure = false;
@@ -119,6 +133,7 @@ int main(int argc, char** argv) {
         genomePath = value();
       } else if (arg == "--genes") {
         genesPath = value();
+        genesGiven = true;
       } else if (arg == "--supply") {
         options.stage1.supply = std::stof(value());
         if (!(options.stage1.supply >= 0.0f)) {
@@ -199,8 +214,8 @@ int main(int argc, char** argv) {
         }
       } else if (arg == "--stage") {
         options.stage1.stage = std::stoi(value());
-        if (options.stage1.stage != 1 && options.stage1.stage != 2) {
-          throw std::runtime_error("--stage must be 1 or 2");
+        if (options.stage1.stage < 1 || options.stage1.stage > 3) {
+          throw std::runtime_error("--stage must be 1, 2 or 3");
         }
       } else if (arg == "--behaviour") {
         const std::string v = value();
@@ -223,6 +238,16 @@ int main(int argc, char** argv) {
         }
       } else if (arg == "--ticks-behaviour") {
         options.stage1.behaviourTicks = std::stoull(value());
+      } else if (arg == "--ticks-repro") {
+        options.stage1.reproTicks = std::stoull(value());
+        if (options.stage1.reproTicks == 0) {
+          throw std::runtime_error("--ticks-repro must be above 0");
+        }
+      } else if (arg == "--child-horizon") {
+        options.stage1.childHorizonTicks = std::stoull(value());
+        if (options.stage1.childHorizonTicks == 0) {
+          throw std::runtime_error("--child-horizon must be above 0");
+        }
       } else if (arg == "--eta-c") {
         options.nsga.etaCrossover = std::stod(value());
       } else if (arg == "--eta-m") {
@@ -260,15 +285,19 @@ int main(int argc, char** argv) {
 
   if (!writeGeneList.empty()) {
     evolab::Genome copy = seed;
-    const std::vector<h::GeneEntry> genes = h::catalogGenes(copy);
+    const int stage = options.stage1.stage;
+    const std::vector<h::GeneEntry> genes = h::catalogGenes(copy, stage);
     std::ofstream out(writeGeneList, std::ios::trunc);
     out << h::geneListToJson(
         genes, genomePath,
-        "Stage-1 gene list (D106), a DRAFT for Paul to prune: every heritable value of the seed "
-        "genome, walked as law 3's census walks it, with its seed, its copy rule, a proposed "
-        "search range and whether stage 1 searches it. Written by evo-lab-search "
-        "--write-gene-list; the search reads path, searchable and range.",
-        options.stage1.worldRate());
+        "Stage-" + std::to_string(stage) +
+            " gene list (D106" + (stage == 3 ? ", D182, D190" : "") +
+            "), a DRAFT for Paul to prune: every heritable value of the seed "
+            "genome, walked as law 3's census walks it (and each SET and ADD value of its "
+            "program, D190), with its seed, its copy rule, a proposed search range and whether "
+            "the stage searches it. Written by evo-lab-search --write-gene-list; the search "
+            "reads path, searchable and range.",
+        options.stage1.worldRate(), stage);
     int searchable = 0;
     for (const h::GeneEntry& g : genes) {
       searchable += g.searchable ? 1 : 0;
@@ -294,6 +323,21 @@ int main(int argc, char** argv) {
     for (const h::Stage1Room& r : e.rooms) {
       const std::string at = "room " + std::to_string(r.roomSeed) + " at entropy rate " +
                              h::entropyRateLabel(r.entropyRate);
+      if (options.stage1.stage == 3) {
+        std::cout << "=== " << at << "\nreproduction (" << options.stage1.reproTicks
+                  << " ticks fed, budding on, child horizon " << options.stage1.childHorizonTicks
+                  << "): " << h::formatReproOutcome(r.repro) << "parent on the same run:\n"
+                  << h::formatRegulation(r.parent) << at << ": progress "
+                  << r.repro.progress.score << " (furthest " << h::reproStageName(r.repro.progress.stage)
+                  << " at tick " << r.repro.progress.tick << "; child "
+                  << (r.repro.birthTick == 0 ? std::string("none")
+                                             : r.repro.childSurvived ? std::string("survived")
+                                                                     : std::string("died"))
+                  << "), homeostasis " << r.parent.score << "; audit drift on "
+                  << r.auditBadTicks << " ticks, cell ledgers off on " << r.ledgerBadCellTicks
+                  << " cell-ticks\n";
+        continue;
+      }
       if (options.stage1.stage == 2) {
         const h::BehaviourScore& b = r.behaviour;
         std::cout << "=== " << at << "\nbehaviour " << static_cast<char>(options.stage1.patch.test)
@@ -321,6 +365,36 @@ int main(int argc, char** argv) {
                 << r.auditBadTicks << " ticks, cell ledgers off on " << r.ledgerBadCellTicks
                 << " cell-ticks, sac byte-ticks " << r.sacByteTicks << "\n";
     }
+    if (options.stage1.stage == 3) {
+      // D182: a per-room breakdown table, then the objectives.
+      std::cout << "breakdown (room, rate: furthest stage, first at tick, child survival; "
+                   "progress, homeostasis):\n";
+      for (const h::Stage1Room& r : e.rooms) {
+        std::cout << "  room " << r.roomSeed << " at " << h::entropyRateLabel(r.entropyRate)
+                  << ": stage " << static_cast<int>(r.repro.progress.stage) << " ("
+                  << h::reproStageName(r.repro.progress.stage) << ", fraction "
+                  << r.repro.progress.fraction << ") at tick " << r.repro.progress.tick
+                  << "; child "
+                  << (r.repro.birthTick == 0
+                          ? std::string("none")
+                          : "born tick " + std::to_string(r.repro.birthTick) + ", " +
+                                (r.repro.childSurvived ? "survived" : "died at age " +
+                                                                          std::to_string(r.repro.childAge)))
+                  << "; progress " << r.repro.progress.score << ", homeostasis "
+                  << r.parent.score << "\n";
+      }
+      std::cout << "objectives (worst over rooms x rates): repro progress " << e.progress
+                << " (room " << e.rooms[e.progressWorstRoom].roomSeed << " at "
+                << h::entropyRateLabel(e.rooms[e.progressWorstRoom].entropyRate)
+                << "), homeostasis " << e.homeostasis << " (room "
+                << e.rooms[e.homeostasisWorstRoom].roomSeed << " at "
+                << h::entropyRateLabel(e.rooms[e.homeostasisWorstRoom].entropyRate) << ")"
+                << (e.flagged() ? "; FLAGGED" : "") << "\ncost: " << e.ticks << " ticks in "
+                << e.milliseconds << " ms ("
+                << (e.ticks > 0 ? e.milliseconds / static_cast<double>(e.ticks) : 0.0)
+                << " ms/tick), one thread\n";
+      return 0;
+    }
     if (options.stage1.stage == 2) {
       std::cout << "objectives (worst over rooms x rates): eaten share " << e.eatenShare
                 << " (room " << e.rooms[e.eatenWorstRoom].roomSeed << " at "
@@ -342,7 +416,20 @@ int main(int argc, char** argv) {
   }
 
   h::SearchSpace space;
-  if (!h::loadSearchSpace(genesPath, seed, space, &error)) {
+  if (options.stage1.stage == 3 && !genesGiven) {
+    // D182: stage 3's default list is the seed's own stage-3 draft (the budding genes and the
+    // program's SET and ADD values open, D190), read back through the same loader.
+    evolab::Genome copy = seed;
+    const std::string draft = h::geneListToJson(h::catalogGenes(copy, 3), genomePath,
+                                                "stage-3 draft (in memory)",
+                                                options.stage1.worldRate(), 3);
+    if (!h::searchSpaceFromJson(draft, seed, space, &error)) {
+      std::cerr << "evo-lab-search: the stage-3 draft gene list: " << error << '\n';
+      return 1;
+    }
+    std::cout << "gene list: the seed genome's stage-3 draft (catalogGenes(seed, 3); write it with "
+                 "--write-gene-list PATH --stage 3 to prune it)\n";
+  } else if (!h::loadSearchSpace(genesPath, seed, space, &error)) {
     std::cerr << "evo-lab-search: " << error << '\n';
     return 1;
   }

@@ -2,6 +2,7 @@
 
 #include "harness/Nsga2.hpp"
 #include "harness/Stage2.hpp"
+#include "harness/Stage3.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -123,6 +124,17 @@ Stage1Room evaluateStage1Room(const Genome& genome, const Stage1Params& params,
   Stage1Room room;
   room.roomSeed = roomSeed;
   room.entropyRate = entropyRate;
+  if (params.stage == 3) {
+    // D182: one reproduction run, both objectives on it. Its sacs are the test, not a leak: the
+    // laws only.
+    const ReproRun r = runReproduction(genome, params, roomSeed, entropyRate, life1Csv, life2Csv);
+    room.repro = r.outcome;
+    room.parent = r.parent;
+    room.auditBadTicks += r.run.auditBadTicks;
+    room.ledgerBadCellTicks += r.run.ledgerBadCellTicks;
+    room.ticks += r.run.ticks;
+    return room;
+  }
   if (params.stage == 2) {
     // D158: the behaviour run (its laws) in place of life 1.
     const BehaviourRun b = runBehaviour(genome, params, roomSeed, entropyRate);
@@ -156,6 +168,10 @@ void finishStage1(Stage1Evaluation& e) {
   e.approach = 0.0;
   e.eatenWorstRoom = 0;
   e.approachWorstRoom = 0;
+  e.progress = 0.0;
+  e.homeostasis = 0.0;
+  e.progressWorstRoom = 0;
+  e.homeostasisWorstRoom = 0;
   e.auditBadTicks = e.ledgerBadCellTicks = e.sacByteTicks = e.ticks = 0;
   for (std::size_t k = 0; k < e.rooms.size(); ++k) {
     const Stage1Room& r = e.rooms[k];
@@ -170,6 +186,14 @@ void finishStage1(Stage1Evaluation& e) {
     if (k == 0 || r.behaviour.approach < e.approach) {
       e.approach = r.behaviour.approach;
       e.approachWorstRoom = k;
+    }
+    if (k == 0 || r.repro.progress.score < e.progress) {
+      e.progress = r.repro.progress.score;
+      e.progressWorstRoom = k;
+    }
+    if (k == 0 || r.parent.score < e.homeostasis) {
+      e.homeostasis = r.parent.score;
+      e.homeostasisWorstRoom = k;
     }
     if (k == 0 || r.life2.score < e.life2) {
       e.life2 = r.life2.score;
@@ -197,9 +221,11 @@ Stage1Evaluation evaluateStage1(const Genome& genome, const Stage1Params& params
       const std::string stem = csvPrefix.empty() ? std::string()
                                                  : csvPrefix + "_room" + std::to_string(seed) +
                                                        "_e" + entropyRateLabel(rate);
-      e.rooms.push_back(evaluateStage1Room(genome, params, seed, rate,
-                                           stem.empty() ? stem : stem + "_life1.csv",
-                                           stem.empty() ? stem : stem + "_life2.csv"));
+      const bool repro = params.stage == 3;
+      e.rooms.push_back(evaluateStage1Room(
+          genome, params, seed, rate,
+          stem.empty() ? stem : stem + (repro ? "_repro.csv" : "_life1.csv"),
+          stem.empty() ? stem : stem + (repro ? "_parent.csv" : "_life2.csv")));
     }
   }
   finishStage1(e);

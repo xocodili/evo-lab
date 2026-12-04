@@ -8,6 +8,7 @@
 //    are passive. A body whose root cell dies is re-rooted by ensureKinematicRootNodeId's rule
 //    without a jump.
 
+#include "support/BudProgram.hpp"
 #include "engine/core/kinematics/Math.hpp"
 
 #include "sim/AxonBones.hpp"
@@ -214,15 +215,19 @@ std::optional<evolab::Organism> tryGestatedParent(StillTank& tank, std::uint64_t
   placenta->ledgerBirthIn += placenta->store.size();
   const std::size_t steps = parent.buds.front().genome.fruiting.buildOrder.size();
   while (parent.buds.front().nextStep + 1 < steps) {
-    if (!evolab::tryBuildStep(parent, 0, evolab::kEntropyRate, rng)) {
+    if (!evolab::testsupport::growNextBudCell(parent, 0, evolab::kEntropyRate, rng)) {
       return std::nullopt;
     }
   }
   for (int t = 0; t < 300; ++t) {
     driveParent(parent, tank.world);
   }
-  if (!evolab::tryBuildStep(parent, 0, evolab::kEntropyRate, rng) ||
+  if (!evolab::testsupport::growNextBudCell(parent, 0, evolab::kEntropyRate, rng) ||
       !evolab::budPlanComplete(parent.buds.front())) {
+    return std::nullopt;
+  }
+  // D177: the program wires the bud after its last GROW (its WIRE loop), to its launch.
+  if (!evolab::testsupport::buildBudToLaunch(parent, 0, evolab::kEntropyRate, rng)) {
     return std::nullopt;
   }
   for (int t = 0; t < 5; ++t) {  // the last cell is carried a few ticks too
@@ -231,8 +236,14 @@ std::optional<evolab::Organism> tryGestatedParent(StillTank& tank, std::uint64_t
   return parent;
 }
 
+// The first copy stream from `copySalt` on whose copy gestates. Since D180 (2026-12-04) the
+// program mutates at the structural dial (about 85% of world-rate copies change it), and a
+// changed program may not build the kite; until then salt 99's copy always did.
 evolab::Organism gestatedParent(StillTank& tank, std::uint64_t copySalt = 99) {
-  std::optional<evolab::Organism> parent = tryGestatedParent(tank, copySalt);
+  std::optional<evolab::Organism> parent;
+  for (std::uint64_t salt = copySalt; salt < copySalt + 100 && !parent.has_value(); ++salt) {
+    parent = tryGestatedParent(tank, salt);
+  }
   REQUIRE(parent.has_value());
   return *parent;
 }

@@ -46,7 +46,9 @@ using evolab::NeuronType;
 constexpr std::size_t kEndowment = 100000;
 
 evolab::Organism makeCamperAtOrigin(std::uint32_t id, std::size_t endowment) {
-  evolab::Organism organism = evolab::makeCamperOrganism(id, 0.0f, 0.0f, 1.0f, 0, 0, 1.0f);
+  evolab::Organism organism = evolab::makeCamperOrganism(
+      id, 0.0f, 0.0f, 1.0f, 0, 0,
+      evolab::nominalBoneLength(evolab::kWorldCellSize));  // D177: a 1.0 side has no room to grow
   organism.alive = true;
   // Birth endowment water-filled across the cells (as at spawn), so every cell holds some store.
   evolab::endowCampNodes(organism, endowment);

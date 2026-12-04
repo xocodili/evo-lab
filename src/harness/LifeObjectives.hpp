@@ -7,9 +7,9 @@
 //       how far its trend is from its death threshold (D134) and how much of its rent its income
 //       covers (D130); no reward for low stores. The stage-1 score of the seed search (D106) is
 //       built on it (harness/Stage1.hpp);
-//   rung 4 (D104, stage 2 of D106): reproductive progress graded from sac fill through placenta,
-//       build steps and birth to a child alive at a horizon, so the landscape has a slope while
-//       births are zero.
+//   rung 4 (D104; the stage-3 search, D182): reproductive progress graded from sac fill through
+//       placenta, the cells its program grows, the launch and BIRTH to a viable child alive at a
+//       horizon (D151), so the landscape has a slope while births are zero.
 //
 // Recorders sample a run tick by tick (raw series, written to CSV: data first, aggregate later);
 // the objective functions read those series. They are measurement, outside the simulation: they
@@ -196,20 +196,35 @@ RegulationScore rung1Regulation(const std::vector<CellTick>& ticks, std::uint64_
 std::string formatRegulation(const RegulationScore& score);
 
 // --- Rung 4: graded reproductive progress ----------------------------------------------------
+// (2026-12-04, D182: rebuilt for the program builder, D173/D177: a bud is built by its placenta's
+// builder head one instruction a tick, birth only at BIRTH, resorption when the placenta runs dry.)
 
-// The ordinal stages (H1 objective 2 is stage + fraction, in [0, 5]).
+// The ordinal stages; value = stage + fraction, in [0, 6] (kReproStageMax); the stage-3 objective
+// is value / 6, in [0, 1] (reproductiveProgressScore).
 enum class ReproStage : int {
-  None = 0,         // no sac
-  Sac = 1,          // a sac filling; fraction = fullest sac / what it must hold for a placenta
-  Placenta = 2,     // a placenta building the child; fraction = (built cells still alive + the
-                    //   placenta's provision of the next step, its store / the step's need,
-                    //   capped at 1) / cells in the plan
-  PlanBuilt = 3,    // every cell built and the cut made, no child released (a colony, or a child
-                    //   that was not viable); fraction 0
-  Born = 4,         // a viable child released (D30); fraction = its age / the child horizon
-  ChildSurvived = 5 // the child alive at the horizon: the rung-4 bar; fraction 0
+  None = 0,          // no sac
+  Sac = 1,           // a sac filling; fraction = fullest sac (loose bytes and tissue, D146) / the
+                     //   placenta's price (placentaBuildBytes)
+  Placenta = 2,      // a placenta formed, its head building the child; fraction = (child cells
+                     //   grown and still alive + the placenta's provision of the next GROW, its
+                     //   store / what that GROW needs, capped at 1, while the head stands on a
+                     //   GROW) / (the plan's cells + 1): one GROW per locus, and reaching the
+                     //   launch the last step
+  Launch = 3,        // every cell grown and alive and the head at its launch (waiting for BIRTH);
+                     //   fraction 0
+  BirthReached = 4,  // BIRTH executed with no viable child released (a colony: the cut failed; or
+                     //   the bud was not viable and died); fraction 0
+  Born = 5,          // a viable child released (D30: plan executed, four cell types); a child
+                     //   that dies before the horizon stays here; fraction 0 (D151, D182: a birth
+                     //   without survival scores below 1)
+  ChildSurvived = 6  // the child alive at the horizon after its birth (D151): the bar; score 1
 };
+inline constexpr int kReproStageMax = static_cast<int>(ReproStage::ChildSurvived);
 const char* reproStageName(ReproStage stage);
+// A progress value (stage + fraction) as the stage-3 objective, in [0, 1].
+inline double reproductiveProgressScore(double value) {
+  return value <= 0.0 ? 0.0 : value >= kReproStageMax ? 1.0 : value / kReproStageMax;
+}
 
 struct ReproTick {
   std::uint64_t tick = 0;
@@ -218,17 +233,23 @@ struct ReproTick {
   std::uint32_t sacNeed = 0;
   bool placenta = false;
   std::uint32_t placentaStore = 0;
-  std::uint32_t stepNeed = 0;
-  std::uint32_t stepsDone = 0;
-  std::uint32_t stepsTotal = 0;
-  std::uint32_t cellsBuilt = 0;
+  std::uint32_t nextNeed = 0;    // what the bud's next instruction needs in the placenta (D173)
+  std::uint32_t cellsPlanned = 0;  // the plan's cells (loci), one GROW each
+  std::uint32_t cellsBuilt = 0;    // of them grown and still alive
+  bool atLaunch = false;           // the bud's head at its launch (budAtLaunch)
+  int executed = 0;                // the bud's head: instructions executed
   int budsStarted = 0;  // cumulative, from the reproduction pass reports
-  int buildSteps = 0;
-  int stepsBlocked = 0;
+  int buildSteps = 0;   // GROWs executed
+  int stepsBlocked = 0;  // GROWs fizzled
+  int instructions = 0;
+  int instructionWaits = 0;
   int births = 0;
   int colonies = 0;
-  int budsReleased = 0;
+  int budsReleased = 0;    // buds that ended without a birth (resorbed, or BIRTH on an unviable bud)
+  int birthsUnviable = 0;  // of them: BIRTH executed on an unviable bud
+  int resorbed = 0;        // of them: the placenta ran dry before BIRTH (D146)
   std::uint32_t childId = 0;
+  std::uint64_t birthTick = 0;
   bool childAlive = false;
   std::uint64_t childAge = 0;
   ReproStage stage = ReproStage::None;
@@ -240,7 +261,8 @@ class ReproRecorder {
 public:
   ReproRecorder(std::uint32_t parentId, std::uint64_t childHorizonTicks)
       : parentId_(parentId), childHorizon_(childHorizonTicks) {}
-  // `entropyRate`: the world's (D138), which prices the placenta and the build steps.
+  // `entropyRate`: the world's (D138), which prices the placenta and the instructions. Call after
+  // every CellPopulation::tick (it reads that tick's reproduction report).
   void sample(const CellPopulation& population, std::uint64_t tick, float entropyRate);
   const std::vector<ReproTick>& ticks() const { return ticks_; }
   bool writeCsv(const std::string& path) const;
@@ -251,11 +273,13 @@ private:
   std::uint32_t parentId_ = 0;
   std::uint64_t childHorizon_ = 0;
   std::uint32_t childId_ = 0;
-  std::uint64_t childBornTick = 0;
-  bool planBuilt_ = false;
-  std::uint32_t lastStepsDone_ = 0;
-  std::uint32_t lastStepsTotal_ = 0;
-  bool lastPlacenta_ = false;
+  std::uint64_t childBornTick_ = 0;
+  bool birthReached_ = false;
+  // The first bud as last seen (its placenta's id: 0 when there was none) and whether its head
+  // stood on BIRTH then (a bud gone the next tick with no birth was then released by BIRTH as
+  // unviable, else resorbed).
+  std::uint32_t lastPlacenta_ = 0;
+  bool lastAtBirth_ = false;
   ReproTick running_{};
   std::vector<ReproTick> ticks_;
 };
@@ -263,10 +287,30 @@ private:
 struct ReproductiveProgress {
   ReproStage stage = ReproStage::None;
   double fraction = 0.0;
-  double value = 0.0;  // H1 objective 2
+  double value = 0.0;   // stage + fraction, in [0, kReproStageMax]
+  double score = 0.0;   // value / kReproStageMax (reproductiveProgressScore)
   std::uint64_t tick = 0;  // when the furthest point was first reached
 };
 // The furthest point of a recorded run (the maximum of stage + fraction over its ticks).
 ReproductiveProgress rung4Progress(const std::vector<ReproTick>& ticks);
+
+// A recorded reproduction run, summed up (the stage-3 search's per-room breakdown, D182).
+struct ReproOutcome {
+  ReproductiveProgress progress;  // the furthest point (objective: progress.score)
+  ReproTick end;                  // the run's last tick (cumulative counters)
+  std::uint64_t firstSacTick = 0;       // first tick with a sac (0: never)
+  std::uint64_t firstPlacentaTick = 0;  // first tick a placenta stood (0: never)
+  std::uint64_t firstLaunchTick = 0;    // first tick at the launch with every cell (0: never)
+  std::uint64_t birthTick = 0;          // the first viable child's birth (0: none)
+  bool childSurvived = false;           // alive at the horizon after its birth (D151)
+  std::uint64_t childAge = 0;           // the age it reached (at the run's end or its death)
+  bool childAliveAtEnd = false;
+  bool parentAliveAtEnd = false;
+  std::uint32_t maxCellsBuilt = 0;   // the most child cells standing at once
+  std::uint32_t cellsPlanned = 0;    // the plan's cells (of the last bud seen)
+};
+ReproOutcome reproOutcome(const std::vector<ReproTick>& ticks);
+// One line: the furthest stage, when, and what the run did (buds, GROWs, BIRTH, the child).
+std::string formatReproOutcome(const ReproOutcome& outcome);
 
 }  // namespace evolab::harness

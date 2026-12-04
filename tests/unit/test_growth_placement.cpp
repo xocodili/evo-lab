@@ -14,6 +14,7 @@
 //     pose, so the body's shape does not jump;
 //   - a build step whose spot is blocked waits, and builds once the spot clears.
 
+#include "support/BudProgram.hpp"
 #include "harness/FeedbagHarness.hpp"
 #include "sim/AxonBones.hpp"
 #include "sim/BarrenWorld.hpp"
@@ -671,7 +672,8 @@ TEST_CASE("growth 4: a change of the bone graph re-measures the joint state; the
   }
 }
 
-TEST_CASE("growth 5: a build step whose spot is blocked waits, then builds once the spot clears",
+TEST_CASE("growth 5: a GROW whose spot is blocked fizzles: nothing is built, only the instruction "
+          "price is paid, and the head moves on (D173, 2026-12-04; was: the step waits)",
           "[growth][fruiting][part][gate1]") {
   Room room;
   evolab::Organism mother = *room.camper();
@@ -700,23 +702,30 @@ TEST_CASE("growth 5: a build step whose spot is blocked waits, then builds once 
   obstacle.worldZ = spotZ;
   mother.nodes.push_back(obstacle);
   mother.kinematicsSkeletonScratchValid_ = false;
+  // D177 (2026-12-04): the bud is built by its program. A GROW with no room at its spot fizzles
+  // (BuildMachine::prepareGrow: nothing changes; it pays the instruction price only) and the head
+  // goes on, where the old builder's step waited until the spot cleared (this test's premise until
+  // then). Whether a GROW should wait for room as it waits for energy is open (AGENT-NOTES.md).
   const std::size_t storeBefore = mother.findNode(placenta.id)->store.size();
   const std::size_t nodesBefore = mother.nodes.size();
-  for (int t = 0; t < 5; ++t) {
-    bool blocked = false;
-    CHECK_FALSE(evolab::tryBuildStep(mother, 0, evolab::kEntropyRate, rng, &blocked));
-    CHECK(blocked);
-  }
+  const std::uint64_t entropyBefore = mother.ledgerEntropy;
+  bool blocked = false;
+  CHECK_FALSE(evolab::testsupport::growNextBudCell(mother, 0, evolab::kEntropyRate, rng, &blocked));
+  CHECK(blocked);  // the GROW of the first cell (the mouth) fizzled
   CHECK(mother.nodes.size() == nodesBefore);
-  CHECK(mother.findNode(mother.buds.front().placentaNodeId)->store.size() == storeBefore);
   CHECK(mother.buds.front().nextStep == 0u);
-  // The spot clears (the obstacle moves off): the step builds there.
+  // Two instructions executed (PTR, the fizzled GROW): each paid its instruction price, entropy.
+  const std::size_t paid = storeBefore - mother.findNode(placenta.id)->store.size();
+  CHECK(paid == mother.ledgerEntropy - entropyBefore);
+  CHECK(paid <= 2u * static_cast<std::size_t>(std::ceil(
+                         evolab::build::BuildMachine::instructionPrice(evolab::kEntropyRate))));
+  CHECK(mother.buds.front().builder.executed == 2);
+  // The spot clears, but the head has gone on: no later instruction grows the first cell (the
+  // kite program grows it once, from the placenta), so the bud is never built; its placenta pays
+  // instruction prices and then its rent until it runs dry (D146).
   mother.findNode(900)->worldX = spotX + 5.0f;
-  bool blocked = true;
-  REQUIRE(evolab::tryBuildStep(mother, 0, evolab::kEntropyRate, rng, &blocked));
-  CHECK_FALSE(blocked);
-  const evolab::SkeletonNode& built = mother.nodes.back();
-  CHECK(std::hypot(built.worldX - spotX, built.worldZ - spotZ) < 1.0e-4f);
-  CHECK(mother.buds.front().nextStep == 1u);
+  evolab::testsupport::buildBudToLaunch(mother, 0, evolab::kEntropyRate, rng);
+  CHECK(mother.nodes.size() == nodesBefore);
+  CHECK(mother.buds.front().nextStep == 0u);
   CHECK(evolab::stem::ledgerImbalancedNodes(mother) == 0);
 }

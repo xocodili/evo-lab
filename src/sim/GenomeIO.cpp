@@ -1,14 +1,22 @@
 #include "sim/GenomeIO.hpp"
 
+#include "sim/BuildProgram.hpp"
+#include "sim/GrowthPlacement.hpp"
+#include "sim/LocalFrames.hpp"
 #include "sim/NeuronSignal.hpp"
 
+#include <algorithm>
+#include <cctype>
 #include <cerrno>
+#include <charconv>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <limits>
+#include <map>
+#include <memory>
 #include <sstream>
 #include <stdexcept>
 #include <utility>
@@ -148,13 +156,17 @@ void writeTemplate(std::string& out, int indent, const RegisterTemplate& t) {
 }
 
 // A cell's genes; `type` is written for a morphology locus (the placenta's cell has none).
-void writeLocus(std::string& out, int indent, const LocusGenes& genes, const NeuronType* type) {
+void writeLocus(std::string& out, int indent, const LocusGenes& genes, const NeuronType* type,
+                const std::string* name = nullptr) {
   const auto& [locusId, activationBias, tasteRadiusFactor, senseConeDirection,
                senseConeHalfAngle, senseConeRangeFactor, energyRegister, socketTypes,
                startingStore, biteBytes, cellGraceGene, selfWeight, senseThresholds] =
       genes;  // exact field count (law 3)
   const auto& [templates] = energyRegister;
   Obj o(out, indent);
+  if (name != nullptr) {
+    o.raw("name", quoted(*name));  // its recipe name (D173, format 4)
+  }
   o.raw("id", idText(locusId));
   if (type != nullptr) {
     o.raw("type", quoted(typeName(*type)));
@@ -190,11 +202,15 @@ void writeLocus(std::string& out, int indent, const LocusGenes& genes, const Neu
   o.close();
 }
 
-void writeAxon(std::string& out, int indent, const AxonGenes& genes) {
+void writeAxon(std::string& out, int indent, const AxonGenes& genes,
+               const std::string* name = nullptr) {
   const auto& [src, dst, believeWeightGene, believeLearnRate, ruleA, ruleB, ruleC, ruleD,
-               feedWeightGene, feedLearnRate, upkeepGraceGene, boneRestLength, boneAngle,
-               boneMuscle, srcSocket, dstSocket] = genes;  // exact field count (law 3)
+               feedWeightGene, feedLearnRate, upkeepGraceGene, boneRestLength, boneMuscle,
+               srcSocket, dstSocket] = genes;  // exact field count (law 3)
   Obj o(out, indent);
+  if (name != nullptr) {
+    o.raw("name", quoted(*name));  // its recipe name (D173, format 4)
+  }
   o.raw("src", idText(src));
   o.raw("dst", idText(dst));
   o.key("assembly");
@@ -202,8 +218,7 @@ void writeAxon(std::string& out, int indent, const AxonGenes& genes) {
     Obj a(out, o.inner());
     a.raw("srcSocket", socketText(srcSocket));
     a.raw("dstSocket", socketText(dstSocket));
-    a.f("boneRestLength", boneRestLength);
-    a.f("boneAngle", boneAngle);
+    a.f("boneRestLength", boneRestLength);  // no "boneAngle" since D185 (2026-12-04)
     a.raw("boneMuscle", boolText(boneMuscle));
     a.close();
   }
@@ -303,6 +318,148 @@ void writeRecords(std::string& out, int indent, const StemAssemblyPlan& plan) {
     c.close();
   });
   o.close();
+}
+
+// --- The program as text (D173, format 4) ---------------------------------------------------
+
+using build::GeneKind;
+using build::GenePath;
+using build::Instruction;
+using build::Op;
+using build::TestMode;
+
+const char* const kSenseWords[] = {"fill", "taste", "touch", "acting", "solid", "light"};
+const char* const kSocketWords[] = {"junction", "vent", "budsite", "flagellum"};
+const char* const kKindWords[] = {"none", "mouth", "perceptor", "computer", "actuator"};
+
+template <std::size_t N>
+std::string wordOrIndex(const char* const (&words)[N], int v) {
+  return v >= 0 && v < static_cast<int>(N) ? std::string(words[v]) : "#" + std::to_string(v);
+}
+
+const char* opWord(Op op) {
+  switch (op) {
+    case Op::Ptr: return "PTR";
+    case Op::To: return "TO";
+    case Op::Back: return "BACK";
+    case Op::Grow: return "GROW";
+    case Op::Wire: return "WIRE";
+    case Op::Bit: return "BIT";
+    case Op::Is: return "IS";
+    case Op::Has: return "HAS";
+    case Op::Kind: return "KIND";
+    case Op::Ge: return "GE";
+    case Op::Do: return "DO";
+    case Op::Jmp: return "JMP";
+    case Op::JmpIf: return "JMP?";
+    case Op::Set: return "SET";
+    case Op::Add: return "ADD";
+    case Op::Loop: return "LOOP";
+    case Op::Birth: return "BIRTH";
+    case Op::Rx: return "RX";
+    case Op::Label: return "LABEL";
+    case Op::LoopEnd: return "}";
+  }
+  throw std::invalid_argument("genome: unknown program operation");
+}
+
+std::string cellArg(const Genome& g, int v) {
+  return v >= 0 && static_cast<std::size_t>(v) < cellRecipeCount(g)
+             ? cellRecipeName(g, static_cast<std::size_t>(v))
+             : "#" + std::to_string(v);
+}
+std::string axonArg(const Genome& g, int v) {
+  return v >= 0 && static_cast<std::size_t>(v) < axonRecipeCount(g)
+             ? axonRecipeName(g, static_cast<std::size_t>(v))
+             : "#" + std::to_string(v);
+}
+std::string offsetText(int k) {
+  return k == 0 ? "@" : k > 0 ? "@+" + std::to_string(k) : "@" + std::to_string(k);
+}
+std::string geneText(const GenePath& p) {
+  switch (p.kind) {
+    case GeneKind::Type: return "type[" + offsetText(p.offset) + "]";
+    case GeneKind::Length: return "length[" + offsetText(p.offset) + "]";
+    case GeneKind::Drive:
+      return "drive[" + std::to_string(p.index) + "," + offsetText(p.offset) + "]";
+    case GeneKind::Threshold: return "threshold[" + wordOrIndex(kSenseWords, p.index) + "]";
+  }
+  throw std::invalid_argument("genome: unknown gene path");
+}
+std::string templText(int t) {
+  std::string out;
+  for (int b = build::kLabelTemplateBits - 1; b >= 0; --b) {
+    out += ((t >> b) & 1) != 0 ? '1' : '0';
+  }
+  return out;
+}
+
+std::string instructionText(const Genome& g, const Instruction& raw) {
+  const Instruction in = build::canonicalInstruction(raw);
+  if (!build::sameInstruction(in, raw)) {
+    throw std::invalid_argument("genome: a program instruction is not canonical");
+  }
+  std::string out;
+  if (build::opIsTest(in.op)) {
+    out += in.mode == TestMode::If ? "IF " : in.mode == TestMode::And ? "AND " : "OR ";
+    if (in.invert) {
+      out += "NOT ";
+    }
+  }
+  out += opWord(in.op);
+  switch (in.op) {
+    case Op::Ptr:
+    case Op::Loop:
+      out += " " + std::to_string(in.a);
+      break;
+    case Op::Grow:
+      out += " " + cellArg(g, in.a) + " " + axonArg(g, in.b);
+      break;
+    case Op::Wire:
+    case Op::Has:
+      out += " " + axonArg(g, in.a);
+      break;
+    case Op::Bit:
+    case Op::Rx:
+      out += " " + wordOrIndex(kSenseWords, in.a);
+      break;
+    case Op::Is:
+      out += " " + wordOrIndex(kSocketWords, in.a);
+      break;
+    case Op::Kind:
+      out += " " + wordOrIndex(kKindWords, in.a);
+      break;
+    case Op::Label:
+    case Op::Jmp:
+    case Op::JmpIf:
+      out += " " + templText(in.a);
+      break;
+    case Op::Ge:
+    case Op::Set:
+    case Op::Add:
+      out += " " + geneText(in.gene) + " " + geneFloatText(in.value);
+      break;
+    default:
+      break;
+  }
+  if (in.line != 0) {
+    out += " ; " + std::to_string(in.line);
+  }
+  return out;
+}
+
+void writeProgram(std::string& out, int indent, const Genome& g) {
+  if (g.program.empty()) {
+    out += "[]";
+    return;
+  }
+  out += "[";
+  for (std::size_t i = 0; i < g.program.size(); ++i) {
+    out += i == 0 ? "\n" : ",\n";
+    out += std::string(static_cast<std::size_t>(indent + 2), ' ');
+    out += quoted(instructionText(g, g.program[i]));
+  }
+  out += "\n" + std::string(static_cast<std::size_t>(indent), ' ') + "]";
 }
 
 // --- Strict JSON reader ---------------------------------------------------------------------
@@ -706,8 +863,12 @@ RegisterTemplate readTemplate(const Json& v, const std::string& path,
   return t;
 }
 
-LocusGenes readLocus(const Json& v, const std::string& path, NeuronType* type) {
+LocusGenes readLocus(const Json& v, const std::string& path, NeuronType* type,
+                     std::string* name = nullptr) {
   In in(v, path);
+  if (name != nullptr) {
+    *name = in.s("name");  // format 4: its recipe name
+  }
   LocusGenes genes;
   auto& [locusId, activationBias, tasteRadiusFactor, senseConeDirection, senseConeHalfAngle,
          senseConeRangeFactor, energyRegister, socketTypes, startingStore, biteBytes,
@@ -793,12 +954,15 @@ LocusGenes readLocus(const Json& v, const std::string& path, NeuronType* type) {
   return genes;
 }
 
-AxonGenes readAxon(const Json& v, const std::string& path) {
+AxonGenes readAxon(const Json& v, const std::string& path, std::string* name = nullptr) {
   In in(v, path);
+  if (name != nullptr) {
+    *name = in.s("name");  // format 4: its recipe name
+  }
   AxonGenes genes;
   auto& [src, dst, believeWeightGene, believeLearnRate, ruleA, ruleB, ruleC, ruleD,
-         feedWeightGene, feedLearnRate, upkeepGraceGene, boneRestLength, boneAngle, boneMuscle,
-         srcSocket, dstSocket] = genes;  // exact field count (law 3)
+         feedWeightGene, feedLearnRate, upkeepGraceGene, boneRestLength, boneMuscle, srcSocket,
+         dstSocket] = genes;  // exact field count (law 3)
   src = in.id("src");
   dst = in.id("dst");
   {
@@ -806,7 +970,11 @@ AxonGenes readAxon(const Json& v, const std::string& path) {
     srcSocket = a.socket("srcSocket");
     dstSocket = a.socket("dstSocket");
     boneRestLength = a.f("boneRestLength");
-    boneAngle = a.f("boneAngle");
+    // Retired with the bone-angle gene (D185, 2026-12-04: a bone runs along its socket): files
+    // written before it (any format) carry it; it is read (still checked as a number) and ignored.
+    if (a.has("boneAngle")) {
+      (void)a.f("boneAngle");
+    }
     boneMuscle = a.b("boneMuscle");
     a.done();
   }
@@ -931,6 +1099,213 @@ void readRecords(const Json& v, const std::string& path, StemAssemblyPlan& plan)
   in.done();
 }
 
+
+// --- The program read from text (D173, format 4) ---------------------------------------------
+
+std::vector<std::string> words(const std::string& text) {
+  std::vector<std::string> out;
+  std::string w;
+  for (const char c : text) {
+    if (c == ' ') {
+      if (!w.empty()) out.push_back(w);
+      w.clear();
+    } else {
+      w += c;
+    }
+  }
+  if (!w.empty()) out.push_back(w);
+  return out;
+}
+
+int readInt(const std::string& w, const std::string& path) {
+  int v = 0;
+  const char* b = w.data();
+  const char* e = w.data() + w.size();
+  const auto r = std::from_chars(b, e, v);
+  if (w.empty() || r.ec != std::errc() || r.ptr != e || (w.size() > 1 && w[0] == '0') ||
+      (w.size() > 2 && w[0] == '-' && w[1] == '0') || w == "-0") {
+    throw ReadError(path + ": not an integer: \"" + w + "\"");
+  }
+  return v;
+}
+
+int readIndexWord(const std::string& w, const std::string& path) {
+  if (w.size() < 2 || w[0] != '#') {
+    throw ReadError(path + ": unknown word \"" + w + "\"");
+  }
+  return readInt(w.substr(1), path);
+}
+
+template <std::size_t N>
+int readWord(const char* const (&list)[N], const std::string& w, const std::string& path) {
+  for (std::size_t i = 0; i < N; ++i) {
+    if (w == list[i]) return static_cast<int>(i);
+  }
+  const int v = readIndexWord(w, path);
+  if (v >= 0 && v < static_cast<int>(N)) {
+    throw ReadError(path + ": \"" + w + "\" is written as its word");
+  }
+  return v;
+}
+
+int readCellArg(const Genome& g, const std::string& w, const std::string& path) {
+  if (!w.empty() && w[0] == '#') {
+    const int v = readIndexWord(w, path);
+    if (v >= 0 && static_cast<std::size_t>(v) < cellRecipeCount(g)) {
+      throw ReadError(path + ": recipe \"" + w + "\" is written by its name");
+    }
+    return v;
+  }
+  const int v = cellRecipeByName(g, w);
+  if (v < 0) throw ReadError(path + ": no cell recipe \"" + w + "\"");
+  return v;
+}
+
+int readAxonArg(const Genome& g, const std::string& w, const std::string& path) {
+  if (!w.empty() && w[0] == '#') {
+    const int v = readIndexWord(w, path);
+    if (v >= 0 && static_cast<std::size_t>(v) < axonRecipeCount(g)) {
+      throw ReadError(path + ": recipe \"" + w + "\" is written by its name");
+    }
+    return v;
+  }
+  const int v = axonRecipeByName(g, w);
+  if (v < 0) throw ReadError(path + ": no axon recipe \"" + w + "\"");
+  return v;
+}
+
+int readTempl(const std::string& w, const std::string& path) {
+  if (w.size() != static_cast<std::size_t>(build::kLabelTemplateBits)) {
+    throw ReadError(path + ": a label template is " + std::to_string(build::kLabelTemplateBits) +
+                    " binary digits: \"" + w + "\"");
+  }
+  int t = 0;
+  for (const char c : w) {
+    if (c != '0' && c != '1') throw ReadError(path + ": not a binary template: \"" + w + "\"");
+    t = (t << 1) | (c == '1' ? 1 : 0);
+  }
+  return t;
+}
+
+int readOffset(const std::string& w, const std::string& path) {
+  if (w == "@") return 0;
+  if (w.size() < 3 || w[0] != '@' || (w[1] != '+' && w[1] != '-')) {
+    throw ReadError(path + ": not a socket offset: \"" + w + "\"");
+  }
+  const int k = readInt(w.substr(2), path);
+  if (k == 0) throw ReadError(path + ": offset 0 is written \"@\"");
+  return w[1] == '-' ? -k : k;
+}
+
+GenePath readGenePath(const std::string& w, const std::string& path) {
+  const std::size_t open = w.find('[');
+  if (open == std::string::npos || w.back() != ']') {
+    throw ReadError(path + ": not a gene: \"" + w + "\"");
+  }
+  const std::string name = w.substr(0, open);
+  const std::string inside = w.substr(open + 1, w.size() - open - 2);
+  GenePath p;
+  if (name == "type" || name == "length") {
+    p.kind = name == "type" ? GeneKind::Type : GeneKind::Length;
+    p.offset = readOffset(inside, path);
+  } else if (name == "drive") {
+    const std::size_t comma = inside.find(',');
+    if (comma == std::string::npos) throw ReadError(path + ": drive[t,@..] expected: \"" + w + "\"");
+    p.kind = GeneKind::Drive;
+    p.index = readInt(inside.substr(0, comma), path);
+    p.offset = readOffset(inside.substr(comma + 1), path);
+  } else if (name == "threshold") {
+    p.kind = GeneKind::Threshold;
+    p.index = readWord(kSenseWords, inside, path);
+  } else {
+    throw ReadError(path + ": unknown gene \"" + name + "\"");
+  }
+  return p;
+}
+
+float readReal(const std::string& w, const std::string& path) {
+  Json v;
+  v.kind = Json::Kind::Number;
+  v.text = w;
+  // The JSON number grammar, as a file's numbers are read.
+  bool ok = !w.empty();
+  std::size_t i = 0;
+  if (ok && w[i] == '-') ++i;
+  ok = ok && i < w.size() && std::isdigit(static_cast<unsigned char>(w[i]));
+  if (!ok) throw ReadError(path + ": not a number: \"" + w + "\"");
+  return In::readFloat(v, path);
+}
+
+Instruction readInstruction(const Genome& g, const std::string& text, const std::string& path) {
+  Instruction in;
+  std::string body = text;
+  const std::size_t semi = text.find(" ; ");
+  if (semi != std::string::npos) {
+    in.line = readInt(text.substr(semi + 3), path);
+    if (in.line == 0) throw ReadError(path + ": line 0 is not written");
+    body = text.substr(0, semi);
+  }
+  std::vector<std::string> w = words(body);
+  if (w.empty()) throw ReadError(path + ": an empty instruction");
+  std::size_t k = 0;
+  bool test = false;
+  if (w[0] == "IF" || w[0] == "AND" || w[0] == "OR") {
+    test = true;
+    in.mode = w[0] == "IF" ? TestMode::If : w[0] == "AND" ? TestMode::And : TestMode::Or;
+    ++k;
+    if (k < w.size() && w[k] == "NOT") {
+      in.invert = true;
+      ++k;
+    }
+  }
+  if (k >= w.size()) throw ReadError(path + ": no operation");
+  bool found = false;
+  for (int o = 0; o < build::kOpCount; ++o) {
+    if (w[k] == opWord(static_cast<Op>(o))) {
+      in.op = static_cast<Op>(o);
+      found = true;
+    }
+  }
+  if (!found) throw ReadError(path + ": unknown operation \"" + w[k] + "\"");
+  if (test != build::opIsTest(in.op)) {
+    throw ReadError(path + ": " + (test ? "not a test: \"" : "a test needs IF, AND or OR: \"") +
+                    w[k] + "\"");
+  }
+  ++k;
+  const auto arg = [&]() -> const std::string& {
+    if (k >= w.size()) throw ReadError(path + ": missing argument");
+    return w[k++];
+  };
+  switch (in.op) {
+    case Op::Ptr:
+    case Op::Loop: in.a = readInt(arg(), path); break;
+    case Op::Grow:
+      in.a = readCellArg(g, arg(), path);
+      in.b = readAxonArg(g, arg(), path);
+      break;
+    case Op::Wire:
+    case Op::Has: in.a = readAxonArg(g, arg(), path); break;
+    case Op::Bit:
+    case Op::Rx: in.a = readWord(kSenseWords, arg(), path); break;
+    case Op::Is: in.a = readWord(kSocketWords, arg(), path); break;
+    case Op::Kind: in.a = readWord(kKindWords, arg(), path); break;
+    case Op::Label:
+    case Op::Jmp:
+    case Op::JmpIf: in.a = readTempl(arg(), path); break;
+    case Op::Ge:
+    case Op::Set:
+    case Op::Add:
+      in.gene = readGenePath(arg(), path);
+      in.value = readReal(arg(), path);
+      break;
+    default: break;
+  }
+  if (k != w.size()) throw ReadError(path + ": trailing words in \"" + body + "\"");
+  std::string joined;
+  for (const std::string& x : w) joined += (joined.empty() ? "" : " ") + x;
+  if (joined != body) throw ReadError(path + ": words are separated by one space");
+  return in;
+}
 }  // namespace
 
 std::string geneFloatText(float value) {
@@ -949,7 +1324,8 @@ std::string geneFloatText(float value) {
 }
 
 std::string genomeToJson(const Genome& genome, std::string_view note) {
-  const auto& [morphology, loci, axons, organism, fruiting, lineage] = genome;  // exact field count (law 3)
+  const auto& [morphology, loci, axons, organism, fruiting, lineage, program] = genome;  // exact field count (law 3)
+  (void)program;  // written by writeProgram
   if (morphology.loci.size() != loci.size()) {
     throw std::invalid_argument("genome: loci and morphology loci differ in number");
   }
@@ -967,16 +1343,27 @@ std::string genomeToJson(const Genome& genome, std::string_view note) {
   if (!note.empty()) {
     top.raw("note", quoted(note));
   }
-  top.key("loci");
+  top.key("recipes");  // D173: the parts library
   {
+    Obj r(out, top.inner());
+    r.key("cells");
     std::vector<std::size_t> index(loci.size());
     for (std::size_t i = 0; i < index.size(); ++i) index[i] = i;
-    objArray(out, top.inner(), index, [&](std::string& s, int in, std::size_t i) {
-      writeLocus(s, in, loci[i], &morphology.loci[i].type);
+    objArray(out, r.inner(), index, [&](std::string& s, int in, std::size_t i) {
+      const std::string name = cellRecipeName(genome, i);
+      writeLocus(s, in, loci[i], &morphology.loci[i].type, &name);
     });
+    r.key("axons");
+    std::vector<std::size_t> axonIndex(axons.size());
+    for (std::size_t i = 0; i < axonIndex.size(); ++i) axonIndex[i] = i;
+    objArray(out, r.inner(), axonIndex, [&](std::string& s, int in, std::size_t i) {
+      const std::string name = axonRecipeName(genome, i);
+      writeAxon(s, in, axons[i], &name);
+    });
+    r.close();
   }
-  top.key("axons");
-  objArray(out, top.inner(), axons, writeAxon);
+  top.key("program");  // D173
+  writeProgram(out, top.inner(), genome);
   top.key("organism");
   writeOrganism(out, top.inner(), organism);
   top.key("fruiting");
@@ -997,15 +1384,18 @@ std::string genomeToJson(const Genome& genome, std::string_view note) {
   return out;
 }
 
-bool genomeFromJson(std::string_view text, Genome& out, std::string* error) {
+bool genomeFromJson(std::string_view text, Genome& out, std::string* error,
+                    bool convertToProgram) {
   try {
     const Json doc = Parser(text).document();
     In top(doc, "genome");
     const std::string format = top.s("format");
     LegacyRead legacyRead;
+    // D173: format 4 holds the recipes and the program; 3 and 2 are converted (below).
+    const bool v4 = format == kGenomeFormat;
     if (format == kGenomeFormatLegacy) {
       tLegacy = &legacyRead;  // D165: the format before the bit fields, converted below
-    } else if (format != kGenomeFormat) {
+    } else if (!v4 && format != kGenomeFormat3) {
       top.fail("format \"" + format + "\" is not \"" + kGenomeFormat + "\"");
     }
     struct Reset {
@@ -1015,12 +1405,27 @@ bool genomeFromJson(std::string_view text, Genome& out, std::string* error) {
       (void)top.s("note");
     }
     Genome genome;
-    auto& [morphology, loci, axons, organism, fruiting, lineage] = genome;  // exact field count (law 3)
+    auto& [morphology, loci, axons, organism, fruiting, lineage, program] = genome;  // exact field count (law 3)
+    std::vector<std::string> cellNames;
+    std::vector<std::string> axonNames;
     {
-      const Json& list = arrayAt(top, "loci");
+      // Format 4: recipes.cells and recipes.axons, each with its name; before: loci and axons.
+      std::unique_ptr<In> recipes;
+      if (v4) {
+        recipes = std::make_unique<In>(top.at("recipes"), "genome.recipes");
+      }
+      In& from = v4 ? *recipes : top;
+      const char* cellsKey = v4 ? "cells" : "loci";
+      const char* axonsKey = v4 ? "axons" : "axons";
+      const std::string base = v4 ? "genome.recipes." : "genome.";
+      const Json& list = arrayAt(from, cellsKey);
       for (std::size_t i = 0; i < list.items.size(); ++i) {
         NeuronType type = NeuronType::None;
-        LocusGenes genes = readLocus(list.items[i], "genome.loci[" + std::to_string(i) + "]", &type);
+        std::string name;
+        LocusGenes genes = readLocus(list.items[i],
+                                     base + cellsKey + "[" + std::to_string(i) + "]", &type,
+                                     v4 ? &name : nullptr);
+        cellNames.push_back(name);
         StemLocusSpec spec;
         auto& [nodeId, specType] = spec;  // exact field count (law 3)
         nodeId = genes.locusId;
@@ -1028,11 +1433,16 @@ bool genomeFromJson(std::string_view text, Genome& out, std::string* error) {
         morphology.loci.push_back(spec);
         loci.push_back(std::move(genes));
       }
-    }
-    {
-      const Json& list = arrayAt(top, "axons");
-      for (std::size_t i = 0; i < list.items.size(); ++i) {
-        axons.push_back(readAxon(list.items[i], "genome.axons[" + std::to_string(i) + "]"));
+      const Json& axonList = arrayAt(from, axonsKey);
+      for (std::size_t i = 0; i < axonList.items.size(); ++i) {
+        std::string name;
+        axons.push_back(readAxon(axonList.items[i],
+                                 base + axonsKey + "[" + std::to_string(i) + "]",
+                                 v4 ? &name : nullptr));
+        axonNames.push_back(name);
+      }
+      if (v4) {
+        recipes->done();
       }
     }
     organism = readOrganism(top.at("organism"), "genome.organism");
@@ -1046,6 +1456,29 @@ bool genomeFromJson(std::string_view text, Genome& out, std::string* error) {
       planId = l.u("planId", std::numeric_limits<std::uint64_t>::max());
       parentPlanId = l.u("parentPlanId", std::numeric_limits<std::uint64_t>::max());
       l.done();
+    }
+    // D173: the recipe names (derived) and the program, read against the recipes.
+    if (v4) {
+      for (std::size_t i = 0; i < cellNames.size(); ++i) {
+        if (cellNames[i] != cellRecipeName(genome, i)) {
+          throw ReadError("genome.recipes.cells[" + std::to_string(i) + "].name: \"" +
+                          cellNames[i] + "\" is not \"" + cellRecipeName(genome, i) + "\"");
+        }
+      }
+      for (std::size_t i = 0; i < axonNames.size(); ++i) {
+        if (axonNames[i] != axonRecipeName(genome, i)) {
+          throw ReadError("genome.recipes.axons[" + std::to_string(i) + "].name: \"" +
+                          axonNames[i] + "\" is not \"" + axonRecipeName(genome, i) + "\"");
+        }
+      }
+      const Json& list = arrayAt(top, "program");
+      for (std::size_t i = 0; i < list.items.size(); ++i) {
+        const std::string path = "genome.program[" + std::to_string(i) + "]";
+        if (list.items[i].kind != Json::Kind::String) {
+          throw ReadError(path + ": expected a string");
+        }
+        program.push_back(readInstruction(genome, list.items[i].text, path));
+      }
     }
     top.done();
     // D165: a file of the format before: each template's pattern from its old expected levels at
@@ -1069,6 +1502,11 @@ bool genomeFromJson(std::string_view text, Genome& out, std::string* error) {
     // D121: a genome loaded has its real genes held to 6 decimals (a file this writer wrote
     // already holds them: then this changes nothing).
     holdGeneDecimals(genome);
+    // D173, D183: a file of a format before the program is converted (recipes and the general
+    // rule's program, on the file's own tree). One it cannot convert keeps none.
+    if (!v4 && convertToProgram) {
+      (void)convertToProgramGenome(genome);
+    }
     out = std::move(genome);
     return true;
   } catch (const ReadError& e) {
@@ -1083,7 +1521,22 @@ bool saveGenomeFile(const std::string& path, const Genome& genome, std::string_v
                     std::string* error) {
   std::string text;
   try {
-    text = genomeToJson(genome, note);
+    // D173: a file holds a program genome. A genome with no program (a gen-0 spawn's, a body read
+    // by extractGenome) is written converted (convertToProgramGenome), as a /3 file loads.
+    if (genome.program.empty()) {
+      Genome converted = genome;
+      if (convertToProgramGenome(converted).converted) {
+        // D183: the note says the program is the general rule's and its launch loop a seed.
+        std::string marked(note);
+        marked += marked.empty() ? "" : " ";
+        marked += launchSeedNote();
+        text = genomeToJson(converted, marked);
+      } else {
+        text = genomeToJson(converted, note);
+      }
+    } else {
+      text = genomeToJson(genome, note);
+    }
   } catch (const std::exception& e) {
     if (error != nullptr) *error = e.what();
     return false;
@@ -1098,7 +1551,8 @@ bool saveGenomeFile(const std::string& path, const Genome& genome, std::string_v
   return true;
 }
 
-bool loadGenomeFile(const std::string& path, Genome& out, std::string* error) {
+bool loadGenomeFile(const std::string& path, Genome& out, std::string* error,
+                    bool convertToProgram) {
   std::ifstream file(path, std::ios::binary);
   if (!file) {
     if (error != nullptr) *error = "cannot open " + path;
@@ -1107,11 +1561,396 @@ bool loadGenomeFile(const std::string& path, Genome& out, std::string* error) {
   std::ostringstream text;
   text << file.rdbuf();
   std::string why;
-  if (!genomeFromJson(text.str(), out, &why)) {
+  if (!genomeFromJson(text.str(), out, &why, convertToProgram)) {
     if (error != nullptr) *error = path + ": " + why;
     return false;
   }
   return true;
+}
+
+bool convertGenomeFile(const std::string& inPath, const std::string& outPath,
+                       std::string* error) {
+  std::ifstream file(inPath, std::ios::binary);
+  if (!file) {
+    if (error != nullptr) *error = "cannot open " + inPath;
+    return false;
+  }
+  std::ostringstream text;
+  text << file.rdbuf();
+  std::string format;
+  std::string oldNote;
+  try {
+    const Json doc = Parser(text.str()).document();
+    In top(doc, "genome");
+    format = top.s("format");
+    if (top.has("note")) {
+      oldNote = top.s("note");
+    }
+  } catch (const std::exception& e) {
+    if (error != nullptr) *error = inPath + ": " + e.what();
+    return false;
+  }
+  if (format == kGenomeFormat) {
+    if (error != nullptr) {
+      *error = inPath + ": already " + kGenomeFormat + " (a /4 file runs as it is; D183)";
+    }
+    return false;
+  }
+  // The file as it wrote it (the D165 and D121 steps of the reader apply), then the general rule.
+  Genome genome;
+  std::string why;
+  if (!genomeFromJson(text.str(), genome, &why, false)) {
+    if (error != nullptr) *error = inPath + ": " + why;
+    return false;
+  }
+  const ProgramConversion conv = convertToProgramGenome(genome);
+  if (!conv.converted) {
+    if (error != nullptr) *error = inPath + ": the general rule cannot convert it: " + conv.why;
+    return false;
+  }
+  std::string base = inPath;
+  const std::size_t slash = base.find_last_of("/\\");
+  if (slash != std::string::npos) base = base.substr(slash + 1);
+  std::string note = oldNote;
+  note += note.empty() ? "" : " ";
+  note += "Converted to " + std::string(kGenomeFormat) + " from the " +
+          format.substr(format.find_last_of('/')) + " file " + base +
+          " (kept) by evo-lab --convert-genome (D173, D183)";
+  note += conv.reanchored ? ": cells re-expressed in the growth tree's frames, every socket and "
+                            "bone where it was. "
+                          : ". ";
+  note += launchSeedNote();
+  return saveGenomeFile(outPath, genome, note, error);
+}
+
+
+// --- Conversion to a program genome (D173, D177, D183) ---------------------------------------
+// One general rule (GenomeIO.hpp; D183: no program is written in C++, the founder's program is
+// data). It knows no body: it reads the genome's build tree and axon genes.
+
+namespace {
+
+int recipeOfLocus(const Genome& g, std::uint32_t id) {
+  for (std::size_t i = 0; i < g.loci.size(); ++i) {
+    if (g.loci[i].locusId == id) return static_cast<int>(i);
+  }
+  return -1;
+}
+
+std::string idText(const Genome& g, std::uint32_t id) {
+  const int r = recipeOfLocus(g, id);
+  return (r >= 0 ? cellRecipeName(g, static_cast<std::size_t>(r)) : std::string("?")) + " (locus " +
+         std::to_string(id) + ")";
+}
+
+// The launch loop's label templates: a seed (D68-style; launchSeedNote). Each LABEL carries the
+// complement of the template its jumps name.
+constexpr int kLaunchWait = 0b0001;
+constexpr int kLaunchBorn = 0b0010;
+
+}  // namespace
+
+LocusGenes gestationValues(const LocusGenes& adult) {
+  LocusGenes cell = adult;
+  for (RegisterTemplate& t : cell.energyRegister.templates) {
+    for (std::size_t s = 0; s < t.drive.size() && s < cell.socketTypes.size(); ++s) {
+      if (cell.socketTypes[s] == SocketType::Junction) {
+        t.drive[s] = static_cast<std::uint8_t>(kSignalLevelMax);
+      }
+    }
+  }
+  return cell;
+}
+
+const char* launchSeedNote() {
+  return "Program: the general conversion rule (D183; no program is written in C++): each locus "
+         "grown off the locus it grew from in build order, each GROW naming its joining axon's "
+         "recipe; one WIRE per other axon gene naming its own recipe (D179); then the launch loop "
+         "on the first cell (IF BIT fill, AND RX fill on each of its sockets that holds an inbound "
+         "axon, JMP? born, JMP wait, LABEL born), then the adult values laid in (D181: each cell in "
+         "build order, one SET drive[t,@+k] per valve whose adult level differs from its gestation "
+         "level), then BIRTH. The recipes hold the gestation values (D155's seed: every child cell "
+         "drives all its junctions at full, level 63, in every template; every other value the "
+         "adult's). The launch loop and the setters are SEEDS (made-up starting values, "
+         "D68-style), for evolution to change.";
+}
+
+BuildTree growthTree(const Genome& g) {
+  BuildTree tree = genomeBuildTree(g);  // the build order (normalised), and the guess
+  for (std::size_t i = 1; i < tree.size(); ++i) {
+    for (std::size_t k = 0; k < i; ++k) {
+      const std::uint32_t cand = tree[k].locusId;
+      const bool grows = std::any_of(g.axons.begin(), g.axons.end(), [&](const AxonGenes& ax) {
+        return ax.srcLocusId == cand && ax.dstLocusId == tree[i].locusId &&
+               ax.srcSocket != kNoSocket;
+      });
+      if (grows) {
+        tree[i].parentId = cand;
+        break;
+      }
+    }
+  }
+  return tree;
+}
+
+namespace {
+
+// The rule's program on `tree` (the genome's cells already written in that tree's frames).
+build::Program programOnTree(const Genome& g, const BuildTree& tree, std::string* why) {
+  const auto fail = [&](const std::string& w) {
+    if (why != nullptr) *why = w;
+    return build::Program{};
+  };
+  using build::Instruction;
+  using build::Op;
+  if (tree.empty()) return fail("no cells");
+  if (tree.front().parentId != 0) return fail("the first cell has a parent");
+  PlacentaSockets ps;
+  if (!plannedPlacentaSockets(g, ps) || ps.feed == kNoSocket) return fail("no feed socket");
+  std::map<std::uint32_t, std::uint32_t> parent;
+  std::map<std::uint32_t, std::uint8_t> attach;  // the parent's socket a cell hangs off
+  std::map<std::uint32_t, std::size_t> count;
+  for (const LocusGenes& l : g.loci) count[l.locusId] = socketCount(l);
+  build::Program p;
+  const auto emitIn = [&](Instruction in) {
+    in.line = static_cast<int>(p.size()) + 1;
+    p.push_back(build::canonicalInstruction(in));
+  };
+  const auto emit = [&](Op op, int a = 0, int b = 0) {
+    Instruction in;
+    in.op = op;
+    in.a = a;
+    in.b = b;
+    emitIn(in);
+  };
+  // 1. On the placenta: its feed socket, the first cell, onto it.
+  const std::uint32_t root = tree.front().locusId;
+  emit(Op::Ptr, ps.feed);
+  emit(Op::Grow, recipeOfLocus(g, root), static_cast<int>(feedRecipeIndex(g)));
+  emit(Op::To);
+  std::uint32_t cursor = root;
+  int pointer = 0;
+  const auto turnTo = [&](int socket) {
+    const int n = static_cast<int>(std::max<std::size_t>(1, count[cursor]));
+    int d = ((socket - pointer) % n + n) % n;
+    if (d > n / 2) d -= n;
+    if (d != 0) emit(Op::Ptr, d);
+    pointer = socket;
+  };
+  const auto pathUp = [&](std::uint32_t x) {
+    std::vector<std::uint32_t> up = {x};
+    while (parent.count(up.back()) != 0) up.push_back(parent[up.back()]);
+    return up;  // x, its parent, ..., the root
+  };
+  const auto goTo = [&](std::uint32_t target) {
+    const std::vector<std::uint32_t> down = pathUp(target);
+    while (std::find(down.begin(), down.end(), cursor) == down.end()) {
+      emit(Op::Back);
+      pointer = attach[cursor];
+      cursor = parent[cursor];
+    }
+    const auto at = std::find(down.begin(), down.end(), cursor);
+    for (auto it = std::make_reverse_iterator(at); it != down.rend(); ++it) {
+      turnTo(attach[*it]);
+      emit(Op::To);
+      cursor = *it;
+      pointer = 0;
+    }
+  };
+  // 2. Each other locus, in build order, off the locus it grew from.
+  std::vector<bool> grown(g.axons.size(), false);
+  for (std::size_t i = 1; i < tree.size(); ++i) {
+    const std::uint32_t id = tree[i].locusId;
+    const std::uint32_t par = tree[i].parentId;
+    if (par == 0) return fail(idText(g, id) + " has no plan bone to a cell built before it");
+    int gene = -1;
+    for (std::size_t j = 0; j < g.axons.size(); ++j) {
+      if (g.axons[j].srcLocusId == par && g.axons[j].dstLocusId == id) {
+        gene = static_cast<int>(j);
+        break;
+      }
+    }
+    if (gene < 0) return fail("no axon gene from " + idText(g, par) + " to " + idText(g, id));
+    const std::uint8_t s = g.axons[gene].srcSocket;
+    const std::vector<float> lengths =
+        recipePlannedLengths(g, static_cast<std::size_t>(recipeOfLocus(g, par)));
+    if (s >= lengths.size() || lengths[s] != g.axons[gene].boneRestLength) {
+      return fail(idText(g, par) + "'s socket " + std::to_string(s) + " plans another bone than " +
+                  idText(g, id) + "'s");
+    }
+    for (const auto& [child, sock] : attach) {
+      if (parent[child] == par && sock == s) {
+        return fail(idText(g, par) + "'s socket " + std::to_string(s) + " grows two cells");
+      }
+    }
+    goTo(par);
+    turnTo(s);
+    emit(Op::Grow, recipeOfLocus(g, id), gene);
+    parent[id] = par;
+    attach[id] = s;
+    grown[static_cast<std::size_t>(gene)] = true;
+  }
+  // 3. Every other axon gene, one WIRE each from its source cell and socket, its own recipe.
+  for (std::size_t j = 0; j < g.axons.size(); ++j) {
+    if (grown[j]) continue;
+    const AxonGenes& ax = g.axons[j];
+    if (recipeOfLocus(g, ax.srcLocusId) < 0 || ax.srcSocket == kNoSocket) {
+      return fail("axon gene " + std::to_string(j) + " has no source socket");
+    }
+    goTo(ax.srcLocusId);
+    turnTo(ax.srcSocket);
+    emit(Op::Wire, static_cast<int>(j));
+  }
+  // 4. The launch loop (a seed), on the first cell: its own fill, and what arrives at each of its
+  // sockets that holds an inbound axon of the body.
+  goTo(root);
+  std::vector<int> inbound;
+  for (const AxonGenes& ax : g.axons) {
+    if (ax.dstLocusId == root && ax.srcLocusId != root && recipeOfLocus(g, ax.srcLocusId) >= 0 &&
+        ax.dstSocket != kNoSocket && static_cast<std::size_t>(ax.dstSocket) < count[root]) {
+      inbound.push_back(ax.dstSocket);
+    }
+  }
+  std::sort(inbound.begin(), inbound.end());
+  inbound.erase(std::unique(inbound.begin(), inbound.end()), inbound.end());
+  if (!inbound.empty()) turnTo(inbound.front());
+  emit(Op::Label, kLaunchWait);
+  emitIn(build::bit(build::TestMode::If, SenseBit::Fill));
+  for (const int s : inbound) {
+    turnTo(s);
+    emitIn(build::rx(build::TestMode::And, SenseBit::Fill));
+  }
+  if (!inbound.empty()) turnTo(inbound.front());  // each look starts where the first did
+  emit(Op::JmpIf, build::complementTemplate(kLaunchBorn));
+  emit(Op::Jmp, build::complementTemplate(kLaunchWait));
+  emit(Op::Label, kLaunchBorn);
+  // 5. The adult values laid in (D181, a seed; Paul 2026-12-04: "that's what unrolled DNA looks
+  // like"): the genome's cells hold the adult values, its recipes will hold the gestation values
+  // (gestationValues). Each cell in build order, the head walked there as for wiring, one
+  // SET drive[t, @+k] per valve whose adult level differs from its gestation level (k the shortest
+  // offset from the pointer, which stays where it arrived). Nothing else switches (D155 named the
+  // register's valves).
+  for (const BuildTreeEdge& e : tree) {
+    const int r = recipeOfLocus(g, e.locusId);
+    if (r < 0) continue;
+    const LocusGenes& adult = g.loci[static_cast<std::size_t>(r)];
+    const LocusGenes gestation = gestationValues(adult);
+    bool there = false;
+    for (std::size_t t = 0; t < adult.energyRegister.templates.size(); ++t) {
+      const SocketLevels& want = adult.energyRegister.templates[t].drive;
+      const SocketLevels& have = gestation.energyRegister.templates[t].drive;
+      for (std::size_t s = 0; s < want.size(); ++s) {
+        if (want[s] == have[s]) continue;
+        if (!there) {
+          goTo(e.locusId);
+          there = true;
+        }
+        const int n = static_cast<int>(std::max<std::size_t>(1, count[cursor]));
+        int k = ((static_cast<int>(s) - pointer) % n + n) % n;
+        if (k > n / 2) k -= n;
+        build::GenePath gene;
+        gene.kind = build::GeneKind::Drive;
+        gene.offset = k;
+        gene.index = static_cast<int>(t);
+        emitIn(build::set(gene, static_cast<float>(want[s])));
+      }
+    }
+  }
+  emit(Op::Birth);
+  return p;
+}
+
+// The genome re-expressed in its growth tree's frames (keeping every socket and bone where it
+// physically is), and that tree.
+Genome inGrowthFrames(const Genome& genome, BuildTree& tree, bool* reanchored = nullptr) {
+  tree = growthTree(genome);
+  Genome g = genome;
+  const BuildTree guess = genomeBuildTree(genome);
+  bool same = guess.size() == tree.size();
+  for (std::size_t i = 0; same && i < tree.size(); ++i) {
+    same = guess[i].locusId == tree[i].locusId && guess[i].parentId == tree[i].parentId;
+  }
+  if (!same) reanchorGenome(g, genomeFrames(genome), &tree);
+  if (reanchored != nullptr) *reanchored = !same;
+  return g;
+}
+
+}  // namespace
+
+build::Program generalBuildProgram(const Genome& genome, std::string* why) {
+  BuildTree tree;
+  const Genome g = inGrowthFrames(genome, tree);
+  return programOnTree(g, tree, why);
+}
+
+ProgramConversion convertToProgramGenome(Genome& genome) {
+  ProgramConversion result;
+  if (!genome.program.empty()) {
+    result.converted = true;
+    return result;
+  }
+  std::string why;
+  BuildTree tree;
+  bool reanchored = false;
+  Genome withProgram = inGrowthFrames(genome, tree, &reanchored);
+  build::Program program = programOnTree(withProgram, tree, &why);
+  if (program.empty()) {
+    result.why = why;
+    return result;
+  }
+  withProgram.program = std::move(program);
+  // The program's tree (D177) must be the tree it was written on.
+  const BuildTree built = genomeBuildTree(withProgram);
+  bool same = built.size() == tree.size();
+  for (std::size_t i = 0; same && i < tree.size(); ++i) {
+    same = built[i].locusId == tree[i].locusId && built[i].parentId == tree[i].parentId;
+  }
+  if (!same) {
+    result.why = "the program's tree is not the genome's";
+    return result;
+  }
+  // D181: the recipes hold the gestation values; the program's setters hold the adult values.
+  for (LocusGenes& cell : withProgram.loci) {
+    cell = gestationValues(cell);
+  }
+  genome = std::move(withProgram);
+  holdGeneDecimals(genome);  // D121: re-expressed bones held to 6 decimals
+  result.converted = true;
+  result.reanchored = reanchored;
+  return result;
+}
+
+ProgramConversion rewriteGeneralProgram(Genome& genome) {
+  if (genome.program.empty()) {
+    return convertToProgramGenome(genome);
+  }
+  ProgramConversion result;
+  // Its frames are its program's tree's (genomeBuildTree reads the program, D177).
+  const BuildTree tree = genomeBuildTree(genome);
+  std::string why;
+  build::Program program = programOnTree(genome, tree, &why);
+  if (program.empty()) {
+    result.why = why;
+    return result;
+  }
+  Genome rewritten = genome;
+  rewritten.program = std::move(program);
+  const BuildTree built = genomeBuildTree(rewritten);
+  bool same = built.size() == tree.size();
+  for (std::size_t i = 0; same && i < tree.size(); ++i) {
+    same = built[i].locusId == tree[i].locusId && built[i].parentId == tree[i].parentId;
+  }
+  if (!same) {
+    result.why = "the program's tree is not the genome's";
+    return result;
+  }
+  for (LocusGenes& cell : rewritten.loci) {
+    cell = gestationValues(cell);
+  }
+  genome = std::move(rewritten);
+  holdGeneDecimals(genome);
+  result.converted = true;
+  return result;
 }
 
 }  // namespace evolab

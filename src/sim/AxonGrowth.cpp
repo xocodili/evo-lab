@@ -205,7 +205,9 @@ Organism growGenomeAtPlan(const Genome& genome, std::vector<AxonGrowthResult>* o
         if (onSeat != seat) {
           continue;
         }
-        NeuralAxon axon = buildAxon(genes, genes.srcLocusId, genes.dstLocusId);
+        const SkeletonNode* srcCell = body.findNode(genes.srcLocusId);
+        NeuralAxon axon = buildAxon(genes, genes.srcLocusId, genes.dstLocusId,
+                                    srcCell != nullptr ? socketCount(*srcCell) : 0);
         AxonGrowthResult result;
         result.outcome = AxonGrowthOutcome::Target;
         result.hitNodeId = genes.dstLocusId;

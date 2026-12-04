@@ -7,6 +7,7 @@
 // projections in the bone-constraint iterations (no stiffness), with continuous detection over
 // each tick's motion so a cell cannot cross another within one tick.
 
+#include "support/BudProgram.hpp"
 #include "engine/core/kinematics/ArticulatedDynamics.hpp"
 #include "engine/core/kinematics/BoneDistanceConstraint.hpp"
 #include "engine/core/kinematics/ForwardKinematics.hpp"
@@ -528,8 +529,14 @@ TEST_CASE("steric 6: through gestation the parent drags its bud and they never o
     // Start a bud and build every step but the last (test_budding's fixture pattern), so the bud
     // stays attached on its cord while the parent moves.
     evolab::Rng rng = evolab::chaosSpawnRng(7, 99);
+    // The copy's structural dial 0 (jitter at the world's): since D180 (2026-12-04) the program
+    // mutates at the structural dial and most changed programs do not build the kite; this test
+    // is about the dragged bud, not the program.
+    evolab::ParthenogenesisPassOptions jitterOnly;
+    jitterOnly.copyRates =
+        evolab::GenomeCopyRates{evolab::chaosJitterRate(evolab::kEntropyRate), 0.0f};
     REQUIRE(evolab::initiateBud(parent, parent.computerNodeId, kCell, 1, evolab::kEntropyRate, rng,
-                                {}));
+                                jitterOnly));
     evolab::SkeletonNode* placenta = parent.findNode(parent.buds.front().placentaNodeId);
     REQUIRE(placenta != nullptr);
     placenta->store.assign(evolab::kParthenogenesisChildEndowmentBytes +
@@ -539,7 +546,7 @@ TEST_CASE("steric 6: through gestation the parent drags its bud and they never o
     const std::size_t steps = parent.buds.front().genome.fruiting.buildOrder.size();
     REQUIRE(steps >= 2);
     while (parent.buds.front().nextStep + 1 < steps) {
-      REQUIRE(evolab::tryBuildStep(parent, 0, evolab::kEntropyRate, rng));
+      REQUIRE(evolab::testsupport::growNextBudCell(parent, 0, evolab::kEntropyRate, rng));
     }
     REQUIRE(!evolab::budPlanComplete(parent.buds.front()));
     const std::uint32_t placentaId = parent.buds.front().placentaNodeId;

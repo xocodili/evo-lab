@@ -1,5 +1,7 @@
 #include "harness/LifeObjectives.hpp"
 
+#include "sim/BuildProgram.hpp"
+
 #include "sim/Capacities.hpp"
 #include "sim/CellPopulation.hpp"
 #include "sim/GrowthPlacement.hpp"
@@ -394,8 +396,9 @@ const char* reproStageName(ReproStage stage) {
   switch (stage) {
     case ReproStage::None: return "no sac";
     case ReproStage::Sac: return "sac filling";
-    case ReproStage::Placenta: return "placenta building";
-    case ReproStage::PlanBuilt: return "plan built, no child released";
+    case ReproStage::Placenta: return "placenta building the child";
+    case ReproStage::Launch: return "every cell grown, head at the launch";
+    case ReproStage::BirthReached: return "BIRTH reached, no viable child released";
     case ReproStage::Born: return "viable child born";
     case ReproStage::ChildSurvived: return "child alive at the horizon";
   }
@@ -410,13 +413,20 @@ void ReproRecorder::sample(const CellPopulation& population, std::uint64_t tick,
   row.budsStarted += report.budsStarted;
   row.buildSteps += report.buildSteps;
   row.stepsBlocked += report.buildStepsBlocked;
+  row.instructions += report.instructions;
+  row.instructionWaits += report.instructionWaits;
   row.births += report.births;
   row.colonies += report.colonies;
   row.budsReleased += report.budsReleased;
-  row.sacBytes = row.sacNeed = row.placentaStore = row.stepNeed = 0;
-  row.stepsDone = row.stepsTotal = row.cellsBuilt = 0;
+  row.sacBytes = row.sacNeed = row.placentaStore = row.nextNeed = 0;
+  row.cellsPlanned = row.cellsBuilt = 0;
   row.placenta = false;
+  row.atLaunch = false;
+  row.executed = 0;
 
+  std::uint32_t placentaNow = 0;
+  bool atBirthNow = false;
+  bool nextIsGrow = false;
   const Organism* parent = population.findByLineage(parentId_);
   row.parentAlive = parent != nullptr && parent->alive;
   if (row.parentAlive) {
@@ -426,76 +436,99 @@ void ReproRecorder::sample(const CellPopulation& population, std::uint64_t tick,
                               static_cast<std::uint32_t>(sac.store.size() + sac.built));  // D146
     }
     if (!parent->buds.empty()) {
+      // One bud at a time (the parent's bud site); its placenta pays its head (D173).
       const BudState& bud = parent->buds.front();
       row.placenta = true;
+      placentaNow = bud.placentaNodeId;
       if (const SkeletonNode* placenta = parent->findNode(bud.placentaNodeId)) {
         row.placentaStore = static_cast<std::uint32_t>(placenta->store.size());
       }
-      row.stepNeed = nextBuildStepNeed(*parent, bud, entropyRate);
-      row.stepsDone = static_cast<std::uint32_t>(bud.nextStep);
-      row.stepsTotal = static_cast<std::uint32_t>(bud.genome.fruiting.buildOrder.size());
+      row.nextNeed = static_cast<std::uint32_t>(build::budNextNeed(*parent, 0, entropyRate));
+      row.atLaunch = build::budAtLaunch(*parent, 0);
+      row.executed = bud.builder.executed;
+      // One GROW per locus (the machine's one-cell-per-locus rule on a bud): the plan's cells.
+      row.cellsPlanned = static_cast<std::uint32_t>(bud.builtNodeIds.size());
       for (const std::uint32_t id : bud.builtNodeIds) {
         const SkeletonNode* cell = id != 0 ? parent->findNode(id) : nullptr;
         row.cellsBuilt += cell != nullptr && cell->alive ? 1 : 0;
       }
+      const build::Program& program = bud.genome.program;
+      const int pc = bud.builder.head.pc;
+      const bool live = !bud.builder.halted && pc >= 0 &&
+                        static_cast<std::size_t>(pc) < program.size();
+      atBirthNow = bud.builder.started && live &&
+                   program[static_cast<std::size_t>(pc)].op == build::Op::Birth;
+      // The next instruction a GROW (before the first tick the head stands on the program's
+      // first instruction).
+      nextIsGrow = live && program[static_cast<std::size_t>(pc)].op == build::Op::Grow;
+      // A GROW that will fizzle (no room, a held socket, a locus already grown) is priced at the
+      // instruction price alone (BuildMachine::nextCeiling): it builds nothing, so it provisions
+      // nothing either.
+      const auto fizzlePrice = static_cast<std::uint32_t>(
+          std::ceil(build::BuildMachine::instructionPrice(entropyRate)));
+      nextIsGrow = nextIsGrow && row.nextNeed > fizzlePrice;
     }
     // The first child: a new organism born this tick (not the parent).
     if (childId_ == 0 && report.births > 0) {
       for (const Organism& o : population.organisms()) {
         if (o.id != parentId_ && o.createdAtTick == tick) {
           childId_ = o.id;
-          childBornTick = tick;
+          childBornTick_ = tick;
           break;
         }
       }
     }
   }
-  // A bud that vanished this tick right after its last step: the plan was built and the cut made.
-  if (lastPlacenta_ && !row.placenta && report.buildSteps > 0 && lastStepsTotal_ > 0 &&
-      lastStepsDone_ + 1 >= lastStepsTotal_) {
-    planBuilt_ = true;
+  // How the last bud ended: by BIRTH (a birth, a colony, or BIRTH on an unviable bud: the head
+  // stood on BIRTH when last seen) or before it (released unborn: its placenta ran dry, D146).
+  if (report.births > 0 || report.colonies > 0) {
+    birthReached_ = true;
+  } else if (lastPlacenta_ != 0 && placentaNow != lastPlacenta_ && report.budsReleased > 0) {
+    if (lastAtBirth_) {
+      ++row.birthsUnviable;
+      birthReached_ = true;
+    } else {
+      ++row.resorbed;
+    }
   }
-  planBuilt_ = planBuilt_ || report.colonies > 0 || report.births > 0;
-  lastPlacenta_ = row.placenta;
-  lastStepsDone_ = row.stepsDone;
-  lastStepsTotal_ = row.stepsTotal;
+  lastPlacenta_ = placentaNow;
+  lastAtBirth_ = atBirthNow;
 
   row.childId = childId_;
+  row.birthTick = childBornTick_;
   if (childId_ != 0) {
     const Organism* child = population.findByLineage(childId_);
     row.childAlive = child != nullptr && child->alive;
-    row.childAge = tick - childBornTick;
+    // A dead child keeps the age it reached.
+    row.childAge = row.childAlive ? tick - childBornTick_ : running_.childAge;
   }
-  // The stage this tick.
-  if (childId_ != 0 && row.childAlive && childHorizon_ > 0 && row.childAge >= childHorizon_) {
-    row.stage = ReproStage::ChildSurvived;
-    row.fraction = 0.0;
-  } else if (childId_ != 0) {
-    row.stage = ReproStage::Born;
-    // Credit for the child's survival so far; a dead child keeps what it reached.
-    const double age = static_cast<double>(row.childAlive ? row.childAge : running_.childAge);
-    row.fraction = childHorizon_ > 0
-                       ? std::min(1.0, age / static_cast<double>(childHorizon_))
-                       : 0.0;
-    if (!row.childAlive) {
-      row.childAge = running_.childAge;
-    }
+  row.fraction = 0.0;
+  if (childId_ != 0) {
+    row.stage = row.childAlive && childHorizon_ > 0 && row.childAge >= childHorizon_
+                    ? ReproStage::ChildSurvived
+                    : ReproStage::Born;
+  } else if (row.placenta && row.atLaunch && row.cellsPlanned > 0 &&
+             row.cellsBuilt == row.cellsPlanned) {
+    row.stage = ReproStage::Launch;
   } else if (row.placenta) {
     row.stage = ReproStage::Placenta;
+    // The placenta's provision of the next GROW while the head stands on it (only a GROW builds a
+    // cell: the instruction price of a PTR or a TO is no progress; at the launch it grows no
+    // more: a cell lost or never grown is lost progress).
     const double provision =
-        row.stepsDone >= row.stepsTotal || row.stepNeed == 0
+        !nextIsGrow || row.atLaunch || row.cellsBuilt >= row.cellsPlanned || row.nextNeed == 0
             ? 0.0
             : std::min(1.0, static_cast<double>(row.placentaStore) /
-                                static_cast<double>(row.stepNeed));
-    // Built cells that are still alive (a child cell that starved in gestation is lost
-    // progress: the cut would release a child without it), plus the next step's provision.
-    row.fraction = row.stepsTotal > 0
+                                static_cast<double>(row.nextNeed));
+    // Reaching the launch with every cell is the plan's last step (the Launch stage), so the
+    // cells alone fill cellsPlanned / (cellsPlanned + 1) of the stage: every cell grown before
+    // the head reaches its launch scores below the launch.
+    row.fraction = row.cellsPlanned > 0
                        ? std::min(1.0, (static_cast<double>(row.cellsBuilt) + provision) /
-                                           static_cast<double>(row.stepsTotal))
+                                           static_cast<double>(row.cellsPlanned + 1))
                        : 0.0;
-  } else if (planBuilt_) {
-    row.stage = ReproStage::PlanBuilt;
-    row.fraction = 0.0;
+  } else if (birthReached_) {
+    row.stage = ReproStage::BirthReached;
   } else if (row.sacBytes > 0) {
     row.stage = ReproStage::Sac;
     row.fraction = row.sacNeed > 0 ? std::min(1.0, static_cast<double>(row.sacBytes) /
@@ -503,7 +536,6 @@ void ReproRecorder::sample(const CellPopulation& population, std::uint64_t tick,
                                    : 0.0;
   } else {
     row.stage = ReproStage::None;
-    row.fraction = 0.0;
   }
   running_ = row;
   ticks_.push_back(row);
@@ -511,16 +543,19 @@ void ReproRecorder::sample(const CellPopulation& population, std::uint64_t tick,
 
 bool ReproRecorder::writeCsv(const std::string& path) const {
   std::ofstream out(path, std::ios::trunc);
-  out << "tick,parent_alive,sac_bytes,sac_need,placenta,placenta_store,step_need,steps_done,"
-         "steps_total,cells_built,buds_started,build_steps,steps_blocked,births,colonies,"
-         "buds_released,child,child_alive,child_age,stage,stage_name,fraction,value\n";
+  out << "tick,parent_alive,sac_bytes,sac_need,placenta,placenta_store,next_need,cells_planned,"
+         "cells_built,at_launch,head_executed,buds_started,grows,grows_fizzled,instructions,"
+         "instruction_waits,births,colonies,buds_released,births_unviable,resorbed,child,"
+         "birth_tick,child_alive,child_age,stage,stage_name,fraction,value\n";
   char buf[64];
   for (const ReproTick& r : ticks_) {
     out << r.tick << ',' << (r.parentAlive ? 1 : 0) << ',' << r.sacBytes << ',' << r.sacNeed
-        << ',' << (r.placenta ? 1 : 0) << ',' << r.placentaStore << ',' << r.stepNeed << ','
-        << r.stepsDone << ',' << r.stepsTotal << ',' << r.cellsBuilt << ',' << r.budsStarted
-        << ',' << r.buildSteps << ',' << r.stepsBlocked << ',' << r.births << ',' << r.colonies
-        << ',' << r.budsReleased << ',' << r.childId << ',' << (r.childAlive ? 1 : 0) << ','
+        << ',' << (r.placenta ? 1 : 0) << ',' << r.placentaStore << ',' << r.nextNeed << ','
+        << r.cellsPlanned << ',' << r.cellsBuilt << ',' << (r.atLaunch ? 1 : 0) << ','
+        << r.executed << ',' << r.budsStarted << ',' << r.buildSteps << ',' << r.stepsBlocked
+        << ',' << r.instructions << ',' << r.instructionWaits << ',' << r.births << ','
+        << r.colonies << ',' << r.budsReleased << ',' << r.birthsUnviable << ',' << r.resorbed
+        << ',' << r.childId << ',' << r.birthTick << ',' << (r.childAlive ? 1 : 0) << ','
         << r.childAge << ',' << static_cast<int>(r.stage) << ',' << reproStageName(r.stage)
         << ',';
     std::snprintf(buf, sizeof buf, "%.6f,%.6f", r.fraction, r.value());
@@ -541,7 +576,65 @@ ReproductiveProgress rung4Progress(const std::vector<ReproTick>& ticks) {
       any = true;
     }
   }
+  best.score = reproductiveProgressScore(best.value);
   return best;
+}
+
+ReproOutcome reproOutcome(const std::vector<ReproTick>& ticks) {
+  ReproOutcome out;
+  out.progress = rung4Progress(ticks);
+  if (ticks.empty()) {
+    return out;
+  }
+  out.end = ticks.back();
+  for (const ReproTick& r : ticks) {
+    if (out.firstSacTick == 0 && r.sacBytes > 0) {
+      out.firstSacTick = r.tick;
+    }
+    if (out.firstPlacentaTick == 0 && r.placenta) {
+      out.firstPlacentaTick = r.tick;
+    }
+    if (out.firstLaunchTick == 0 && r.stage == ReproStage::Launch) {
+      out.firstLaunchTick = r.tick;
+    }
+    out.maxCellsBuilt = std::max(out.maxCellsBuilt, r.cellsBuilt);
+    if (r.cellsPlanned > 0) {
+      out.cellsPlanned = r.cellsPlanned;
+    }
+    out.childSurvived = out.childSurvived || r.stage == ReproStage::ChildSurvived;
+  }
+  out.birthTick = out.end.childId != 0 ? out.end.birthTick : 0;
+  out.childAge = out.end.childAge;
+  out.childAliveAtEnd = out.end.childId != 0 && out.end.childAlive;
+  out.parentAliveAtEnd = out.end.parentAlive;
+  return out;
+}
+
+std::string formatReproOutcome(const ReproOutcome& o) {
+  char buf[1024];
+  const ReproTick& e = o.end;
+  std::snprintf(
+      buf, sizeof buf,
+      "furthest stage %d (%s), fraction %.4f, value %.4f, score %.4f, first at tick %llu | sac "
+      "from tick %llu, placenta from %llu, launch %llu | buds %d, GROWs %d (fizzled %d), "
+      "instructions %d (waits %d), most child cells standing %u of %u | BIRTH: born %d, "
+      "colonies %d, unviable %d; released before BIRTH (resorbed) %d | child: %s | parent alive at "
+      "the end %s\n",
+      static_cast<int>(o.progress.stage), reproStageName(o.progress.stage), o.progress.fraction,
+      o.progress.value, o.progress.score, static_cast<unsigned long long>(o.progress.tick),
+      static_cast<unsigned long long>(o.firstSacTick),
+      static_cast<unsigned long long>(o.firstPlacentaTick),
+      static_cast<unsigned long long>(o.firstLaunchTick), e.budsStarted, e.buildSteps,
+      e.stepsBlocked, e.instructions, e.instructionWaits, o.maxCellsBuilt, o.cellsPlanned,
+      e.births, e.colonies, e.birthsUnviable, e.resorbed,
+      o.birthTick == 0
+          ? "none"
+          : (std::string("born at tick ") + std::to_string(o.birthTick) + ", age reached " +
+             std::to_string(o.childAge) + (o.childSurvived ? ", SURVIVED the horizon" : ", died before the horizon") +
+             (o.childAliveAtEnd ? ", alive at the end" : ", dead at the end"))
+              .c_str(),
+      o.parentAliveAtEnd ? "yes" : "no");
+  return buf;
 }
 
 }  // namespace evolab::harness

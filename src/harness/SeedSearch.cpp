@@ -171,7 +171,8 @@ std::vector<std::pair<std::string, std::string>> searchSettings(const Genome& se
       {"feed_on", std::to_string(o.stage1.life2Schedule.onTicks)},
       {"feed_off", std::to_string(o.stage1.life2Schedule.offTicks)},
       {"feed_offset", std::to_string(o.stage1.life2Schedule.offset)},
-      {"block_budding", o.stage1.blockBudding ? "1" : "0"},
+      // D182: stage 3 never blocks budding (Stage1Params::blockBudding is not read there).
+      {"block_budding", o.stage1.stage == 3 ? "0" : o.stage1.blockBudding ? "1" : "0"},
       {"supply", exactText(o.stage1.supply)},
       // The world's entropy rates (D138, D152): a resume at another set is another search.
       {"entropy_rates", rates},
@@ -191,6 +192,12 @@ std::vector<std::pair<std::string, std::string>> searchSettings(const Genome& se
     // Paul 2026-12-02: the objectives (a stage-2 state written with the single behaviour score
     // is another search, refused on resume).
     out.push_back({"objectives", "eaten_share,approach,life2"});
+  }
+  if (o.stage1.stage == 3) {
+    // D182: the reproduction run's length, the child's horizon (D151) and the objectives.
+    out.push_back({"ticks_repro", std::to_string(o.stage1.reproTicks)});
+    out.push_back({"child_horizon", std::to_string(o.stage1.childHorizonTicks)});
+    out.push_back({"objectives", "repro_progress,homeostasis"});
   }
   return out;
 }
@@ -230,18 +237,41 @@ std::string genName(int g) {
 // The objectives of a stage, by name and value (D158; Paul 2026-12-02: stage 2 gives NSGA-II the
 // share of the patch eaten and the share of the gap closed as two objectives, never a blend, and
 // life 2), each the worst over rooms x rates, with the entry of `rooms` that gave it.
+// D182: stage 3's are the reproductive progress and the parent's homeostasis on the same run.
 std::vector<std::string> objectiveNames(int stage) {
-  return stage == 2 ? std::vector<std::string>{"eaten_share", "approach", "life2"}
-                    : std::vector<std::string>{"life1", "life2"};
+  return stage == 3   ? std::vector<std::string>{"repro_progress", "homeostasis"}
+         : stage == 2 ? std::vector<std::string>{"eaten_share", "approach", "life2"}
+                      : std::vector<std::string>{"life1", "life2"};
 }
 std::vector<double> objectivesOf(const Stage1Evaluation& e, int stage) {
-  return stage == 2 ? std::vector<double>{e.eatenShare, e.approach, e.life2}
-                    : std::vector<double>{e.life1, e.life2};
+  return stage == 3   ? std::vector<double>{e.progress, e.homeostasis}
+         : stage == 2 ? std::vector<double>{e.eatenShare, e.approach, e.life2}
+                      : std::vector<double>{e.life1, e.life2};
 }
 std::vector<std::size_t> worstRoomsOf(const Stage1Evaluation& e, int stage) {
-  return stage == 2
+  return stage == 3 ? std::vector<std::size_t>{e.progressWorstRoom, e.homeostasisWorstRoom}
+         : stage == 2
              ? std::vector<std::size_t>{e.eatenWorstRoom, e.approachWorstRoom, e.life2WorstRoom}
              : std::vector<std::size_t>{e.life1WorstRoom, e.life2WorstRoom};
+}
+// The regulation blocks a stage's breakdown carries, by column label: stage 1 life 1 and life 2,
+// stage 2 life 2, stage 3 the parent on the reproduction run.
+std::vector<const char*> regulationLabels(int stage) {
+  return stage == 3   ? std::vector<const char*>{"p"}
+         : stage == 2 ? std::vector<const char*>{"l2"}
+                      : std::vector<const char*>{"l1", "l2"};
+}
+const RegulationScore& regulationOf(const Stage1Room& room, const std::string& label) {
+  return label == "p" ? room.parent : label == "l1" ? room.life1 : room.life2;
+}
+// Stage 3's per-room reproduction columns (Layout::breakdown writes them in this order).
+const std::vector<const char*>& reproColumns() {
+  static const std::vector<const char*> columns = {
+      "stage", "fraction", "value", "stage_tick", "sac_tick", "placenta_tick", "launch_tick",
+      "buds", "grows", "grows_fizzled", "instructions", "waits", "cells_max", "cells_planned",
+      "births", "colonies", "births_unviable", "resorbed", "birth_tick", "child_age",
+      "child_survived", "child_alive", "parent_alive"};
+  return columns;
 }
 // "name v, name v, ..." for the log and the front genomes' notes.
 std::string objectivesText(const std::vector<double>& v, int stage) {
@@ -266,13 +296,27 @@ struct Layout {
   std::vector<float> rates;
   int stage = 1;  // D158: stage 2's objectives (objectiveNames) where stage 1 has life 1, life 2
 
+  // A cell with a comma or a quote is quoted (RFC 4180): a SET's gene path has a comma
+  // (program[i].SET.drive[t0,@+1], D190).
+  static std::string csvCell(const std::string& text) {
+    if (text.find_first_of(",\"") == std::string::npos) {
+      return text;
+    }
+    std::string q = "\"";
+    for (const char c : text) {
+      q += c;
+      if (c == '"') q += '"';
+    }
+    return q + "\"";
+  }
+
   std::string header() const {
     std::string h = "gen,id,parent_a,parent_b,born,rank,crowding,flagged";
     for (const std::string& name : objectiveNames(stage)) {
       h += "," + name;
     }
     for (const std::string& p : genePaths) {
-      h += "," + p;
+      h += "," + csvCell(p);
     }
     for (const std::string& name : objectiveNames(stage)) {
       h += "," + name + "_worst_room," + name + "_worst_rate";
@@ -291,10 +335,12 @@ struct Layout {
             h += "," + B + f;
           }
         }
-        for (const char* life : {"l1", "l2"}) {
-          if (stage == 2 && std::string(life) == "l1") {
-            continue;
+        if (stage == 3) {
+          for (const char* f : reproColumns()) {
+            h += "," + S + "r_" + f;
           }
+        }
+        for (const char* life : regulationLabels(stage)) {
           const std::string L = S + life;
           h += "," + L + "_regulated," + L + "_worst," + L + "_window_first," + L + "_window_last";
           for (const auto& [id, type] : cells) {
@@ -324,7 +370,23 @@ struct Layout {
       out += "," + seedOf(k);
     }
     for (const Stage1Room& room : e.rooms) {
-      if (stage == 2) {
+      if (stage == 3) {
+        out += "," + num(room.repro.progress.score) + "," + num(room.parent.score);
+        const ReproOutcome& r = room.repro;
+        const ReproTick& t = r.end;
+        out += "," + std::to_string(static_cast<int>(r.progress.stage)) + "," +
+               num(r.progress.fraction) + "," + num(r.progress.value) + "," +
+               std::to_string(r.progress.tick) + "," + std::to_string(r.firstSacTick) + "," +
+               std::to_string(r.firstPlacentaTick) + "," + std::to_string(r.firstLaunchTick) +
+               "," + std::to_string(t.budsStarted) + "," + std::to_string(t.buildSteps) + "," +
+               std::to_string(t.stepsBlocked) + "," + std::to_string(t.instructions) + "," +
+               std::to_string(t.instructionWaits) + "," + std::to_string(r.maxCellsBuilt) + "," +
+               std::to_string(r.cellsPlanned) + "," + std::to_string(t.births) + "," +
+               std::to_string(t.colonies) + "," + std::to_string(t.birthsUnviable) + "," +
+               std::to_string(t.resorbed) + "," + std::to_string(r.birthTick) + "," +
+               std::to_string(r.childAge) + "," + (r.childSurvived ? "1" : "0") + "," +
+               (r.childAliveAtEnd ? "1" : "0") + "," + (r.parentAliveAtEnd ? "1" : "0");
+      } else if (stage == 2) {
         out += "," + num(room.behaviour.eatenShare) + "," + num(room.behaviour.approach) + "," +
                num(room.life2.score);
       } else {
@@ -338,10 +400,8 @@ struct Layout {
                std::to_string(b.firstEatTick) + "," + num(b.bearing) + "," + num(b.centreX) +
                "," + num(b.centreZ) + "," + (b.bodyAliveAtEnd ? "1" : "0");
       }
-      for (const RegulationScore* s : {&room.life1, &room.life2}) {
-        if (stage == 2 && s == &room.life1) {
-          continue;
-        }
+      for (const char* label : regulationLabels(stage)) {
+        const RegulationScore* s = &regulationOf(room, label);
         out += "," + std::string(s->regulated ? "1" : "0") + "," + num(s->worst) + "," +
                std::to_string(s->windowFirst) + "," + std::to_string(s->windowLast);
         for (const auto& [id, type] : cells) {
@@ -412,15 +472,33 @@ bool writeRows(const std::string& path, const Layout& layout, int gen,
   return static_cast<bool>(out);
 }
 
+// RFC 4180 cells: a quoted cell may hold commas and doubled quotes (Layout::csvCell).
 std::vector<std::string> splitCsv(const std::string& line) {
   std::vector<std::string> out;
   std::string cell;
-  std::istringstream in(line);
-  while (std::getline(in, cell, ',')) {
-    out.push_back(cell);
+  bool quoted = false;
+  for (std::size_t i = 0; i < line.size(); ++i) {
+    const char c = line[i];
+    if (quoted) {
+      if (c == '"' && i + 1 < line.size() && line[i + 1] == '"') {
+        cell += '"';
+        ++i;
+      } else if (c == '"') {
+        quoted = false;
+      } else {
+        cell += c;
+      }
+    } else if (c == '"') {
+      quoted = true;
+    } else if (c == ',') {
+      out.push_back(cell);
+      cell.clear();
+    } else {
+      cell += c;
+    }
   }
-  if (!line.empty() && line.back() == ',') {
-    out.emplace_back();
+  if (!line.empty()) {
+    out.push_back(cell);
   }
   return out;
 }
@@ -553,8 +631,8 @@ bool runSeedSearch(const Genome& seed, const SearchSpace& space, const SearchOpt
   layout.rooms = o.stage1.roomSeeds;
   layout.rates = o.stage1.entropyRates;
   layout.stage = o.stage1.stage;
-  if (o.stage1.stage != 1 && o.stage1.stage != 2) {
-    return fail("stage must be 1 or 2");
+  if (o.stage1.stage < 1 || o.stage1.stage > 3) {
+    return fail("stage must be 1, 2 or 3");
   }
   if (layout.rooms.empty()) {
     return fail("no room seeds");

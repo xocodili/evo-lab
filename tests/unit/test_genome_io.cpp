@@ -3,6 +3,7 @@
 // the gen-0 kite file (data/genomes/gen0-kite.json) and a body spawned from a loaded genome.
 // The field-by-field census of the round trip is `law 3d` (test_laws.cpp).
 
+#include "sim/BuildProgram.hpp"
 #include "sim/CampTopology.hpp"
 #include "sim/CellPopulation.hpp"
 #include "sim/Genome.hpp"
@@ -16,6 +17,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -59,8 +61,7 @@ evolab::Genome withUnended(evolab::Genome g) {
   genes.srcLocusId = evolab::kCampMouthId;
   genes.dstLocusId = 0;
   genes.srcSocket = 0;
-  genes.dstSocket = evolab::kNoSocket;
-  genes.boneAngle = evolab::socketLocalTurn(0, evolab::kRegisterSocketCount);
+  genes.dstSocket = evolab::kNoSocket;  // its bone along socket 0 (D185)
   genes.boneRestLength = 1.5f * evolab::nominalBoneLength(kCell);
   g.axons.push_back(genes);
   return g;
@@ -210,9 +211,11 @@ TEST_CASE("genome io 3: the reader is strict: every deviation is refused with it
     const char* errorHas;
   };
   const std::vector<Bad> bads = {
-      {"wrong format", replaced(good, "evolab.genome/3", "evolab.genome/4"), "format"},  // D165
+      // D173 (2026-12-04): the format is evolab.genome/4 (was /3 since D165; /3 was refused as
+      // the "wrong format" /4 before).
+      {"wrong format", replaced(good, "evolab.genome/4", "evolab.genome/5"), "format"},
       // Format 1 wrote valves as drives in [0, 1]; since D116 they are levels (format 2).
-      {"format 1", replaced(good, "evolab.genome/3", "evolab.genome/1"), "format"},
+      {"format 1", replaced(good, "evolab.genome/4", "evolab.genome/1"), "format"},
       // D165: a pattern bit field past 6 bits is refused; a /3 file without the thresholds too.
       {"a pattern past 63", replaced(good, "\"pattern\": [", "\"pattern\": [64, "),
        "out of range"},
@@ -270,8 +273,14 @@ TEST_CASE("genome io 4: data/genomes/gen0-kite.json is the gen-0 kite (spawn see
   REQUIRE(ok);
   // The file is the writer's own text (canonical) and holds today's gen-0 kite. If gen-0's seeds
   // change, regenerate it: evo-lab --save-gen0-genome data/genomes/gen0-kite.json --seed 42.
-  const evolab::Genome gen0 =
-      evolab::gen0SpawnGenome(kGen0FileSpawnSeed, kCell, evolab::kEntropyRate);
+  // D173 (2026-12-04): the file is the gen-0 spawn's genome converted to its program form (by the
+  // general conversion rule, D183; P and C re-expressed off M, D177): --save-gen0-genome saves a program genome.
+  // Was: the file equal to gen0SpawnGenome itself.
+  // D177 (2026-12-04): the gen-0 spawn is built by its converted program, so the genome its cells
+  // carry has the program already (was: none, converted here). If the file differs, it is stale:
+  // regenerate it (the integrator does, after the program-builder and converter merges).
+  evolab::Genome gen0 = evolab::gen0SpawnGenome(kGen0FileSpawnSeed, kCell, evolab::kEntropyRate);
+  REQUIRE_FALSE(gen0.program.empty());
   INFO("stale file? regenerate with: evo-lab --save-gen0-genome data/genomes/gen0-kite.json "
        "--seed 42");
   CHECK(evolab::genomeToJson(loaded) == evolab::genomeToJson(gen0));
@@ -282,8 +291,15 @@ TEST_CASE("genome io 4: data/genomes/gen0-kite.json is the gen-0 kite (spawn see
   evolab::testsupport::CleanTank gen0Tank;
   REQUIRE(gen0Tank.population.seedCamperAt(gen0Tank.world, kCell, evolab::kTerrainHeightScale,
                                            gen0Tank.siteX, gen0Tank.siteZ, kGen0FileSpawnSeed));
-  CHECK(evolab::genomeToJson(evolab::extractGenome(gen0Tank.population.organisms().front())) ==
-        evolab::genomeToJson(loaded));
+  // D177 (2026-12-04): its carried plan has its program (the gen-0 factory runs it), so it reads
+  // back as the program genome itself. (Until 2026-12-04: no program, converted here; before
+  // D173: extractGenome of it equal to the file.)
+  {
+    const evolab::Genome extracted =
+        evolab::extractGenome(gen0Tank.population.organisms().front());
+    CHECK_FALSE(extracted.program.empty());
+    CHECK(evolab::genomeToJson(extracted) == evolab::genomeToJson(loaded));
+  }
 
   // A body spawned from the file reads back as the file's genome (every gene, bone and socket).
   evolab::testsupport::CleanTank tank;
@@ -298,7 +314,31 @@ TEST_CASE("genome io 4: data/genomes/gen0-kite.json is the gen-0 kite (spawn see
   CHECK(evolab::genomeToJson(readBack) == evolab::genomeToJson(loaded));
   // Same endowment as the gen-0 body (the spawn stream's store and the D55 structure).
   const evolab::Organism& gen0Body = gen0Tank.population.organisms().front();
-  CHECK(body.ledgerEndowment == gen0Body.ledgerEndowment);
+  // D177 (2026-12-04): the file's build tree is its program's (P and C off M: the general rule's
+  // growth tree, D183); the gen-0 spawn's carried plan has no program, so its tree is still the
+  // old guess (P and C off A, the shorter jittered sides). Each build step's bone is priced on its
+  // tree edge's rest length (D55, endowGen0Structure), so the endowments differ by exactly those
+  // bones' prices (cumulative rounding: within one unit). Was: the endowments equal.
+  {
+    const auto treeBones = [](const evolab::Genome& plan) {
+      double price = 0.0;
+      std::vector<std::uint32_t> built;
+      for (std::uint32_t id : plan.fruiting.buildOrder) {
+        const evolab::BuildAttachChoice c = evolab::chooseBuildAttach(plan, id, [&](std::uint32_t o) {
+          return std::find(built.begin(), built.end(), o) != built.end();
+        });
+        built.push_back(id);
+        if (c.found) price += static_cast<double>(evolab::stem::lengthBuildCost(c.restLength));
+      }
+      return price;
+    };
+    const double expected = treeBones(loaded) - treeBones(*gen0Body.nodes.front().plan);
+    const double actual = static_cast<double>(body.ledgerEndowment) -
+                          static_cast<double>(gen0Body.ledgerEndowment);
+    std::cout << "[genome io 4] endowment, file body vs gen-0 body: " << actual
+              << " (tree bones' price difference " << expected << ")\n";
+    CHECK(std::fabs(actual - expected) <= 1.0);
+  }
   for (const evolab::SkeletonNode& node : body.nodes) {
     const evolab::SkeletonNode* twin = gen0Body.findNode(node.id);
     REQUIRE(twin != nullptr);
@@ -312,6 +352,7 @@ TEST_CASE("genome io 4: data/genomes/gen0-kite.json is the gen-0 kite (spawn see
     int spawned = 0;
     int jitterOnly = 0;
     int jitterOnlyExact = 0;
+    int unborn = 0;
     for (std::uint64_t seed = 1; seed <= 200; ++seed) {
       evolab::Rng rng(seed);
       evolab::GenomeCopyReport report;
@@ -319,7 +360,16 @@ TEST_CASE("genome io 4: data/genomes/gen0-kite.json is the gen-0 kite (spawn see
           loaded, rng, evolab::worldCopyRates(evolab::kEntropyRate), {}, &report);
       const evolab::Genome reloaded = roundTrip(copy);
       const std::uint32_t copyId = copies.seedGenome(reloaded, kGen0FileSpawnSeed);
-      REQUIRE(copyId != 0);
+      // D187 (2026-12-04): a spawn is built as if born, by the child's path; a copy whose program
+      // gives no birth to a viable child (a GROW with no room, a mutated program) gives no body,
+      // as its bud would have died. Such a copy is counted, and its as-if-born build confirms it.
+      if (copyId == 0) {
+        evolab::Organism none;
+        CHECK_FALSE(evolab::build::buildAsIfBorn(none, reloaded, 0.0f, 0.0f, 0.0f, false, 0.0f)
+                        .built);
+        ++unborn;
+        continue;
+      }
       ++spawned;
       const bool same = evolab::genomeToJson(evolab::extractGenome(*copies.population.findById(
                             copyId))) == evolab::genomeToJson(copy);
@@ -329,15 +379,18 @@ TEST_CASE("genome io 4: data/genomes/gen0-kite.json is the gen-0 kite (spawn see
                               !report.socketListsChanged.empty() || report.socketTypeFlips > 0 ||
                               report.bondsReseated > 0 ||
                               copy.organism.handedness != loaded.organism.handedness ||
-                              copy.fruiting.buildOrder != loaded.fruiting.buildOrder;
+                              copy.fruiting.buildOrder != loaded.fruiting.buildOrder ||
+                              // D173: the program is structure (it sets the build tree, D177)
+                              !evolab::build::sameProgram(copy.program, loaded.program);
       if (!structural) {
         ++jitterOnly;
         jitterOnlyExact += same ? 1 : 0;
       }
     }
-    std::cout << "[genome io 4] copies spawned from their file: " << spawned << ", read back exactly "
-              << exact << "; jitter-only copies " << jitterOnly << ", exact " << jitterOnlyExact
-              << '\n';
+    std::cout << "[genome io 4] copies spawned from their file: " << spawned << " (unborn "
+              << unborn << "), read back exactly " << exact << "; jitter-only copies spawned "
+              << jitterOnly << ", exact " << jitterOnlyExact << '\n';
+    CHECK(spawned > 0);
     CHECK(jitterOnly > 0);
     CHECK(jitterOnlyExact == jitterOnly);
   }
@@ -357,10 +410,19 @@ TEST_CASE("genome io 5: every real gene holds at most 6 decimals (D121) through 
           "[genome-io][part][gate1]") {
   // Every number the writer emits is an integer (ids, sockets, valve levels, the build order) or
   // a real gene with exactly 6 decimals: read off the text itself, independently of the helper.
+  // Numbers inside a string (the program's instruction words, D173: "SET drive[0,@] 63.000000 ;
+  // 12") are read too, ended by a space or the closing quote (2026-12-04: the gen-0 spawn carries
+  // its program since D177, so its text holds them).
   const auto numbersHeld = [](const std::string& text, int& reals) {
     bool ok = true;
+    bool inString = false;
     for (std::size_t i = 0; i < text.size();) {
       const char c = text[i];
+      if (c == '"') {
+        inString = !inString;
+        ++i;
+        continue;
+      }
       const bool starts = (c == '-' || (c >= '0' && c <= '9')) &&
                           (i == 0 || text[i - 1] == ' ' || text[i - 1] == '[');
       if (!starts) {
@@ -377,7 +439,7 @@ TEST_CASE("genome io 5: every real gene holds at most 6 decimals (D121) through 
         j = k;
       }
       ok = ok && (j >= text.size() || text[j] == ',' || text[j] == ']' || text[j] == '\n' ||
-                  text[j] == '}');
+                  text[j] == '}' || (inString && (text[j] == ' ' || text[j] == '"')));
       i = j;
     }
     return ok;
@@ -427,9 +489,8 @@ TEST_CASE("genome io 5: every real gene holds at most 6 decimals (D121) through 
     }
     for (const evolab::NeuralAxon& a : body.neuralAxons) {
       for (float x : {a.believeWeightGene, a.believeLearnRate, a.ruleA, a.ruleB, a.ruleC, a.ruleD,
-                      a.feedWeightGene, a.feedLearnRate, a.upkeepGraceGene, a.boneRestLength,
-                      a.boneAngle}) {
-        check(x);
+                      a.feedWeightGene, a.feedLearnRate, a.upkeepGraceGene, a.boneRestLength}) {
+        check(x);  // D185: a bone's direction is its socket's, no gene (not held)
       }
     }
     for (float x : {body.peripheralStoreCapFactor, body.hubStoreCapFactor, body.tumbleRateFactor,

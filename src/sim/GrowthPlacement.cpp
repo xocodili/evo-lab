@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <unordered_map>
 #include <unordered_set>
 #include <vector>
 
@@ -218,34 +219,52 @@ bool plannedLayout(const Genome& genome, std::uint32_t anchorId, Organism& out,
     node.worldY = 0.0f;
     node.worldZ = 0.0f;
   }
-  // Walk the tree from the anchor (the layout of layoutNodesFromSkeletonLinks, from this anchor).
-  std::unordered_set<std::uint32_t> placed{anchorId};
-  const std::vector<SkeletonLink> tree = out.skeletonLinks();
-  for (bool progress = true; progress;) {
-    progress = false;
-    for (const SkeletonLink& link : tree) {
-      const bool hasParent = placed.count(link.parentNodeId) != 0;
-      const bool hasChild = placed.count(link.childNodeId) != 0;
-      if (hasParent == hasChild) {
-        continue;
+  // Walk the build tree (D177: the program's, else the guess), each cell one planned length out
+  // from the cell it grows from, radially along that cell's socket (planBuildAttach; D185, Paul
+  // 2026-12-04: a bone grows radially out of its socket, so the geometry the genome describes is
+  // where its GROWs place its cells, not where the bones' mean directions would lay a spanning tree;
+  // until D185 the layout walked the bone graph's spanning tree, layoutNodesFromSkeletonLinks, as
+  // the bones then agreed with the build). Each piece of the tree starts at the origin; the
+  // anchor's piece is kept, the anchor at the origin.
+  std::unordered_map<std::uint32_t, std::uint32_t> pieceOf;  // locus -> its piece's root
+  std::unordered_set<std::uint32_t> placed;
+  for (const BuildTreeEdge& edge : genomeBuildTree(genome)) {
+    SkeletonNode* cell = out.findNode(edge.locusId);
+    if (cell == nullptr) {
+      continue;
+    }
+    const BuildAttach attach =
+        edge.parentId == 0
+            ? BuildAttach{}
+            : planBuildAttach(genome, edge.locusId, [&](std::uint32_t id) -> std::uint32_t {
+                return placed.count(id) != 0 ? id : 0u;
+              });
+    const SkeletonNode* parent = attach.found ? out.findNode(attach.attachNodeId) : nullptr;
+    if (parent == nullptr) {
+      pieceOf[cell->id] = cell->id;  // a root: at the origin
+    } else {
+      cell->worldX = parent->worldX + std::sin(attach.turn) * attach.restLength;
+      cell->worldZ = parent->worldZ + std::cos(attach.turn) * attach.restLength;
+      pieceOf[cell->id] = pieceOf[parent->id];
+    }
+    placed.insert(cell->id);
+  }
+  if (placed.count(anchorId) == 0) {
+    return false;
+  }
+  {
+    const std::uint32_t piece = pieceOf[anchorId];
+    const SkeletonNode* anchor = out.findNode(anchorId);
+    const float ax = anchor->worldX;
+    const float az = anchor->worldZ;
+    for (SkeletonNode& node : out.nodes) {
+      if (placed.count(node.id) != 0 && pieceOf[node.id] != piece) {
+        placed.erase(node.id);
       }
-      SkeletonNode* parent = out.findNode(link.parentNodeId);
-      SkeletonNode* child = out.findNode(link.childNodeId);
-      if (parent == nullptr || child == nullptr) {
-        continue;
-      }
-      const float dx = std::sin(link.jointAngle) * link.restLength;
-      const float dz = std::cos(link.jointAngle) * link.restLength;
-      if (hasParent) {
-        child->worldX = parent->worldX + dx;
-        child->worldZ = parent->worldZ + dz;
-        placed.insert(child->id);
-      } else {
-        parent->worldX = child->worldX - dx;
-        parent->worldZ = child->worldZ - dz;
-        placed.insert(parent->id);
-      }
-      progress = true;
+    }
+    for (SkeletonNode& node : out.nodes) {
+      node.worldX -= ax;
+      node.worldZ -= az;
     }
   }
   // Keep the anchor's piece only.

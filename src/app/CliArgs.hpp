@@ -46,6 +46,10 @@ struct CliArgs {
   std::string genomePath;
   std::string saveGenomesDir;
   std::string saveGen0GenomePath;
+  // --convert-genome IN OUT (D183): migrate a legacy /2 or /3 genome file to /4 by the general
+  // conversion rule (convertGenomeFile, sim/GenomeIO.hpp) and exit.
+  std::string convertGenomeIn;
+  std::string convertGenomeOut;
 };
 
 SimConfig simConfigFromCli(const CliArgs& args);

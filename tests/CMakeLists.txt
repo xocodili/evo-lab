@@ -60,6 +60,7 @@ add_executable(evo-lab-tests
   unit/test_life.cpp
   unit/test_stage1.cpp
   unit/test_stage2.cpp
+  unit/test_stage3.cpp
   unit/test_signal_levels.cpp
   unit/test_shearing.cpp
   unit/test_entropy_rate.cpp
@@ -68,6 +69,9 @@ add_executable(evo-lab-tests
   unit/test_storage_tank.cpp
   unit/test_senses.cpp
   unit/test_bitfield.cpp
+  unit/test_build_program.cpp
+  unit/test_genome_program.cpp
+  unit/test_program_world.cpp
 )
 
 target_include_directories(evo-lab-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})

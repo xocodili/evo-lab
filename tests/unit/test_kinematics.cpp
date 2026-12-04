@@ -63,12 +63,14 @@ void solveChainFk(const KinematicSkeleton& skeleton, std::span<KinematicNodePose
 
 }  // namespace
 
-// Gen-0 is the kite since 2026-11-27 (D79): with bone length 1 its diagonal M-A is sqrt 2,
+// Gen-0 is the kite since 2026-11-27 (D79): its diagonal M-A is the side x sqrt 2,
 // straight behind the mouth. Under the torpedo the actuator sat three bones behind (spread > 2.5).
 TEST_CASE("camp birth layout expands the gen-0 kite from mouth anchor", "[engine][kinematics][birth][part][gate1]") {
   evolab::BarrenWorld world(42, 128, evolab::makeTideFromConfig(evolab::SimConfig{}));
   evolab::Organism organism =
-      evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 100, 0, 1.0f, 0.25f);
+      evolab::makeCamperOrganism(
+          1, 0.0f, 0.0f, 1.0f, 100, 0, evolab::nominalBoneLength(evolab::kWorldCellSize),
+          0.25f);  // D177: a 1.0 side has no room to grow (was 1.0)
   evolab::initializeArticulatedSpawnPose(organism, world, evolab::kWorldCellSize,
                                          evolab::kTerrainHeightScale, 0.25f);
 
@@ -81,7 +83,9 @@ TEST_CASE("camp birth layout expands the gen-0 kite from mouth anchor", "[engine
   REQUIRE(organism.heading == Catch::Approx(0.25f).margin(1e-4f));
 
   const float spread = std::hypot(actuator->worldX - mouth->worldX, actuator->worldZ - mouth->worldZ);
-  REQUIRE(spread == Catch::Approx(std::sqrt(2.0f)).margin(1e-4f));
+  // The diagonal M-A: the side x sqrt 2 (the side nominal since 2026-12-04, D177; was 1).
+  REQUIRE(spread == Catch::Approx(std::sqrt(2.0f) * evolab::nominalBoneLength(evolab::kWorldCellSize))
+                        .margin(1e-4f));
   // The actuator lies straight behind the mouth (the body frame's forward is the mouth).
   REQUIRE(std::atan2(mouth->worldX - actuator->worldX, mouth->worldZ - actuator->worldZ) ==
           Catch::Approx(0.25f).margin(1e-4f));

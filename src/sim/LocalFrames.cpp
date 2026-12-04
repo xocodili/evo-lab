@@ -58,8 +58,9 @@ const SocketFrame* frameOf(const GenomeFrames& frames, std::uint32_t id) {
 
 // The frame of `id` placed off `parentId` (frames of earlier loci in `frames`): socket to socket,
 // its socket 0 faces the parent's socket that holds the bond (the parent's end of the first axon
-// on the pair). With that end not seated, opposite the mean of the bones leaving the parent toward
-// it; else `rootTurn`.
+// on the pair whose end there is seated). With no such end, `rootTurn`. (Until D185 an unseated
+// first end fell back on the mean of the bone-angle genes leaving the parent toward it; a bone's
+// direction is now its socket's, so an unseated pair has none.)
 float childFrameTurnFrom(const Genome& genome, std::uint32_t id, std::uint32_t parentId,
                          const SocketFrame& parent, float rootTurn) {
   for (const AxonGenes& a : genome.axons) {
@@ -72,15 +73,8 @@ float childFrameTurnFrom(const Genome& genome, std::uint32_t id, std::uint32_t p
     if (socket < parent.count) {
       return normalizeAngle(socketLinkTurn(parent, socket) + kHalfTurn);
     }
-    break;
   }
-  TurnMean mean;
-  for (const AxonGenes& a : genome.axons) {
-    if (a.srcLocusId == parentId && a.dstLocusId == id) {
-      mean.add(localToLinkTurn(parent, a.boneAngle));
-    }
-  }
-  return mean.any ? normalizeAngle(mean.value() + kHalfTurn) : rootTurn;
+  return rootTurn;
 }
 
 }  // namespace
@@ -112,6 +106,10 @@ float socketSeparation(std::size_t count) {
 float socketLocalTurn(std::uint8_t socket, std::size_t count) {
   const std::size_t n = std::max<std::size_t>(1, count);
   return static_cast<float>(socket % n) * socketSeparation(n);
+}
+
+float radialBoneTurn(std::uint8_t socket, std::size_t count) {
+  return socket < count ? normalizeAngle(socketLocalTurn(socket, count)) : 0.0f;
 }
 
 float socketLinkTurn(const SocketFrame& frame, std::uint8_t socket) {
@@ -245,11 +243,15 @@ BuildTree genomeBuildTree(const Genome& genome) {
   }
   BuildTree tree;
   std::vector<std::uint32_t> built;
+  // D177: a genome with a program takes the program's tree (one dry run for the whole tree).
+  const std::vector<ProgramGrowth> growths = programGrowths(genome);
   for (std::uint32_t id : order) {
-    const BuildAttachChoice choice =
-        chooseBuildAttach(genome, id, [&](std::uint32_t other) {
+    const BuildAttachChoice choice = chooseBuildAttach(
+        genome, id,
+        [&](std::uint32_t other) {
           return std::find(built.begin(), built.end(), other) != built.end();
-        });
+        },
+        &growths);
     tree.push_back({id, choice.found ? choice.attachLocusId : 0u});
     built.push_back(id);
   }
@@ -351,7 +353,6 @@ void reexpressGenome(Genome& genome, const GenomeFrames& from, const GenomeFrame
   };
   for (AxonGenes& a : genome.axons) {
     if (changed(a.srcLocusId)) {
-      a.boneAngle = changeTurn(fromOf(a.srcLocusId), toOf(a.srcLocusId), a.boneAngle);
       a.srcSocket = changeSocket(changeOf(a.srcLocusId), a.srcSocket);
     }
     if (changed(a.dstLocusId)) {

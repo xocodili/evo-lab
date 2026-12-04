@@ -18,9 +18,14 @@
 //      is no at-capacity trigger any more; a test-only option forces a start on a computer.
 //   2. Cord: a bone plus one hub -> placenta axon marked as a cord, in the hub's socket. It has no
 //      pump of its own: it carries the hub's drive on that socket x its bandwidth, like any axon.
-//   3. Provisioning and build: the placenta pays its own basal and the cord's upkeep. When its
-//      store holds the next step's cost plus the new cell's starting store (that locus's gene), it
-//      builds the next cell of the genome's build order and moves the starting store in (one hop
+//   3. Provisioning and build: the placenta pays its own basal and the cord's upkeep. Since
+//      2026-12-04 (D173, D177) its builder head runs the bud's program, one instruction a tick,
+//      each paid from its store; an instruction it cannot pay waits; GROW builds a cell and moves
+//      its starting store in, WIRE grows an axon (build::stepBud, BuildProgram.hpp). The rest of
+//      this point describes the old builder it replaced (one locus a step in the build order,
+//      with all its plan axons), whose geometry the kite program reproduces: until then, when its
+//      store held the next step's cost plus the new cell's starting store (that locus's gene), it
+//      built the next cell of the genome's build order and moved the starting store in (one hop
 //      along the feed axon, paying its hop loss). The child grows back from its mouth (D88,
 //      2026-11-27): its frame follows the cord, so its north (turn 0, its first cell's socket 0)
 //      points from its first cell to the placenta and its body grows away from the placenta and
@@ -35,7 +40,8 @@
 //      kParthenogenesisStepBasalCost for the cell (6,600, D143) and stem::lengthBuildCost for its
 //      bone and each axon (D143, 2026-11-30; was D84's 8 x length / 1.26), whole bytes by
 //      stochastic rounding.
-//   4. Abscission: when the plan is complete and viable, the cut is passive and fails with
+//   4. Abscission: when the program executes BIRTH (D177, 2026-12-04; until then when the plan
+//      was complete, D85) and the bud is viable, the cut is passive and fails with
 //      kAbscissionFailRate. A clean cut: the child's cells leave as a new organism and the
 //      placenta, cut free, dies (its store bursts into the field); node, cord bone and cord axon
 //      are removed. A failed cut makes a colony (2026-11-26): nothing is released, the placenta
@@ -91,9 +97,14 @@ struct EndedOrganismBooks {
 
 struct ReproductionPassReport {
   int budsStarted = 0;
+  // GROWs executed by the buds' builder heads (D173), and GROWs that fizzled (no room, a held
+  // socket, no length planned there, a locus already grown).
   int buildSteps = 0;
-  // Build steps the placenta could pay for whose planned spot had no room (they wait).
   int buildStepsBlocked = 0;
+  // Instructions the buds' heads executed, and instructions that waited (the placenta could not
+  // pay).
+  int instructions = 0;
+  int instructionWaits = 0;
   int births = 0;
   int budsReleased = 0;  // ended without a birth (placenta died, or the child was not viable)
   int failedCuts = 0;
@@ -174,21 +185,34 @@ bool tryBuildPlacentaFromSac(Organism& organism, std::size_t sacIndex, const Bar
 // has gone unfed for the organism's forgetting time (forgetTicks). Returns the number released.
 int settleBudSacs(Organism& organism, EnergonField& field, std::uint64_t simTick,
                   float entropyRate, Rng& rng);
-// The placenta builds the next cell of the plan if its store holds the step and the plan's spot
-// has room (GrowthPlacement.hpp; else the step waits and `blocked`, if given, is set). Returns
-// true if built.
-bool tryBuildStep(Organism& organism, std::size_t budIndex, float entropyRate, Rng& rng,
-                  bool* blocked = nullptr);
-// The store the placenta needs before it builds the next cell (the most the step can cost, its
-// length-priced fractions rounded up, D84, + starting share).
-std::uint32_t nextBuildStepNeed(const Organism& organism, const BudState& bud, float entropyRate);
+// The placenta builds the child by running the bud's program, one instruction a tick
+// (build::stepBud, BuildProgram.hpp; D173, D177). The old builder (tryBuildStep,
+// nextBuildStepNeed) was removed on 2026-12-04; build::budNextNeed is what the next instruction
+// needs.
 // End a bud: abscission (plan complete and viable) or release (anything else). Removes the bud.
+// The program's BIRTH calls it (build::stepBud); so does the pass for a bud whose placenta died.
 // Tissue that does not go on to the child (the placenta, the cord, the feed axons, a dead bud's
 // cells) releases its structural mass into the water (D55), drawing on `tissueRng` if given.
 BudReleaseResult releaseBud(Organism& parent, std::size_t budIndex, std::vector<Organism>& newborns,
                             EnergonField& field, const BarrenWorld& world, float cellSize,
                             float heightScale, std::uint64_t simTick,
                             std::uint32_t& nextOrganismId, Rng& rng, Rng* tissueRng = nullptr);
+
+// --- Born as if (D187, Paul 2026-12-04) ------------------------------------------------------
+// Gen-0 and every genome-file spawn are built by exactly the child's path: a stand-in placenta
+// (build::buildAsIfBorn, BuildProgram.hpp) runs the whole program, and its BIRTH ends here.
+// The placenta its factory genes build (placeBudAt's cell; D33, D71, D122), no id, no position.
+SkeletonNode placentaCellOf(const FruitingGenes& factory);
+// BIRTH's release with no parent: releaseBud's viability rule (the plan executed, the placenta
+// alive, the four types among the bud's cells) and its child (makeChild: the bud's live cells under
+// their locus ids, each in its genome frame, its axons among them and its loose axons, the bud's
+// genes). There is no cut (no parent to cut from, so no draw) and nothing is reabsorbed or released
+// into the water: the stand-in placenta and its feed axon are removed with the bud. The child's
+// heading is the stand-in's yaw turned by the child's frame turn (childFrameTurn), unjittered (a
+// spawn takes no draws); `childId` and `simTick` as releaseBud's. False (and `standIn` left as it
+// was) if the bud is not viable.
+bool releaseBudAsIfBorn(Organism& standIn, std::size_t budIndex, std::uint32_t childId,
+                        std::uint64_t simTick, Organism& child);
 
 // Reabsorb every dead colony placenta (D45: node, bones and axons removed; its store already went
 // to its live neighbours at death, D35). A piece of the body left without the root leaves as its

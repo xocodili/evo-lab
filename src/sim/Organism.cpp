@@ -10,9 +10,11 @@
 #include "sim/Capacities.hpp"
 #include "sim/CellConstants.hpp"
 #include "sim/Chaos.hpp"
+#include "sim/GenomeIO.hpp"
 #include "sim/NeuralAxon.hpp"
 #include "sim/StemPhysics.hpp"
 #include "sim/StemPhysicsConstants.hpp"
+#include "sim/StemBinding.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -240,7 +242,9 @@ void Organism::finalizeSpawn(float entropyRate, Rng& rng) {
   // Gen-0 bone jitter, drawn per assembly bone in assembly order (each was one bone before the
   // bones moved onto the axons): the rest length is jittered; the angle and the retired energy
   // eta draws are kept (and their values dropped, as the spawn re-pose dropped the angle) so
-  // every later draw is unchanged. Every axon's bone is then re-seated from the records.
+  // every later draw is unchanged. A body built by its program is then built again by it, as if
+  // born (D185, D187: its bones are the program's, never the records'), from its plan with the
+  // jittered lengths (rejitterProgramBody); any other body's bones are re-seated from the records.
   {
     using engine::core::kinematics::normalizeAngle;
     for (StemChainRecord& record : stemAssembly.chains) {
@@ -258,7 +262,8 @@ void Organism::finalizeSpawn(float entropyRate, Rng& rng) {
       (void)chaosJitterFloat(hubSocketAngleRad(linkFrameYaw, record.hubSlot), entropyRate, rng);
       (void)chaosJitterFloat(0.0f, entropyRate, rng);
     }
-    if (!stemAssembly.chains.empty() || !stemAssembly.binds.empty()) {
+    if (!rejitterProgramBody(*this) &&
+        (!stemAssembly.chains.empty() || !stemAssembly.binds.empty())) {
       seatAxonBonesFromAssembly(*this);
     }
   }
@@ -282,12 +287,24 @@ void Organism::finalizeSpawn(float entropyRate, Rng& rng) {
   // anything reads them (the plan, the endowment's prices), as spawnOrganismFromGenome holds them.
   holdBodyGeneDecimals(*this);
   // Its cells' plan (D53, D123): the genome its seeds made, read off the body as seeded, one
-  // shared copy in every cell. No draws.
-  const auto plan = std::make_shared<const Genome>(extractGenome(*this));
+  // shared copy in every cell. No draws. D181: the seeded values are the values it lives on (its
+  // adult values), so they are read as the body holds them, and a body built by the general rule's
+  // program (gen-0) has that program written again on its own tree (rewriteGeneralProgram): its
+  // setters lay in these adult values and its recipes hold the gestation values, so its children
+  // are built on the gestation values and switched to these at birth.
+  Genome seeded = extractGenome(*this, {}, SetterRead::Body);
+  if (!seeded.program.empty()) {
+    (void)rewriteGeneralProgram(seeded);
+  }
+  const auto plan = std::make_shared<const Genome>(std::move(seeded));
   for (SkeletonNode& node : nodes) {
     node.plan = plan;
   }
-  endowGen0Structure(entropyRate);
+  // Endowed as if born (D117): a body built by its program books what the as-if-born build of its
+  // plan books, as a body spawned from that plan does (D187); any other, endowGen0Structure.
+  if (!endowProgramBodyAsIfBorn(*this, entropyRate)) {
+    endowGen0Structure(entropyRate);
+  }
   // Spawned, not built: the body starts switched on (D120; no draws).
   stem::switchOnAtSpawn(*this);
 }

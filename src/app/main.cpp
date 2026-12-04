@@ -21,8 +21,11 @@ int main(int argc, char** argv) {
     if (!args.saveGen0GenomePath.empty()) {
       return evolab::writeGen0Genome(args);
     }
-    if (!args.headless && (!args.genomePath.empty() || !args.saveGenomesDir.empty())) {
-      throw std::runtime_error("--genome and --save-genomes need --headless");
+    if (!args.convertGenomeIn.empty()) {
+      return evolab::convertGenome(args);
+    }
+    if (!args.headless && !args.saveGenomesDir.empty()) {
+      throw std::runtime_error("--save-genomes needs --headless");
     }
     if (args.headless) {
       if (args.debugIntervalMs > 0 || !args.genomePath.empty() || !args.saveGenomesDir.empty()) {

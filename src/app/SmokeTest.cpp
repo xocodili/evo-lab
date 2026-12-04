@@ -234,4 +234,15 @@ int writeGen0Genome(const CliArgs& args) {
   return 0;
 }
 
+int convertGenome(const CliArgs& args) {
+  std::string error;
+  if (!convertGenomeFile(args.convertGenomeIn, args.convertGenomeOut, &error)) {
+    std::cerr << "genome conversion failed: " << error << '\n';
+    return 1;
+  }
+  std::cout << "genome converted: " << args.convertGenomeIn << " -> " << args.convertGenomeOut
+            << '\n';
+  return 0;
+}
+
 }  // namespace evolab

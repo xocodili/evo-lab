@@ -110,8 +110,8 @@ TEST_CASE("law 6: germline: a body whose growth diverged from its plan passes on
   const evolab::Genome g0 = evolab::gen0SpawnGenome(42, kCell, evolab::kEntropyRate);
 
   SECTION("a planned bond that grew loose, a cell that died and a pruned axon stay somatic") {
-    // Turn one planned bond (not a seat) away from its target: its ray meets nothing and it
-    // grows loose (D99). Its muscle gene is set so a read-back would lose it.
+    // Cut one planned bond's reach (not a seat) short of its target: its ray meets nothing and
+    // it grows loose (D99). Its muscle gene is set so a read-back would lose it.
     evolab::Genome plan;
     std::size_t turned = plan.axons.size();
     for (std::size_t i = 0; i < g0.axons.size() && turned == plan.axons.size(); ++i) {
@@ -119,12 +119,22 @@ TEST_CASE("law 6: germline: a body whose growth diverged from its plan passes on
         continue;
       }
       evolab::Genome trial = g0;
-      trial.axons[i].boneAngle = engine::core::kinematics::normalizeAngle(trial.axons[i].boneAngle + kPi);
+      // D185 (2026-12-04): a bone runs along its source socket (no angle gene to turn it by), so
+      // the bond is made to grow loose by its reach instead: a quarter of its length falls short
+      // of its target (was: its bone-angle gene turned by pi, away from the target).
+      trial.axons[i].boneRestLength *= 0.25f;
       trial.axons[i].boneMuscle = true;
       evolab::holdGeneDecimals(trial);  // a gene written by hand is held too (D121)
       std::vector<evolab::AxonGrowthResult> growth;
       (void)evolab::growGenomeAtPlan(trial, &growth);
-      if (growth[i].grown && growth[i].loose()) {
+      // ... and a body that can still bud (2026-12-04: the gen-0 plan's axons are in its
+      // program's order since D177, and the first bond turned loose, C -> A, lay across the
+      // computer's bud site, leaving the placenta no room; the test needs a bud).
+      evolab::Genome probe;
+      evolab::Genome ordered = trial;
+      evolab::normaliseBuildOrder(ordered);
+      if (growth[i].grown && growth[i].loose() &&
+          passedOn(evolab::growGenomeAtPlan(ordered), kExact, 7, probe)) {
         plan = trial;
         turned = i;
       }

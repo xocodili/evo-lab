@@ -19,6 +19,7 @@
 // Every bound below is derived from the copy rule or the binomial / uniform variance at the
 // dial; none is a recorded number.
 
+#include "support/BudProgram.hpp"
 #include "engine/core/kinematics/Math.hpp"
 
 #include "sim/NeuronSignal.hpp"
@@ -547,11 +548,9 @@ void walk(Census& c, const std::string& p, const evolab::LocusGenes& a,
 void walk(Census& c, const std::string& p, const evolab::AxonGenes& a, const evolab::AxonGenes& b,
           bool bone) {
   const auto& [aSrc, aDst, aBelieve, aBelieveRate, aRuleA, aRuleB, aRuleC, aRuleD, aFeed,
-               aFeedRate, aGrace, aBoneLength, aBoneAngle, aBoneMuscle, aSrcSocket,
-               aDstSocket] = a;
+               aFeedRate, aGrace, aBoneLength, aBoneMuscle, aSrcSocket, aDstSocket] = a;
   const auto& [bSrc, bDst, bBelieve, bBelieveRate, bRuleA, bRuleB, bRuleC, bRuleD, bFeed,
-               bFeedRate, bGrace, bBoneLength, bBoneAngle, bBoneMuscle, bSrcSocket,
-               bDstSocket] = b;
+               bFeedRate, bGrace, bBoneLength, bBoneMuscle, bSrcSocket, bDstSocket] = b;
   c.exact(p + ".srcLocusId", aSrc == bSrc);
   c.exact(p + ".dstLocusId", aDst == bDst);
   c.field(p + ".believeWeightGene", Rule::Signed, aBelieve, bBelieve, -1.0f, 1.0f);
@@ -564,7 +563,7 @@ void walk(Census& c, const std::string& p, const evolab::AxonGenes& a, const evo
   c.field(p + ".feedLearnRate", Rule::Scale, aFeedRate, bFeedRate, 0.0f, 1.0f);
   c.field(p + ".upkeepGraceGene", Rule::Scale, aGrace, bGrace, 0.0f, kInf);
   c.field(p + ".boneRestLength", bone ? Rule::Scale : Rule::Exact, aBoneLength, bBoneLength);
-  c.field(p + ".boneAngle", bone ? Rule::Angle : Rule::Exact, aBoneAngle, bBoneAngle);
+  // No bone-angle gene since D185 (a bone runs along its socket).
   c.exact(p + ".boneMuscle", aBoneMuscle == bBoneMuscle);
   c.exact(p + ".srcSocket", aSrcSocket == bSrcSocket);
   c.exact(p + ".dstSocket", aDstSocket == bDstSocket);
@@ -642,8 +641,8 @@ bool sameAssembly(const evolab::StemAssemblyPlan& a, const evolab::StemAssemblyP
 
 // The whole genome. False if the structure differs (then the per-field walk is not possible).
 bool walk(Census& c, const evolab::Genome& a, const evolab::Genome& b) {
-  const auto& [aMorph, aLoci, aAxons, aOrganism, aFruiting, aLineage] = a;
-  const auto& [bMorph, bLoci, bAxons, bOrganism, bFruiting, bLineage] = b;
+  const auto& [aMorph, aLoci, aAxons, aOrganism, aFruiting, aLineage, aProgram] = a;
+  const auto& [bMorph, bLoci, bAxons, bOrganism, bFruiting, bLineage, bProgram] = b;
   const bool sameStructure = sameAssembly(aMorph, bMorph) && aLoci.size() == bLoci.size() &&
                              aAxons.size() == bAxons.size();
   c.rare("morphology+records", sameStructure);
@@ -664,6 +663,8 @@ bool walk(Census& c, const evolab::Genome& a, const evolab::Genome& b) {
   c.exact("lineage.generation", aGeneration == bGeneration);
   c.exact("lineage.planId", aPlanId == bPlanId);
   c.exact("lineage.parentPlanId", aParentPlanId == bParentPlanId);
+  // The build program (D173): every instruction field for field, reals bit for bit.
+  c.exact("program", evolab::build::sameProgram(aProgram, bProgram));
   return true;
 }
 
@@ -684,8 +685,7 @@ evolab::Genome withUnendedGene(evolab::Genome g) {
   genes.srcLocusId = evolab::kCampMouthId;
   genes.dstLocusId = 0;
   genes.srcSocket = 0;
-  genes.dstSocket = evolab::kNoSocket;
-  genes.boneAngle = evolab::socketLocalTurn(0, evolab::kRegisterSocketCount);
+  genes.dstSocket = evolab::kNoSocket;  // its bone along socket 0 (D185)
   genes.boneRestLength = 1.5f * evolab::nominalBoneLength(kCell);
   genes.boneMuscle = false;
   for (const evolab::AxonGenes& a : g.axons) {
@@ -782,7 +782,7 @@ bool sameAxonGenes(const evolab::AxonGenes& a, const evolab::AxonGenes& b) {
          a.ruleA == b.ruleA && a.ruleB == b.ruleB && a.ruleC == b.ruleC && a.ruleD == b.ruleD &&
          a.feedWeightGene == b.feedWeightGene && a.feedLearnRate == b.feedLearnRate &&
          a.upkeepGraceGene == b.upkeepGraceGene && a.boneRestLength == b.boneRestLength &&
-         a.boneAngle == b.boneAngle && a.boneMuscle == b.boneMuscle;
+         a.boneMuscle == b.boneMuscle;
 }
 
 // Binomial check: `events` of `n` trials at probability p, within kSigmas.
@@ -914,7 +914,7 @@ struct Scrambler {
   }
   void axon(evolab::AxonGenes& a) {
     auto& [src, dst, believe, believeRate, ruleA, ruleB, ruleC, ruleD, feed, feedRate, grace,
-           boneLength, boneAngle, boneMuscle, srcSocket, dstSocket] = a;
+           boneLength, boneMuscle, srcSocket, dstSocket] = a;
     src = id();
     dst = id();  // 0: an unended axon gene (D102)
     believe = f();
@@ -927,14 +927,13 @@ struct Scrambler {
     feedRate = f();
     grace = f();
     boneLength = f();
-    boneAngle = f();
     boneMuscle = flag();
     srcSocket = socket();
     dstSocket = socket();
   }
   evolab::Genome genome() {
     evolab::Genome g;
-    auto& [morphology, loci, axons, organism, fruiting, lineage] = g;
+    auto& [morphology, loci, axons, organism, fruiting, lineage, program] = g;
     auto& [specs, binds, chains] = morphology;
     const std::uint32_t n = below(7);
     for (std::uint32_t i = 0; i < n; ++i) {
@@ -999,6 +998,23 @@ struct Scrambler {
       generation = rng();
       planId = (static_cast<std::uint64_t>(rng()) << 32) | rng();
       parentPlanId = (static_cast<std::uint64_t>(rng()) << 32) | rng();
+    }
+    // The build program (D173): any operation with any arguments (in range or not), canonical.
+    program.resize(below(24));
+    for (evolab::build::Instruction& in : program) {
+      auto& [op, a, b, value, gene, mode, invert, line] = in;
+      auto& [kind, offset, index] = gene;
+      op = static_cast<evolab::build::Op>(below(evolab::build::kOpCount));
+      a = static_cast<int>(below(41)) - 20;
+      b = static_cast<int>(below(41)) - 20;
+      value = f();
+      kind = static_cast<evolab::build::GeneKind>(below(evolab::build::kGeneKindCount));
+      offset = static_cast<int>(below(17)) - 8;
+      index = static_cast<int>(below(17)) - 8;
+      mode = static_cast<evolab::build::TestMode>(below(evolab::build::kTestModeCount));
+      invert = flag();
+      line = static_cast<int>(below(40));
+      in = evolab::build::canonicalInstruction(in);
     }
     return g;
   }
@@ -1198,6 +1214,20 @@ TEST_CASE("law 3c: genome copy census: at the world's structural dial (3%) every
     const evolab::Genome copy = evolab::testsupport::inSourceFrames(
         evolab::copyGenomeWithEntropy(source, rng, evolab::GenomeCopyRates{0.0f, s}, {}, &report),
         source);
+    // D177/D180 (2026-12-04): the program mutates at the dial, and a changed program can change
+    // the build tree (programGrowths), which re-frames the cells it moves (reading in the
+    // source's frames then re-indexes their per-socket genes): such copies are left out of the
+    // per-cell and per-record counts, as a swung limb is.
+    bool treeChanged = false;
+    {
+      const auto a = evolab::programGrowths(source);
+      const auto b = evolab::programGrowths(copy);
+      treeChanged = a.size() != b.size();
+      for (std::size_t i = 0; !treeChanged && i < a.size(); ++i) {
+        treeChanged = a[i].locusId != b[i].locusId || a[i].parentId != b[i].parentId ||
+                      a[i].parentSocket != b[i].parentSocket;
+      }
+    }
     handFlips += copy.organism.handedness != source.organism.handedness ? 1 : 0;
     exitMoves += copy.fruiting.cord.exitSocket != source.fruiting.cord.exitSocket ? 1 : 0;
     // The placenta's cell is in no planned bond (its sockets never migrate): every socket's type
@@ -1247,7 +1277,7 @@ TEST_CASE("law 3c: genome copy census: at the world's structural dial (3%) every
       // draw, after the template draws, so leaving them out does not bias the stack counts).
       // The same for a limb swung by a socket-count change (D100), and a cell whose own socket
       // list changed (D92: its templates are resized; those ops are the copy's last draws).
-      if (report.limbsSwung > 0 || report.limbsSwungByCount > 0 ||
+      if (treeChanged || report.limbsSwung > 0 || report.limbsSwungByCount > 0 ||
           evolab::testsupport::socketListChanged(report, l.locusId)) {
         stacksIdentical = false;
         continue;
@@ -1271,7 +1301,7 @@ TEST_CASE("law 3c: genome copy census: at the world's structural dial (3%) every
       }
     }
     if (added || kept.size() != lociCount) {
-      continue;  // a locus event: the record-level counts below are taken without one
+      continue;  // a locus event (none since D180): the record-level counts are taken without
     }
     ++sameLociCopies;
     // A transposition swaps two adjacent build steps of four distinct ids: always visible.
@@ -1314,6 +1344,11 @@ TEST_CASE("law 3c: genome copy census: at the world's structural dial (3%) every
     if (evolab::testsupport::anySocketListChanged(report)) {
       continue;
     }
+    // A changed build tree (D177: a program mutation) re-frames cells: left out (after the socket
+    // counts, which do not depend on frames; a socket-count change can itself move the tree).
+    if (treeChanged) {
+      continue;
+    }
     // Axon records: each source record has one event chance; every event (deletion, a twin,
     // a reversed insertion) changes the multiset of records by one.
     axonTrials += static_cast<long>(axonCount);
@@ -1351,32 +1386,17 @@ TEST_CASE("law 3c: genome copy census: at the world's structural dial (3%) every
     }
     // The jitter dial is 0, so no continuous gene may move. Every axon record of the copy is a
     // source record exactly, or the reversal a structural insertion makes of one (ends and
-    // sockets swapped, the same bone run the other way): its genes are the source's to the bit,
-    // its bone turn to float rounding. Since D98 a bone turn is written in its source cell's frame,
-    // so the reversal's is the same direction read in the other cell's frame, and a copy re-read
-    // in the source's frames (a transposition re-counts M and A) carries its turns through the
-    // link frame (1e-5 rad; it was compared to the bit, the reversal as the turn + pi).
-    const evolab::GenomeFrames sourceFrames = evolab::genomeFrames(source);
+    // sockets swapped, the same bone run the other way): its genes are the source's to the bit.
+    // (Until D185 its bone-angle gene was compared too, through the link frame, to 1e-5 rad.)
     for (const evolab::AxonGenes& g : copy.axons) {
       bool found = false;
       for (const evolab::AxonGenes& src : source.axons) {
         evolab::AxonGenes reversed = src;
         std::swap(reversed.srcLocusId, reversed.dstLocusId);
-        reversed.boneAngle = evolab::linkToLocalTurn(
-            evolab::locusSocketFrame(source, sourceFrames, reversed.srcLocusId),
-            engine::core::kinematics::normalizeAngle(
-                evolab::localToLinkTurn(
-                    evolab::locusSocketFrame(source, sourceFrames, src.srcLocusId),
-                    src.boneAngle) +
-                kPi));
+        // D185: no bone-angle gene (its direction is its socket's, the sockets left out here).
         const evolab::AxonGenes* refs[] = {&src, &reversed};
         for (const evolab::AxonGenes* ref : refs) {
-          evolab::AxonGenes h = g;
-          if (std::abs(engine::core::kinematics::normalizeAngle(h.boneAngle - ref->boneAngle)) <=
-              1.0e-5f) {
-            h.boneAngle = ref->boneAngle;
-          }
-          found = found || sameAxonGenes(h, *ref);
+          found = found || sameAxonGenes(g, *ref);
         }
       }
       ++axonRecordsChecked;
@@ -1406,7 +1426,9 @@ TEST_CASE("law 3c: genome copy census: at the world's structural dial (3%) every
         ++pairedCopies;
         for (const auto& [name, st] : local.stats) {
           // Discrete genes may differ (the structural dial is on); continuous ones may not.
-          if (name.find("(at the jitter dial)") != std::string::npos ||
+          // The program (D173) is structure: its instructions change at the structural dial.
+          if (name.rfind("program", 0) == 0 ||
+              name.find("(at the jitter dial)") != std::string::npos ||
               name.find(".srcSocket") != std::string::npos ||
               name.find(".dstSocket") != std::string::npos ||
               name.find("LocusId") != std::string::npos) {
@@ -1440,17 +1462,15 @@ TEST_CASE("law 3c: genome copy census: at the world's structural dial (3%) every
     }
   }
   CHECK(binomialOk(ventFlips, ventSockets, s));
-  // Per source locus one event chance at the dial; half of the events are deletions (the op mix
-  // of Genome.cpp: drawStructuralOp), which always apply to a body of four. Duplications and
-  // insertions (the other half) apply only where the new cell has room (D67), so at most half.
-  CHECK(binomialOk(lociDeleted, kCopies * static_cast<long>(lociCount), 0.5 * s));
-  CHECK(static_cast<double>(lociAdded) <=
-        0.5 * s * kCopies * lociCount +
-            kSigmas * std::sqrt(0.5 * s * kCopies * lociCount) + 1.0);
-  // In copies with no locus event, the build order transposes at the dial and every axon record
-  // has one event chance at the dial.
-  CHECK(binomialOk(orderMoves, sameLociCopies, s));
-  CHECK(binomialOk(axonEvents, axonTrials, s));
+  // D180 (Paul 2026-12-04): structural change comes only from the program mutating. The copy
+  // deletes, duplicates or inserts no locus, transposes no build step and makes no axon-record
+  // event (until then: loci deleted at half the dial, added at most at half, the build order
+  // transposed and each axon record changed at the dial; binomial bands).
+  CHECK(lociDeleted == 0);
+  CHECK(lociAdded == 0);
+  CHECK(sameLociCopies > 0);
+  CHECK(orderMoves == 0);
+  CHECK(axonEvents == 0);
   // A stack of n distinct templates changes unless none of its n chances fires: 1 - (1 - s)^n
   // per cell (here every such stack has the same n).
   if (stackCells > 0) {
@@ -1623,11 +1643,12 @@ Birth birthFrom(evolab::Organism parent, StillTank& tank) {
     feeder->ledgerBirthIn += feeder->store.size();
     bool blocked = false;
     const std::size_t step = parent.buds.front().nextStep;
-    const bool built = evolab::tryBuildStep(parent, 0, evolab::kEntropyRate, rng, &blocked);
+    const bool built = evolab::testsupport::growNextBudCell(parent, 0, evolab::kEntropyRate, rng, &blocked);
     INFO("build step " << step << " blocked " << blocked << " placenta store "
                        << parent.findNode(parent.buds.front().placentaNodeId)->store.size());
     REQUIRE(built);
   }
+  REQUIRE(evolab::testsupport::buildBudToLaunch(parent, 0, evolab::kEntropyRate, rng));  // D177: wired by its program
   for (std::uint64_t seed = 1; seed < 200 && !birth.born; ++seed) {
     evolab::Organism mother = parent;
     std::vector<evolab::Organism> newborns;

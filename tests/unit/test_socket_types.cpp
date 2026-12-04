@@ -39,6 +39,7 @@
 #include "sim/Tide.hpp"
 #include "sim/WorldBinding.hpp"
 #include "sim/WorldConstants.hpp"
+#include "support/BudProgram.hpp"
 #include "support/GenomeDerived.hpp"
 
 #include "engine/core/kinematics/Math.hpp"
@@ -222,13 +223,11 @@ Genome star(const std::vector<std::uint8_t>& sockets) {
     evolab::AxonGenes out = evolab::axonGenesAtSeed();
     out.srcLocusId = 1;
     out.dstLocusId = 2 + k;
-    out.boneAngle = normalizeAngle(evolab::hubSocketAngleRad(0.0f, socket));
     out.srcSocket = socket;
     out.dstSocket = static_cast<std::uint8_t>((socket + 4) % 8);
     evolab::AxonGenes in = out;
     std::swap(in.srcLocusId, in.dstLocusId);
     std::swap(in.srcSocket, in.dstSocket);
-    in.boneAngle = normalizeAngle(out.boneAngle + 3.14159265f);
     g.axons.push_back(out);
     g.axons.push_back(in);
   }
@@ -299,7 +298,7 @@ bool sameOtherGenes(const Genome& x, const Genome& y) {
     const evolab::AxonGenes& q = y.axons[i];
     if (p.srcLocusId != q.srcLocusId || p.dstLocusId != q.dstLocusId ||
         p.feedWeightGene != q.feedWeightGene || p.boneRestLength != q.boneRestLength ||
-        p.boneAngle != q.boneAngle || p.srcSocket != q.srcSocket || p.dstSocket != q.dstSocket) {
+        p.srcSocket != q.srcSocket || p.dstSocket != q.dstSocket) {  // D185: no angle gene
       return false;
     }
   }
@@ -506,7 +505,9 @@ TEST_CASE("socket 2: socket types copy exactly with the entropy off, and flip at
         }
       };
       // A limb swung by a socket-count change (D100) turns its cells' frames the same way.
-      if (report.limbsSwung > 0 || report.limbsSwungByCount > 0) {
+      // A changed build tree (D177: a program mutation) re-frames cells the same way.
+      if (report.limbsSwung > 0 || report.limbsSwungByCount > 0 ||
+          evolab::testsupport::programTreeChanged(germ, c)) {
         countPlacenta();
         continue;
       }
@@ -649,7 +650,8 @@ TEST_CASE("socket 3: a mutated junction migrates to the first empty socket, of a
   REQUIRE(budSite < evolab::kWorldHubSocketCount);
 
   SECTION("a bond that closes a loop: its end takes the first empty socket of any type, which "
-          "becomes a junction; the vacated socket takes its old type; its bones stay") {
+          "becomes a junction; the vacated socket takes its old type; no cell moves (D185: its bone "
+          "turns with its socket)") {
     for (const SocketType spare : {J, V, F}) {
       for (const SocketType mutated : {V, F, B}) {
         for (const Handedness hand : {Handedness::Right, Handedness::Left}) {
@@ -676,10 +678,19 @@ TEST_CASE("socket 3: a mutated junction migrates to the first empty socket, of a
             CHECK(locusGenes(g, id)->socketTypes ==
                   locusGenes(const_cast<Genome&>(germ), id)->socketTypes);
           }
-          // No cell moved: every bone is the germ's.
+          // No cell moved: every bone is the germ's, but the moved bond's bone at C, which runs
+          // radially out of its new socket (D185: a bone's direction is its source socket's;
+          // until D185 the bone-angle gene stayed as it was).
           REQUIRE(g.axons.size() == germ.axons.size());
           for (std::size_t i = 0; i < g.axons.size(); ++i) {
-            CHECK(g.axons[i].boneAngle == germ.axons[i].boneAngle);
+            CAPTURE(g.axons[i].srcLocusId, g.axons[i].dstLocusId);
+            if (g.axons[i].srcLocusId == C && g.axons[i].dstLocusId == P) {
+              CHECK(evolab::testsupport::geneBoneTurn(g, g.axons[i]) ==
+                    evolab::radialBoneTurn(kNext, locusGenes(g, C)->socketTypes.size()));
+            } else {
+              CHECK(evolab::testsupport::geneBoneTurn(g, g.axons[i]) ==
+                    evolab::testsupport::geneBoneTurn(germ, germ.axons[i]));
+            }
             CHECK(g.axons[i].boneRestLength == germ.axons[i].boneRestLength);
           }
           Genome normalised = g;
@@ -755,10 +766,10 @@ TEST_CASE("socket 3: a mutated junction migrates to the first empty socket, of a
       // arm's along its socket 0 (it counts from X, and its genes are untouched).
       for (const evolab::AxonGenes& a : g.axons) {
         if (a.srcLocusId == 1 && a.dstLocusId == 2) {
-          CHECK(std::fabs(normalizeAngle(a.boneAngle - evolab::socketLocalTurn(expected, evolab::kRegisterSocketCount))) < 1.0e-5f);
+          CHECK(std::fabs(normalizeAngle(evolab::testsupport::geneBoneTurn(g, a) - evolab::socketLocalTurn(expected, evolab::kRegisterSocketCount))) < 1.0e-5f);
         }
         if (a.srcLocusId == 2 && a.dstLocusId == 1) {
-          CHECK(std::fabs(normalizeAngle(a.boneAngle)) < 1.0e-5f);
+          CHECK(std::fabs(normalizeAngle(evolab::testsupport::geneBoneTurn(g, a))) < 1.0e-5f);
         }
       }
     }
@@ -880,128 +891,49 @@ TEST_CASE("socket 3: a mutated junction migrates to the first empty socket, of a
     }
   }
 
-  SECTION("the copy re-seats: every bond of a copied genome sits on a junction") {
-    int failed = 0;
-    int reseated = 0;
-    int swapsChecked = 0;
-    // 600 copies (was 400, D92): copies with a socket-count change are left out of the swap check
-    // (their counts differ), which took its sample under the guard.
+  SECTION("the copy no longer re-seats (D180): no bond moves; a flipped junction stays flipped") {
+    // D180 (Paul 2026-12-04): bonds come from the program, which reads a socket's type as it is
+    // (IS); the copy's junction migration (D72/D83) is removed. Until then this section asserted
+    // that the copy re-seats every bond onto a junction (bonds migrated > 0, the swap keeping
+    // each cell's multiset of types, no bond failed); reseatMutatedJunctions itself is still
+    // tested above, called directly.
+    int flips = 0;
+    int bondSocketFlips = 0;
     for (int k = 0; k < 600; ++k) {
       evolab::Rng rng(static_cast<std::uint64_t>(8100 + k));
       evolab::GenomeCopyReport report;
-      const Genome c = evolab::copyGenomeWithEntropy(
-          germ, rng, evolab::worldCopyRates(evolab::kEntropyRate), {}, &report);
-      failed += report.bondsFailed;
-      reseated += report.bondsReseated;
-      // The swap (D83): in a copy whose every type flip moved a bond (one flip per migration, no
-      // locus or axon added or removed), every cell has the germ's multiset of socket types.
-      if (report.bondsReseated > 0 && report.socketTypeFlips == report.bondsReseated &&
-          !evolab::testsupport::anySocketListChanged(report) &&
-          c.morphology.loci.size() == germ.morphology.loci.size() &&
-          c.axons.size() == germ.axons.size() &&
-          std::all_of(germ.loci.begin(), germ.loci.end(), [&](const evolab::LocusGenes& l) {
-            return evolab::genomeLocusGenes(c, l.locusId) != nullptr;
-          })) {
-        ++swapsChecked;
-        for (const evolab::LocusGenes& l : germ.loci) {
-          CHECK(typeMultiset(evolab::genomeLocusGenes(c, l.locusId)->socketTypes) ==
-                typeMultiset(l.socketTypes));
-        }
+      // Read in the germ's frames (inSourceFrames: a lossless change of coordinates).
+      const Genome c = evolab::testsupport::inSourceFrames(
+          evolab::copyGenomeWithEntropy(germ, rng, evolab::worldCopyRates(evolab::kEntropyRate),
+                                        {}, &report),
+          germ);
+      CHECK(report.bondsReseated == 0);
+      CHECK(report.bondsFailed == 0);
+      CHECK(report.limbsSwung == 0);
+      flips += report.socketTypeFlips;
+      if (evolab::testsupport::anySocketListChanged(report) ||
+          evolab::testsupport::programTreeChanged(germ, c)) {
+        continue;  // a socket-count error (D92) renumbers sockets; a changed program tree (D177)
+                   // re-frames cells
       }
-      for (const evolab::AxonGenes& a : c.axons) {
-        if (a.srcLocusId == a.dstLocusId) {
-          continue;
-        }
-        for (const bool src : {true, false}) {
-          const std::uint32_t cell = src ? a.srcLocusId : a.dstLocusId;
-          const std::uint8_t s = src ? a.srcSocket : a.dstSocket;
-          const evolab::LocusGenes* l = evolab::genomeLocusGenes(c, cell);
-          REQUIRE(l != nullptr);
-          REQUIRE(s < l->socketTypes.size());
-          CHECK(l->socketTypes[s] == J);
-        }
+      REQUIRE(c.axons.size() == germ.axons.size());
+      for (std::size_t i = 0; i < c.axons.size(); ++i) {
+        CHECK(c.axons[i].srcSocket == germ.axons[i].srcSocket);
+        CHECK(c.axons[i].dstSocket == germ.axons[i].dstSocket);
+        const evolab::LocusGenes* l = evolab::genomeLocusGenes(c, c.axons[i].srcLocusId);
+        REQUIRE(l != nullptr);
+        bondSocketFlips += l->socketTypes[c.axons[i].srcSocket] != J ? 1 : 0;
       }
     }
-    // Before 2026-11-27 (g) this asserted failed > 0 (gen-0 cells have no spare junction). Every
-    // gen-0 cell has an empty socket, so a migrating bond always finds one.
-    std::cout << "[socket 3] 600 gen-0 copies: bonds migrated " << reseated << ", failed " << failed
-              << "; copies whose types are checked for the swap " << swapsChecked << '\n';
-    CHECK(reseated > 0);
-    CHECK(swapsChecked > 10);
-    CHECK(failed == 0);
+    std::cout << "[socket 3] 600 gen-0 copies: type flips " << flips
+              << ", planned bond ends left on a non-junction " << bondSocketFlips << '\n';
+    CHECK(flips > 0);
+    CHECK(bondSocketFlips > 0);  // the flip stands: nothing moves the bond off it
   }
 }
 
-TEST_CASE("socket 4: the seating of a copy uses the child's hand", "[socket-types][handedness][part][gate1]") {
-  // Since 2026-11-27 (e) the hand's flip is drawn before the structural errors, so a new locus is
-  // seated in the hand the child will have. With no jitter the genome the structural errors work
-  // on is the germ with the child's hand, so the seat is what the same structural error gives
-  // there. The gen-0 kite (D79, 2026-11-27) is wired every cell to every other with every bone
-  // held, and a duplicate of any of its cells has a held bone across another cell from every
-  // socket, so every duplication is lost (hand 2); this samples insertions (one bone, seated by the
-  // same search). Until then it sampled the torpedo's duplicates.
-  //
-  // Since D98 each cell counts in its hand and the child of a flip is the mirror body, so the
-  // seat is the same socket of the count in either hand, at the mirror place: this asserted that
-  // the hand changed the seat (handMatters >= 1), and now asserts it does not, and that the new
-  // cell sits at the mirror of where the parent's hand puts it.
-  Room room;
-  const Genome germ = evolab::extractGenome(*room.camper());
-  const evolab::GenomeCopyRates rates{0.0f, evolab::misalignmentRate(evolab::kEntropyRate)};
-  int checked = 0;
-  int handMatters = 0;
-  for (int k = 0; k < 40000 && checked < 6; ++k) {
-    evolab::Rng rng(static_cast<std::uint64_t>(120000 + k));
-    evolab::GenomeCopyReport report;
-    const Genome c = evolab::copyGenomeWithEntropy(germ, rng, rates, {}, &report);
-    if (c.organism.handedness == germ.organism.handedness ||
-        c.morphology.loci.size() != germ.morphology.loci.size() + 1 ||
-        report.bondsReseated > 0 || report.bondsFailed > 0 ||
-        evolab::testsupport::anySocketListChanged(report)) {
-      continue;  // (a re-seat after the type draws, or a socket-count error, D92, could move or
-                 // renumber the seat)
-    }
-    const evolab::StemLocusSpec& added = c.morphology.loci.back();
-    // An insertion: one bone, from the locus it was drawn on.
-    std::uint32_t attach = 0;
-    int wires = 0;
-    for (const evolab::AxonGenes& a : c.axons) {
-      if (a.srcLocusId == added.nodeId || a.dstLocusId == added.nodeId) {
-        ++wires;
-        attach = a.srcLocusId == added.nodeId ? a.dstLocusId : a.srcLocusId;
-      }
-    }
-    if (attach == 0 || wires != 1) {
-      continue;
-    }
-    Genome child = withHand(germ, c.organism.handedness);
-    Genome parent = germ;
-    evolab::Rng r1(1);
-    evolab::Rng r2(1);
-    REQUIRE(evolab::insertGenomeLocus(child, attach, r1));
-    REQUIRE(evolab::insertGenomeLocus(parent, attach, r2));
-    const std::uint32_t newId = child.morphology.loci.back().nodeId;
-    const std::uint8_t expected = socketAt(child, attach, newId);
-    const std::uint8_t seat = socketAt(c, attach, added.nodeId);
-    INFO("attach " << attach);
-    CHECK(seat == expected);
-    handMatters += socketAt(parent, attach, parent.morphology.loci.back().nodeId) != seat ? 1 : 0;
-    // The mirror place: the new cell's layout position relative to the first cell, x -> -x.
-    evolab::Organism lc;
-    evolab::Organism lp;
-    REQUIRE(evolab::plannedLayout(child, child.fruiting.buildOrder.front(), lc));
-    REQUIRE(evolab::plannedLayout(parent, parent.fruiting.buildOrder.front(), lp));
-    REQUIRE(lc.findNode(newId) != nullptr);
-    REQUIRE(lp.findNode(newId) != nullptr);
-    CHECK(lc.findNode(newId)->worldX == Catch::Approx(-lp.findNode(newId)->worldX).margin(1.0e-4));
-    CHECK(lc.findNode(newId)->worldZ == Catch::Approx(lp.findNode(newId)->worldZ).margin(1.0e-4));
-    ++checked;
-  }
-  std::cout << "[socket 4] flipped copies with one insertion checked " << checked
-            << ", seat differs from the parent's hand in " << handMatters << '\n';
-  CHECK(checked >= 3);
-  CHECK(handMatters == 0);
-}
+// "socket 4:..." retired 2026-12-04 (D180: the copy no longer makes that structural
+// change); its text is in tests/retired/test_d180_structural_copy.cpp.
 
 TEST_CASE("socket 5: push by type: an empty junction moves nothing, a vent emits, a flagellum "
           "spends; only a bud site fills a sac",
@@ -1349,13 +1281,11 @@ Genome limb() {
     evolab::AxonGenes out = evolab::axonGenesAtSeed();
     out.srcLocusId = from;
     out.dstLocusId = to;
-    out.boneAngle = normalizeAngle(evolab::hubSocketAngleRad(0.0f, bodySocket));
     out.srcSocket = bodySocket;
     out.dstSocket = static_cast<std::uint8_t>((bodySocket + 4) % 8);
     evolab::AxonGenes in = out;
     std::swap(in.srcLocusId, in.dstLocusId);
     std::swap(in.srcSocket, in.dstSocket);
-    in.boneAngle = normalizeAngle(out.boneAngle + 3.14159265f);
     g.axons.push_back(out);
     g.axons.push_back(in);
   };

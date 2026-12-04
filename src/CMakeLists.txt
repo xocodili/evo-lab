@@ -55,6 +55,7 @@ add_library(evolab_sim STATIC
   sim/ShoreBoundary.cpp
   sim/Hydrology.cpp
   sim/WaterColumn.cpp
+  sim/BuildProgram.cpp
 )
 
 target_include_directories(evolab_sim PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
@@ -68,6 +69,7 @@ add_library(evolab_harness STATIC
   harness/CleanRoom.cpp
   harness/Stage1.cpp
   harness/Stage2.cpp
+  harness/Stage3.cpp
   harness/FoodPatch.cpp
   harness/MiniJson.cpp
   harness/GeneCatalog.cpp

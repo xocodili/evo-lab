@@ -19,6 +19,7 @@
 
 #include <array>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <random>
 #include <string>
@@ -260,9 +261,41 @@ struct SkeletonLink {
 
 
 
+namespace build {
+
+struct PartsLibrary;  // BuildProgram.hpp
+
+// The builder head (D173; BuildProgram.hpp has the machine that moves it). Defined here because a
+// bud carries its head between ticks (BudState::builder).
+struct BuildHead {
+  std::uint32_t cursor = 0;
+  std::uint8_t pointer = 0;
+  bool flag = false;
+  std::map<int, int> loopMarks;  // LOOP instruction index -> turns left
+  int pc = 0;
+};
+
+// What a builder head's run keeps between ticks (D173 ruling 2: one instruction a tick; D177: the
+// program replaces the old builder): the head, the planned lengths of the cells it built as built
+// (their phenotype: setters change these, never the plan), and its counts. Machine state, not
+// genes (the head is world physics, as a ribosome is).
+struct MachineState {
+  bool started = false;
+  BuildHead head;
+  std::map<std::uint32_t, std::vector<float>> lengths;
+  int executed = 0;  // instructions executed (the serial the cost draws fork by)
+  int fizzled = 0;
+  int waits = 0;
+  bool halted = false;
+  bool birth = false;
+};
+
+}  // namespace build
+
 // A bud in gestation (budding reproduction v1). The bud is part of the parent's body: the
 // placenta (an undifferentiated stem cell) hangs off the hub on a cord, and the child's cells are
-// built onto the placenta one plan step at a time from the bud's own (copied) genome.
+// built by the placenta's builder head running the bud's program, one instruction a tick (D173,
+// D177, 2026-12-04; until then the old builder placed one plan step at a time in build order).
 struct BudState {
   std::uint32_t hubNodeId = 0;
   std::uint32_t placentaNodeId = 0;
@@ -287,6 +320,10 @@ struct BudState {
   bool unseatedCell = false;
   // The bud's plan (D123): its genome, shared by every cell its placenta builds (and the placenta).
   std::shared_ptr<const Genome> plan;
+  // The placenta's builder head on this bud (D173, D177): its state between ticks, and the parts
+  // library it reads (the bud's genome's recipes, made once when the placenta is built).
+  build::MachineState builder;
+  std::shared_ptr<const build::PartsLibrary> library;
 };
 
 // A bud sac (push v2, D57, 2026-11-26): what a cell has pushed into one of its empty bud sites

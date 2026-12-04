@@ -160,6 +160,9 @@ void CellPopulation::seedOnWetTerrain(
     }
 
     Organism organism = build(wx, wz, wy, rng);
+    if (organism.nodes.empty()) {
+      continue;  // a genome whose program gives no birth gives no body (D187)
+    }
     if (gen0Seeds) {
       organism.finalizeSpawn(world.entropyRate(), rng);
     }
@@ -323,6 +326,9 @@ bool CellPopulation::seedGenomeAt(const BarrenWorld& world, float cellSize, floa
   Organism organism = spawnOrganismFromGenome(
       genome, nextId_++, wx, wz, wy, chaosInitialStorage(world.entropyRate(), rng),
       world.tickCount(), spawnYaw, world.entropyRate());
+  if (organism.nodes.empty()) {
+    return false;  // its program gives no birth (D187): no body
+  }
   initializeArticulatedSpawnPose(organism, world, cellSize, heightScale, organism.heading);
   organism.landAdjacent =
       organismLandAdjacent(world, organism.rootWorldX(), organism.rootWorldZ(), cellSize);

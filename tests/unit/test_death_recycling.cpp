@@ -6,6 +6,7 @@
 // the hop loss as heat. Only what cannot be passed bursts into the field. Gates are physics:
 // every ledger balances and cells + field releases + heat is exactly conserved.
 
+#include "support/BudProgram.hpp"
 #include "sim/BarrenWorld.hpp"
 #include "sim/CampTopology.hpp"
 #include "sim/Capacities.hpp"
@@ -50,7 +51,9 @@ evolab::TideConfig stillWater() {
 }
 
 // A gen-0 camper (all twelve developmental axons, seeded genes) at the origin.
-evolab::Organism makeCamper(std::uint32_t id, std::uint64_t seed, float boneLength = 1.0f) {
+// The side was 1.0 until 2026-12-04: under a cell diameter, no room for the program's GROW (D177).
+evolab::Organism makeCamper(std::uint32_t id, std::uint64_t seed,
+                           float boneLength = evolab::nominalBoneLength(evolab::kWorldCellSize)) {
   evolab::Organism organism = evolab::makeCamperOrganism(id, 0.0f, 0.0f, 1.0f, 0, 0, boneLength);
   evolab::Rng rng(seed);
   organism.finalizeSpawn(evolab::kEntropyRate, rng);
@@ -360,8 +363,8 @@ TEST_CASE("recycle c: a bud aborting while attached recycles into the parent, no
       evolab::kNeuronConfidenceNeutral);
   placenta->ledgerBirthIn += placenta->store.size();
   // Two of the plan's four cells built: the bud is mid-gestation (not viable if released now).
-  REQUIRE(evolab::tryBuildStep(parent, 0, evolab::kEntropyRate, rng));
-  REQUIRE(evolab::tryBuildStep(parent, 0, evolab::kEntropyRate, rng));
+  REQUIRE(evolab::testsupport::growNextBudCell(parent, 0, evolab::kEntropyRate, rng));
+  REQUIRE(evolab::testsupport::growNextBudCell(parent, 0, evolab::kEntropyRate, rng));
   REQUIRE(!evolab::budPlanComplete(parent.buds.front()));
   REQUIRE(evolab::stem::ledgerImbalancedNodes(parent) == 0);
 

@@ -10,6 +10,7 @@
 // it grows to its reach and stays an open pipe if it meets nothing, and it is read back off the
 // body and inherited like any axon gene.
 
+#include "support/BudProgram.hpp"
 #include "engine/core/random/Random.hpp"
 #include "harness/FeedbagHarness.hpp"
 #include "sim/AxonBones.hpp"
@@ -103,9 +104,10 @@ evolab::NeuralAxon rayAxon(std::uint32_t src, std::uint32_t dst, float turn, flo
                            std::uint8_t socket) {
   evolab::AxonGenes genes = evolab::axonGenesAtSeed();
   genes.boneRestLength = reach;
-  genes.boneAngle = turn;
   genes.srcSocket = socket;
-  return evolab::buildAxon(genes, src, dst);
+  evolab::NeuralAxon axon = evolab::buildAxon(genes, src, dst);
+  axon.boneAngle = turn;  // a body axon laid at the ray's turn (D185: no angle gene to carry it)
+  return axon;
 }
 
 // S (1) at the origin, X (2) one side north of it, T (3) two sides north; an axon S -> T along
@@ -177,8 +179,7 @@ evolab::AxonGenes unendedGene(std::uint32_t source, std::uint8_t socket, float r
   genes.srcLocusId = source;
   genes.dstLocusId = 0;
   genes.srcSocket = socket;
-  genes.dstSocket = evolab::kNoSocket;
-  genes.boneAngle = evolab::socketLocalTurn(socket, evolab::kRegisterSocketCount);
+  genes.dstSocket = evolab::kNoSocket;  // its bone along that socket (D185)
   genes.boneRestLength = reach;
   return genes;
 }
@@ -213,6 +214,36 @@ std::uint8_t openSocket(const evolab::Genome& g, std::uint32_t cell) {
     }
   }
   return best;
+}
+
+// D177 (2026-12-04): an axon is built only by an instruction of the program. Add an unended gene
+// `genes` off the first cell to the genome AND to its program: a WIRE of that gene's recipe from
+// the first cell's `socket`, right after the head steps onto the first cell (PTR to the socket,
+// WIRE, PTR back). The placenta's feed recipe is the last axon recipe (Genome.hpp), so it moves
+// up by one: the program's references to it follow. Returns the gene's recipe index.
+int addWiredUnendedGene(evolab::Genome& genome, const evolab::AxonGenes& genes,
+                        std::uint8_t socket) {
+  namespace b = evolab::build;
+  const int recipe = static_cast<int>(evolab::feedRecipeIndex(genome));
+  genome.axons.push_back(genes);
+  for (b::Instruction& in : genome.program) {
+    if (in.op == b::Op::Grow && in.b == recipe) in.b = recipe + 1;
+    if ((in.op == b::Op::Wire || in.op == b::Op::Has) && in.a == recipe) in.a = recipe + 1;
+  }
+  // On the first cell, after the program's first GROW and the TO onto it (D187: the whole
+  // program runs, from the placenta; this is only where the WIRE is inserted).
+  int entry = -1;
+  for (int i = 0, grown = -1; i < static_cast<int>(genome.program.size()) && entry < 0; ++i) {
+    if (grown < 0 && genome.program[i].op == b::Op::Grow) {
+      grown = i;
+    } else if (grown >= 0 && genome.program[i].op == b::Op::To) {
+      entry = i + 1;
+    }
+  }
+  REQUIRE(entry > 0);
+  const b::Program wire = {b::ptr(socket), b::wire(recipe), b::ptr(-static_cast<int>(socket))};
+  genome.program.insert(genome.program.begin() + entry, wire.begin(), wire.end());
+  return recipe;
 }
 
 }  // namespace
@@ -383,7 +414,7 @@ TEST_CASE("grow 4: a build step pays the D84 price on the length each axon actua
   const float reach = 1.7f * side();
   const std::uint8_t socket = openSocket(genome, M);
   REQUIRE(socket < evolab::kWorldHubSocketCount);
-  genome.axons.push_back(unendedGene(M, socket, reach));
+  addWiredUnendedGene(genome, unendedGene(M, socket, reach), socket);  // D177: and its WIRE
   endowPlacenta(mother, 2000000);
   const std::int64_t driftBefore = evolab::stem::organismLedgerDrift(mother);
   constexpr int kRuns = 2000;
@@ -392,8 +423,14 @@ TEST_CASE("grow 4: a build step pays the D84 price on the length each axon actua
     evolab::Organism o = mother;
     evolab::Rng r(static_cast<std::uint64_t>(run) + 101);
     const std::size_t before = o.neuralAxons.size();
-    REQUIRE(evolab::tryBuildStep(o, 0, evolab::kEntropyRate, r));
+    REQUIRE(evolab::testsupport::growNextBudCell(o, 0, evolab::kEntropyRate, r));
     REQUIRE(o.nodes.back().neuron == NeuronType::Mouth);
+    // D177: the program's TO, PTR, WIRE (the unended axon, grown by ray cast) and PTR back; the
+    // old builder grew it with its cell in one step.
+    for (int k = 0; k < 4; ++k) {
+      REQUIRE(evolab::build::stepBud(o, 0, evolab::kEntropyRate, r).outcome ==
+              evolab::build::StepOutcome::Executed);
+    }
     REQUIRE(o.neuralAxons.size() == before + 2);  // the feed axon and the unended axon
     const evolab::NeuralAxon* loose = nullptr;
     for (std::size_t k = before; k < o.neuralAxons.size(); ++k) {
@@ -507,7 +544,8 @@ TEST_CASE("grow 6: an unended axon gene (D102) is read off the body, copied, bui
       CHECK(g.dstSocket == evolab::kNoSocket);
       CHECK(g.boneRestLength == Catch::Approx(reach));
       CHECK(std::fabs(engine::core::kinematics::normalizeAngle(
-                g.boneAngle - evolab::socketLocalTurn(socket, evolab::kRegisterSocketCount))) < 1.0e-5f);
+                evolab::testsupport::geneBoneTurn(read, g) -
+                evolab::socketLocalTurn(socket, evolab::kRegisterSocketCount))) < 1.0e-5f);
     }
   }
   CHECK(unended == 1);
@@ -555,13 +593,14 @@ TEST_CASE("grow 7: an unended gene regrows through gestation and the child is bo
   evolab::Genome& genome = parent.buds.front().genome;
   const float reach = 1.5f * side();
   const std::uint8_t socket = openSocket(genome, M);
-  genome.axons.push_back(unendedGene(M, socket, reach));
+  addWiredUnendedGene(genome, unendedGene(M, socket, reach), socket);  // D177: and its WIRE
   endowPlacenta(parent, 2000000);
   int steps = 0;
-  while (evolab::tryBuildStep(parent, 0, evolab::kEntropyRate, rng) && steps < 10) {
+  while (evolab::testsupport::growNextBudCell(parent, 0, evolab::kEntropyRate, rng) && steps < 10) {
     ++steps;
   }
   REQUIRE(steps == 4);
+  REQUIRE(evolab::testsupport::buildBudToLaunch(parent, 0, evolab::kEntropyRate, rng));
   bool born = false;
   for (int attempt = 0; attempt < 20 && !born; ++attempt) {
     evolab::Organism mother = parent;
@@ -604,146 +643,8 @@ TEST_CASE("grow 7: an unended gene regrows through gestation and the child is bo
   CHECK(born);
 }
 
-TEST_CASE("grow 8: 2,000 gen-0 bud copies: duplicates are seated by the cell alone, and the axons "
-          "their original blocks end at it",
-          "[growth][axon-growth][genome][part][gate1]") {
-  // D67 stands for the cell (D99): a duplicate needs a socket with room for itself and its seat
-  // bone; its other axons grow by ray cast. Until 2026-11-28 a duplicate of a kite cell had a
-  // straight bone across the diamond from every socket, so none was seated (0 of 800 copies).
-  const evolab::Genome germ = evolab::gen0KiteGenome();
-  // The placenta where gestation puts it: off the computer's bud site (read off the genome).
-  const evolab::SocketTypes& computer = evolab::genomeLocusGenes(germ, C)->socketTypes;
-  const auto site = std::find(computer.begin(), computer.end(), SocketType::BudSite);
-  REQUIRE(site != computer.end());
-  const evolab::PlacentaPlan placenta{true, static_cast<std::uint8_t>(site - computer.begin())};
-  constexpr int kCopies = 2000;
-  int copiesWithDuplicate = 0;
-  std::map<AxonGrowthOutcome, int> outcomes;
-  int blockedByOriginal = 0;
-  int duplicateAxons = 0;
-  int copiesUnseated = 0;  // a new cell with no socket with room: the bud dies (grow 9)
-  for (int k = 0; k < kCopies; ++k) {
-    evolab::Rng rng(static_cast<std::uint64_t>(30000 + k));
-    evolab::GenomeCopyReport report;
-    const evolab::Genome c = evolab::copyGenomeWithEntropy(
-        germ, rng, evolab::worldCopyRates(evolab::kEntropyRate), placenta, &report);
-    copiesUnseated += report.lociUnseated > 0 ? 1 : 0;
-    // A duplicate: a new locus whose wiring copies a kite cell's (more than one axon).
-    for (const evolab::StemLocusSpec& locus : c.morphology.loci) {
-      if (locus.nodeId <= 4) {
-        continue;
-      }
-      int wires = 0;
-      for (const evolab::AxonGenes& a : c.axons) {
-        wires += a.srcLocusId == locus.nodeId || a.dstLocusId == locus.nodeId ? 1 : 0;
-      }
-      if (wires <= 1) {
-        continue;  // an insertion (one bone)
-      }
-      ++copiesWithDuplicate;
-      // Its original: the kite cell of its type.
-      std::uint32_t original = 0;
-      for (const evolab::StemLocusSpec& l : germ.morphology.loci) {
-        original = l.type == locus.type ? l.nodeId : original;
-      }
-      std::vector<evolab::AxonGrowthResult> growth;
-      evolab::growGenomeAtPlan(c, &growth);
-      for (std::size_t i = 0; i < c.axons.size(); ++i) {
-        const evolab::AxonGenes& a = c.axons[i];
-        if (a.srcLocusId != locus.nodeId && a.dstLocusId != locus.nodeId) {
-          continue;
-        }
-        if (!growth[i].grown) {
-          continue;
-        }
-        ++duplicateAxons;
-        ++outcomes[growth[i].outcome];
-        if (growth[i].outcome != AxonGrowthOutcome::Target &&
-            growth[i].outcome != AxonGrowthOutcome::Nothing && growth[i].hitNodeId == original) {
-          ++blockedByOriginal;
-        }
-      }
-    }
-  }
-  std::cout << "[grow 8] " << kCopies << " copies: " << copiesWithDuplicate
-            << " with a seated duplicate; its " << duplicateAxons << " axons: target "
-            << outcomes[AxonGrowthOutcome::Target] << ", bonded into another cell "
-            << outcomes[AxonGrowthOutcome::OtherCell] << ", loose at a surface "
-            << outcomes[AxonGrowthOutcome::Surface] << ", loose at full reach "
-            << outcomes[AxonGrowthOutcome::Nothing] << "; stopped by the original "
-            << blockedByOriginal << "; copies with a new cell without room (bud dies) "
-            << copiesUnseated << '\n';
-  // Duplications are about 0.35 x 3% of 4 loci per copy: expect ~84; at least a few dozen seated.
-  CHECK(copiesWithDuplicate >= 30);
-  CHECK(outcomes[AxonGrowthOutcome::Surface] + outcomes[AxonGrowthOutcome::OtherCell] > 0);
-  CHECK(blockedByOriginal > 0);
-  // Some duplications still find no socket with room for the cell itself (D67).
-  CHECK(copiesUnseated > 0);
-}
+// "grow 8:..." retired 2026-12-04 (D180: the copy no longer makes that structural
+// change); its text is in tests/retired/test_d180_structural_copy.cpp.
 
-TEST_CASE("grow 9: a copy that cannot seat a new cell (no socket with room, D67) dooms its bud: "
-          "the bud dies in the next reproduction pass, its placenta recycled, the ledger exact",
-          "[growth][axon-growth][budding][genome][part][gate1]") {
-  // D99 (Q24, Paul 2026-11-28): "D67 stands for the cell itself (no socket with room: the
-  // duplication fails and the bud dies)". The first forced start, at the world's rates, whose copy
-  // reports a new cell without room; then one reproduction pass.
-  Room room;
-  const evolab::Organism parent = *room.camper();
-  evolab::ParthenogenesisPassOptions options;
-  options.forceBudStart = true;
-  const evolab::Genome germ = evolab::extractGenome(parent);
-  const evolab::PlacentaPlan placenta{
-      true, evolab::testsupport::budSiteSocket(parent, parent.computerNodeId)};
-  int seed = 0;
-  evolab::Organism mother;
-  for (int s = 1; s <= 2000 && seed == 0; ++s) {
-    evolab::GenomeCopyReport report;
-    {
-      evolab::Rng same(static_cast<std::uint64_t>(s));  // the copy is the start's first draw
-      evolab::copyGenomeWithEntropy(germ, same, evolab::worldCopyRates(evolab::kEntropyRate),
-                                    placenta, &report);
-    }
-    evolab::Organism m = parent;
-    evolab::Rng rng(static_cast<std::uint64_t>(s));
-    REQUIRE(evolab::initiateBud(m, C, kCell, 0, evolab::kEntropyRate, rng, options));
-    // The flag follows the copy's report exactly.
-    REQUIRE(m.buds.front().unseatedCell == (report.lociUnseated > 0));
-    if (report.lociUnseated > 0) {
-      seed = s;
-      mother = m;
-    }
-  }
-  REQUIRE(seed != 0);
-  CAPTURE(seed);
-  const std::uint32_t placentaId = mother.buds.front().placentaNodeId;
-  const std::size_t hubStoreBefore = mother.findNode(C)->store.size();
-  const std::int64_t driftBefore = evolab::stem::organismLedgerDrift(mother);
-  std::vector<evolab::Organism> population{mother};
-  std::uint32_t nextId = 900;
-  evolab::ParthenogenesisPassOptions passOptions;  // no forced start: only the bud is in play
-  const evolab::ReproductionPassReport report = evolab::tickParthenogenesisPass(
-      population, room.energon, room.world, kCell, kHeight, 1, nextId, passOptions);
-  const evolab::Organism& after = population.front();
-  CHECK(report.budsReleased == 1);
-  CHECK(report.buildSteps == 0);  // it builds nothing
-  CHECK(report.births == 0);
-  CHECK(after.buds.empty());
-  CHECK(after.findNode(placentaId) == nullptr);
-  for (const evolab::NeuralAxon& a : after.neuralAxons) {
-    CHECK_FALSE(a.cord);
-  }
-  // The placenta's store went back up its cord to the hub (D35: a dying cell's last act).
-  CHECK(after.findNode(C)->store.size() >= hubStoreBefore);
-  CHECK(report.energyDrift == 0);
-  CHECK(evolab::stem::ledgerImbalancedNodes(after) == 0);
-  CHECK(evolab::stem::organismLedgerDrift(after) == driftBefore);
-  // The same start with the copy exact builds its first step instead.
-  {
-    evolab::Organism m = parent;
-    evolab::Rng rng(static_cast<std::uint64_t>(seed));
-    evolab::ParthenogenesisPassOptions exact = options;
-    exact.copyRates = evolab::GenomeCopyRates{0.0f, 0.0f};
-    REQUIRE(evolab::initiateBud(m, C, kCell, 0, evolab::kEntropyRate, rng, exact));
-    CHECK_FALSE(m.buds.front().unseatedCell);
-  }
-}
+// "grow 9:..." retired 2026-12-04 (D180: the copy no longer makes that structural
+// change); its text is in tests/retired/test_d180_structural_copy.cpp.

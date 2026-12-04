@@ -8,6 +8,7 @@
 // the store; what the store cannot pay digests the tank (entropy), never debt. An empty tank
 // persists. Gen-0 and a newborn arrive with their tank built (D117, D33).
 
+#include "support/BudProgram.hpp"
 #include "harness/FeedbagHarness.hpp"
 #include "sim/BarrenWorld.hpp"
 #include "sim/Capacities.hpp"
@@ -465,13 +466,24 @@ TEST_CASE("tank 5: gen-0 and a newborn arrive with the tank that holds their sto
   REQUIRE(genes != nullptr);
   const auto share = static_cast<std::uint32_t>(std::lround(std::max(0.0f, genes->startingStore)));
   REQUIRE(share > 0);
-  const std::uint32_t need = evolab::nextBuildStepNeed(mother, bud, evolab::kEntropyRate);
+  // The bud's program (D177): its head runs up to the GROW of its first cell (on the kite, PTR to
+  // the feed socket), whose ceiling is the step's need (BuildMachine::nextCeiling; was the old
+  // builder's nextBuildStepNeed).
+  for (int i = 0; i < 10 && mother.buds.front().genome.program[mother.buds.front().builder.head.pc]
+                                    .op != evolab::build::Op::Grow;
+       ++i) {
+    evolab::build::stepBud(mother, 0, evolab::kEntropyRate, rng);
+  }
+  REQUIRE(mother.buds.front().genome.program[mother.buds.front().builder.head.pc].op ==
+          evolab::build::Op::Grow);
+  const auto need = static_cast<std::uint32_t>(
+      evolab::build::budNextNeed(mother, 0, evolab::kEntropyRate));
   const std::uint32_t tankMass = stem::tankStructure(share);
   CHECK(tankMass > 0);
   const std::uint64_t builtBefore =
       mother.findNode(mother.buds.front().placentaNodeId)->ledgerBuiltOut;
   const std::size_t axonsBefore = mother.neuralAxons.size();
-  REQUIRE(evolab::tryBuildStep(mother, 0, evolab::kEntropyRate, rng));
+  REQUIRE(evolab::testsupport::growNextBudCell(mother, 0, evolab::kEntropyRate, rng));
   const evolab::SkeletonNode& cell = mother.nodes.back();
   // It launches with only the tank that holds what arrived (Paul 2026-11-30: nothing is built for
   // the empty part): its starting store less the feed's hop loss, never more than the gene.

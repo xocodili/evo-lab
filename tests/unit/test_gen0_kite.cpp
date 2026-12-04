@@ -10,6 +10,7 @@
 //   - D85: build order M, A, P, C (the bud-bearing computer last).
 //   - D59 (factory path): the body is built from its genome (gen0KiteGenome).
 
+#include "support/BudProgram.hpp"
 #include "harness/FeedbagHarness.hpp"
 #include "sim/LocalFrames.hpp"
 #include "sim/AxonBones.hpp"
@@ -271,7 +272,8 @@ TEST_CASE("kite 1: the gen-0 genome and body: four cells, 12 axons, Paul's socke
     CHECK(static_cast<int>(a.srcSocket) == kSockets.at(a.srcLocusId).at(a.dstLocusId));
     CHECK(static_cast<int>(a.dstSocket) == kSockets.at(a.dstLocusId).at(a.srcLocusId));
     // Its bone along its source socket, in the source cell's own frame (D98).
-    CHECK(std::fabs(kin::normalizeAngle(a.boneAngle - evolab::socketLocalTurn(a.srcSocket, evolab::kRegisterSocketCount))) <=
+    CHECK(std::fabs(kin::normalizeAngle(evolab::testsupport::geneBoneTurn(genome, a) -
+                                        evolab::socketLocalTurn(a.srcSocket, evolab::kRegisterSocketCount))) <=
           1.0e-5f);
     const bool diag = isDiagonal(a.srcLocusId, a.dstLocusId);
     CHECK(a.boneRestLength == Catch::Approx(diag ? diagonal() : side()).margin(1.0e-6f));
@@ -531,7 +533,7 @@ TEST_CASE("kite 4: build order M, A, P, C; the plan places A off M by the diagon
   for (int k = 0; k < 4 && !evolab::budPlanComplete(mother.buds.front()); ++k) {
     mother.findNode(mother.buds.front().placentaNodeId)
         ->store.assign(2000000, evolab::kNeuronConfidenceNeutral);
-    if (!evolab::tryBuildStep(mother, 0, evolab::kEntropyRate, rng, &blocked)) {
+    if (!evolab::testsupport::growNextBudCell(mother, 0, evolab::kEntropyRate, rng, &blocked)) {
       break;
     }
     built.push_back(mother.nodes.back().neuron);
@@ -593,7 +595,7 @@ TEST_CASE("kite 5: the child grows back from its mouth (D88) and the placenta fe
   // Step 1: M, one nominal bone out from the placenta along the cord, on the placenta's one feed
   // axon, seated in M's socket 0 (its mouth direction), which points at the placenta.
   feedStore();
-  REQUIRE(evolab::tryBuildStep(mother, 0, evolab::kEntropyRate, rng));
+  REQUIRE(evolab::testsupport::growNextBudCell(mother, 0, evolab::kEntropyRate, rng));
   const std::uint32_t childM = mother.buds.front().builtNodeIds[0];
   {
     const evolab::SkeletonNode& m = *mother.findNode(childM);
@@ -613,8 +615,9 @@ TEST_CASE("kite 5: the child grows back from its mouth (D88) and the placenta fe
   }
   while (!evolab::budPlanComplete(mother.buds.front())) {
     feedStore();
-    REQUIRE(evolab::tryBuildStep(mother, 0, evolab::kEntropyRate, rng));
+    REQUIRE(evolab::testsupport::growNextBudCell(mother, 0, evolab::kEntropyRate, rng));
   }
+  REQUIRE(evolab::testsupport::buildBudToLaunch(mother, 0, evolab::kEntropyRate, rng));  // D177: wired by its program
   const evolab::BudState& bud = mother.buds.front();
   std::map<std::uint32_t, const evolab::SkeletonNode*> child;  // locus -> bud cell
   for (std::size_t i = 0; i < bud.builtNodeIds.size(); ++i) {
@@ -736,7 +739,9 @@ TEST_CASE("kite 5: the child grows back from its mouth (D88) and the placenta fe
     bool gene = false;
     for (const evolab::AxonGenes& g : bud.genome.axons) {
       gene = gene || (g.srcLocusId == a.srcNodeId && g.dstLocusId == a.dstNodeId &&
-                      g.boneAngle == a.boneAngle && g.boneRestLength == a.boneRestLength);
+                      g.srcSocket == a.srcSocket && g.boneRestLength == a.boneRestLength &&
+                      // D185: radially out of its source socket
+                      a.boneAngle == evolab::testsupport::geneBoneTurn(bud.genome, g));
     }
     CHECK(gene);
   }

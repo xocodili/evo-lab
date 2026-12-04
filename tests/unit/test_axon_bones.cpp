@@ -5,6 +5,7 @@
 // is a capsule of radius kBoneColliderRadius; an open axon keeps its bone; a dock or graft needs
 // contact with an open bone's tip region.
 
+#include "support/BudProgram.hpp"
 #include "engine/core/kinematics/Math.hpp"
 
 #include "harness/FeedbagHarness.hpp"
@@ -326,7 +327,7 @@ TEST_CASE("axon bones 2: the genome carries every axon's bone genes", "[axon-bon
     CHECK(g.boneRestLength == a.boneRestLength);
     CHECK(std::abs(kin::normalizeAngle(
               evolab::localToLinkTurn(evolab::locusSocketFrame(genome, frames, g.srcLocusId),
-                                      g.boneAngle) -
+                                      evolab::testsupport::geneBoneTurn(genome, g)) -
               evolab::axonBoneLinkTurn(camper, a, a.srcNodeId))) <= 1.0e-5f);
     CHECK(g.boneMuscle == a.boneMuscle);
   }
@@ -337,7 +338,7 @@ TEST_CASE("axon bones 2: the genome carries every axon's bone genes", "[axon-bon
   REQUIRE(again.axons.size() == genome.axons.size());
   for (std::size_t i = 0; i < genome.axons.size(); ++i) {
     CHECK(again.axons[i].boneRestLength == genome.axons[i].boneRestLength);
-    CHECK(again.axons[i].boneAngle == genome.axons[i].boneAngle);
+    CHECK(again.axons[i].srcSocket == genome.axons[i].srcSocket);  // D185: its direction
     CHECK(again.axons[i].boneMuscle == genome.axons[i].boneMuscle);
   }
   // And the body it builds has the same kinematic tree (rest lengths and frame-relative angles).
@@ -366,10 +367,8 @@ TEST_CASE("axon bones 2: the genome carries every axon's bone genes", "[axon-bon
                              c.axons[k].boneRestLength <= L * (1.0f + r) + 1e-5f
                          ? 0
                          : 1;
-      outOfBounds += std::abs(kin::normalizeAngle(c.axons[k].boneAngle -
-                                                  genome.axons[k].boneAngle)) <= r + 1e-5f
-                         ? 0
-                         : 1;
+      // D185: its direction is its socket's, which the jitter never moves.
+      outOfBounds += c.axons[k].srcSocket == genome.axons[k].srcSocket ? 0 : 1;
       outOfBounds += c.axons[k].boneMuscle == genome.axons[k].boneMuscle ? 0 : 1;
       moved += c.axons[k].boneRestLength != genome.axons[k].boneRestLength ? 1 : 0;
     }
@@ -382,7 +381,7 @@ TEST_CASE("axon bones 2: the genome carries every axon's bone genes", "[axon-bon
       evolab::copyGenomeWithEntropy(genome, rng, evolab::GenomeCopyRates{0.0f, 0.0f});
   for (std::size_t k = 0; k < exact.axons.size(); ++k) {
     CHECK(exact.axons[k].boneRestLength == genome.axons[k].boneRestLength);
-    CHECK(exact.axons[k].boneAngle == genome.axons[k].boneAngle);
+    CHECK(exact.axons[k].srcSocket == genome.axons[k].srcSocket);
   }
 }
 
@@ -616,8 +615,14 @@ TEST_CASE("axon bones 7: the cord is an axon with its bone, and it drags the bud
   const std::uint32_t id = tank.seedAt(tank.siteX, tank.siteZ, 42);
   evolab::Organism& parent = *tank.population.findById(id);
   evolab::Rng rng = evolab::chaosSpawnRng(7, 99);
-  REQUIRE(
-      evolab::initiateBud(parent, parent.computerNodeId, kCell, 1, evolab::kEntropyRate, rng, {}));
+  // The copy's structural dial 0 (jitter at the world's): since D180 (2026-12-04) the program
+  // mutates at the structural dial and most changed programs do not build the kite; this test is
+  // about the cord and the bud it drags, not the program.
+  evolab::ParthenogenesisPassOptions jitterOnly;
+  jitterOnly.copyRates =
+      evolab::GenomeCopyRates{evolab::chaosJitterRate(evolab::kEntropyRate), 0.0f};
+  REQUIRE(evolab::initiateBud(parent, parent.computerNodeId, kCell, 1, evolab::kEntropyRate, rng,
+                              jitterOnly));
   const evolab::BudState& bud = parent.buds.front();
   const evolab::NeuralAxon* cord = parent.findNeuralAxonById(bud.cordAxonId);
   REQUIRE(cord != nullptr);
@@ -642,8 +647,8 @@ TEST_CASE("axon bones 7: the cord is an axon with its bone, and it drags the bud
       evolab::testsupport::provisionForBuild(parent),
       evolab::kNeuronConfidenceNeutral);
   placenta->ledgerBirthIn += placenta->store.size();
-  REQUIRE(evolab::tryBuildStep(parent, 0, evolab::kEntropyRate, rng));
-  REQUIRE(evolab::tryBuildStep(parent, 0, evolab::kEntropyRate, rng));
+  REQUIRE(evolab::testsupport::growNextBudCell(parent, 0, evolab::kEntropyRate, rng));
+  REQUIRE(evolab::testsupport::growNextBudCell(parent, 0, evolab::kEntropyRate, rng));
   std::vector<std::uint32_t> budCells{placentaId};
   for (std::uint32_t cell : parent.buds.front().builtNodeIds) {
     if (cell != 0) {

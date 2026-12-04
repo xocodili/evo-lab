@@ -5,10 +5,12 @@
 #include "engine/core/kinematics/Math.hpp"
 #include "sim/BarrenWorld.hpp"
 #include "sim/CampTopology.hpp"
+#include "sim/Genome.hpp"
 #include "sim/StemBinding.hpp"
 #include "sim/WaterColumn.hpp"
 #include "sim/WorldBinding.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <unordered_set>
 
@@ -101,6 +103,40 @@ void layoutNodesFromSkeletonLinks(Organism& organism) {
 void initializeArticulatedSpawnPose(Organism& organism, const BarrenWorld& world, float cellSize,
                                     float heightScale, float spawnWorldYaw) {
   ensureKinematicRootNodeId(organism);
+  // Built from a genome where its genome places its cells: carries a plan, and its cells are not
+  // all on one spot (a factory that leaves them there needs the layout below).
+  const bool carriesPlan =
+      std::any_of(organism.nodes.begin(), organism.nodes.end(),
+                  [](const SkeletonNode& node) { return node.plan != nullptr; });
+  bool spread = false;
+  for (const SkeletonNode& node : organism.nodes) {
+    spread = spread || node.worldX != organism.nodes.front().worldX ||
+             node.worldZ != organism.nodes.front().worldZ;
+  }
+  if (carriesPlan && spread) {
+    // As a born child (D187): the built pose, turned rigidly to the spawn yaw about the root.
+    const SkeletonNode* root = organism.findNode(organism.rootNodeId);
+    const float turn = normalizeAngle(normalizeAngle(spawnWorldYaw) - organism.linkFrameYaw);
+    if (root != nullptr && turn != 0.0f) {
+      const float rx = root->worldX;
+      const float rz = root->worldZ;
+      const float c = std::cos(turn);
+      const float s = std::sin(turn);
+      for (SkeletonNode& node : organism.nodes) {
+        const float vx = node.worldX - rx;
+        const float vz = node.worldZ - rz;
+        node.worldX = rx + vx * c + vz * s;
+        node.worldZ = rz + vz * c - vx * s;
+      }
+    }
+    resetArticulatedBodyStateAtSpawn(organism, spawnWorldYaw);
+    organism.linkFrameYaw = normalizeAngle(spawnWorldYaw);
+    refreshNodeHeightsFromTerrain(organism, world, cellSize, heightScale);
+    organism.bodyDynamics.jointYawDelta.clear();
+    organism.bodyDynamics.jointYawVel.clear();
+    organism.adoptKinematicStateFromWorldPose(world, cellSize, heightScale);
+    return;
+  }
   resetArticulatedBodyStateAtSpawn(organism, spawnWorldYaw);
   reconcileLinkJointAnglesFromSpawnYaw(organism, spawnWorldYaw);
   organism.linkFrameYaw = normalizeAngle(spawnWorldYaw);

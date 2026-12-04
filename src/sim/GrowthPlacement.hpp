@@ -85,11 +85,13 @@ const FruitingGenes& cellFruitingGenes(const Organism& organism, const SkeletonN
 float placentaBoneLength(const Organism& organism, const SkeletonNode& cell);
 
 // The planned layout of a genome (D67, 2026-11-27): the body the genome describes
-// (buildBodyFromGenome), laid out at rest along its kinematic tree (each tree edge at its mean
-// rest length and mean bind direction, as the articulated solver holds it), in the genome's own
-// frame (link frame 0, no turn). Only the piece joined by bones to `anchorId` is kept: a cell
-// with no bone path to it is placed against the placenta, not against this piece, so its spot is
-// not known from the genome. Used where the genome copy seats a new locus by geometry. False if
+// (buildBodyFromGenome), laid out along its build tree (D177: the program's, else the guess), each
+// cell one planned length out from the cell it grows from, radially along that cell's socket
+// (planBuildAttach; D185, 2026-12-04: as GROW places it; until D185 along the bone graph's
+// spanning tree at the bones' mean directions), in the genome's own frame (link frame 0, no turn),
+// the anchor at the origin. Only the anchor's piece of the build tree is kept: a cell not joined
+// to it is placed against the placenta, not against this piece, so its spot is not known from the
+// genome. Used where the genome copy seats a new locus by geometry. False if
 // `anchorId` is not a locus of the genome.
 //
 // With `placenta` known (PlacentaPlan, Genome.hpp: natural births), the factory's placenta is put

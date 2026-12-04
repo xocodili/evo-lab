@@ -3093,3 +3093,138 @@ Test state (merged tree, 2026-11-30 afternoon): gate1 301 cases, 2 failing (spaw
 **Left open:** `perceptorLightWeight` is still carried though never read (removal needs a GenomeIO change; to do); spawn pose now reaches birth and fails on the newborn's bones (up to 0.035 off rest); growth 1 (aspire) exposes the bud-site room check falling out of step when the body turns.
 
 **Tests (merged tree):** gate1 327 cases, 4 fail, all budding: spawn pose, axon bones 7 (bud drag), grow 8 (bud copies), law 6 (germline); the last three move with the copy random stream. gate2 7 cases, 2 fail: life 1 and life 2 (the gen-0 kite under bit-field signals; waits on the new stage-1 search). gate3 not run.
+
+### 2026-12-02 (d) — Stage-1 pass 7: the homeostasis floor under bit-field signals (D171)
+
+**Why:** D165 invalidated every earlier seed; the base case is proved again from the gen-0 kite (Paul).
+
+**Run:** `evo-lab-search`, population 40, search seed 7, rooms 42, 89, 14 at 3% and 6% (D153), values only (D167, 197 searchable genes), seeded from the regenerated `data/genomes/gen0-kite.json`; 16 generations, then resumed to 24 and 32 (Paul). About 3 minutes a generation on two threads.
+- Life 1 (fed every tick): 0.991 at generation 0, 0.9998 by generation 18.
+- Life 2 (fed half the time): 0.45 (gen 0), 0.54 (6), 0.71 (10), 0.74 (16), 0.78 (24), 0.793 (32); the front grew to 35 of 40 near-identical individuals by generation 32 (stalled).
+
+**Chosen:** individual 1295 (`data/genomes/library/stage1-pass7-ind1295.json`): 0.9931 / 0.7934 in the search rooms. On 7 fresh rooms (153, 154, 159, 161, 170, 231, 234): life 1 0.993-0.9999; life 2 0.87-0.90 at 3%, 0.79-0.83 at 6%; every cell alive in all 28 runs; the strict body bar met in none. Front-mates: ind 1236 (balanced) slightly lower everywhere (life 2 worst 0.782); ind 1129 (life-1 specialist) lost cells in 5 of 28 runs.
+
+**What limits life 2:** nothing dies; the computer is the reserve (about 200,000-300,000 bytes against about 15 in each peripheral cell) and feeds M, A and P through the fasts, giving out more than it gets back (rent share 0.32-0.54 in the worst rooms): it runs down about 5-10 a tick and would empty in about 20,000-40,000 ticks. The mouth's intake (about 16 a tick averaged over the half-fed days) exceeds the body's rent (about 11), so a balance exists; the gap is hop loss and venting. Pass 6 (pre-D165) reached 0.995 on the same budget.
+
+### 2026-12-03 — Stage 2 pass 1: no steering, a better floor (D172)
+
+**Baseline (ind1295, rooms 42, 89, 14, 3% and 6%):** test A (food dead ahead) at 4 and 8 units: gap closed 1.0 in every run, food eaten 0.12-0.28% of the patch (it stops biting when full). Test B (random bearing) at 4 and 8 units: gap closed 0 in 2 of 3 rooms. It swims straight and cannot turn.
+
+**Search:** test B at 4 units, population 40, 16 generations, seed 8, rooms 42, 92, 4, values only, seeded from ind1295. Food eaten stayed 0 and the gap closed about 0.15 in the worst room throughout: with one centre-line flagellum the kite cannot turn, so the worst room (food behind or aside) gives no gradient. Life 2 rose instead: 0.83 (gen 0), 0.94 (6), 0.9986 (7), 0.9997 (12).
+
+**Chosen floor:** ind 646 (`data/genomes/library/stage2-pass1-ind646.json`). On 7 fresh rooms (153, 154, 159, 161, 170, 231, 234): life 1 0.995-1.0, life 2 0.9994-0.99998 at 3% and 6%; every cell alive in 28 of 28 runs (ind1295: life 2 0.79-0.90).
+
+**Ruling (Paul):** steering is for evolution. Swimming forward into food that drifts into range is the right level of adaptation for the seed; turning needs an uneven push (a second or off-centre flagellum, which only evolution's structural changes can add, D167, or uneven contraction).
+
+### 2026-12-04 — The developmental genome, first step: the kite from a program (D173, D174)
+
+**Why:** the evolutionary geneticist's review (claude/design/review-build-plan-geneticist-2026-12-04.md) found the plan is a blueprint (genome length grows with the body). Paul: a minimal Turing-complete genome whose halting problem is solved by entropy. Design: claude/design/developmental-genome-v1.md (project doc).
+
+**Built (not wired into the world):** `src/sim/BuildProgram.hpp/.cpp`.
+- A builder head (world physics, like a ribosome): cursor, socket pointer, one condition flag, loop marks.
+- No variables, no functions. Go-to via Tierra-style 4-bit template labels; `LOOP n`.
+- Operations: PTR, TO, BACK, GROW, WIRE, the tests BIT/IS/HAS/KIND/GE/RX (each IF/AND/OR, invertible), DO, JMP, JMP?, SET, ADD, LOOP, BIRTH. One instruction per step.
+- Recipes are today's locus and axon genes. The kite program is data: 32 instructions, and gen-0 starts at its line 4.
+- **Settable genes so far:** type[@], length[@], drive[t,@], threshold[sense]. The full list is still open (Paul).
+
+**Equivalence (the gate):** running the program from line 4 on a fresh mouth builds exactly today's gen-0 kite. 0 differences in 8 runs: seeds 42, 7, 2026 and a fixed heading, each from the authored genome and from the world spawn's carried plan. Largest deviation: position 1.2e-6, bone 1.3e-6. Build: 151 instructions to the launch loop.
+
+**Birth (forced-bud fixture):**
+- The head stays on the mouth and reads what arrives on its sockets 3, 4, 5 (`RX fill`) and its own fill (`BIT fill`). One look is 14 instructions.
+- With all fills set, BIRTH comes after 169 instructions: the child leaves with 4 cells and 12 axons, the placenta, cord and feed axon are reabsorbed (releaseBud), and the ledgers balance.
+- With A, P or C hungry, there is no birth within 1,000 instructions.
+- The D155 stack switch is an empty hook. GROW does not yet pay build prices or move starting stores, so children are born with empty stores.
+
+**D174 (Paul):** a socket may host a reciprocal pair of one-way axons, like an electrical synapse carrying signals both ways through one junction. Without it the return wires stay loose and the mouth can never hear its cells. `WireRoom::SharePair` is the interpreter's default; the D99 ray cast as first built (`Strict`) is kept for comparison.
+
+**Open:**
+- Which genes are settable.
+- The cost hook (instruction price and build prices).
+- Carried plans whose build tree flips: jitter breaks the tie between equal sides, so seed 42's plan hangs P and C off A while the program grows them off M.
+- Wiring the interpreter into world budding and the gen-0 factory.
+
+**Tests:** `test_build_program.cpp` (9 cases, gate1). gate1: 336 cases, the same 4 known failures.
+
+### 2026-12-04 (b) — The genome is recipes plus a program, and the builder head pays its way (D175-D178)
+
+**Cost (agent "cost"):**
+- Every executed instruction pays 0.03 (kEntropyRate × kStemCellBasalCostPerTick).
+- GROW pays what tryBuildStep pays today (step cost, specialties, the joining axon and bone, the tank) and moves the recipe's starting store into the new cell. That move pays the hop loss (D176: nothing is born empty, no free lunch).
+- WIRE pays its axon's length price. SET/ADD pay 0.03 per bit flipped; a real-valued length pays only the instruction price.
+- An unaffordable instruction waits.
+- Building a kite from a placenta costs 258,822 units: 86,013 structure, 167,615 moved into the cells, 5,194 entropy. The gen-0 endowment equals endowGen0Structure (77,919).
+
+**Genome (agent "geno"):**
+- The Genome holds a parts library (cell recipes = loci and the placenta cell; axon recipes = axon genes and the feed axon) plus the program.
+- File format evolab.genome/4. /2 and /3 convert on load; all six genome files in data/genomes convert to the kite program with P and C re-expressed off M.
+- The build tree comes from the program's GROW sequence (D177), not the shortest-bone guess. Jitter-only copies flip the tree 0 times in 100, against 37 (seed 42) and 51 (seed 7) under the guess.
+- Program mutation runs per instruction per copy at the dial: point, duplication, deletion, insertion. Measured 0.0303 per instruction at 0.03.
+- New: `data/genomes/library/stage2-pass1-ind646.v4.json`. Regenerated: gen0-kite.json and stage1-genes.json.
+
+**Open:**
+- The kite program wires all 12 axons with axon recipe 0, so a converted ind646 body carries one axon gene set on every axon; the general program would keep all 12.
+- Mutation load: 332 of 400 single copies change the program, and 326 build a different body.
+- The old structural paths (locus and axon duplication, deletion, reversal; junction migration) are still reachable alongside program mutation.
+- Genome copy time is now about 160 µs (was 41).
+- Budding and the gen-0 factory still use the old builder; the interpreter is wired in next.
+
+**Tests:** gate1 348 cases, the same 4 known failures; gate2 7 cases, life 1 and life 2 failing as before.
+
+### 2026-12-04 (c) — The program replaces the builder (D177-D184)
+
+**Merged:** agents "unroll", "nohard", "wirein", "bins" and "fixup".
+
+**The program builds everything.**
+- Buds: the placenta's builder head runs the bud's program one instruction a tick, paid from the placenta. Birth happens only at BIRTH (releaseBud); the 3% failed cut stays.
+- Gen-0 and file spawns: the program runs to the launch loop as if born. The D181 hook `applyAdultValuesAsIfBorn()` is in place and empty.
+- Removed: the old builder (tryBuildStep, planNextStep and the rest) and the old direct structural mutations (D180).
+- The search's architecture guard compares the program (D178).
+
+**No hard-coded programs (D183).**
+- No authored program remains in src/.
+- Legacy files convert by one general rule: each cell grows off the first earlier cell with an axon gene to it, one instruction per axon, then a launch loop generated from the body.
+- New `evo-lab --convert-genome IN OUT`.
+- Founder program: 45 instructions, 12 of them the seeded launch loop.
+
+**Copying in 64-instruction blocks (D184).**
+- Each block gets one trial at the entropy rate. A breached block has every instruction checked at the rate, a coin then picking a point or a structural change.
+- Measured: breach rate 0.031 for the 45-instruction founder, 0.089 for 130 instructions.
+- 80% of founder copies build the 4-cell, 12-axon kite (2,000 copies). The program changed in only 30; almost all failures now come from the rest of the genome copy (socket counts, jittered lengths).
+
+**World:** in the new bud world test (aspire), the bud grows M, A and P, waits about 1,780 ticks to afford C, and the placenta runs dry at tick 2,719. No birth yet.
+
+**Open (Paul):**
+- Bone angles: GROW and WIRE lay bones along socket directions, so bone-angle genes go unused. This decides budding 0, genome io 4 and frames 5.
+- A GROW with no room is skipped; should it wait?
+- Viability at BIRTH.
+- Gen-0 entry rules.
+- A socket-count mutation shifts relative pointers (sockets 2).
+- A failed program can wire its placenta into the parent.
+
+**Tests:** gate1 349 cases, 6 failing: axon bones 7, budding 0, frames 5, genome io 4, sockets 2, spawn pose. gate2 7 cases, life 1 and life 2 as before. aspire 16 cases, 11 failing.
+
+### 2026-12-04 (d) — Radial bones, gen-0 by the child's path, the stage-3 harness, adult values by setters (D185-D190)
+
+**Radial bones (D185):** GROW and WIRE lay every bone along its socket. The bone-angle gene is removed (old files are accepted and the angle ignored); stage1-genes.json went from 534 to 520 entries.
+
+**Gen-0 by the child's path (D187):** a stand-in placenta runs the whole program as if born, then BIRTH runs. The entry/stop heuristic is gone. A program that yields no viable child spawns nothing.
+
+**Socket-count mutations (D188):** accepted as a failure of geometry; sockets 2 restated.
+
+**Stage-3 harness (D182, `--stage 3`):**
+- Objectives: reproductive progress, graded from sac to placenta to GROWs executed to launch to BIRTH to a viable child alive after 1 day; and parent homeostasis.
+- Budding is not blocked. Values only: recipes plus SET values (D190).
+- ind646 baseline: no sac in any room (bud-site drives 0); homeostasis 0.9993 or better.
+
+**Adult values by setters (D181):**
+- Recipes hold the gestation values (every junction drive 63, D155 seed). After the launch loop, unrolled SETs lay in the adult drives, then BIRTH.
+- Founder programs: gen-0 63 instructions (10 SETs), ind646.v4 65 (12 SETs). stage1-genes.json: 530 entries, 247 searchable.
+- ind646 stage 1 is unchanged across the /3, old v4 and new v4 files.
+
+**Probe (bud-site drives 63, computer starting store 200):**
+- Launch reached with all four cells in 2 of 6 room × rate runs; BIRTH reached once but unviable (2 of 4 cells).
+- Why BIRTH fails: the child computer's capacity is 347,813, so a store of about 30 never sets its fill bit (threshold 21 of 63).
+- The trade-off: at the original starting store (172,738) the computer reads full but its GROW is unaffordable; at 200 it is affordable but never reads full.
+- The capacity, fill threshold and starting store are all searchable values, so this is the stage-3 search's job.
+
+**Other:** SeedSearch's CSV now quotes headers containing commas (SET paths). gate1: 355 cases, 5 failing (axon bones 7, joint rest 2, kite 3, shore 3, spawn pose).

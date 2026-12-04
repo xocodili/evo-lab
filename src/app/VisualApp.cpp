@@ -21,6 +21,8 @@
 #include "sim/CellPopulation.hpp"
 #include "sim/DayCycle.hpp"
 #include "sim/Energon.hpp"
+#include "sim/Genome.hpp"
+#include "sim/GenomeIO.hpp"
 #include "sim/SimConfig.hpp"
 #include "sim/SimDiagnostics.hpp"
 #include "sim/WorldConstants.hpp"
@@ -37,8 +39,13 @@ namespace evolab {
 
 namespace {
 
+// --genome PATH (2026-12-04): every organism from that genome file, as the headless run does.
 void seedPopulation(CellPopulation& cells, const SimConfig& config, const BarrenWorld& world,
-                    float cellSize, float heightScale) {
+                    float cellSize, float heightScale, const Genome* genome) {
+  if (genome != nullptr) {
+    cells.seedGenomes(world, cellSize, heightScale, config.camperCount, *genome);
+    return;
+  }
   switch (config.archetype) {
     case SeedArchetype::StemCell:
       cells.seedStemCells(world, cellSize, heightScale, config.camperCount, config.seed);
@@ -150,7 +157,19 @@ int runVisualApp(const CliArgs& args) {
   CellPopulation cells;
   game::TerrainMesh mesh = game::buildTerrainMesh(world.heightmap(), kWorldCellSize);
   trace.step("mesh");
-  seedPopulation(cells, config, world, kWorldCellSize, kTerrainHeightScale);
+  Genome loadedGenome;
+  const bool fromGenome = !args.genomePath.empty();
+  if (fromGenome) {
+    std::string error;
+    if (!loadGenomeFile(args.genomePath, loadedGenome, &error)) {
+      std::cerr << "genome load failed: " << error << '\n';
+      return 1;
+    }
+    std::cout << "genome: " << args.genomePath << " (" << loadedGenome.morphology.loci.size()
+              << " loci, " << loadedGenome.axons.size() << " axons)\n";
+  }
+  const Genome* seedGenome = fromGenome ? &loadedGenome : nullptr;
+  seedPopulation(cells, config, world, kWorldCellSize, kTerrainHeightScale, seedGenome);
   harness::FeedbagHarness feedbag;
   if (args.feedbag) {
     feedbag.attachFirstCamper(cells);
@@ -296,7 +315,7 @@ int runVisualApp(const CliArgs& args) {
       cells.clear();
       SimConfig regenConfig = config;
       regenConfig.seed = visualSeed;
-      seedPopulation(cells, regenConfig, world, kWorldCellSize, kTerrainHeightScale);
+      seedPopulation(cells, regenConfig, world, kWorldCellSize, kTerrainHeightScale, seedGenome);
       feedbag.clear();
       if (args.feedbag) {
         feedbag.attachFirstCamper(cells);

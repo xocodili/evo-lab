@@ -3,10 +3,12 @@
 #include "sim/AxonBones.hpp"
 #include "sim/LocalFrames.hpp"
 #include "sim/AxonGrowth.hpp"
+#include "sim/BuildProgram.hpp"
 
 #include "sim/CampLocomotionBody.hpp"
 #include "sim/CampTopology.hpp"
 #include "sim/CellConstants.hpp"
+#include "sim/GrowthPlacement.hpp"
 #include "sim/Chaos.hpp"
 #include "sim/NeuralAxon.hpp"
 #include "sim/NeuronStem.hpp"
@@ -158,8 +160,7 @@ Genome gen0KiteGenome(float sideLength) {
       genes.dstLocusId = dst.nodeId;
       genes.srcSocket = srcSocket;
       genes.dstSocket = dstSocket;
-      // The bone runs along its source socket's direction (authored in the body frame).
-      genes.boneAngle = normalizeAngle(hubSocketAngleRad(0.0f, srcSocket));
+      // The bone runs along its source socket's direction (D185: no direction gene).
       genes.boneRestLength = diagonal ? diagonalLength : sideLength;
       genes.boneMuscle = true;  // every bone a muscle, diagonals included (D90, Paul 2026-11-27)
       genome.axons.push_back(genes);
@@ -224,9 +225,65 @@ StemAssemblyPlan defaultCampStemAssemblyPlan() {
   return assemblyPlanFromGenome(gen0KiteGenome());
 }
 
+namespace {
+
+// The program's gen-0 path (D59, D117, D177, D187; Paul 2026-12-04): the body built by the genome's
+// program as if born, by exactly the child's path (build::buildAsIfBorn: a stand-in placenta runs
+// the whole program, its setters lay in the adult values (D181), BIRTH releases the child without a
+// parent). `endow`: the structure booked as it is built (BuildMachine::endowAsIfBorn); otherwise
+// the caller books it.
+// False if the program does not give birth to a viable child (the body is then not built here).
+bool assembleByProgram(const Genome& genome, std::uint32_t id, float wx, float wz, float wy,
+                       std::size_t storageBytes, std::uint64_t createdAtTick, float heading,
+                       bool endow, float entropyRate, Organism& organism) {
+  organism = Organism{};
+  organism.id = id;
+  organism.createdAtTick = createdAtTick;
+  seedCampLocomotionBodyYaw(organism, heading);
+  organism.linkFrameYaw = normalizeAngle(heading);
+  organism.handedness = genome.organism.handedness;
+  organism.fruiting = genome.fruiting;
+  const build::AsIfBornBuild run =
+      build::buildAsIfBorn(organism, genome, wx, wz, wy, endow, entropyRate);
+  if (!run.built) {
+    organism = Organism{};
+    return false;
+  }
+  for (const SkeletonNode& node : organism.nodes) {
+    if (node.neuron == NeuronType::Computer && organism.computerNodeId == 0) {
+      organism.computerNodeId = node.id;
+    }
+  }
+  // The assembly records (the gen-0 spawn jitter draws on them, finalizeSpawn): the build tree,
+  // which since D177 is the program's.
+  organism.stemAssembly = assemblyPlanFromGenome(genome);
+  organism.rootNodeId = organism.computerNodeId;
+  if (const SkeletonNode* mouth = findPrimaryMouthNode(organism)) {
+    organism.rootNodeId = mouth->id;
+  }
+  if (organism.rootNodeId == 0 && !organism.nodes.empty()) {
+    organism.rootNodeId = organism.nodes.front().id;
+  }
+  endowCampNodes(organism, storageBytes);
+  return true;
+}
+
+}  // namespace
+
 Organism assembleOrganismFromGenome(const Genome& genome, std::uint32_t id, float wx, float wz,
                                     float wy, std::size_t storageBytes,
                                     std::uint64_t createdAtTick, float heading) {
+  // D177, D187: a genome with a program is built by it, as if born (its structure booked by the
+  // caller: the gen-0 spawn's finalizeSpawn, after its jitter, endowGen0Structure). A program that
+  // does not give birth to a viable child gives no body (no cells), as its bud would have died. A
+  // genome with none (a test genome, a legacy morphology the converter cannot express) keeps the
+  // old factory below.
+  if (!genome.program.empty()) {
+    Organism built;
+    assembleByProgram(genome, id, wx, wz, wy, storageBytes, createdAtTick, heading, false, 0.0f,
+                      built);
+    return built;
+  }
   Organism organism;
   organism.id = id;
   organism.createdAtTick = createdAtTick;
@@ -255,7 +312,9 @@ Organism assembleOrganismFromGenome(const Genome& genome, std::uint32_t id, floa
   growGenomeAtPlan(genome, &growth);
   for (std::size_t i = 0; i < genome.axons.size(); ++i) {
     const AxonGenes& genes = genome.axons[i];
-    NeuralAxon axon = buildAxon(genes, genes.srcLocusId, genes.dstLocusId);
+    const SkeletonNode* srcCell = organism.findNode(genes.srcLocusId);
+    NeuralAxon axon = buildAxon(genes, genes.srcLocusId, genes.dstLocusId,
+                                srcCell != nullptr ? socketCount(*srcCell) : 0);
     AxonGrowthResult r = i < growth.size() ? growth[i] : AxonGrowthResult{};
     if (!r.grown) {
       // Not laid out (no bone path to the first cell): an unended gene stays open at its reach,
@@ -291,13 +350,40 @@ Organism assembleOrganismFromGenome(const Genome& genome, std::uint32_t id, floa
 Organism spawnOrganismFromGenome(const Genome& genome, std::uint32_t id, float wx, float wz,
                                  float wy, std::size_t storageBytes, std::uint64_t createdAtTick,
                                  float heading, float entropyRate) {
+  // D177, D187 (2026-12-04): a genome with a program is built by it, as if born by the child's path
+  // (D117: its structure booked as endowment as it is built, BuildMachine::endowAsIfBorn), from its
+  // genes held to 6 decimals (D121). A genome with none keeps the old factory below.
+  // A program that does not give birth gives no body (no cells; D187).
+  if (!genome.program.empty()) {
+    Genome held = genome;
+    holdGeneDecimals(held);
+    Organism organism;
+    if (!assembleByProgram(held, id, wx, wz, wy, 0, createdAtTick, heading, true, entropyRate,
+                           organism)) {
+      return organism;
+    }
+    {
+      applyOrganismGenes(organism, held.organism);
+      holdBodyGeneDecimals(organism);
+      held.lineage.parentPlanId = genome.lineage.planId;
+      held.lineage.planId = 0;
+      const auto plan = std::make_shared<const Genome>(std::move(held));  // D53, D123, D129
+      for (SkeletonNode& node : organism.nodes) {
+        node.plan = plan;
+      }
+      endowCampNodes(organism, storageBytes);
+      stem::switchOnAtSpawn(organism);  // spawned, not built (D120)
+      return organism;
+    }
+  }
   Organism organism =
       assembleOrganismFromGenome(genome, id, wx, wz, wy, 0, createdAtTick, heading);
   // The factory re-derives every bone from its build-plan records (one mean bone per recorded
   // pair, the other bones composed along them): for gen-0 that seats the spawn jitter, for a
   // loaded genome it would replace each axon's own bone genes (and its seated sockets) with
   // pair means and float re-compositions. Here the bones are genes, as on a born child (buildAxon):
-  // every axon that grew to its planned target carries its gene's bone and sockets again. A loose
+  // every axon that grew to its planned target carries its gene's length and sockets again, and
+  // runs along its source socket (D185). A loose
   // axon or a bond to another cell keeps what it grew (D99).
   if (organism.neuralAxons.size() == genome.axons.size()) {
     for (std::size_t i = 0; i < genome.axons.size(); ++i) {
@@ -308,10 +394,41 @@ Organism spawnOrganismFromGenome(const Genome& genome, std::uint32_t id, float w
         continue;
       }
       axon.boneRestLength = genes.boneRestLength;
-      axon.boneAngle = genes.boneAngle;
       axon.boneMuscle = genes.boneMuscle;
       axon.srcSocket = genes.srcSocket;
       axon.dstSocket = genes.dstSocket;
+      // D185: along its source socket (radialBoneTurn).
+      const SkeletonNode* src = organism.findNode(axon.srcNodeId);
+      axon.boneAngle =
+          radialBoneTurn(axon.srcSocket, src != nullptr ? socketCount(*src) : 0);
+    }
+  }
+  // D185 (2026-12-04): its cells where the genome places them (plannedLayout: its build tree, each
+  // cell radially out of its parent's socket, as GROW places it), the root (its mouth, else its
+  // computer) at (wx, wz), turned to `heading`; the spawn pose keeps that pose
+  // (initializeArticulatedSpawnPose: it carries a plan and its cells are spread). Until D185 every
+  // cell sat at (wx, wz) until the spawn pose laid the body out along its bones' spanning tree,
+  // whose directions now are their sockets'.
+  {
+    std::uint32_t rootId = organism.computerNodeId;
+    for (const StemLocusSpec& locus : genome.morphology.loci) {
+      if (locus.type == NeuronType::Mouth) {
+        rootId = locus.nodeId;
+        break;
+      }
+    }
+    Organism lay;
+    if (rootId != 0 && plannedLayout(genome, rootId, lay)) {
+      const float c = std::cos(organism.linkFrameYaw);
+      const float sn = std::sin(organism.linkFrameYaw);
+      for (SkeletonNode& node : organism.nodes) {
+        const SkeletonNode* at = lay.findNode(node.id);
+        if (at == nullptr) {
+          continue;
+        }
+        node.worldX = wx + at->worldX * c + at->worldZ * sn;
+        node.worldZ = wz + at->worldZ * c - at->worldX * sn;
+      }
     }
   }
   applyOrganismGenes(organism, genome.organism);
@@ -334,6 +451,129 @@ Organism spawnOrganismFromGenome(const Genome& genome, std::uint32_t id, float w
   // Spawned, not built: the body starts switched on (D120; no draws).
   stem::switchOnAtSpawn(organism);
   return organism;
+}
+
+bool rejitterProgramBody(Organism& organism) {
+  const Genome* carried = nullptr;
+  for (const SkeletonNode& node : organism.nodes) {
+    if (node.plan != nullptr && !node.plan->program.empty()) {
+      carried = node.plan.get();
+      break;
+    }
+  }
+  if (carried == nullptr) {
+    return false;
+  }
+  const std::vector<ProgramGrowth> growths = programGrowths(*carried);
+  if (growths.empty()) {
+    return false;
+  }
+  const SkeletonNode* first = organism.findNode(growths.front().locusId);
+  if (first == nullptr) {
+    return false;
+  }
+  const float x = first->worldX;
+  const float z = first->worldZ;
+  const float y = first->worldY;
+  const auto onPair = [](const AxonGenes& a, std::uint32_t p, std::uint32_t q) {
+    return (a.srcLocusId == p && a.dstLocusId == q) || (a.srcLocusId == q && a.dstLocusId == p);
+  };
+  Genome plan = *carried;
+  std::vector<std::pair<std::uint32_t, std::uint32_t>> tree;
+  for (const StemChainRecord& record : organism.stemAssembly.chains) {
+    tree.emplace_back(record.parentNodeId, record.childNodeId);
+    for (AxonGenes& a : plan.axons) {
+      if (onPair(a, record.parentNodeId, record.childNodeId)) {
+        a.boneRestLength = record.restLength;
+      }
+    }
+  }
+  holdGeneDecimals(plan);
+  // Measured on the body built at the origin, facing north: the distances (genes) are then the
+  // plan's alone, not the spawn site's or heading's (float rounding of world positions).
+  Organism built = assembleOrganismFromGenome(plan, organism.id, 0.0f, 0.0f, 0.0f, 0,
+                                              organism.createdAtTick, 0.0f);
+  if (built.nodes.empty()) {
+    return false;
+  }
+  // Every other bonded pair: the distance its cells are placed at.
+  for (AxonGenes& a : plan.axons) {
+    const bool onTree = std::any_of(tree.begin(), tree.end(), [&](const auto& e) {
+      return onPair(a, e.first, e.second);
+    });
+    const SkeletonNode* s = built.findNode(a.srcLocusId);
+    const SkeletonNode* d = built.findNode(a.dstLocusId);
+    if (onTree || a.dstLocusId == 0 || a.srcLocusId == a.dstLocusId || s == nullptr ||
+        d == nullptr) {
+      continue;
+    }
+    a.boneRestLength = geneDecimal(std::hypot(d->worldX - s->worldX, d->worldZ - s->worldZ));
+  }
+  built = assembleOrganismFromGenome(plan, organism.id, x, z, y, 0, organism.createdAtTick,
+                                     organism.linkFrameYaw);
+  if (built.nodes.empty()) {
+    return false;
+  }
+  for (SkeletonNode& node : organism.nodes) {
+    const SkeletonNode* b = built.findNode(node.id);
+    if (b == nullptr) {
+      continue;
+    }
+    node.worldX = b->worldX;
+    node.worldZ = b->worldZ;
+    node.worldY = b->worldY;
+    node.socketFrameTurn = b->socketFrameTurn;
+    node.socketHand = b->socketHand;
+  }
+  organism.neuralAxons = built.neuralAxons;
+  organism.ensureUniqueAxonIds();
+  organism.kinematicsSkeletonScratchValid_ = false;
+  return true;
+}
+
+bool endowProgramBodyAsIfBorn(Organism& organism, float entropyRate) {
+  std::shared_ptr<const Genome> plan;
+  for (const SkeletonNode& node : organism.nodes) {
+    if (node.plan != nullptr && !node.plan->program.empty()) {
+      plan = node.plan;
+      break;
+    }
+  }
+  if (plan == nullptr) {
+    return false;
+  }
+  Organism scratch;
+  scratch.id = organism.id;
+  scratch.createdAtTick = organism.createdAtTick;
+  scratch.heading = organism.linkFrameYaw;
+  scratch.linkFrameYaw = organism.linkFrameYaw;
+  scratch.handedness = plan->organism.handedness;
+  scratch.fruiting = plan->fruiting;
+  const build::AsIfBornBuild run =
+      build::buildAsIfBorn(scratch, *plan, 0.0f, 0.0f, 0.0f, true, entropyRate);
+  if (!run.built || scratch.nodes.size() != organism.nodes.size() ||
+      scratch.neuralAxons.size() != organism.neuralAxons.size()) {
+    return false;
+  }
+  for (const SkeletonNode& node : organism.nodes) {
+    if (scratch.findNode(node.id) == nullptr) {
+      return false;
+    }
+  }
+  for (std::size_t i = 0; i < organism.neuralAxons.size(); ++i) {
+    if (scratch.neuralAxons[i].srcNodeId != organism.neuralAxons[i].srcNodeId ||
+        scratch.neuralAxons[i].dstNodeId != organism.neuralAxons[i].dstNodeId) {
+      return false;
+    }
+  }
+  for (SkeletonNode& node : organism.nodes) {
+    stem::bookCellStructure(node, scratch.findNode(node.id)->structuralMass);
+  }
+  for (std::size_t i = 0; i < organism.neuralAxons.size(); ++i) {
+    organism.neuralAxons[i].structuralMass += scratch.neuralAxons[i].structuralMass;
+  }
+  organism.ledgerEndowment += scratch.ledgerEndowment;
+  return true;
 }
 
 StemAssemblyPlan extractStemAssemblyPlan(const Organism& organism) {

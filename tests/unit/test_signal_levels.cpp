@@ -530,10 +530,32 @@ TEST_CASE("signals 6: gen-0 register behaviour is unchanged by the rescale: on t
   (void)oldHungryWidth;
   (void)oldFullWidth;
   (void)fixture;
+  // D177 (2026-12-04): the file's computer counts from M (the kite program grows it off M), not
+  // from A (the old builder's guess, which the old file and `oldHungryDrive` were written in): the
+  // hungry valves are open exactly on its three junctions, wherever its count puts them. Was:
+  // compared socket by socket with oldHungryDrive (open on sockets 0, 1, 2 of the A-facing count).
+  (void)oldHungryDrive;
+  // D181 (2026-12-04): the file's recipes hold the gestation values (every junction at 63); the
+  // seed drives are the adult values its program's SETs lay in before BIRTH (programBirthValues).
+  // Was: read off the recipe.
+  const std::vector<evolab::ProgramCellValues> born = evolab::programBirthValues(genome);
+  const evolab::ProgramCellValues* adultC = nullptr;
+  for (const evolab::ProgramCellValues& v : born) {
+    if (v.locusId == evolab::kCampComputerId) adultC = &v;
+  }
+  REQUIRE(adultC != nullptr);
+  REQUIRE(adultC->drives.size() == 2u);
   for (std::size_t s = 0; s < 8; ++s) {
-    const int seedLevel = evolab::valveLevel(oldHungryDrive[s] > 0.0f ? 1.0f : 0.0f);
-    CHECK(std::abs(static_cast<int>(reg.templates[0].drive[s]) - seedLevel) <= 1);
-    CHECK(reg.templates[1].drive[s] <= 1);
+    const int seedLevel =
+        evolab::valveLevel(c->socketTypes[s] == evolab::SocketType::Junction ? 1.0f : 0.0f);
+    CHECK(std::abs(static_cast<int>(adultC->drives[0][s]) - seedLevel) <= 1);
+    CHECK(adultC->drives[1][s] <= 1);
+    // The recipe: the gestation values (D155's seed): junctions at full, the rest the adult's.
+    const bool junction = c->socketTypes[s] == evolab::SocketType::Junction;
+    for (std::size_t t = 0; t < 2; ++t) {
+      CHECK(static_cast<int>(reg.templates[t].drive[s]) ==
+            (junction ? 63 : static_cast<int>(adultC->drives[t][s])));
+    }
   }
   std::cout << "[signals 6] computer patterns (own, s0..s7): hungry";
   for (std::size_t k = 0; k < 9; ++k) {
