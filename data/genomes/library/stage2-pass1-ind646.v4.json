@@ -1,6 +1,6 @@
 {
-  "format": "evolab.genome/4",
-  "note": "stage-2 search front, generation 16, individual 646: eaten_share 0, approach 0.14723962, life2 0.999540518 Converted to evolab.genome/4 from the /3 file stage2-pass1-ind646.json (kept) by evo-lab --convert-genome (D173, D183): cells re-expressed in the growth tree's frames, every socket and bone where it was. Program: the general conversion rule (D183; no program is written in C++): each locus grown off the locus it grew from in build order, each GROW naming its joining axon's recipe; one WIRE per other axon gene naming its own recipe (D179); then the launch loop on the first cell (IF BIT fill, AND RX fill on each of its sockets that holds an inbound axon, JMP? born, JMP wait, LABEL born), then the adult values laid in (D181: each cell in build order, one SET drive[t,@+k] per valve whose adult level differs from its gestation level), then BIRTH. The recipes hold the gestation values (D155's seed: every child cell drives all its junctions at full, level 63, in every template; every other value the adult's). The launch loop and the setters are SEEDS (made-up starting values, D68-style), for evolution to change.",
+  "format": "evolab.genome/6",
+  "note": "stage-2 search front, generation 16, individual 646: eaten_share 0, approach 0.14723962, life2 0.999540518 Converted to evolab.genome/6 from the /3 file stage2-pass1-ind646.json (kept) by evo-lab --convert-genome (D173, D183): cells re-expressed in the growth tree's frames, every socket and bone where it was. Program: the general conversion rule (D183; no program is written in C++): each locus grown off the locus it grew from in build order, each GROW naming its joining axon's recipe; one WIRE per other axon gene naming its own recipe (D179); then the launch loop on the first cell (IF BIT fill, AND RX fill on each of its sockets that holds an inbound axon, JMP? born, JMP wait, LABEL born), then the adult values laid in (D181: each cell in build order, one SET drive[t,@+k] per valve whose adult level differs from its gestation level, then SET threshold[fill] where its adult fill threshold differs from its gestation one, D191, then SET ceiling where its adult store ceiling differs from its gestation one, D194), then BIRTH. The recipes hold the gestation values (D195's valve seed: only the mouth pushes, its junctions at full, level 63, in every template, the actuator's, perceptor's and computer's near zero, an eighth of full, level 8, so they keep what arrives; D196's: every child cell's bud-site, vent and flagellum valves 0 in every template, no budding, venting or swimming in the womb; D191's seed: every child cell's fill threshold lenient, level 16, a quarter of the scale, so the launch loop reads full on a store a placenta can afford; D194's and D195's: every cell's store ceiling its starting store, at least 1 (the mouth's at least one axon channel, 64), so a child cell is born full, the adult ceiling today's capacity (the mouth's its old symmorphosis at its axon genes' feed weights); every other value the adult's). The launch loop and the setters are SEEDS (made-up starting values, D68-style), for evolution to change. D195: the mouth's adult SET ceiling seeded at 62 bytes, what the old moving (symmorphosis) ceiling held on the fed adult: the rounded mean of the mouth's legacy capacity over the ticks it lived in a fed life-1 run (stage 1, room 42, entropy rate 0.03, 5400 ticks) of the body built as if born, measured on the build before D195 and passed in (evo-lab --convert-genome --mouth-ceiling). A seed, heritable and searchable.",
   "recipes": {
     "cells": [
       {
@@ -20,7 +20,8 @@
           "biteBytes": 17.323595,
           "cellGraceGene": 3.471179,
           "selfWeight": -0.114771,
-          "senseThresholds": [30, 44, 28, 32, 32],
+          "senseThresholds": [16, 44, 28, 32, 32],
+          "storeCeiling": 64.000000,
           "energyRegister": [
             {"pattern": [59, 0, 0, 0, 55, 62, 63, 0, 0], "care": [63, 0, 0, 0, 31, 63, 63, 0, 0], "drive": [0, 0, 0, 63, 63, 63, 0, 0], "emission": [1.086727, 16.330606, 1.000023]}
           ]
@@ -43,9 +44,10 @@
           "biteBytes": 32.546658,
           "cellGraceGene": 3.520193,
           "selfWeight": 0.115521,
-          "senseThresholds": [38, 34, 33, 32, 32],
+          "senseThresholds": [16, 34, 33, 32, 32],
+          "storeCeiling": 15.000000,
           "energyRegister": [
-            {"pattern": [63, 63, 59, 0, 0, 0, 0, 0, 47], "care": [31, 63, 63, 0, 0, 0, 0, 0, 31], "drive": [63, 63, 0, 2, 1, 2, 4, 63], "emission": [1.008338, 1.085323, 4.293078]}
+            {"pattern": [63, 63, 59, 0, 0, 0, 0, 0, 47], "care": [31, 63, 63, 0, 0, 0, 0, 0, 31], "drive": [8, 8, 0, 0, 0, 0, 0, 8], "emission": [1.008338, 1.085323, 4.293078]}
           ]
         }
       },
@@ -66,9 +68,10 @@
           "biteBytes": 32.375767,
           "cellGraceGene": 3.197064,
           "selfWeight": -0.149137,
-          "senseThresholds": [27, 33, 37, 32, 33],
+          "senseThresholds": [16, 33, 37, 32, 33],
+          "storeCeiling": 15.000000,
           "energyRegister": [
-            {"pattern": [55, 63, 62, 55, 0, 0, 0, 0, 0], "care": [47, 61, 31, 61, 0, 0, 0, 0, 0], "drive": [63, 63, 63, 0, 0, 0, 0, 0], "emission": [1.970036, 1.736188, 28.930676]}
+            {"pattern": [55, 63, 62, 55, 0, 0, 0, 0, 0], "care": [47, 61, 31, 61, 0, 0, 0, 0, 0], "drive": [8, 8, 8, 0, 0, 0, 0, 0], "emission": [1.970036, 1.736188, 28.930676]}
           ]
         }
       },
@@ -89,10 +92,11 @@
           "biteBytes": 32.461166,
           "cellGraceGene": 3.915836,
           "selfWeight": 0.137221,
-          "senseThresholds": [21, 32, 26, 32, 32],
+          "senseThresholds": [16, 32, 26, 32, 32],
+          "storeCeiling": 172738.000000,
           "energyRegister": [
-            {"pattern": [63, 0, 0, 0, 0, 0, 0, 4, 32], "care": [63, 31, 0, 0, 0, 0, 0, 59, 63], "drive": [63, 0, 0, 0, 0, 0, 63, 63], "emission": [17.675245, 1.808107, 13.963602]},
-            {"pattern": [63, 61, 0, 0, 0, 0, 0, 63, 55], "care": [63, 63, 0, 0, 0, 0, 0, 63, 63], "drive": [63, 2, 7, 0, 3, 0, 63, 63], "emission": [34.005363, 14.716483, 3.397243]}
+            {"pattern": [63, 0, 0, 0, 0, 0, 0, 4, 32], "care": [63, 31, 0, 0, 0, 0, 0, 59, 63], "drive": [8, 0, 0, 0, 0, 0, 8, 8], "emission": [17.675245, 1.808107, 13.963602]},
+            {"pattern": [63, 61, 0, 0, 0, 0, 0, 63, 55], "care": [63, 63, 0, 0, 0, 0, 0, 63, 63], "drive": [8, 0, 0, 0, 0, 0, 8, 8], "emission": [34.005363, 14.716483, 3.397243]}
           ]
         }
       }
@@ -412,24 +416,42 @@
     "SET drive[0,@] 52.000000 ; 45",
     "SET drive[0,@+1] 18.000000 ; 46",
     "SET drive[0,@+2] 20.000000 ; 47",
-    "PTR 1 ; 48",
-    "TO ; 49",
-    "SET drive[0,@] 2.000000 ; 50",
-    "SET drive[0,@-1] 7.000000 ; 51",
-    "BACK ; 52",
-    "PTR 1 ; 53",
-    "TO ; 54",
-    "SET drive[0,@] 1.000000 ; 55",
-    "SET drive[0,@+1] 57.000000 ; 56",
-    "SET drive[0,@+2] 9.000000 ; 57",
-    "BACK ; 58",
-    "PTR -2 ; 59",
-    "TO ; 60",
-    "SET drive[0,@-1] 56.000000 ; 61",
-    "SET drive[1,@] 0.000000 ; 62",
-    "SET drive[1,@-2] 0.000000 ; 63",
-    "SET drive[1,@-1] 5.000000 ; 64",
-    "BIRTH ; 65"
+    "SET threshold[fill] 30.000000 ; 48",
+    "SET ceiling 62.000000 ; 49",
+    "PTR 1 ; 50",
+    "TO ; 51",
+    "SET drive[0,@] 2.000000 ; 52",
+    "SET drive[0,@+1] 63.000000 ; 53",
+    "SET drive[0,@+3] 2.000000 ; 54",
+    "SET drive[0,@+4] 1.000000 ; 55",
+    "SET drive[0,@-3] 2.000000 ; 56",
+    "SET drive[0,@-2] 4.000000 ; 57",
+    "SET drive[0,@-1] 7.000000 ; 58",
+    "SET threshold[fill] 38.000000 ; 59",
+    "SET ceiling 32.000000 ; 60",
+    "BACK ; 61",
+    "PTR 1 ; 62",
+    "TO ; 63",
+    "SET drive[0,@] 1.000000 ; 64",
+    "SET drive[0,@+1] 57.000000 ; 65",
+    "SET drive[0,@+2] 9.000000 ; 66",
+    "SET threshold[fill] 27.000000 ; 67",
+    "SET ceiling 32.000000 ; 68",
+    "BACK ; 69",
+    "PTR -2 ; 70",
+    "TO ; 71",
+    "SET drive[0,@] 63.000000 ; 72",
+    "SET drive[0,@-2] 63.000000 ; 73",
+    "SET drive[0,@-1] 56.000000 ; 74",
+    "SET drive[1,@] 0.000000 ; 75",
+    "SET drive[1,@+1] 2.000000 ; 76",
+    "SET drive[1,@+2] 7.000000 ; 77",
+    "SET drive[1,@+4] 3.000000 ; 78",
+    "SET drive[1,@-2] 0.000000 ; 79",
+    "SET drive[1,@-1] 5.000000 ; 80",
+    "SET threshold[fill] 21.000000 ; 81",
+    "SET ceiling 347813.000000 ; 82",
+    "BIRTH ; 83"
   ],
   "organism": {
     "peripheralStoreCapFactor": 0.874928,
@@ -487,6 +509,7 @@
           "cellGraceGene": 3.000000,
           "selfWeight": 0.000000,
           "senseThresholds": [32, 32, 32, 32, 32],
+          "storeCeiling": 0.000000,
           "energyRegister": [
             {"pattern": [63, 0, 0, 0, 0, 0, 0, 0, 0], "care": [63, 63, 63, 63, 63, 63, 63, 63, 63], "drive": [0, 0, 0, 0, 63, 0, 0, 0], "emission": [1.000000, 1.000000, 1.000000]},
             {"pattern": [63, 63, 63, 63, 63, 63, 63, 63, 63], "care": [63, 63, 63, 63, 63, 63, 63, 63, 63], "drive": [0, 0, 0, 0, 0, 0, 0, 0], "emission": [1.000000, 1.000000, 1.000000]}

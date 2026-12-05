@@ -46,10 +46,13 @@ struct CliArgs {
   std::string genomePath;
   std::string saveGenomesDir;
   std::string saveGen0GenomePath;
-  // --convert-genome IN OUT (D183): migrate a legacy /2 or /3 genome file to /4 by the general
+  // --convert-genome IN OUT (D183): migrate a legacy /2, /3, /4 or /5 genome file to /6 by the general
   // conversion rule (convertGenomeFile, sim/GenomeIO.hpp) and exit.
   std::string convertGenomeIn;
   std::string convertGenomeOut;
+  // --mouth-ceiling N (D195): with --convert-genome, seed the mouth's adult SET ceiling at N bytes
+  // (a measured value, setAdultMouthCeiling); 0: the conversion's own seed.
+  std::uint32_t mouthCeiling = 0;
 };
 
 SimConfig simConfigFromCli(const CliArgs& args);

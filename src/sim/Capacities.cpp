@@ -288,32 +288,55 @@ void drift(Organism& organism, const BarrenWorld& world, float cellSize, float h
 
 // --- Store ----------------------------------------------------------------------------------
 
+std::size_t legacyStoreCeiling(NeuronType kind, float peripheralStoreCapFactor,
+                               float hubStoreCapFactor) {
+  if (kind == NeuronType::Computer) {
+    return std::max<std::size_t>(
+        kStemCellBasalCostPerTick,
+        static_cast<std::size_t>(std::lround(static_cast<float>(kComputerHubStoreMaxBytes) *
+                                             hubStoreCapFactor)));
+  }
+  return std::max<std::size_t>(
+      kMouthConveyReserveBytes,
+      static_cast<std::size_t>(std::lround(static_cast<float>(kNeuronStoreMaxBytes) *
+                                           peripheralStoreCapFactor)));
+}
+
+bool hasOwnStoreCeiling(NeuronType kind) {
+  // D194: the computer, actuator and perceptor; D195 (Paul 2026-12-05): the mouth too.
+  return kind == NeuronType::Computer || kind == NeuronType::Actuator ||
+         kind == NeuronType::Perceptor || kind == NeuronType::Mouth;
+}
+
+std::size_t legacyMouthCeiling(const Organism& organism, const SkeletonNode& mouth) {
+  // The mouth's capacity before D195, symmorphosis (Weibel, Taylor & Hoppeler 1991): as much as
+  // its live outbound axons drain in one tick by their learned feed weight, never smaller than an
+  // ordinary peripheral (the legacy peripheral rule).
+  const std::size_t peripheral = legacyStoreCeiling(
+      NeuronType::Mouth, organism.peripheralStoreCapFactor, organism.hubStoreCapFactor);
+  return std::max(peripheral, stem::outboundDrainCapacity(organism, mouth));
+}
+
 std::size_t storeCapacity(const Organism& organism, const SkeletonNode& node) {
   switch (node.neuron) {
-    case NeuronType::Computer:
-      return std::max<std::size_t>(
-          kStemCellBasalCostPerTick,
-          static_cast<std::size_t>(std::lround(static_cast<float>(kComputerHubStoreMaxBytes) *
-                                               organism.hubStoreCapFactor)));
     case NeuronType::None:
       // An undifferentiated stem cell's own capacity: the placenta's is a gene of the bud's
       // genome (D33); any other stem cell keeps the default kStemCellStorageMaxBytes.
       return std::max<std::size_t>(kStemCellBasalCostPerTick, node.stemStoreCapacity);
-    case NeuronType::Mouth: {
-      // Symmorphosis (Weibel, Taylor & Hoppeler 1991): intake is matched to what the mouth can
-      // pass on. The mouth holds (and so can bite) as much as its live outbound axons can drain
-      // in one tick, by their learned feed weight. Never smaller than an ordinary peripheral.
-      const std::size_t peripheral = std::max<std::size_t>(
-          kMouthConveyReserveBytes,
-          static_cast<std::size_t>(std::lround(static_cast<float>(kNeuronStoreMaxBytes) *
-                                               organism.peripheralStoreCapFactor)));
-      return std::max(peripheral, stem::outboundDrainCapacity(organism, node));
-    }
     default:
-      return std::max<std::size_t>(
-          kMouthConveyReserveBytes,
-          static_cast<std::size_t>(std::lround(static_cast<float>(kNeuronStoreMaxBytes) *
-                                               organism.peripheralStoreCapFactor)));
+      // D194, D195 (Paul 2026-12-05): every cell (the computer, actuator, perceptor and mouth)
+      // holds up to its own store ceiling, a recipe gene carried as cell state (the gestation
+      // value while a child is built, the adult value after the program's SET ceiling). A cell
+      // with none (0: no recipe ceiling built it, a hand-built body) keeps its legacy rule: the
+      // mouth symmorphosis (legacyMouthCeiling), the others the organism's cap factors.
+      if (node.storeCeiling > 0) {
+        return node.storeCeiling;
+      }
+      if (node.neuron == NeuronType::Mouth) {
+        return legacyMouthCeiling(organism, node);
+      }
+      return legacyStoreCeiling(node.neuron, organism.peripheralStoreCapFactor,
+                                organism.hubStoreCapFactor);
   }
 }
 

@@ -236,7 +236,7 @@ int writeGen0Genome(const CliArgs& args) {
 
 int convertGenome(const CliArgs& args) {
   std::string error;
-  if (!convertGenomeFile(args.convertGenomeIn, args.convertGenomeOut, &error)) {
+  if (!convertGenomeFile(args.convertGenomeIn, args.convertGenomeOut, &error, args.mouthCeiling)) {
     std::cerr << "genome conversion failed: " << error << '\n';
     return 1;
   }

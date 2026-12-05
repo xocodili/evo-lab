@@ -1,5 +1,5 @@
 {
-  "format": "evolab.genome/4",
+  "format": "evolab.genome/6",
   "note": "The gen-0 kite (D79) as seedCamperAt spawns it with spawn seed 42 (its seeds and spawn jitter drawn on that stream). Sockets, bone angles and cone directions are in each cell's local frame (D98). Regenerate: evo-lab --save-gen0-genome <path> --seed 42.",
   "recipes": {
     "cells": [
@@ -20,7 +20,8 @@
           "biteBytes": 32.490910,
           "cellGraceGene": 2.988998,
           "selfWeight": 0.000000,
-          "senseThresholds": [32, 32, 32, 32, 32],
+          "senseThresholds": [16, 32, 32, 32, 32],
+          "storeCeiling": 64.000000,
           "energyRegister": [
             {"pattern": [63, 0, 0, 0, 63, 63, 63, 0, 0], "care": [63, 0, 0, 0, 63, 63, 63, 0, 0], "drive": [0, 0, 0, 63, 63, 63, 0, 0], "emission": [1.000000, 1.000000, 1.000000]}
           ]
@@ -43,9 +44,10 @@
           "biteBytes": 32.546658,
           "cellGraceGene": 2.970442,
           "selfWeight": 0.000000,
-          "senseThresholds": [32, 32, 32, 32, 32],
+          "senseThresholds": [16, 32, 32, 32, 32],
+          "storeCeiling": 15.000000,
           "energyRegister": [
-            {"pattern": [63, 63, 63, 0, 0, 0, 0, 0, 63], "care": [63, 63, 63, 0, 0, 0, 0, 0, 63], "drive": [63, 63, 0, 4, 4, 4, 0, 63], "emission": [1.000000, 1.000000, 1.000000]}
+            {"pattern": [63, 63, 63, 0, 0, 0, 0, 0, 63], "care": [63, 63, 63, 0, 0, 0, 0, 0, 63], "drive": [8, 8, 0, 0, 0, 0, 0, 8], "emission": [1.000000, 1.000000, 1.000000]}
           ]
         }
       },
@@ -66,9 +68,10 @@
           "biteBytes": 32.375767,
           "cellGraceGene": 3.066546,
           "selfWeight": 0.000000,
-          "senseThresholds": [32, 32, 32, 32, 32],
+          "senseThresholds": [16, 32, 32, 32, 32],
+          "storeCeiling": 15.000000,
           "energyRegister": [
-            {"pattern": [63, 63, 63, 63, 0, 0, 0, 0, 0], "care": [63, 63, 63, 63, 0, 0, 0, 0, 0], "drive": [63, 63, 63, 0, 0, 0, 0, 0], "emission": [1.000000, 1.000000, 1.000000]}
+            {"pattern": [63, 63, 63, 63, 0, 0, 0, 0, 0], "care": [63, 63, 63, 63, 0, 0, 0, 0, 0], "drive": [8, 8, 8, 0, 0, 0, 0, 0], "emission": [1.000000, 1.000000, 1.000000]}
           ]
         }
       },
@@ -89,10 +92,11 @@
           "biteBytes": 32.461166,
           "cellGraceGene": 2.916055,
           "selfWeight": 0.000000,
-          "senseThresholds": [32, 32, 32, 32, 32],
+          "senseThresholds": [16, 32, 32, 32, 32],
+          "storeCeiling": 172738.000000,
           "energyRegister": [
-            {"pattern": [63, 0, 0, 0, 0, 0, 0, 0, 0], "care": [63, 63, 0, 0, 0, 0, 0, 63, 63], "drive": [63, 0, 0, 0, 0, 0, 63, 63], "emission": [1.000000, 1.000000, 1.000000]},
-            {"pattern": [63, 63, 0, 0, 0, 0, 0, 63, 63], "care": [63, 63, 0, 0, 0, 0, 0, 63, 63], "drive": [63, 0, 0, 0, 0, 0, 63, 63], "emission": [1.000000, 1.000000, 1.000000]}
+            {"pattern": [63, 0, 0, 0, 0, 0, 0, 0, 0], "care": [63, 63, 0, 0, 0, 0, 0, 63, 63], "drive": [8, 0, 0, 0, 0, 0, 8, 8], "emission": [1.000000, 1.000000, 1.000000]},
+            {"pattern": [63, 63, 0, 0, 0, 0, 0, 63, 63], "care": [63, 63, 0, 0, 0, 0, 0, 63, 63], "drive": [8, 0, 0, 0, 0, 0, 8, 8], "emission": [1.000000, 1.000000, 1.000000]}
           ]
         }
       }
@@ -412,22 +416,38 @@
     "SET drive[0,@] 42.000000 ; 45",
     "SET drive[0,@+1] 11.000000 ; 46",
     "SET drive[0,@+2] 11.000000 ; 47",
-    "PTR 1 ; 48",
-    "TO ; 49",
-    "SET drive[0,@] 0.000000 ; 50",
-    "SET drive[0,@-1] 0.000000 ; 51",
-    "BACK ; 52",
-    "PTR 1 ; 53",
-    "TO ; 54",
-    "SET drive[0,@] 0.000000 ; 55",
-    "SET drive[0,@+2] 0.000000 ; 56",
-    "BACK ; 57",
-    "PTR -2 ; 58",
-    "TO ; 59",
-    "SET drive[1,@] 0.000000 ; 60",
-    "SET drive[1,@-2] 0.000000 ; 61",
-    "SET drive[1,@-1] 0.000000 ; 62",
-    "BIRTH ; 63"
+    "SET threshold[fill] 32.000000 ; 48",
+    "SET ceiling 61.000000 ; 49",
+    "PTR 1 ; 50",
+    "TO ; 51",
+    "SET drive[0,@] 0.000000 ; 52",
+    "SET drive[0,@+1] 63.000000 ; 53",
+    "SET drive[0,@+3] 4.000000 ; 54",
+    "SET drive[0,@+4] 4.000000 ; 55",
+    "SET drive[0,@-3] 4.000000 ; 56",
+    "SET drive[0,@-1] 0.000000 ; 57",
+    "SET threshold[fill] 32.000000 ; 58",
+    "SET ceiling 32.000000 ; 59",
+    "BACK ; 60",
+    "PTR 1 ; 61",
+    "TO ; 62",
+    "SET drive[0,@] 0.000000 ; 63",
+    "SET drive[0,@+1] 63.000000 ; 64",
+    "SET drive[0,@+2] 0.000000 ; 65",
+    "SET threshold[fill] 32.000000 ; 66",
+    "SET ceiling 32.000000 ; 67",
+    "BACK ; 68",
+    "PTR -2 ; 69",
+    "TO ; 70",
+    "SET drive[0,@] 63.000000 ; 71",
+    "SET drive[0,@-2] 63.000000 ; 72",
+    "SET drive[0,@-1] 63.000000 ; 73",
+    "SET drive[1,@] 0.000000 ; 74",
+    "SET drive[1,@-2] 0.000000 ; 75",
+    "SET drive[1,@-1] 0.000000 ; 76",
+    "SET threshold[fill] 32.000000 ; 77",
+    "SET ceiling 349650.000000 ; 78",
+    "BIRTH ; 79"
   ],
   "organism": {
     "peripheralStoreCapFactor": 0.975409,
@@ -485,6 +505,7 @@
           "cellGraceGene": 3.000000,
           "selfWeight": 0.000000,
           "senseThresholds": [32, 32, 32, 32, 32],
+          "storeCeiling": 0.000000,
           "energyRegister": [
             {"pattern": [63, 0, 0, 0, 0, 0, 0, 0, 0], "care": [63, 63, 63, 63, 63, 63, 63, 63, 63], "drive": [0, 0, 0, 0, 63, 0, 0, 0], "emission": [1.000000, 1.000000, 1.000000]},
             {"pattern": [63, 63, 63, 63, 63, 63, 63, 63, 63], "care": [63, 63, 63, 63, 63, 63, 63, 63, 63], "drive": [0, 0, 0, 0, 0, 0, 0, 0], "emission": [1.000000, 1.000000, 1.000000]}

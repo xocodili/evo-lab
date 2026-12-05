@@ -187,6 +187,15 @@ CliArgs parseCliArgs(int argc, char** argv) {
       }
       args.convertGenomeIn = argv[++i];
       args.convertGenomeOut = argv[++i];
+    } else if (arg == "--mouth-ceiling") {
+      if (i + 1 >= argc) {
+        throw std::runtime_error("Missing value for --mouth-ceiling");
+      }
+      const long v = std::stol(argv[++i]);
+      if (v < 1) {
+        throw std::runtime_error("--mouth-ceiling must be at least 1");
+      }
+      args.mouthCeiling = static_cast<std::uint32_t>(v);
     } else if (arg == "--render-debug") {
       args.renderDebug = true;
     } else {
@@ -221,8 +230,14 @@ void printHelp() {
             << "  --genome PATH        Seed every organism from this genome file\n"
             << "  --save-genomes DIR   Headless: at the end, save every live organism's genome\n"
             << "  --save-gen0-genome P Write the gen-0 kite's genome (spawn seed --seed) and exit\n"
-            << "  --convert-genome IN OUT  Convert a legacy /2 or /3 genome file to /4 by the\n"
-            << "                       general rule (D183) and exit\n"
+            << "  --convert-genome IN OUT  Convert a legacy /2, /3, /4 or /5 genome file, or a /6\n"
+            << "                       file from before D196, to /6 (the general rule, D183; a\n"
+            << "                       /4, /5 or /6 file keeps its program and its adult values\n"
+            << "                       and gains the gestation seeds: store ceilings, the mouth's\n"
+            << "                       too, only the mouth pushing, no bud site, vent or flagellum\n"
+            << "                       driving; D194, D195, D196) and exit\n"
+            << "  --mouth-ceiling N    With --convert-genome: seed the mouth's adult SET ceiling\n"
+            << "                       at N bytes (a measured value, D195)\n"
             << "  --exit               Exit after headless run (for smoke tests)\n"
             << "  --version            Print version and exit\n"
             << "  --help               Show this help\n\n"

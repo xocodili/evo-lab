@@ -211,11 +211,15 @@ TEST_CASE("genome io 3: the reader is strict: every deviation is refused with it
     const char* errorHas;
   };
   const std::vector<Bad> bads = {
-      // D173 (2026-12-04): the format is evolab.genome/4 (was /3 since D165; /3 was refused as
-      // the "wrong format" /4 before).
-      {"wrong format", replaced(good, "evolab.genome/4", "evolab.genome/5"), "format"},
+      // D195 (2026-12-05): the format is evolab.genome/6 (was /5 since D194, /4 since D173, /3
+      // since D165); the "wrong format" is now /7 (was /6).
+      {"wrong format", replaced(good, "evolab.genome/6", "evolab.genome/7"), "format"},
       // Format 1 wrote valves as drives in [0, 1]; since D116 they are levels (format 2).
-      {"format 1", replaced(good, "evolab.genome/4", "evolab.genome/1"), "format"},
+      {"format 1", replaced(good, "evolab.genome/6", "evolab.genome/1"), "format"},
+      // D194: a store ceiling is a whole number of bytes, and a /5 cell must carry one.
+      {"a fractional ceiling", replaced(good, "\"storeCeiling\": 15.000000", "\"storeCeiling\": 15.500000"),
+       "whole number"},
+      {"no ceiling", replaced(good, "\"storeCeiling\"", "\"storeCeilingX\""), "storeCeiling"},
       // D165: a pattern bit field past 6 bits is refused; a /3 file without the thresholds too.
       {"a pattern past 63", replaced(good, "\"pattern\": [", "\"pattern\": [64, "),
        "out of range"},

@@ -173,6 +173,8 @@ void finishStage1(Stage1Evaluation& e) {
   e.progressWorstRoom = 0;
   e.homeostasisWorstRoom = 0;
   e.auditBadTicks = e.ledgerBadCellTicks = e.sacByteTicks = e.ticks = 0;
+  double progressSum = 0.0;
+  double progressWorst = 0.0;
   for (std::size_t k = 0; k < e.rooms.size(); ++k) {
     const Stage1Room& r = e.rooms[k];
     if (k == 0 || r.life1.score < e.life1) {
@@ -187,8 +189,12 @@ void finishStage1(Stage1Evaluation& e) {
       e.approach = r.behaviour.approach;
       e.approachWorstRoom = k;
     }
-    if (k == 0 || r.repro.progress.score < e.progress) {
-      e.progress = r.repro.progress.score;
+    // Stage 3 (Paul 2026-12-05, D197): the reproductive progress objective is the MEAN over rooms x
+    // rates, so a birth (or a child that lives longer) in some rooms counts even while others stall;
+    // progressWorstRoom still names the room with the lowest score (for the breakdown).
+    progressSum += r.repro.progress.score;
+    if (k == 0 || r.repro.progress.score < progressWorst) {
+      progressWorst = r.repro.progress.score;
       e.progressWorstRoom = k;
     }
     if (k == 0 || r.parent.score < e.homeostasis) {
@@ -204,6 +210,7 @@ void finishStage1(Stage1Evaluation& e) {
     e.sacByteTicks += r.sacByteTicks;
     e.ticks += r.ticks;
   }
+  e.progress = e.rooms.empty() ? 0.0 : progressSum / static_cast<double>(e.rooms.size());
 }
 
 Stage1Evaluation evaluateStage1(const Genome& genome, const Stage1Params& params,

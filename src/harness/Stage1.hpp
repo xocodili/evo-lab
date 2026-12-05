@@ -156,7 +156,7 @@ struct Stage1Evaluation {
   std::size_t eatenWorstRoom = 0;
   std::size_t approachWorstRoom = 0;
   // Stage 3 (D182): the reproductive progress score and the parent's homeostasis.
-  double progress = 0.0;     // the lowest progress score over rooms x rates
+  double progress = 0.0;     // the mean progress score over rooms x rates (D197)
   double homeostasis = 0.0;  // the lowest parent regulation score over rooms x rates
   std::size_t progressWorstRoom = 0;
   std::size_t homeostasisWorstRoom = 0;

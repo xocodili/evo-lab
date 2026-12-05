@@ -201,6 +201,8 @@ const std::vector<GeneSpec>& settableGenes() {
       {GeneKind::Length, "length[@]", 0.0f, -1.0f, false},
       {GeneKind::Drive, "drive[t,@]", 0.0f, static_cast<float>(kSignalLevelMax), true},
       {GeneKind::Threshold, "threshold[sense]", 0.0f, static_cast<float>(kSignalLevelMax), true},
+      // D194: the store ceiling in bytes: at least 1, no top (reflected at 1 only).
+      {GeneKind::Ceiling, "ceiling", 1.0f, -1.0f, true},
   };
   return genes;
 }
@@ -714,6 +716,7 @@ int BuildMachine::runAsIfBorn(std::uint64_t maxSteps) {
         put(t.drive.data(), t.drive.size() * sizeof(t.drive[0]));
       }
       put(node.senseThresholds.data(), node.senseThresholds.size());
+      put(&node.storeCeiling, sizeof node.storeCeiling);  // D194
     }
     return h;
   };
@@ -1144,6 +1147,9 @@ bool BuildMachine::readGene(const GenePath& g, float& value) const {
       value = static_cast<float>(cell->senseThresholds[senseThresholdSlot(g.index)]);
       return true;
     }
+    case GeneKind::Ceiling:  // D194: the cell's own store ceiling (bytes; 0: none)
+      value = static_cast<float>(cell->storeCeiling);
+      return true;
   }
   return false;
 }
@@ -1167,6 +1173,9 @@ bool BuildMachine::writeGene(const GenePath& g, float value) {
       return true;
     case GeneKind::Threshold:
       cell->senseThresholds[senseThresholdSlot(g.index)] = static_cast<std::uint8_t>(value);
+      return true;
+    case GeneKind::Ceiling:  // D194: the tank (D157) grows to it as bytes arrive; nothing moves
+      cell->storeCeiling = static_cast<std::uint32_t>(std::lround(value));
       return true;
   }
   return false;

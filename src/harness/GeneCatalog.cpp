@@ -2,6 +2,7 @@
 
 #include "harness/MiniJson.hpp"
 #include "sim/BuildProgram.hpp"
+#include "sim/Capacities.hpp"
 #include "sim/CellConstants.hpp"
 #include "sim/Chaos.hpp"
 #include "sim/GenomeIO.hpp"
@@ -75,6 +76,11 @@ const char* const kWhyPlacentaStore =
 const char* const kWhyChildStore =
     "the child cell's starting store, moved into it by its GROW from the placenta (D33, D151, "
     "D176): searched in stage 3 (reproduction)";
+const char* const kWhyCapFactor =
+    "D194: no longer sets the computer's, actuator's or perceptor's capacity (each cell's own "
+    "store ceiling does: its recipe's gestation ceiling and its program's adult SET ceiling, both "
+    "searched); read only by the legacy rule (a hand-built cell with no ceiling, the conversion "
+    "of a file written before ceilings, the gen-0 spawn's seed of its adult ceilings)";
 const char* const kWhyTumble =
     "locomotion with no energy flow in the clean room (the feed bag follows the mouth); a "
     "foraging (stage 3) gene";
@@ -106,6 +112,7 @@ struct CellContext {
   bool placenta = false;            // the fruiting factory's placenta cell (never expressed)
   std::set<std::size_t> inbound;    // sockets where a plan axon ends
   std::set<std::size_t> outbound;   // sockets where a plan axon starts
+  std::uint32_t adultCeiling = 0;   // D194: its store ceiling at BIRTH (programBirthValues)
 };
 
 struct Walker {
@@ -253,7 +260,7 @@ struct Walker {
 
   void walk(const std::string& p, LocusGenes& l, const CellContext& cell) {
     auto& [id, bias, taste, coneDir, coneHalf, coneRange, reg, types, start, bite, cellGrace,
-           self, thresholds] = l;
+           self, thresholds, ceiling] = l;
     const std::string cellFixed = cell.placenta && !budding() ? kWhyBudding : "";
     add(p + ".locusId", GeneKind::Index, CopyRule::Exact, std::to_string(id), false,
         kWhyStructure);
@@ -326,6 +333,33 @@ struct Walker {
                 " reading must reach to set that bit of its signal (D165)",
             CopyRule::Level);
     }
+    // D194: the gestation store ceiling (bytes, a whole number): searched in stage 3 on
+    // [1, 4 x the cell's adult ceiling] (Paul 2026-12-05), applied rounded.
+    {
+      const bool own = !cell.placenta && capacity::hasOwnStoreCeiling(cell.type);
+      const std::string fixed =
+          cell.placenta ? "inert on the placenta's cell (its capacity is "
+                          "fruiting.placenta.storeCapacity)"
+          : !own        ? "inert on this cell (D194, D195: only a computer, actuator, perceptor "
+                          "or mouth has a store ceiling of its own)"
+          : budding()   ? ""
+                        : "the gestation store ceiling (D194): read only while a child is built "
+                          "(budding blocked before stage 3); the body lives on its adult SET "
+                          "ceiling";
+      GeneEntry& e = add(p + ".storeCeiling", GeneKind::Float, CopyRule::Scale,
+                         geneFloatText(ceiling), fixed.empty(),
+                         fixed.empty() ? "the cell's gestation store ceiling (D194): its fill bit "
+                                         "reads its store against it until the adult SET ceiling"
+                                       : fixed);
+      e.value = &ceiling;
+      e.integer = true;
+      const float adult =
+          cell.adultCeiling > 0 ? static_cast<float>(cell.adultCeiling) : std::max(1.0f, ceiling);
+      e.lo = e.searchable ? 1.0f : ceiling;
+      e.hi = e.searchable ? kScaleSpan * adult : ceiling;
+      e.lo = std::min(e.lo, ceiling);
+      e.hi = std::max(e.hi, ceiling);
+    }
   }
 
   // `planAxon`: an axon gene of the loci (a recipe); otherwise the cord's or the placenta's feed
@@ -370,9 +404,13 @@ struct Walker {
     auto& [peripheral, hub, tumbleRate, tumbleTurn, chirality, light, eligibility, forget,
            hand] = o;
     real("organism.peripheralStoreCapFactor", peripheral, CopyRule::Scale, kWalletCapFactorMin,
-         kWalletCapFactorMax, "", "store capacity of the peripheral cells (M, P, A)");
+         kWalletCapFactorMax,
+         std::string(kWhyCapFactor) +
+             "; and the floor of the mouth's legacy symmorphosis rule, max(32, 32 x it), read only "
+             "by a mouth with no ceiling of its own (D195: the mouth's capacity is its own ceiling)",
+         "");
     real("organism.hubStoreCapFactor", hub, CopyRule::Scale, kWalletCapFactorMin,
-         kWalletCapFactorMax, "", "store capacity of the hub (C)");
+         kWalletCapFactorMax, kWhyCapFactor, "");
     real("organism.tumbleRateFactor", tumbleRate, CopyRule::Scale, 0.0f, kInf, kWhyTumble, "");
     real("organism.tumbleTurnFactor", tumbleTurn, CopyRule::Scale, 0.0f, kInf, kWhyTumble, "");
     real("organism.tumbleChiralityBias", chirality, CopyRule::Signed, -kTumbleChiralityBiasMax,
@@ -446,6 +484,7 @@ struct Walker {
                  "]";
         break;
       }
+      case build::GeneKind::Ceiling: target = "ceiling"; break;  // D194
     }
     std::string fixed;
     if (in.gene.kind == build::GeneKind::Type) {
@@ -456,9 +495,10 @@ struct Walker {
     }
     const std::string path =
         "program[" + std::to_string(i) + "]." + (add ? "ADD." : "SET.") + target;
+    const bool ceiling = in.gene.kind == build::GeneKind::Ceiling;  // bytes (D194)
     GeneEntry& e = this->add(path, GeneKind::Float, add ? CopyRule::Signed
-                                                   : spec->integer ? CopyRule::Level
-                                                                   : CopyRule::Scale,
+                                                   : spec->integer && !ceiling ? CopyRule::Level
+                                                                               : CopyRule::Scale,
                              geneFloatText(in.value), fixed.empty(),
                              fixed.empty()
                                  ? std::string("the value ") + (add ? "an ADD adds to " : "a SET "
@@ -475,6 +515,9 @@ struct Walker {
     } else if (add) {
       e.lo = v - kSignedSpan;
       e.hi = v + kSignedSpan;
+    } else if (ceiling && v > 0.0f) {
+      e.lo = spec->lo;  // D194 (Paul 2026-12-05): [1, 4 x the adult ceiling it lays in]
+      e.hi = v * kScaleSpan;
     } else if (v > 0.0f) {
       e.lo = std::max(spec->lo, v / kScaleSpan);
       e.hi = v * kScaleSpan;
@@ -515,9 +558,16 @@ std::vector<GeneEntry> catalogGenes(Genome& genome, int stage) {
   const auto label = [&](std::uint32_t id) {
     return std::to_string(id) + ":" + letter(typeOf.count(id) ? typeOf[id] : NeuronType::None);
   };
+  // D194: each cell's store ceiling at BIRTH (its adult ceiling: the recipe's unless a SET flips
+  // it), the scale of its recipe ceiling's range.
+  std::map<std::uint32_t, std::uint32_t> adultCeiling;
+  for (const ProgramCellValues& v : programBirthValues(genome)) {
+    adultCeiling[v.locusId] = v.ceiling;
+  }
   for (std::size_t i = 0; i < loci.size(); ++i) {
     CellContext ctx;
     ctx.type = typeOf.count(loci[i].locusId) ? typeOf[loci[i].locusId] : NeuronType::None;
+    ctx.adultCeiling = adultCeiling.count(loci[i].locusId) ? adultCeiling[loci[i].locusId] : 0;
     for (const AxonGenes& a : axons) {
       if (a.srcLocusId == loci[i].locusId && a.srcSocket != kNoSocket) {
         ctx.outbound.insert(a.srcSocket);
@@ -587,10 +637,11 @@ std::vector<WorldConstantEntry> stage1WorldConstants(float entropyRate, int stag
       {"kEnergonMaxBytesPerBlob", n(kEnergonMaxBytesPerBlob),
        "the world's string cap: physics (D110 moves it to 64)"},
       {"kNeuronStoreMaxBytes", n(kNeuronStoreMaxBytes),
-       "base peripheral store; the heritable part is organism.peripheralStoreCapFactor"},
+       "base peripheral store of the legacy rule (the mouth's floor); since D194 a cell's "
+       "capacity is its own store ceiling (recipe and SET ceiling)"},
       {"kWalletCapFactorMin / kWalletCapFactorMax",
        n(kWalletCapFactorMin) + " / " + n(kWalletCapFactorMax),
-       "the cap factors' guard: physics; the search range of both cap factors"},
+       "the cap factors' guard: physics (the cap factors are not searched since D194)"},
       {"entropy rate (chaosJitterRate, misalignmentRate; D138)", n(entropyRate),
        "the world's entropy rate: a per-world setting (default kEntropyRate), never a gene; the "
        "search's operators are its own"},

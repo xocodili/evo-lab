@@ -383,10 +383,10 @@ int main(int argc, char** argv) {
                   << "; progress " << r.repro.progress.score << ", homeostasis "
                   << r.parent.score << "\n";
       }
-      std::cout << "objectives (worst over rooms x rates): repro progress " << e.progress
-                << " (room " << e.rooms[e.progressWorstRoom].roomSeed << " at "
+      std::cout << "objectives: repro progress " << e.progress
+                << " (mean over rooms x rates, D197; lowest in room " << e.rooms[e.progressWorstRoom].roomSeed << " at "
                 << h::entropyRateLabel(e.rooms[e.progressWorstRoom].entropyRate)
-                << "), homeostasis " << e.homeostasis << " (room "
+                << "), homeostasis " << e.homeostasis << " (worst, room "
                 << e.rooms[e.homeostasisWorstRoom].roomSeed << " at "
                 << h::entropyRateLabel(e.rooms[e.homeostasisWorstRoom].entropyRate) << ")"
                 << (e.flagged() ? "; FLAGGED" : "") << "\ncost: " << e.ticks << " ticks in "

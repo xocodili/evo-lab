@@ -1,6 +1,7 @@
 #include "sim/GenomeIO.hpp"
 
 #include "sim/BuildProgram.hpp"
+#include "sim/Capacities.hpp"
 #include "sim/GrowthPlacement.hpp"
 #include "sim/LocalFrames.hpp"
 #include "sim/NeuronSignal.hpp"
@@ -160,8 +161,8 @@ void writeLocus(std::string& out, int indent, const LocusGenes& genes, const Neu
                 const std::string* name = nullptr) {
   const auto& [locusId, activationBias, tasteRadiusFactor, senseConeDirection,
                senseConeHalfAngle, senseConeRangeFactor, energyRegister, socketTypes,
-               startingStore, biteBytes, cellGraceGene, selfWeight, senseThresholds] =
-      genes;  // exact field count (law 3)
+               startingStore, biteBytes, cellGraceGene, selfWeight, senseThresholds,
+               storeCeiling] = genes;  // exact field count (law 3)
   const auto& [templates] = energyRegister;
   Obj o(out, indent);
   if (name != nullptr) {
@@ -195,6 +196,7 @@ void writeLocus(std::string& out, int indent, const LocusGenes& genes, const Neu
     c.f("selfWeight", selfWeight);  // D148
     c.raw("senseThresholds",
           levelList(std::vector<std::uint8_t>(senseThresholds.begin(), senseThresholds.end())));
+    c.f("storeCeiling", storeCeiling);  // D194 (format 5): bytes, a whole number; 0 none
     c.key("energyRegister");
     objArray(out, c.inner(), templates, writeTemplate);
     c.close();
@@ -383,6 +385,7 @@ std::string geneText(const GenePath& p) {
     case GeneKind::Drive:
       return "drive[" + std::to_string(p.index) + "," + offsetText(p.offset) + "]";
     case GeneKind::Threshold: return "threshold[" + wordOrIndex(kSenseWords, p.index) + "]";
+    case GeneKind::Ceiling: return "ceiling";  // D194: the cell's own (no socket, no index)
   }
   throw std::invalid_argument("genome: unknown gene path");
 }
@@ -835,6 +838,8 @@ struct LegacyRead {
   std::vector<std::vector<std::vector<float>>> levels;  // per cell read, per template
 };
 thread_local LegacyRead* tLegacy = nullptr;
+// D194: reading a file of evolab.genome/5 or /6 (its cells carry "storeCeiling").
+thread_local bool tCeilings = false;
 
 RegisterTemplate readTemplate(const Json& v, const std::string& path,
                               std::vector<std::vector<float>>* legacyLevels) {
@@ -872,7 +877,8 @@ LocusGenes readLocus(const Json& v, const std::string& path, NeuronType* type,
   LocusGenes genes;
   auto& [locusId, activationBias, tasteRadiusFactor, senseConeDirection, senseConeHalfAngle,
          senseConeRangeFactor, energyRegister, socketTypes, startingStore, biteBytes,
-         cellGraceGene, selfWeight, senseThresholds] = genes;  // exact field count (law 3)
+         cellGraceGene, selfWeight, senseThresholds, storeCeiling] =
+      genes;  // exact field count (law 3)
   auto& [templates] = energyRegister;
   locusId = in.id("id");
   if (type != nullptr) {
@@ -936,6 +942,15 @@ LocusGenes readLocus(const Json& v, const std::string& path, NeuronType* type,
                         std::to_string(senseThresholds.size()) + " levels");
       }
       std::copy(t.begin(), t.end(), senseThresholds.begin());
+    }
+    // D194 (format 5): the store ceiling, bytes, a whole number (0: none). A file of a format
+    // before carries none: the cell reads 0, and the conversion seeds it (gestationValues,
+    // upgradeProgramGenome; D195: the mouth's too, which a /5 file left at 0).
+    if (tCeilings) {
+      storeCeiling = c.f("storeCeiling");
+      if (!(storeCeiling >= 0.0f) || storeCeiling != std::round(storeCeiling)) {
+        throw ReadError(c.path("storeCeiling") + ": expected a whole number of bytes, 0 or more");
+      }
     }
     const Json& list = arrayAt(c, "energyRegister");
     templates.clear();
@@ -1198,6 +1213,11 @@ int readOffset(const std::string& w, const std::string& path) {
 }
 
 GenePath readGenePath(const std::string& w, const std::string& path) {
+  if (w == "ceiling") {  // D194
+    GenePath p;
+    p.kind = GeneKind::Ceiling;
+    return p;
+  }
   const std::size_t open = w.find('[');
   if (open == std::string::npos || w.back() != ']') {
     throw ReadError(path + ": not a gene: \"" + w + "\"");
@@ -1391,15 +1411,23 @@ bool genomeFromJson(std::string_view text, Genome& out, std::string* error,
     In top(doc, "genome");
     const std::string format = top.s("format");
     LegacyRead legacyRead;
-    // D173: format 4 holds the recipes and the program; 3 and 2 are converted (below).
-    const bool v4 = format == kGenomeFormat;
+    // D173: formats 6, 5 and 4 hold the recipes and the program (5 and 6 also the store ceilings,
+    // D194; 6 the mouth's too and the D195 valve seed); 5 and 4 are upgraded and 3 and 2
+    // converted (below).
+    const bool v6 = format == kGenomeFormat;
+    const bool v5 = v6 || format == kGenomeFormat5;
+    const bool v4 = v5 || format == kGenomeFormat4;  // recipes and a program
     if (format == kGenomeFormatLegacy) {
       tLegacy = &legacyRead;  // D165: the format before the bit fields, converted below
     } else if (!v4 && format != kGenomeFormat3) {
       top.fail("format \"" + format + "\" is not \"" + kGenomeFormat + "\"");
     }
+    tCeilings = v5;
     struct Reset {
-      ~Reset() { tLegacy = nullptr; }
+      ~Reset() {
+        tLegacy = nullptr;
+        tCeilings = false;
+      }
     } reset;
     if (top.has("note")) {
       (void)top.s("note");
@@ -1507,6 +1535,12 @@ bool genomeFromJson(std::string_view text, Genome& out, std::string* error,
     if (!v4 && convertToProgram) {
       (void)convertToProgramGenome(genome);
     }
+    // D194, D195: a /4 or /5 file keeps its program and every adult value it leaves at BIRTH, and
+    // gains the gestation seeds (the store ceilings, the mouth's included; only the mouth pushing)
+    // with the adult SETs before BIRTH (upgradeProgramGenome).
+    if (v4 && !v6 && convertToProgram) {
+      (void)upgradeProgramGenome(genome);
+    }
     out = std::move(genome);
     return true;
   } catch (const ReadError& e) {
@@ -1569,7 +1603,7 @@ bool loadGenomeFile(const std::string& path, Genome& out, std::string* error,
 }
 
 bool convertGenomeFile(const std::string& inPath, const std::string& outPath,
-                       std::string* error) {
+                       std::string* error, std::uint32_t mouthAdultCeiling) {
   std::ifstream file(inPath, std::ios::binary);
   if (!file) {
     if (error != nullptr) *error = "cannot open " + inPath;
@@ -1590,18 +1624,49 @@ bool convertGenomeFile(const std::string& inPath, const std::string& outPath,
     if (error != nullptr) *error = inPath + ": " + e.what();
     return false;
   }
-  if (format == kGenomeFormat) {
-    if (error != nullptr) {
-      *error = inPath + ": already " + kGenomeFormat + " (a /4 file runs as it is; D183)";
+  // D195 (Paul 2026-12-05): the mouth's adult SET ceiling seeded with a measured value when given
+  // (--mouth-ceiling; mouthSeedNote says how it is measured).
+  const auto seedMouth = [&](Genome& g, std::string& note) {
+    if (mouthAdultCeiling == 0) return true;
+    std::string w;
+    if (!setAdultMouthCeiling(g, mouthAdultCeiling, &w)) {
+      if (error != nullptr) *error = inPath + ": cannot seed the mouth's adult ceiling: " + w;
+      return false;
     }
-    return false;
-  }
-  // The file as it wrote it (the D165 and D121 steps of the reader apply), then the general rule.
+    note += " ";
+    note += mouthSeedNote(mouthAdultCeiling);
+    return true;
+  };
+  // The file as it wrote it (the D165 and D121 steps of the reader apply), then the general rule
+  // (a /4 or /5 file: its own program, upgraded, D194, D195).
   Genome genome;
   std::string why;
   if (!genomeFromJson(text.str(), genome, &why, false)) {
     if (error != nullptr) *error = inPath + ": " + why;
     return false;
+  }
+  // D196 (Paul 2026-12-05; no new format, the layout is unchanged): a /6 file written before D196
+  // is upgraded the same way (its recipes' bud-site, vent and flagellum drives to 0, the adult
+  // SETs before BIRTH restoring them); one already on the seeds comes out with its program as it
+  // was. A /6 file is never upgraded on read (a search's tuned gestation values are kept).
+  if (format == kGenomeFormat4 || format == kGenomeFormat5 || format == kGenomeFormat) {
+    const ProgramConversion conv = upgradeProgramGenome(genome);
+    if (!conv.converted) {
+      if (error != nullptr) *error = inPath + ": cannot upgrade it: " + conv.why;
+      return false;
+    }
+    std::string base = inPath;
+    const std::size_t slash = base.find_last_of("/\\");
+    if (slash != std::string::npos) base = base.substr(slash + 1);
+    std::string note = oldNote;
+    note += note.empty() ? "" : " ";
+    note += (format == kGenomeFormat ? std::string("Upgraded from the ") + kGenomeFormat + " file "
+                                     : "Converted to " + std::string(kGenomeFormat) + " from the " +
+                                           format.substr(format.find_last_of('/')) + " file ") +
+            base + " by evo-lab --convert-genome (D194, D195, D196): ";
+    note += upgradeSeedNote();
+    if (!seedMouth(genome, note)) return false;
+    return saveGenomeFile(outPath, genome, note, error);
   }
   const ProgramConversion conv = convertToProgramGenome(genome);
   if (!conv.converted) {
@@ -1620,6 +1685,7 @@ bool convertGenomeFile(const std::string& inPath, const std::string& outPath,
                             "bone where it was. "
                           : ". ";
   note += launchSeedNote();
+  if (!seedMouth(genome, note)) return false;
   return saveGenomeFile(outPath, genome, note, error);
 }
 
@@ -1650,16 +1716,113 @@ constexpr int kLaunchBorn = 0b0010;
 
 }  // namespace
 
-LocusGenes gestationValues(const LocusGenes& adult) {
-  LocusGenes cell = adult;
+std::uint8_t gestationFillThreshold() {
+  return static_cast<std::uint8_t>(std::lround(static_cast<float>(kSignalLevelMax) / 4.0f));
+}
+
+std::uint8_t gestationJunctionDrive(NeuronType kind) {
+  // D195 (Paul 2026-12-05, replacing D192's computer third): only the mouth pushes during
+  // gestation. The mouth's junctions at full (D155, level 63); the actuator's, perceptor's and
+  // computer's "near zero", an eighth of full: lround(63 / 8) = 8, derived as D192's
+  // lround(63 / 3) = 21 was, no new constant. Any other kind full (D155).
+  if (kind == NeuronType::Computer || kind == NeuronType::Actuator ||
+      kind == NeuronType::Perceptor) {
+    return static_cast<std::uint8_t>(std::lround(static_cast<float>(kSignalLevelMax) / 8.0f));
+  }
+  return static_cast<std::uint8_t>(kSignalLevelMax);
+}
+
+std::uint8_t gestationSocketDrive(NeuronType kind, SocketType type) {
+  // D196 (Paul 2026-12-05): no budding, venting or swimming in the womb. A gestating cell's
+  // bud-site, vent and flagellum valves are shut (0) whatever its kind; its junctions keep D195's
+  // seed. The socket is known by its type, never by its position.
+  switch (type) {
+    case SocketType::Junction: return gestationJunctionDrive(kind);
+    case SocketType::BudSite:
+    case SocketType::Vent:
+    case SocketType::Flagellum: return 0;
+  }
+  return 0;
+}
+
+// Every template's drive on each socket the gestation seed (gestationSocketDrive).
+static void seedGestationDrives(LocusGenes& cell, NeuronType kind) {
   for (RegisterTemplate& t : cell.energyRegister.templates) {
     for (std::size_t s = 0; s < t.drive.size() && s < cell.socketTypes.size(); ++s) {
-      if (cell.socketTypes[s] == SocketType::Junction) {
-        t.drive[s] = static_cast<std::uint8_t>(kSignalLevelMax);
-      }
+      t.drive[s] = gestationSocketDrive(kind, cell.socketTypes[s]);
     }
   }
+}
+
+std::uint32_t gestationStoreCeiling(const LocusGenes& cell, NeuronType kind) {
+  // D194: the starting store (D33: what GROW moves into the cell), at least 1: born full.
+  const auto start = static_cast<std::uint32_t>(std::max(1L, std::lround(cell.startingStore)));
+  if (kind == NeuronType::Mouth) {
+    // D195: the mouth's, at least one full axon channel (kAxonChannelCapacity), so one full
+    // channel from the placenta's feed can land in it in a tick: max(starting store, channel).
+    return std::max(start, static_cast<std::uint32_t>(kAxonChannelCapacity));
+  }
+  return start;
+}
+
+std::uint32_t genomeMouthCeiling(const Genome& genome, std::size_t recipe) {
+  // The legacy mouth rule (capacity::legacyMouthCeiling) read off the genes: on the fully built
+  // body every outbound axon gene of the mouth into a cell of the plan is live, and each carries
+  // max(1, floor(feed weight gene x channel)) (stem::axonFeedBandwidth at its gene weight).
+  std::size_t drain = 0;
+  if (recipe < genome.loci.size()) {
+    const std::uint32_t id = genome.loci[recipe].locusId;
+    for (const AxonGenes& ax : genome.axons) {
+      if (ax.srcLocusId != id || ax.dstLocusId == 0 || genomeLocusGenes(genome, ax.dstLocusId) == nullptr) {
+        continue;
+      }
+      drain += static_cast<std::size_t>(std::max(
+          1, static_cast<int>(std::floor(std::clamp(ax.feedWeightGene, 0.0f, 1.0f) *
+                                         static_cast<float>(kAxonChannelCapacity)))));
+    }
+  }
+  const std::size_t peripheral = capacity::legacyStoreCeiling(
+      NeuronType::Mouth, genome.organism.peripheralStoreCapFactor, genome.organism.hubStoreCapFactor);
+  return static_cast<std::uint32_t>(std::max(peripheral, drain));
+}
+
+std::uint32_t adultStoreCeiling(const Genome& genome, std::size_t recipe) {
+  if (recipe >= genome.loci.size() || recipe >= genome.morphology.loci.size()) {
+    return 0;
+  }
+  const NeuronType kind = genome.morphology.loci[recipe].type;
+  if (!capacity::hasOwnStoreCeiling(kind)) {
+    return 0;
+  }
+  const float own = genome.loci[recipe].storeCeiling;
+  if (own > 0.0f) {
+    return static_cast<std::uint32_t>(std::lround(own));
+  }
+  if (kind == NeuronType::Mouth) {
+    return genomeMouthCeiling(genome, recipe);  // D195
+  }
+  return static_cast<std::uint32_t>(capacity::legacyStoreCeiling(
+      kind, genome.organism.peripheralStoreCapFactor, genome.organism.hubStoreCapFactor));
+}
+
+LocusGenes gestationValues(const LocusGenes& adult, NeuronType kind) {
+  LocusGenes cell = adult;
+  cell.senseThresholds[senseThresholdSlot(SenseBit::Fill)] = gestationFillThreshold();  // D191
+  // D194, D195: the gestation store ceiling (the computer, actuator, perceptor and mouth; none on
+  // the others).
+  cell.storeCeiling = capacity::hasOwnStoreCeiling(kind)
+                          ? static_cast<float>(gestationStoreCeiling(adult, kind))
+                          : 0.0f;
+  seedGestationDrives(cell, kind);  // D155, D195 (junctions), D196 (bud sites, vents, flagella 0)
   return cell;
+}
+
+// A recipe's cell kind (its morphology record's type; None past the records).
+static NeuronType recipeKind(const Genome& genome, std::size_t recipe) {
+  if (recipe >= genome.loci.size() || recipe >= genome.morphology.loci.size()) {
+    return NeuronType::None;
+  }
+  return genome.morphology.loci[recipe].type;
 }
 
 const char* launchSeedNote() {
@@ -1669,8 +1832,18 @@ const char* launchSeedNote() {
          "on the first cell (IF BIT fill, AND RX fill on each of its sockets that holds an inbound "
          "axon, JMP? born, JMP wait, LABEL born), then the adult values laid in (D181: each cell in "
          "build order, one SET drive[t,@+k] per valve whose adult level differs from its gestation "
-         "level), then BIRTH. The recipes hold the gestation values (D155's seed: every child cell "
-         "drives all its junctions at full, level 63, in every template; every other value the "
+         "level, then SET threshold[fill] where its adult fill threshold differs from its "
+         "gestation one, D191, then SET ceiling where its adult store ceiling differs from its "
+         "gestation one, D194), then BIRTH. The recipes hold the gestation values (D195's valve "
+         "seed: only the mouth pushes, its junctions at full, level 63, in every template, the "
+         "actuator's, perceptor's and computer's near zero, an eighth of full, level 8, so they "
+         "keep what arrives; D196's: every child cell's bud-site, vent and flagellum valves 0 in "
+         "every template, no budding, venting or swimming in the womb; D191's "
+         "seed: every child cell's fill threshold lenient, level 16, a quarter of the scale, so "
+         "the launch loop reads full on a store a placenta can afford; D194's and D195's: every "
+         "cell's store ceiling its starting store, at least 1 (the mouth's at least one axon "
+         "channel, 64), so a child cell is born full, the adult ceiling today's capacity (the "
+         "mouth's its old symmorphosis at its axon genes' feed weights); every other value the "
          "adult's). The launch loop and the setters are SEEDS (made-up starting values, "
          "D68-style), for evolution to change.";
 }
@@ -1828,13 +2001,16 @@ build::Program programOnTree(const Genome& g, const BuildTree& tree, std::string
   // like"): the genome's cells hold the adult values, its recipes will hold the gestation values
   // (gestationValues). Each cell in build order, the head walked there as for wiring, one
   // SET drive[t, @+k] per valve whose adult level differs from its gestation level (k the shortest
-  // offset from the pointer, which stays where it arrived). Nothing else switches (D155 named the
-  // register's valves).
+  // offset from the pointer, which stays where it arrived); then (D191) one SET threshold[fill]
+  // where its adult fill threshold differs from its gestation one (a threshold is the cell's own:
+  // no socket, no pointer move). Nothing else switches (D155 named the register's valves, D191
+  // the fill threshold). The launch loop above reads the gestation thresholds: it runs before
+  // these SETs.
   for (const BuildTreeEdge& e : tree) {
     const int r = recipeOfLocus(g, e.locusId);
     if (r < 0) continue;
     const LocusGenes& adult = g.loci[static_cast<std::size_t>(r)];
-    const LocusGenes gestation = gestationValues(adult);
+    const LocusGenes gestation = gestationValues(adult, recipeKind(g, static_cast<std::size_t>(r)));
     bool there = false;
     for (std::size_t t = 0; t < adult.energyRegister.templates.size(); ++t) {
       const SocketLevels& want = adult.energyRegister.templates[t].drive;
@@ -1854,6 +2030,31 @@ build::Program programOnTree(const Genome& g, const BuildTree& tree, std::string
         gene.index = static_cast<int>(t);
         emitIn(build::set(gene, static_cast<float>(want[s])));
       }
+    }
+    const std::size_t fill = senseThresholdSlot(SenseBit::Fill);
+    if (adult.senseThresholds[fill] != gestation.senseThresholds[fill]) {
+      if (!there) {
+        goTo(e.locusId);
+        there = true;
+      }
+      build::GenePath gene;
+      gene.kind = build::GeneKind::Threshold;
+      gene.index = static_cast<int>(SenseBit::Fill);
+      emitIn(build::set(gene, static_cast<float>(adult.senseThresholds[fill])));
+    }
+    // D194: then one SET ceiling where its adult store ceiling (today's capacity, adultStoreCeiling)
+    // differs from its gestation one (its starting store, at least 1); a whole-cell gene, as the
+    // threshold. The launch loop reads the gestation ceilings.
+    const std::uint32_t adultCeiling = adultStoreCeiling(g, static_cast<std::size_t>(r));
+    if (adultCeiling > 0 && adultCeiling != static_cast<std::uint32_t>(
+                                                std::lround(gestation.storeCeiling))) {
+      if (!there) {
+        goTo(e.locusId);
+        there = true;
+      }
+      build::GenePath gene;
+      gene.kind = build::GeneKind::Ceiling;
+      emitIn(build::set(gene, static_cast<float>(adultCeiling)));
     }
   }
   emit(Op::Birth);
@@ -1910,8 +2111,8 @@ ProgramConversion convertToProgramGenome(Genome& genome) {
     return result;
   }
   // D181: the recipes hold the gestation values; the program's setters hold the adult values.
-  for (LocusGenes& cell : withProgram.loci) {
-    cell = gestationValues(cell);
+  for (std::size_t i = 0; i < withProgram.loci.size(); ++i) {
+    withProgram.loci[i] = gestationValues(withProgram.loci[i], recipeKind(withProgram, i));
   }
   genome = std::move(withProgram);
   holdGeneDecimals(genome);  // D121: re-expressed bones held to 6 decimals
@@ -1944,11 +2145,243 @@ ProgramConversion rewriteGeneralProgram(Genome& genome) {
     result.why = "the program's tree is not the genome's";
     return result;
   }
-  for (LocusGenes& cell : rewritten.loci) {
-    cell = gestationValues(cell);
+  for (std::size_t i = 0; i < rewritten.loci.size(); ++i) {
+    rewritten.loci[i] = gestationValues(rewritten.loci[i], recipeKind(rewritten, i));
   }
   genome = std::move(rewritten);
   holdGeneDecimals(genome);
+  result.converted = true;
+  return result;
+}
+
+std::string mouthSeedNote(std::uint32_t bytes) {
+  return "D195: the mouth's adult SET ceiling seeded at " + std::to_string(bytes) +
+         " bytes, what the old moving (symmorphosis) ceiling held on the fed adult: the rounded "
+         "mean of the mouth's legacy capacity over the ticks it lived in a fed life-1 run (stage "
+         "1, room 42, entropy rate 0.03, 5400 ticks) of the body built as if born, measured on "
+         "the build before D195 and passed in (evo-lab --convert-genome --mouth-ceiling). A seed, "
+         "heritable and searchable.";
+}
+
+const char* upgradeSeedNote() {
+  return "D194, D195, D196: the program kept and every adult value it leaves at BIRTH kept; the recipes "
+         "given the gestation seeds: each computer, actuator, perceptor and mouth recipe without "
+         "a store ceiling its gestation ceiling (its starting store, at least 1; the mouth's at "
+         "least one axon channel, 64), and every junction drive in every template the D195 valve "
+         "seed (only the mouth pushes: the mouth's 63, the actuator's, perceptor's and "
+         "computer's lround(63 / 8) = 8), and every bud-site, vent and flagellum drive in every "
+         "template 0 (D196: no budding, venting or swimming in the womb); then, just before "
+         "BIRTH, the head walked there from "
+         "where it stands at BIRTH (BACK, PTR, TO), one SET drive per valve and one SET ceiling "
+         "per cell whose value at BIRTH would otherwise change (the adult ceiling of a cell that "
+         "had none: today's capacity, the mouth's its symmorphosis at its axon genes' feed "
+         "weights). Seeds (D68-style), for evolution and the search to change.";
+}
+
+bool setAdultMouthCeiling(Genome& genome, std::uint32_t bytes, std::string* why) {
+  const auto fail = [&](const std::string& w) {
+    if (why != nullptr) *why = w;
+    return false;
+  };
+  if (bytes == 0) return fail("a store ceiling is at least 1 byte");
+  const std::vector<ProgramCellValues> born = programBirthValues(genome);
+  if (born.empty()) return fail("its program never reaches BIRTH");
+  const auto ceilingOf = [](const std::vector<ProgramCellValues>& all, std::uint32_t locus) {
+    for (const ProgramCellValues& v : all) {
+      if (v.locusId == locus) return v.ceiling;
+    }
+    return 0u;
+  };
+  bool any = false;
+  for (std::size_t i = 0; i < genome.loci.size() && i < genome.morphology.loci.size(); ++i) {
+    if (genome.morphology.loci[i].type != NeuronType::Mouth) continue;
+    const std::uint32_t locus = genome.loci[i].locusId;
+    const std::uint32_t now = ceilingOf(born, locus);
+    // The SET ceiling that decides the mouth's value at BIRTH: the last one whose value, changed,
+    // changes it (the dry run as if born).
+    int which = -1;
+    for (std::size_t k = 0; k < genome.program.size(); ++k) {
+      const build::Instruction& in = genome.program[k];
+      if (in.op != build::Op::Set || in.gene.kind != build::GeneKind::Ceiling) continue;
+      Genome probe = genome;
+      probe.program[k].value = static_cast<float>(now) + 4096.0f;
+      if (ceilingOf(programBirthValues(probe), locus) != now) which = static_cast<int>(k);
+    }
+    if (which < 0) return fail("no SET ceiling lays in the mouth's adult ceiling");
+    genome.program[static_cast<std::size_t>(which)].value = static_cast<float>(bytes);
+    if (ceilingOf(programBirthValues(genome), locus) != bytes) {
+      return fail("the mouth's ceiling at BIRTH did not follow its SET");
+    }
+    any = true;
+  }
+  if (!any) return fail("no mouth recipe");
+  return true;
+}
+
+ProgramConversion upgradeProgramGenome(Genome& genome) {
+  ProgramConversion result;
+  if (genome.program.empty()) {
+    return convertToProgramGenome(genome);  // the general rule seeds everything itself
+  }
+  const ProgramBirthHead head = programBirthHead(genome);
+  const std::vector<ProgramCellValues> before = programBirthValues(genome);
+  if (!head.reached || before.empty()) {
+    result.why = "its program never reaches BIRTH";
+    return result;
+  }
+  const auto valuesOf = [](const std::vector<ProgramCellValues>& all, std::uint32_t locus)
+      -> const ProgramCellValues* {
+    for (const ProgramCellValues& v : all) {
+      if (v.locusId == locus) return &v;
+    }
+    return nullptr;
+  };
+  // The adult ceiling each cell must hold at BIRTH: what the program leaves there, or, for a cell
+  // with none (a /4 file's cells, a /5 file's mouth), today's capacity (adultStoreCeiling, read
+  // before the recipes change).
+  std::map<std::uint32_t, std::uint32_t> adultCeiling;
+  for (std::size_t i = 0; i < genome.loci.size() && i < genome.morphology.loci.size(); ++i) {
+    if (!capacity::hasOwnStoreCeiling(genome.morphology.loci[i].type)) continue;
+    const ProgramCellValues* v = valuesOf(before, genome.loci[i].locusId);
+    if (v == nullptr) continue;  // never grown
+    adultCeiling[genome.loci[i].locusId] = v->ceiling > 0 ? v->ceiling : adultStoreCeiling(genome, i);
+  }
+  // The recipes: the gestation seeds (gestationStoreCeiling where a cell has no ceiling yet; the
+  // valve seed on every socket in every template, gestationSocketDrive: D195 on the junctions,
+  // D196's 0 on the bud sites, vents and flagella). Nothing else changes.
+  Genome g = genome;
+  for (std::size_t i = 0; i < g.loci.size() && i < g.morphology.loci.size(); ++i) {
+    const NeuronType kind = g.morphology.loci[i].type;
+    LocusGenes& cell = g.loci[i];
+    if (capacity::hasOwnStoreCeiling(kind) && !(cell.storeCeiling > 0.0f)) {
+      cell.storeCeiling = static_cast<float>(gestationStoreCeiling(cell, kind));
+    }
+    seedGestationDrives(cell, kind);  // D195 junctions, D196 bud sites, vents, flagella 0
+  }
+  const std::vector<ProgramCellValues> after = programBirthValues(g);
+  if (after.size() != before.size()) {
+    result.why = "its program grows another body on the seeded recipes";
+    return result;
+  }
+  // One SET per value whose BIRTH value would change: drives in template then socket order, then
+  // the ceiling. The cell the head stands on first (no walk), then the program's build order.
+  struct Restore {
+    std::uint32_t locus = 0;
+    std::vector<std::pair<build::GenePath, float>> sets;  // drive offsets filled in on the walk
+    std::vector<std::pair<int, int>> valves;              // (template, socket) per drive SET
+  };
+  std::vector<Restore> restores;
+  const std::vector<ProgramGrowth> growths = programGrowths(genome);
+  for (const ProgramGrowth& gr : growths) {
+    const ProgramCellValues* was = valuesOf(before, gr.locusId);
+    const ProgramCellValues* now = valuesOf(after, gr.locusId);
+    if (was == nullptr || now == nullptr || was->drives.size() != now->drives.size()) {
+      result.why = "its program leaves another register on the seeded recipes";
+      return result;
+    }
+    Restore r;
+    r.locus = gr.locusId;
+    for (std::size_t t = 0; t < was->drives.size(); ++t) {
+      for (std::size_t s = 0; s < was->drives[t].size() && s < now->drives[t].size(); ++s) {
+        if (was->drives[t][s] == now->drives[t][s]) continue;
+        build::GenePath gene;
+        gene.kind = build::GeneKind::Drive;
+        gene.index = static_cast<int>(t);
+        r.sets.emplace_back(gene, static_cast<float>(was->drives[t][s]));
+        r.valves.emplace_back(static_cast<int>(t), static_cast<int>(s));
+      }
+    }
+    const auto want = adultCeiling.find(gr.locusId);
+    if (want != adultCeiling.end() && want->second != now->ceiling) {
+      build::GenePath gene;
+      gene.kind = build::GeneKind::Ceiling;
+      r.sets.emplace_back(gene, static_cast<float>(want->second));
+      r.valves.emplace_back(-1, -1);
+    }
+    if (!r.sets.empty()) restores.push_back(std::move(r));
+  }
+  std::stable_partition(restores.begin(), restores.end(),
+                        [&](const Restore& r) { return r.locus == head.cursorLocus; });
+  // The program's tree (D177): each grown locus's parent (0: the placenta) and the parent's socket.
+  std::map<std::uint32_t, std::uint32_t> parent;
+  std::map<std::uint32_t, std::uint8_t> attach;
+  std::map<std::uint32_t, std::size_t> count;
+  count[0] = std::max<std::size_t>(1, socketCount(g.fruiting.placenta.cell));
+  for (const LocusGenes& l : g.loci) count[l.locusId] = std::max<std::size_t>(1, socketCount(l));
+  for (const ProgramGrowth& gr : growths) {
+    parent[gr.locusId] = gr.parentId;
+    attach[gr.locusId] = gr.parentSocket;
+  }
+  // The SETs, walked to from where the head stands at BIRTH, as the general rule walks (goTo).
+  build::Program add;
+  std::uint32_t cursor = head.cursorLocus;
+  int pointer = head.pointer;
+  const auto emit = [&](build::Instruction in) { add.push_back(build::canonicalInstruction(in)); };
+  const auto shortest = [&](int socket) {
+    const int n = static_cast<int>(count[cursor]);
+    int d = ((socket - pointer) % n + n) % n;
+    if (d > n / 2) d -= n;
+    return d;
+  };
+  const auto turnTo = [&](int socket) {
+    const int d = shortest(socket);
+    if (d != 0) emit(build::ptr(d));
+    pointer = socket;
+  };
+  const auto pathUp = [&](std::uint32_t x) {
+    std::vector<std::uint32_t> up = {x};
+    while (up.back() != 0 && parent.count(up.back()) != 0) up.push_back(parent[up.back()]);
+    return up;  // x, its parent, ..., the placenta (0)
+  };
+  for (const Restore& r : restores) {
+    const std::vector<std::uint32_t> down = pathUp(r.locus);
+    while (std::find(down.begin(), down.end(), cursor) == down.end()) {
+      if (cursor == 0 || parent.count(cursor) == 0) {
+        result.why = "the head at BIRTH stands off the program's tree";
+        return result;
+      }
+      emit(build::back());
+      pointer = attach[cursor];
+      cursor = parent[cursor];
+    }
+    const auto at = std::find(down.begin(), down.end(), cursor);
+    for (auto it = std::make_reverse_iterator(at); it != down.rend(); ++it) {
+      turnTo(attach[*it]);
+      emit(build::to());
+      cursor = *it;
+      pointer = 0;
+    }
+    for (std::size_t k = 0; k < r.sets.size(); ++k) {
+      build::GenePath gene = r.sets[k].first;
+      if (gene.kind == build::GeneKind::Drive) {
+        gene.offset = shortest(r.valves[k].second);  // the pointer stays where it arrived
+      }
+      emit(build::set(gene, r.sets[k].second));
+    }
+  }
+  build::Program& p = g.program;
+  p.insert(p.begin() + static_cast<std::ptrdiff_t>(head.pc), add.begin(), add.end());
+  for (std::size_t i = head.pc; i < p.size(); ++i) {
+    p[i].line = static_cast<int>(i) + 1;  // report lines in program order
+  }
+  // Every value at BIRTH is the one it was (each cell's ceiling its adult one).
+  const std::vector<ProgramCellValues> born = programBirthValues(g);
+  if (born.size() != before.size()) {
+    result.why = "the upgraded program no longer reaches BIRTH";
+    return result;
+  }
+  for (const ProgramCellValues& v : born) {
+    const ProgramCellValues* was = valuesOf(before, v.locusId);
+    const auto want = adultCeiling.find(v.locusId);
+    if (was == nullptr || v.types != was->types || v.drives != was->drives ||
+        v.thresholds != was->thresholds ||
+        v.ceiling != (want != adultCeiling.end() ? want->second : was->ceiling)) {
+      result.why = "the upgraded program leaves another adult value at BIRTH";
+      return result;
+    }
+  }
+  holdGeneDecimals(g);
+  genome = std::move(g);
   result.converted = true;
   return result;
 }

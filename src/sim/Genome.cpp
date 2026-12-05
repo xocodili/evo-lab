@@ -197,13 +197,13 @@ void holdRegister(EnergyRegister& reg) {
 void holdLocus(LocusGenes& l) {
   auto& [locusId, activationBias, tasteRadiusFactor, senseConeDirection, senseConeHalfAngle,
          senseConeRangeFactor, energyRegister, socketTypes, startingStore, biteBytes,
-         cellGraceGene, selfWeight, senseThresholds] = l;  // exact field count
+         cellGraceGene, selfWeight, senseThresholds, storeCeiling] = l;  // exact field count
   (void)locusId;
   (void)socketTypes;
   (void)senseThresholds;  // levels: integer genes (D165)
   for (float* x : {&activationBias, &tasteRadiusFactor, &senseConeDirection,
                    &senseConeHalfAngle, &senseConeRangeFactor, &startingStore, &biteBytes,
-                   &cellGraceGene, &selfWeight}) {
+                   &cellGraceGene, &selfWeight, &storeCeiling}) {
     hold(*x);
   }
   holdRegister(energyRegister);
@@ -475,6 +475,19 @@ constexpr std::uint64_t kSaltCellGrace = 0x6EACE6EAULL;
 // The program's own copy stream (forked from the copy's at its end, so no draw of the copy moved
 // and the copy's stream is left as it was: a stream key, not a tunable).
 constexpr std::uint64_t kSaltProgram = 0x9806A3B1D17E5EEDULL;
+
+// The store ceilings' own copy stream (D194; forked from the copy's, so no draw of the copy moved:
+// a stream key, not a tunable).
+constexpr std::uint64_t kSaltStoreCeiling = 0x5C0BCE11ULL;
+
+// D194: a store ceiling's copy error: multiplicative at the dial, rounded to whole bytes, at least
+// 1; none (0) stays none.
+float copyStoreCeiling(float bytes, float r, Rng& rng) {
+  if (bytes <= 0.0f) {
+    return 0.0f;
+  }
+  return std::max(1.0f, std::round(jitterScale(bytes, r, rng)));
+}
 
 
 void jitterLocusGenes(LocusGenes& locus, float r, Rng& rng) {
@@ -1573,6 +1586,9 @@ void readThroughSetters(Genome& genome, const Genome& plan) {
         cell.senseThresholds[k] = recipe->senseThresholds[k];
       }
     }
+    if (static_cast<std::uint32_t>(std::lround(cell.storeCeiling)) == at->ceiling) {
+      cell.storeCeiling = recipe->storeCeiling;  // D194
+    }
   }
 }
 
@@ -1606,6 +1622,7 @@ Genome extractGenome(const Organism& organism, const std::vector<std::uint32_t>&
     genes.cellGraceGene = node->cellGraceGene;
     genes.selfWeight = node->selfWeight;  // D148
     genes.senseThresholds = node->senseThresholds;  // D165
+    genes.storeCeiling = static_cast<float>(node->storeCeiling);  // D194
     genome.loci.push_back(std::move(genes));
   }
 
@@ -1860,6 +1877,17 @@ Genome copyGenomeWithEntropy(const Genome& source, Rng& rng, const GenomeCopyRat
     Rng programRng = rng.fork(kSaltProgram);
     copyProgramWithEntropy(copy, rates, programRng, report);
   }
+  // Store ceilings (D194): one draw per cell with a ceiling (the loci in genome order, then the
+  // placenta's cell), on their own stream forked from the copy's (no draw of the copy or of the
+  // program moved). None at rate 0.
+  if (r > 0.0f) {
+    Rng ceilingRng = rng.fork(kSaltStoreCeiling);
+    for (LocusGenes& locus : copy.loci) {
+      locus.storeCeiling = copyStoreCeiling(locus.storeCeiling, r, ceilingRng);
+    }
+    copy.fruiting.placenta.cell.storeCeiling =
+        copyStoreCeiling(copy.fruiting.placenta.cell.storeCeiling, r, ceilingRng);
+  }
   holdGeneDecimals(copy);  // D121: the copy's real genes held to 6 decimals
   return copy;
 }
@@ -2030,6 +2058,9 @@ SkeletonNode buildCell(const Genome& genome, const StemLocusSpec& locus, std::ui
     node.cellGraceGene = genes->cellGraceGene;
     node.selfWeight = genes->selfWeight;  // D148
     node.senseThresholds = genes->senseThresholds;  // D165
+    node.storeCeiling = genes->storeCeiling > 0.0f  // D194: whole bytes
+                            ? static_cast<std::uint32_t>(std::lround(genes->storeCeiling))
+                            : 0u;
   }
   return node;
 }
@@ -2455,7 +2486,10 @@ void seedGen0FruitingGenes(Organism& organism) {
       organism.fruiting.buildOrder.push_back(node.id);
     }
   }
-  const Genome genome = extractGenome(organism);  // seeds every starting store
+  // Seeds every starting store, water-filled by the capacities the body has (D194: read as the
+  // body holds its values, SetterRead::Body, so each cell's store ceiling is the one it lives on,
+  // not its plan's gestation ceiling).
+  const Genome genome = extractGenome(organism, {}, SetterRead::Body);
   for (const LocusGenes& locus : genome.loci) {
     if (SkeletonNode* node = organism.findNode(locus.locusId)) {
       node->startingStoreGene = locus.startingStore;
@@ -2606,8 +2640,11 @@ Instruction canonicalInstruction(Instruction in) {
   }
   if (opUsesGene(in.op)) {
     out.gene = in.gene;
-    if (in.gene.kind == GeneKind::Threshold) {
-      out.gene.offset = 0;  // a threshold is the cell's own: no socket
+    if (in.gene.kind == GeneKind::Threshold || in.gene.kind == GeneKind::Ceiling) {
+      out.gene.offset = 0;  // a threshold or a ceiling is the cell's own: no socket
+    }
+    if (in.gene.kind == GeneKind::Ceiling) {
+      out.gene.index = 0;  // and no template or sense
     }
     if (in.gene.kind == GeneKind::Type || in.gene.kind == GeneKind::Length) {
       out.gene.index = 0;  // a socket's own gene: no template or sense
@@ -2800,6 +2837,7 @@ struct DryCell {
   std::vector<float> lengths;
   std::vector<SocketLevels> drives;  // per template
   SenseThresholds thresholds{};
+  std::uint32_t ceiling = 0;  // D194
 };
 
 struct DryBond {
@@ -2859,6 +2897,13 @@ class DryRun {
     return false;
   }
 
+  // Where the head stands (after runToBirth: on BIRTH).
+  void headAt(std::size_t& pc, std::uint32_t& cursorLocus, std::uint8_t& pointer) const {
+    pc = static_cast<std::size_t>(pc_);
+    cursorLocus = cells_[cursor_].locusId;
+    pointer = pointer_;
+  }
+
   std::vector<ProgramCellValues> cellValues() const {
     std::vector<ProgramCellValues> out;
     for (const DryCell& c : cells_) {
@@ -2868,6 +2913,7 @@ class DryRun {
       v.types = c.types;
       v.drives = c.drives;
       v.thresholds = c.thresholds;
+      v.ceiling = c.ceiling;
       out.push_back(std::move(v));
     }
     return out;
@@ -2891,6 +2937,9 @@ class DryRun {
       c.drives.push_back(t.drive);
     }
     c.thresholds = genes->senseThresholds;
+    c.ceiling = genes->storeCeiling > 0.0f
+                    ? static_cast<std::uint32_t>(std::lround(genes->storeCeiling))
+                    : 0u;
     return c;
   }
 
@@ -2999,6 +3048,9 @@ class DryRun {
         }
         v = static_cast<float>(c.thresholds[senseThresholdSlot(static_cast<std::size_t>(p.index))]);
         return true;
+      case GeneKind::Ceiling:
+        v = static_cast<float>(c.ceiling);
+        return true;
     }
     return false;
   }
@@ -3027,6 +3079,10 @@ class DryRun {
       case GeneKind::Threshold:
         c.thresholds[senseThresholdSlot(static_cast<std::size_t>(p.index))] =
             static_cast<std::uint8_t>(fold(v, 0.0f, kSignalLevelMax));
+        return;
+      case GeneKind::Ceiling:
+        // One bound (D194: at least 1 byte, no top): reflected at it, rounded.
+        c.ceiling = static_cast<std::uint32_t>(std::round(v < 1.0f ? 2.0f - v : v));
         return;
     }
   }
@@ -3183,6 +3239,7 @@ class DryRun {
         for (std::uint8_t v : d) k.push_back(v);
       }
       for (std::uint8_t v : c.thresholds) k.push_back(v);
+      k.push_back(static_cast<int>(c.ceiling));
     }
     return k;
   }
@@ -3220,6 +3277,20 @@ std::vector<ProgramCellValues> programBirthValues(const Genome& genome) {
     return {};
   }
   return run.cellValues();
+}
+
+ProgramBirthHead programBirthHead(const Genome& genome) {
+  ProgramBirthHead head;
+  if (genome.program.empty() || genome.loci.size() != genome.morphology.loci.size()) {
+    return head;
+  }
+  DryRun run(genome);
+  if (!run.runToBirth()) {
+    return head;
+  }
+  head.reached = true;
+  run.headAt(head.pc, head.cursorLocus, head.pointer);
+  return head;
 }
 
 // --- The program's copy errors (D173) ---------------------------------------------------------
@@ -3290,6 +3361,10 @@ float geneHi(GeneKind k) {
 // reflecting at the gene's bounds, as a valve; ADD's step: unbounded), a length multiplicatively
 // (SET, GE: a bone length) or additively (ADD's step, signed).
 float jitterValue(const Instruction& in, float rate, Rng& rng) {
+  if (in.gene.kind == GeneKind::Ceiling && in.op != Op::Add) {
+    // D194: a ceiling (bytes) as the recipe's is copied: multiplicative, whole bytes, at least 1.
+    return std::max(1.0f, std::round(jitterScale(in.value, rate, rng)));
+  }
   if (geneIsInteger(in.gene.kind)) {
     const int v = static_cast<int>(std::lround(in.value));
     if (in.op == Op::Add) {
@@ -3321,7 +3396,9 @@ void pointMutate(const Genome& g, Instruction& in, float jitter, Rng& rng) {
   if (build::opUsesB(in.op)) sites.push_back(Site::B);
   if (build::opUsesGene(in.op)) {
     sites.push_back(Site::GeneKindSite);
-    if (in.gene.kind != GeneKind::Threshold) sites.push_back(Site::Offset);
+    if (in.gene.kind != GeneKind::Threshold && in.gene.kind != GeneKind::Ceiling) {
+      sites.push_back(Site::Offset);
+    }
     if (in.gene.kind == GeneKind::Drive || in.gene.kind == GeneKind::Threshold) {
       sites.push_back(Site::Index);
     }

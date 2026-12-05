@@ -760,7 +760,9 @@ bool runSeedSearch(const Genome& seed, const SearchSpace& space, const SearchOpt
       }
       *log << genName(g) << ": evaluated " << evaluated.size() << " (" << flaggedNow
            << " flagged), front " << front.size() << ", best "
-           << objectivesText(best, o.stage1.stage) << " (each the worst over rooms "
+           << objectivesText(best, o.stage1.stage)
+           << (o.stage1.stage == 3 ? " (repro progress the mean, homeostasis the worst, over rooms "
+                                   : " (each the worst over rooms ")
            << layoutRooms << ")\n";
       for (const Row* r : front) {
         *log << "  front ind " << r->x.id << ": "

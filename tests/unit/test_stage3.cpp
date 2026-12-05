@@ -153,15 +153,25 @@ TEST_CASE("stage3 2: the catalog lists each SET and ADD value of the program (D1
           "[part][gate1]") {
   const evolab::Genome ind646 = loadInd646();
   // ind646's program (the general conversion rule's) has its adult-value SETs (D181, 2026-12-04:
-  // one SET drive per valve whose adult level is not its gestation level): exactly those are
-  // listed, each once. Was: no SET or ADD, nothing of the program listed.
+  // one SET drive per valve whose adult level is not its gestation level; D191, 2026-12-05: and
+  // one SET threshold[fill] per cell whose adult fill threshold is not the gestation 16, four):
+  // exactly those are listed, each once. D192 (2026-12-05): the computer's gestation junction
+  // drives are 21, so its hungry template's two junctions whose adult level is 63 gain a SET: 18.
+  // D194 (2026-12-05): and one SET ceiling per actuator, perceptor and computer (their adult
+  // capacity against the gestation ceiling, the starting store): 21. D195 (2026-12-05): plus the
+  // mouth's SET ceiling and one more drive SET (an adult junction at 63 against the gestation 8):
+  // 23. D196 (2026-12-05): plus one drive SET per bud-site, vent and flagellum valve whose adult
+  // level is not 0 (the gestation seed shuts them): A's four in template 0, C's three in template
+  // 1: 30.
+  // Was: no SET or ADD, nothing of the program listed; then 12 (D181's drives alone); then 16, 18,
+  // 21, 23.
   std::set<std::size_t> ownSetters;
   for (std::size_t i = 0; i < ind646.program.size(); ++i) {
     if (ind646.program[i].op == b::Op::Set || ind646.program[i].op == b::Op::Add) {
       ownSetters.insert(i);
     }
   }
-  CHECK(ownSetters.size() == 12);
+  CHECK(ownSetters.size() == 30);
   {
     evolab::Genome copy = ind646;
     std::set<std::size_t> seen;

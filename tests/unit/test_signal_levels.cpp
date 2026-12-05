@@ -535,7 +535,8 @@ TEST_CASE("signals 6: gen-0 register behaviour is unchanged by the rescale: on t
   // hungry valves are open exactly on its three junctions, wherever its count puts them. Was:
   // compared socket by socket with oldHungryDrive (open on sockets 0, 1, 2 of the A-facing count).
   (void)oldHungryDrive;
-  // D181 (2026-12-04): the file's recipes hold the gestation values (every junction at 63); the
+  // D181 (2026-12-04): the file's recipes hold the gestation values (junctions at 63, the computer's
+  // at 21, D192); the
   // seed drives are the adult values its program's SETs lay in before BIRTH (programBirthValues).
   // Was: read off the recipe.
   const std::vector<evolab::ProgramCellValues> born = evolab::programBirthValues(genome);
@@ -550,11 +551,12 @@ TEST_CASE("signals 6: gen-0 register behaviour is unchanged by the rescale: on t
         evolab::valveLevel(c->socketTypes[s] == evolab::SocketType::Junction ? 1.0f : 0.0f);
     CHECK(std::abs(static_cast<int>(adultC->drives[0][s]) - seedLevel) <= 1);
     CHECK(adultC->drives[1][s] <= 1);
-    // The recipe: the gestation values (D155's seed): junctions at full, the rest the adult's.
+    // The recipe: the gestation values (D195: only the mouth pushes, the computer's junctions at
+    // an eighth of full, 8; was D192's 21, before it 63), the rest the adult's.
     const bool junction = c->socketTypes[s] == evolab::SocketType::Junction;
     for (std::size_t t = 0; t < 2; ++t) {
       CHECK(static_cast<int>(reg.templates[t].drive[s]) ==
-            (junction ? 63 : static_cast<int>(adultC->drives[t][s])));
+            (junction ? 8 : static_cast<int>(adultC->drives[t][s])));
     }
   }
   std::cout << "[signals 6] computer patterns (own, s0..s7): hungry";

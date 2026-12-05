@@ -733,8 +733,11 @@ TEST_CASE("budding 0: genome round trip, with and without entropy", "[budding][p
     }
     CHECK(axonGenesEqual(f.placenta.feedAxon, evolab::axonGenesAtSeed()));
     CHECK(f.buildOrder == nodeOrder(parent));
-    // Starting stores: the old fixed endowment water-filled by capacity, computed as before.
-    evolab::Organism sizing = evolab::buildBodyFromGenome(germline);
+    // Starting stores: the old fixed endowment water-filled by capacity, computed as before. D194:
+    // by the capacities the body lives on (its adult store ceilings, read as the body holds them;
+    // the germline's recipes hold the gestation ceilings).
+    evolab::Organism sizing = evolab::buildBodyFromGenome(
+        evolab::extractGenome(parent, {}, evolab::SetterRead::Body));
     for (evolab::SkeletonNode& n : sizing.nodes) {
       n.store.clear();
     }

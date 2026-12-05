@@ -514,9 +514,9 @@ void walk(Census& c, const std::string& p, const evolab::EnergyRegister& a,
 void walk(Census& c, const std::string& p, const evolab::LocusGenes& a,
           const evolab::LocusGenes& b, bool placentaCell) {
   const auto& [aId, aBias, aTaste, aConeDir, aConeHalf, aConeRange, aReg, aTypes, aStart, aBite,
-               aCellGrace, aSelf, aThresholds] = a;
+               aCellGrace, aSelf, aThresholds, aCeiling] = a;
   const auto& [bId, bBias, bTaste, bConeDir, bConeHalf, bConeRange, bReg, bTypes, bStart, bBite,
-               bCellGrace, bSelf, bThresholds] = b;
+               bCellGrace, bSelf, bThresholds, bCeiling] = b;
   c.exact(p + ".locusId", aId == bId);
   c.field(p + ".activationBias", Rule::Signed, aBias, bBias, 0.0f, 1.0f);
   c.field(p + ".tasteRadiusFactor", Rule::Scale, aTaste, bTaste, 0.0f, kInf);
@@ -541,6 +541,9 @@ void walk(Census& c, const std::string& p, const evolab::LocusGenes& a,
   for (std::size_t k = 0; k < aThresholds.size(); ++k) {
     c.field(p + ".senseThreshold", Rule::Drive, aThresholds[k], bThresholds[k]);
   }
+  // The store ceiling (D194): multiplicative, rounded to whole bytes, at least 1 (the census
+  // measures it far from 1, where the rounding is below its slack).
+  c.field(p + ".storeCeiling", Rule::Scale, aCeiling, bCeiling, 1.0f, kInf);
 }
 
 // `bone`: the plan's axons carry their bone genes (jittered); the cord's and the placenta's
@@ -739,6 +742,9 @@ struct MidRange {
     }
     scale(l.cellGraceGene, 0.0f, kInf);
     sgn(l.selfWeight, -1.0f, 1.0f);
+    // D194: a whole number of bytes far from its guard (1), so whole-byte rounding stays below the
+    // census slack (0 on the mouth and the placenta's cell at gen-0: moved, as any 0 is).
+    l.storeCeiling = 1.0e6f;
   }
   void axon(evolab::AxonGenes& x, bool bone) {
     sgn(x.believeWeightGene, -1.0f, 1.0f);
@@ -892,7 +898,7 @@ struct Scrambler {
   }
   void locus(evolab::LocusGenes& l, std::uint32_t idValue) {
     auto& [locusId, bias, taste, coneDir, coneHalf, coneRange, energyRegister, types, start, bite,
-           cellGrace, self, thresholds] = l;
+           cellGrace, self, thresholds, ceiling] = l;
     locusId = idValue;
     bias = f();
     taste = f();
@@ -911,6 +917,7 @@ struct Scrambler {
     for (std::uint8_t& x : thresholds) {  // D165
       x = static_cast<std::uint8_t>(below(evolab::kSignalLevelMax + 1u));
     }
+    ceiling = std::round(std::fabs(f()));  // D194: a whole number of bytes, 0 or more
   }
   void axon(evolab::AxonGenes& a) {
     auto& [src, dst, believe, believeRate, ruleA, ruleB, ruleC, ruleD, feed, feedRate, grace,

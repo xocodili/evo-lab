@@ -55,7 +55,8 @@
 //   WIRE  the axon's length price on the length it is placed with (D143; a bond its seated bone, a
 //         loose axon the length it grew), held by the axon (the axon is its bone, D56).
 //   SET, ADD  the price of change (D69, D116): the entropy rate per bit the gene's value flips
-//         (popcount(old XOR new), plain binary) on the integer genes (type, drive, threshold);
+//         (popcount(old XOR new), plain binary) on the integer genes (type, drive, threshold,
+//         ceiling: D194);
 //         length is a real gene with no bits: only the instruction price (what a changed length
 //         costs is paid when GROW builds it).
 //   BIRTH the valve bits of the stack switch (D155) when it is built: a named hook, price 0 now.
@@ -179,9 +180,11 @@ Instruction label(int templ);
 Instruction rx(TestMode mode, SenseBit b, bool invert = false);
 
 // --- Settable genes (D173 open question: which genes are settable) --------------------------
-// The four built: type[@] (socket type, 0..3), length[@] (planned bone length, >= 0), drive[t, @]
-// (valve level 0..63), threshold[sense] (level 0..63; touch has none). Each is one row of this
-// table; adding a gene is adding a row (geneSpec).
+// The five built: type[@] (socket type, 0..3), length[@] (planned bone length, >= 0), drive[t, @]
+// (valve level 0..63), threshold[sense] (level 0..63; touch has none), ceiling (D194, Paul
+// 2026-12-05: the cursor cell's store ceiling in bytes, >= 1, a whole-cell gene: no socket, no
+// template; SET priced per bit flipped like the other integer genes, D69/D116; GE ceiling reads
+// it). Each is one row of this table; adding a gene is adding a row (geneSpec).
 struct GeneSpec {
   GeneKind kind;
   const char* name;

@@ -152,6 +152,13 @@ struct SkeletonNode {
   // from the bud genome's placenta capacity gene (D33). Differentiated cells take theirs from the
   // organism's cap factors and ignore it. Default: the old fixed kStemCellStorageMaxBytes.
   std::uint32_t stemStoreCapacity = kStemCellStorageMaxBytes;
+  // Store ceiling (D194; Genome.hpp: LocusGenes::storeCeiling): the cell's own capacity in bytes,
+  // built from its recipe's (gestation) ceiling and changed by the program's SET ceiling (the
+  // adult size, before BIRTH). Read by capacity::storeCapacity for a computer, actuator or
+  // perceptor; inert on the mouth (symmorphosis) and on stem cells (stemStoreCapacity). 0: none
+  // (a cell no recipe ceiling built, e.g. a hand-made test body): the organism's legacy cap-factor
+  // rule (capacity::legacyStoreCeiling).
+  std::uint32_t storeCeiling = 0;
   // Telemetry: cumulative storage units this cell paid as register upkeep (inside ledgerSpent).
   std::uint64_t registerUpkeepPaidTotal = 0;
   // Telemetry (push v2): the template that won the last push (-1 = none, an empty register), and

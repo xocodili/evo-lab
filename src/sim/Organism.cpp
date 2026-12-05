@@ -267,11 +267,31 @@ void Organism::finalizeSpawn(float entropyRate, Rng& rng) {
       seatAxonBonesFromAssembly(*this);
     }
   }
+  // D194 (no draws): gen-0's adult store ceilings, each computer's, actuator's and perceptor's
+  // capacity by the legacy rule of the cap factors jittered above (capacity::legacyStoreCeiling),
+  // so a gen-0 body holds exactly what it held before the ceiling was a gene. Its plan (below)
+  // carries them as its adult SET ceilings, its recipes the gestation ceilings
+  // (rewriteGeneralProgram). Set after the program's re-build above, which lays in the plan's.
+  for (SkeletonNode& node : nodes) {
+    if (capacity::hasOwnStoreCeiling(node.neuron) && node.neuron != NeuronType::Mouth) {
+      node.storeCeiling = static_cast<std::uint32_t>(capacity::legacyStoreCeiling(
+          node.neuron, peripheralStoreCapFactor, hubStoreCapFactor));
+    }
+  }
   stem::seedGenes(*this, entropyRate, rng);
   // Gen-0 seed of the per-cell type-dependent genes (state-byte fuel weight, energy register;
   // the register's routing reads which cell types sit in which socket, seated above).
   for (SkeletonNode& node : nodes) {
     seedGen0CellGenes(*this, node, entropyRate, rng);
+  }
+  // D195 (no draws): gen-0's mouth's adult store ceiling, its capacity by its legacy rule
+  // (capacity::legacyMouthCeiling: symmorphosis) on the body as spawned, every axon's feed weight
+  // at its gene (seeded just above), so gen-0's mouth starts with the capacity it had before its
+  // ceiling was a gene. Set before the starting stores are water-filled by capacity (below).
+  for (SkeletonNode& node : nodes) {
+    if (node.neuron == NeuronType::Mouth) {
+      node.storeCeiling = static_cast<std::uint32_t>(capacity::legacyMouthCeiling(*this, node));
+    }
   }
   // Gen-0 seed of the fruiting factory genes (D33; no draws): build order and starting stores.
   seedGen0FruitingGenes(*this);

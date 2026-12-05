@@ -303,6 +303,19 @@ struct LocusGenes {
   // a mutation event moves it one level up or down, reflecting at 0 and 63; appended after every
   // other draw of the copy.
   SenseThresholds senseThresholds = seedSenseThresholds();
+  // Store ceiling (D194, Paul 2026-12-05): the most bytes the cell's store (and its tank, D157) may
+  // hold, in bytes, an integer gene held as a real value (like startingStore; always a whole
+  // number: the copy rounds it). Read by the computer, actuator and perceptor
+  // (capacity::storeCapacity): their fill bit reads their store against it (D165, D191). The
+  // mouth keeps its symmorphosis rule and the placenta its own capacity gene: inert on them (0).
+  // In a recipe it is the GESTATION ceiling: a child cell is built with it, and the program's
+  // adult SET ceiling (after the launch loop, before BIRTH) flips it to the adult size. Seed
+  // (the conversion, gestationValues, derived, no new constant): the recipe's starting store, at
+  // least 1, so a child cell is born holding exactly its ceiling (born full). 0: none (a cell no
+  // recipe ceiling built: the organism's legacy cap-factor rule, capacity::legacyStoreCeiling).
+  // Copy: multiplicative jitter at the dial, rounded, at least 1 (0 stays 0), on a stream of its
+  // own per cell forked from the copy's stream (no other gene's draw moved).
+  float storeCeiling = 0.0f;
 };
 // The bite gene's range (bytes): one byte to the world's string cap.
 inline constexpr float kBiteBytesMin = 1.0f;
@@ -488,8 +501,10 @@ enum class TestMode : std::uint8_t { If, And, Or };
 inline constexpr int kTestModeCount = 3;
 
 // A gene of the cursor cell, addressed from where the head stands (design section 3).
-enum class GeneKind : std::uint8_t { Type, Length, Drive, Threshold };
-inline constexpr int kGeneKindCount = 4;
+// Ceiling (D194): the cursor cell's store ceiling (bytes), a whole-cell gene (no socket, no
+// template).
+enum class GeneKind : std::uint8_t { Type, Length, Drive, Threshold, Ceiling };
+inline constexpr int kGeneKindCount = 5;
 struct GenePath {
   GeneKind kind = GeneKind::Type;
   int offset = 0;  // socket offset from the pointer (@ + offset), for type, length, drive
@@ -588,8 +603,19 @@ struct ProgramCellValues {
   SocketTypes types;
   std::vector<SocketLevels> drives;  // per template
   SenseThresholds thresholds{};
+  std::uint32_t ceiling = 0;  // D194: the store ceiling (0: none)
 };
 std::vector<ProgramCellValues> programBirthValues(const Genome& genome);
+// D194: where that same dry run (as if born) stands when it reaches BIRTH: the BIRTH
+// instruction's index, the cursor's locus (0: the placenta) and the pointer (in the cursor cell's
+// count). `reached` false when the run never reaches BIRTH. No draws.
+struct ProgramBirthHead {
+  bool reached = false;
+  std::size_t pc = 0;
+  std::uint32_t cursorLocus = 0;
+  std::uint8_t pointer = 0;
+};
+ProgramBirthHead programBirthHead(const Genome& genome);
 
 // Entropy of the copy: the world's rates (worldCopyRates, D138); tests may pass zero (no
 // entropy). No default: a copy's rates are always given (a world's, or a test's).
@@ -668,7 +694,8 @@ std::uint8_t flipBits(std::uint8_t bits, float rate, Rng& rng);
 // D181 (Paul 2026-12-04): a body built by its plan's program lives on the values the program's
 // setters laid in (its adult values), while the plan's recipes hold the values it was built on (its
 // gestation values). When the plan's program is read with the genome (below), a settable gene of a
-// cell (a socket type, a drive, a sense threshold) that holds exactly the value the program leaves
+// cell (a socket type, a drive, a sense threshold, its store ceiling: D194) that holds exactly the
+// value the program leaves
 // there at BIRTH (programBirthValues) is read back as the plan's recipe value: the build's inverse,
 // so a body built from a genome and unchanged since reads back as that genome. Any other value is
 // the body's. SetterRead::Body reads every value as the body holds it (gen-0's plan, read off its

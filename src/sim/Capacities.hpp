@@ -45,7 +45,31 @@ enum class NeuronType : std::uint8_t;
 namespace capacity {
 
 // --- Store ----------------------------------------------------------------------------------
+// A cell's store capacity in bytes. The computer, actuator, perceptor and (D195) mouth: the cell's
+// own store ceiling (SkeletonNode::storeCeiling, D194), or, with none, its legacy rule (the mouth
+// legacyMouthCeiling, the others legacyStoreCeiling). A stem cell (the placenta): its
+// stemStoreCapacity.
 std::size_t storeCapacity(const Organism& organism, const SkeletonNode& node);
+// The capacity rule of the organism-level cap factors (the only rule until D194): the computer
+// lround(kComputerHubStoreMaxBytes x hubStoreCapFactor), at least kStemCellBasalCostPerTick;
+// any other cell lround(kNeuronStoreMaxBytes x peripheralStoreCapFactor), at least
+// kMouthConveyReserveBytes. Since D194 it is read only (1) by a computer, actuator or perceptor
+// with no ceiling of its own (a hand-built body), (2) as the floor of legacyMouthCeiling, (3) by
+// the conversion (GenomeIO: the adult ceiling of a genome written before ceilings), and (4) by the
+// gen-0 spawn (the adult ceilings seeded from its jittered cap factors, Organism::finalizeSpawn).
+std::size_t legacyStoreCeiling(NeuronType kind, float peripheralStoreCapFactor,
+                               float hubStoreCapFactor);
+// The mouth's capacity rule before D195 (symmorphosis): what its live outbound axons drain in a
+// tick (stem::outboundDrainCapacity, by their learned feed weights), at least the legacy
+// peripheral rule. Since D195 read only (1) by a mouth with no ceiling of its own (a hand-built
+// body) and (2) by the gen-0 spawn (its mouth's adult ceiling, seeded from the body as spawned,
+// Organism::finalizeSpawn). The conversion reads the same rule off the genes
+// (GenomeIO: adultStoreCeiling, at the axon genes' feed weights).
+std::size_t legacyMouthCeiling(const Organism& organism, const SkeletonNode& mouth);
+// D194, D195 (Paul 2026-12-05): the cells whose capacity is a store ceiling of their own (a recipe
+// gene carried as cell state): the computer, the actuator, the perceptor and the mouth. A stem cell
+// (the placenta) keeps its stemStoreCapacity.
+bool hasOwnStoreCeiling(NeuronType kind);
 
 // --- Receptors ------------------------------------------------------------------------------
 // Whether a live cell stem-tastes: every live cell without a specialised receptor (P's sense and

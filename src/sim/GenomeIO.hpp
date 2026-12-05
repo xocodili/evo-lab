@@ -74,12 +74,31 @@
 
 namespace evolab {
 
-inline constexpr const char* kGenomeFormat = "evolab.genome/4";
+inline constexpr const char* kGenomeFormat = "evolab.genome/6";
+// The format before the mouth's store ceiling and the D195 valve seed: read, upgraded
+// (upgradeProgramGenome), never written.
+inline constexpr const char* kGenomeFormat5 = "evolab.genome/5";
+// The format before the store ceilings (D194): read, upgraded (upgradeProgramGenome), never written.
+inline constexpr const char* kGenomeFormat4 = "evolab.genome/4";
 // The format before the program (D173): read and converted (see below), never written.
 inline constexpr const char* kGenomeFormat3 = "evolab.genome/3";
 // The format before the bit fields (D165): read and converted (see above), never written.
 inline constexpr const char* kGenomeFormatLegacy = "evolab.genome/2";
 
+// --- The store ceilings (D194, Paul 2026-12-05; format evolab.genome/5, agent "ceil") ----------
+// A /5 file is a /4 file whose every cell recipe component (the loci's and the placenta's cell)
+// also carries "storeCeiling" (bytes, a whole number written with 6 decimals, 0: none): the
+// GESTATION store ceiling of a computer, actuator or perceptor (LocusGenes::storeCeiling; 0 on the
+// mouth and the placenta's cell). Its program's adult SETs flip it with SET ceiling <bytes>.
+// --- The mouth's ceiling; only the mouth pushes (D195, Paul 2026-12-05; format /6, agent
+// "mouthc") ---
+// A /6 file is written as a /5 file; what changed is what it holds: the mouth recipe carries a
+// gestation store ceiling too (the mouth's symmorphosis rule is gone; its adult value is laid in by
+// a SET ceiling), and its recipes hold the D195 valve seed (gestationJunctionDrive: the mouth's
+// junctions 63, the actuator's, perceptor's and computer's 8). A /4 or /5 file is read and
+// upgraded (upgradeProgramGenome: its program and every adult value it leaves at BIRTH kept); a /3
+// or /2 file gets everything from the general rule (step 5 below). Writing is /6 only.
+//
 // --- The build program (D173, D177; format evolab.genome/4, 2026-12-04, agent "geno") ---------
 // A /4 file holds the plan as a parts library and a program (Genome.hpp, "The build program"):
 //   {
@@ -144,11 +163,18 @@ inline constexpr const char* kGenomeFormatLegacy = "evolab.genome/2";
 //   5. the adult values laid in (D181, Paul 2026-12-04; also a SEED): after LABEL born and before
 //      BIRTH, each cell in build order (the head walked there with BACK, PTR and TO as for wiring),
 //      one SET drive[t, @+k] per valve whose adult level (the file's value) differs from its
-//      gestation level (k the shortest offset from where the pointer arrived). The recipes are then
-//      given the gestation values (gestationValues: D155's seed, every junction driven at full in
-//      every template, every other value the adult's), so a child is built on them and the SETs
-//      switch it to the adult values, each paying the per-bit price (D69/D116). Nothing else
-//      switches (emission and thresholds stay the adult's).
+//      gestation level (k the shortest offset from where the pointer arrived), then (D191) one
+//      SET threshold[fill] when its adult fill threshold differs from its gestation one, then (D194)
+//      one SET ceiling when its adult store ceiling (adultStoreCeiling: today's capacity) differs
+//      from its gestation one (gestationStoreCeiling: its starting store, at least 1; the
+//      mouth's at least one axon channel, D195). The recipes are then given the gestation values
+//      (gestationValues: D195's valve seed, only the mouth pushes, its junctions driven at full
+//      in every template, the actuator's, perceptor's and computer's at an eighth of full, 8;
+//      D191's seed, the fill threshold lenient, a quarter of the
+//      scale; every other value the adult's), so a child is built on them, its launch loop reads
+//      full on its gestation fill thresholds (it runs before the SETs), and the SETs switch it to
+//      the adult values, each paying the per-bit price (D69/D116). Nothing else switches
+//      (emission and the other thresholds stay the adult's).
 // PTR k is emitted only where the pointer moves (the shortest turn). Lines are numbered 1, 2, ...
 // in program order; the first three are the placenta's (gen-0, as if born, runs from the fourth).
 // A genome the rule cannot express keeps no program (the old builder alone builds it).
@@ -169,8 +195,76 @@ ProgramConversion convertToProgramGenome(Genome& genome);
 // values. A genome with no program is converted (convertToProgramGenome). No draws.
 ProgramConversion rewriteGeneralProgram(Genome& genome);
 // D155's seed for a cell's gestation values (D181): the cell with every template's drive on each of
-// its junction sockets at full (kSignalLevelMax); every other value as given (the adult's).
-LocusGenes gestationValues(const LocusGenes& adult);
+// its sockets at gestationSocketDrive(kind, type) (`kind` its cell kind, the recipe's morphology
+// type: D195's junction seed, D196's 0 on bud sites, vents and flagella), (D191, Paul
+// 2026-12-05) its fill threshold at gestationFillThreshold, and
+// (D194, D195) its store ceiling at gestationStoreCeiling (0 for a kind without one); every other
+// value as given (the adult's).
+LocusGenes gestationValues(const LocusGenes& adult, NeuronType kind);
+// The gestation seed's junction drive for a cell of `kind` (D195, Paul 2026-12-05: only the mouth
+// pushes out during gestation; replaces D192's computer third, 21): the mouth's full
+// (kSignalLevelMax, D155); the actuator's, perceptor's and computer's "near zero", an eighth of
+// full (lround(63 / 8) = 8, derived as D192's lround(63 / 3) was, not a new constant), so they
+// keep what arrives and fill their tanks; any other kind full. A seed both searches change
+// (recipe D167, SET D190).
+std::uint8_t gestationJunctionDrive(NeuronType kind);
+// The gestation seed's drive on a socket of type `type` of a cell of `kind` (D196, Paul 2026-12-05:
+// no budding, venting or swimming in the womb): a junction's gestationJunctionDrive(kind); a bud
+// site's, vent's and flagellum's 0, whatever the kind, so a gestating child neither fills a bud sac
+// nor leaks through its vents and flagellum; the adult SETs restore the adult values at the launch.
+// Known by the socket's type, never its position. A seed both searches change (recipe D167, SET
+// D190).
+std::uint8_t gestationSocketDrive(NeuronType kind, SocketType type);
+// D191's seed: a gestating cell's fill threshold, a quarter of the level scale (kSignalLevelMax / 4,
+// 15.75, rounded once: 16; Paul: "just to be kind"), so a store a placenta can afford reads full.
+// Derived, not a new constant; a seed (D68-style) both searches change (recipe D167, SET D190).
+std::uint8_t gestationFillThreshold();
+// D194's seed of a recipe's GESTATION store ceiling (`kind` the recipe's cell kind): its starting
+// store (D33: what GROW moves into the cell), rounded, at least 1, so a child cell is born holding
+// exactly its ceiling (born full); D195: the mouth's at least one axon channel,
+// max(starting store, kAxonChannelCapacity), so one full channel from the placenta can land in a
+// tick. Derived, no new constant.
+std::uint32_t gestationStoreCeiling(const LocusGenes& cell, NeuronType kind);
+// The ADULT store ceiling of a recipe of a genome whose cells hold their adult values (a legacy
+// file, or a genome read off a body): the cell's own ceiling if it has one (> 0), else today's
+// capacity: the computer's, actuator's and perceptor's by the legacy rule of the genome's cap
+// factors (capacity::legacyStoreCeiling); the mouth's (D195) its legacy symmorphosis on the fully
+// built body at the axon genes' feed weights (genomeMouthCeiling); 0 for a cell without a ceiling
+// of its own (capacity::hasOwnStoreCeiling).
+std::uint32_t adultStoreCeiling(const Genome& genome, std::size_t recipe);
+// D195: the legacy mouth rule (capacity::legacyMouthCeiling) read off a genome for the mouth recipe
+// `recipe`: the sum over its outbound axon genes into a cell of the plan of
+// max(1, floor(feedWeightGene x kAxonChannelCapacity)), at least the legacy peripheral rule of
+// the genome's cap factors. Equal to the capacity the old rule gave a body built from the genome at
+// its build (every feed weight at its gene). No draws.
+std::uint32_t genomeMouthCeiling(const Genome& genome, std::size_t recipe);
+// D194, D195, D196: upgrade a /4, /5 or /6 program genome to the /6 seeds, keeping its program and every
+// adult value it leaves at BIRTH (the dry run as if born, programBirthValues): each computer,
+// actuator, perceptor and mouth recipe with no store ceiling is given its gestation ceiling
+// (gestationStoreCeiling), and every drive of every template the valve seed (gestationSocketDrive:
+// D195 on junctions, D196's 0 on bud sites, vents and flagella); then, just before the BIRTH the
+// program reaches (programBirthHead),
+// one SET drive[t, @+k] per valve and one SET ceiling per cell whose value at BIRTH would otherwise
+// change (a cell that had no ceiling: its adult ceiling adultStoreCeiling, read before the recipes
+// change), the cell the head stands on first, then the program's build order, the head walked
+// there from where it stands at BIRTH by BACK, PTR and TO along the program's tree
+// (programGrowths), as the general rule walks. Every later instruction's report line renumbered.
+// Fill thresholds and every other recipe value are untouched. A genome with no program is
+// converted (convertToProgramGenome). Fails (why) when the program never reaches BIRTH, or when
+// the upgraded program would leave any other value at BIRTH (checked). No draws.
+ProgramConversion upgradeProgramGenome(Genome& genome);
+// The sentence an upgraded /4, /5 or /6 file carries in its note (D194, D195, D196: the seeds).
+const char* upgradeSeedNote();
+// D195 (Paul 2026-12-05): the mouth's adult ceiling is a heritable, searchable SET value SEEDED with
+// what the old moving ceiling held on the fed adult. The seed rule: the rounded mean of the mouth's
+// legacy capacity (capacity::legacyMouthCeiling) over the ticks it is alive in a fed life-1 run
+// (stage 1, room 42, entropy rate 0.03, 5400 ticks) of the body built as if born. A conversion
+// cannot run a life, so the value is measured in a one-off step and passed in: this sets the value
+// of the SET ceiling that lays in each mouth's ceiling at BIRTH (found by the dry run) to `bytes`.
+// False (and `why`) when there is no mouth, no such SET, or `bytes` is 0. No draws.
+bool setAdultMouthCeiling(Genome& genome, std::uint32_t bytes, std::string* why = nullptr);
+// The sentence a genome seeded so carries in its note.
+std::string mouthSeedNote(std::uint32_t bytes);
 // The general rule's program for a genome (above). Empty (and `why`) when the tree cannot be grown
 // so: a locus with no plan bone to a cell built before it, no axon gene from its parent to it, a
 // parent socket that plans another bone, or an axon gene with no source socket.
@@ -189,8 +283,8 @@ std::string genomeToJson(const Genome& genome, std::string_view note = {});
 // Parse a genome. False (and `error`, if given, names the path and the problem) on any deviation
 // from the format; `out` is then unchanged.
 // A file of a format before the program (/3, /2) is converted to a program genome
-// (convertToProgramGenome) unless `convertToProgram` is false (tests and tools: the genome as the
-// file wrote it, for today's builder).
+// (convertToProgramGenome), and a /4 or /5 file upgraded (upgradeProgramGenome, D194, D195), unless
+// `convertToProgram` is false (tests and tools: the genome as the file wrote it).
 bool genomeFromJson(std::string_view text, Genome& out, std::string* error = nullptr,
                     bool convertToProgram = true);
 
@@ -200,12 +294,19 @@ bool saveGenomeFile(const std::string& path, const Genome& genome, std::string_v
                     std::string* error = nullptr);
 bool loadGenomeFile(const std::string& path, Genome& out, std::string* error = nullptr,
                     bool convertToProgram = true);
-// The migration tool for a legacy (/2 or /3) file (D183; `evo-lab --convert-genome IN OUT`): reads
-// IN as it was written (no program), gives it the general rule's program (convertToProgramGenome)
-// and writes OUT as /4, its note the old note plus where it came from and launchSeedNote. Refuses
-// a /4 file (it runs as it is) and a genome the rule cannot convert. No draws.
+// The migration tool for a legacy (/2, /3, /4 or /5) file, or a /6 file from before D196 (D183; `evo-lab --convert-genome IN OUT`):
+// reads IN as it was written; a /2 or /3 file (no program) is given the general rule's program
+// (convertToProgramGenome), its note the old note plus where it came from and launchSeedNote; a /4
+// or /5 file keeps its program and is upgraded (upgradeProgramGenome, D194, D195), its note the
+// old note plus upgradeSeedNote. D196 (no format bump: the layout is unchanged): a /6 file is
+// upgraded the same way (a file written before D196 gains the bud-site, vent and flagellum seed and
+// its restoring SETs; one already on the seeds keeps its program). OUT is written as /6. Refuses
+// a genome the rule cannot convert. No draws.
+// D195 (Paul 2026-12-05): `mouthAdultCeiling` > 0 seeds the converted genome's mouth adult SET
+// ceiling with that measured value (setAdultMouthCeiling; the note gains mouthSeedNote); 0 keeps
+// the conversion's own seed (adultStoreCeiling: the legacy rule at the axon genes' feed weights).
 bool convertGenomeFile(const std::string& inPath, const std::string& outPath,
-                       std::string* error = nullptr);
+                       std::string* error = nullptr, std::uint32_t mouthAdultCeiling = 0);
 
 // The shortest decimal that reads back to the same float (exposed for tests).
 std::string geneFloatText(float value);

@@ -327,7 +327,7 @@ TEST_CASE("bitfield 5: the genome file round-trips thresholds, patterns and care
   }
   g.fruiting.placenta.cell.senseThresholds[senseThresholdSlot(SenseBit::Light)] = 9;
   const std::string text = genomeToJson(g);
-  CHECK(text.find("\"format\": \"evolab.genome/4\"") != std::string::npos);  // D173 (was /3)
+  CHECK(text.find("\"format\": \"evolab.genome/6\"") != std::string::npos);  // D195 (was /5, /4, /3)
   CHECK(text.find("\"width\"") == std::string::npos);
   CHECK(text.find("\"expected\"") == std::string::npos);
   Genome back;
@@ -380,8 +380,18 @@ TEST_CASE("bitfield 5: the genome file round-trips thresholds, patterns and care
   REQUIRE(old.find("evolab.genome/2") != std::string::npos);
   Genome legacy;
   REQUIRE(genomeFromJson(old, legacy, &error));
+  // D191: converted on load, its recipes hold the gestation fill threshold (16) and the program's
+  // setters lay in the seed's (32) before BIRTH. Was: every recipe threshold the seed.
+  SenseThresholds gestating = seedSenseThresholds();
+  gestating[senseThresholdSlot(SenseBit::Fill)] = gestationFillThreshold();
+  REQUIRE_FALSE(legacy.program.empty());
+  const std::vector<ProgramCellValues> adult = programBirthValues(legacy);
+  REQUIRE(adult.size() == legacy.loci.size());
+  for (const ProgramCellValues& v : adult) {
+    CHECK(v.thresholds == seedSenseThresholds());
+  }
   for (const LocusGenes& l : legacy.loci) {
-    CHECK(l.senseThresholds == seedSenseThresholds());
+    CHECK(l.senseThresholds == gestating);
     const std::vector<bool> wired = genomeWiredSlots(legacy, l.locusId, l.socketTypes.size() + 1);
     for (const RegisterTemplate& t : l.energyRegister.templates) {
       REQUIRE(t.pattern.size() == wired.size());

@@ -3228,3 +3228,26 @@ Test state (merged tree, 2026-11-30 afternoon): gate1 301 cases, 2 failing (spaw
 - The capacity, fill threshold and starting store are all searchable values, so this is the stage-3 search's job.
 
 **Other:** SeedSearch's CSV now quotes headers containing commas (SET paths). gate1: 355 cases, 5 failing (axon bones 7, joint rest 2, kite 3, shore 3, spawn pose).
+
+### 2026-12-05 — Full during gestation (D191)
+
+**Built:**
+- Every cell recipe's fill threshold is the gestation value 16 (a quarter of 63, derived as lround(63/4)).
+- After the launch loop, `SET threshold[fill] <adult>` resets each cell to its adult threshold with the adult valves.
+- The launch loop reads the gestation thresholds.
+- Program sizes: gen-0 67 instructions (14 SETs), ind646.v4 69 (16 SETs). stage1-genes.json: 534 entries, 251 searchable. ind646's stage 1 is unchanged.
+
+**Probe (stage 3, rooms 42, 90, 124 at 0.03 and 0.06):** with the bud-site drives at 63 and the computer's starting store at 200, 30,000 or 90,000, no run reaches BIRTH with a viable child. M, A and P read full; the child computer does not.
+- Its capacity is 347,813, so reading full at 16 needs about 85,600 bytes.
+- With a starting store of 90,000 it reaches the launch at 83,208 (level 15) and drains about 25 a tick, while the placenta builds up a store it can only pass to the mouth.
+
+**Note:** at 67 instructions the kite spans two 64-instruction copy blocks, so about 6% of copies are breached (was 3%).
+
+### 2026-12-05 (b) — The gestating computer pushes less (D192)
+
+**Built:** in the gestation seed the computer's junction drives are 21 (lround(63/3)), the other cells' 63; the adult SETs restore them. gen-0 70 instructions (17 SETs), ind646.v4 71 (18 SETs). ind646's stage 1 is unchanged.
+
+**Probe:** still no viable birth (stages as in the D191 probe).
+- With a starting store of 90,000, the child computer reaches the launch at 83,787 (level 15.18, needs 85,573). It drains about 15.5 a tick, half the earlier rate, while A and P run down.
+- Energy flow: the placenta receives about 61 a tick from the parent's computer, passes 19-27 a tick to the child's mouth, spends about 2.4 and banks 35-39 a tick (72,155 by the end). The parent's computer drains about 35 a tick (118k to 16k).
+- The bottleneck is the route from the placenta through the mouth to the computer, against the computer's large ceiling.

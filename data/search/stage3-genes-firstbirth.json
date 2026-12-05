@@ -1,0 +1,6191 @@
+{
+ "format": "evolab.search-genes/1",
+ "note": "Stage-3 gene list (D106, D182, D190), a DRAFT for Paul to prune: every heritable value of the seed genome, walked as law 3's census walks it (and each SET and ADD value of its program, D190), with its seed, its copy rule, a proposed search range and whether the stage searches it. Written by evo-lab-search --write-gene-list; the search reads path, searchable and range.",
+ "seedGenome": "/tmp/claude-0/-home-claude/9c51dafc-e9b3-597e-8e8d-3367645158f2/scratchpad/gseal/t1g_f64.json",
+ "rangeRule": "draft search ranges (method, not physics): a gene guarded on both sides takes its guard; an angle (-pi, pi]; a multiplicative gene with no upper guard [seed/4, seed*4] clipped to its guard; an additive gene with no guard [seed-1, seed+1]",
+ "counts": {
+  "entries": 564,
+  "searchable": 365
+ },
+ "genes": [
+  {
+   "path": "morphology.loci",
+   "kind": "structure",
+   "copy": "structural",
+   "seed": "1M 2A 3P 4C",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "morphology.assemblyRecords",
+   "kind": "structure",
+   "copy": "structural",
+   "seed": "0 binds, 0 chains",
+   "range": null,
+   "searchable": false,
+   "reason": "legacy assembly records (a genome from a body holds none)"
+  },
+  {
+   "path": "locus[1:M].locusId",
+   "kind": "index",
+   "copy": "exact",
+   "seed": "1",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "locus[1:M].activationBias",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 0.992791,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "searchable": true,
+   "reason": "resting activation: drives the cell's capacity (bite, scan, stroke)"
+  },
+  {
+   "path": "locus[1:M].tasteRadiusFactor",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 0.431425,
+   "range": [
+    0.107856,
+    1.7257
+   ],
+   "searchable": true,
+   "reason": "stem taste radius: its sense of food near it, paid per area"
+  },
+  {
+   "path": "locus[1:M].senseConeDirection",
+   "kind": "float",
+   "copy": "angle",
+   "seed": -0.003392,
+   "range": [
+    -3.141593,
+    3.141593
+   ],
+   "searchable": false,
+   "reason": "inert on this cell (only the perceptor's capacity reads the cone)"
+  },
+  {
+   "path": "locus[1:M].senseConeHalfAngle",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 0.782522,
+   "range": [
+    0.0,
+    3.141593
+   ],
+   "searchable": false,
+   "reason": "inert on this cell (only the perceptor's capacity reads the cone)"
+  },
+  {
+   "path": "locus[1:M].senseConeRangeFactor",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 1.384719,
+   "range": [
+    0.34618,
+    5.538876
+   ],
+   "searchable": false,
+   "reason": "inert on this cell (only the perceptor's capacity reads the cone)"
+  },
+  {
+   "path": "locus[1:M].register.templates",
+   "kind": "structure",
+   "copy": "structural",
+   "seed": "1",
+   "range": null,
+   "searchable": false,
+   "reason": "template count (D61): structural; the search keeps the seed's architecture (Paul 2026-12-02): template duplication, deletion, insertion and copy are evolution's, in the world's inheritance (applyRegisterStructuralErrors)"
+  },
+  {
+   "path": "locus[1:M].register[0].slots",
+   "kind": "structure",
+   "copy": "structural",
+   "seed": "9 input slots, 8 drives",
+   "range": null,
+   "searchable": false,
+   "reason": "sized by the cell's socket count (D92, structural)"
+  },
+  {
+   "path": "locus[1:M].register[0].pattern[own]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "59",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits the template expects on this input (D165; bit flips)"
+  },
+  {
+   "path": "locus[1:M].register[0].pattern[s0]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "0",
+   "range": null,
+   "searchable": false,
+   "reason": "inert: no plan axon ends in this socket, so nothing is received there and the slot is left out of the match"
+  },
+  {
+   "path": "locus[1:M].register[0].pattern[s1]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "0",
+   "range": null,
+   "searchable": false,
+   "reason": "inert: no plan axon ends in this socket, so nothing is received there and the slot is left out of the match"
+  },
+  {
+   "path": "locus[1:M].register[0].pattern[s2]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "0",
+   "range": null,
+   "searchable": false,
+   "reason": "inert: no plan axon ends in this socket, so nothing is received there and the slot is left out of the match"
+  },
+  {
+   "path": "locus[1:M].register[0].pattern[s3]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "23",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits the template expects on this input (D165; bit flips)"
+  },
+  {
+   "path": "locus[1:M].register[0].pattern[s4]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "62",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits the template expects on this input (D165; bit flips)"
+  },
+  {
+   "path": "locus[1:M].register[0].pattern[s5]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "63",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits the template expects on this input (D165; bit flips)"
+  },
+  {
+   "path": "locus[1:M].register[0].pattern[s6]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "0",
+   "range": null,
+   "searchable": false,
+   "reason": "inert: no plan axon ends in this socket, so nothing is received there and the slot is left out of the match"
+  },
+  {
+   "path": "locus[1:M].register[0].pattern[s7]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "0",
+   "range": null,
+   "searchable": false,
+   "reason": "inert: no plan axon ends in this socket, so nothing is received there and the slot is left out of the match"
+  },
+  {
+   "path": "locus[1:M].register[0].care[own]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "63",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits of this input the template cares about (D165; bit flips)"
+  },
+  {
+   "path": "locus[1:M].register[0].care[s0]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "0",
+   "range": null,
+   "searchable": false,
+   "reason": "inert: no plan axon ends in this socket, so nothing is received there and the slot is left out of the match"
+  },
+  {
+   "path": "locus[1:M].register[0].care[s1]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "0",
+   "range": null,
+   "searchable": false,
+   "reason": "inert: no plan axon ends in this socket, so nothing is received there and the slot is left out of the match"
+  },
+  {
+   "path": "locus[1:M].register[0].care[s2]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "0",
+   "range": null,
+   "searchable": false,
+   "reason": "inert: no plan axon ends in this socket, so nothing is received there and the slot is left out of the match"
+  },
+  {
+   "path": "locus[1:M].register[0].care[s3]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "23",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits of this input the template cares about (D165; bit flips)"
+  },
+  {
+   "path": "locus[1:M].register[0].care[s4]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "63",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits of this input the template cares about (D165; bit flips)"
+  },
+  {
+   "path": "locus[1:M].register[0].care[s5]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "55",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits of this input the template cares about (D165; bit flips)"
+  },
+  {
+   "path": "locus[1:M].register[0].care[s6]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "0",
+   "range": null,
+   "searchable": false,
+   "reason": "inert: no plan axon ends in this socket, so nothing is received there and the slot is left out of the match"
+  },
+  {
+   "path": "locus[1:M].register[0].care[s7]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "0",
+   "range": null,
+   "searchable": false,
+   "reason": "inert: no plan axon ends in this socket, so nothing is received there and the slot is left out of the match"
+  },
+  {
+   "path": "locus[1:M].register[0].drive[s0]",
+   "kind": "float",
+   "copy": "drive",
+   "seed": 0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the valve level (0..63, D116) on this socket while the template wins (the energy routing)"
+  },
+  {
+   "path": "locus[1:M].register[0].drive[s1]",
+   "kind": "float",
+   "copy": "drive",
+   "seed": 0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the valve level (0..63, D116) on this socket while the template wins (the energy routing)"
+  },
+  {
+   "path": "locus[1:M].register[0].drive[s2]",
+   "kind": "float",
+   "copy": "drive",
+   "seed": 0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the valve level (0..63, D116) on this socket while the template wins (the energy routing)"
+  },
+  {
+   "path": "locus[1:M].register[0].drive[s3]",
+   "kind": "float",
+   "copy": "drive",
+   "seed": 63,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the valve level (0..63, D116) on this socket while the template wins (the energy routing)"
+  },
+  {
+   "path": "locus[1:M].register[0].drive[s4]",
+   "kind": "float",
+   "copy": "drive",
+   "seed": 63,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the valve level (0..63, D116) on this socket while the template wins (the energy routing)"
+  },
+  {
+   "path": "locus[1:M].register[0].drive[s5]",
+   "kind": "float",
+   "copy": "drive",
+   "seed": 63,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the valve level (0..63, D116) on this socket while the template wins (the energy routing)"
+  },
+  {
+   "path": "locus[1:M].register[0].drive[s6]",
+   "kind": "float",
+   "copy": "drive",
+   "seed": 0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the valve level (0..63, D116) on this socket while the template wins (the energy routing)"
+  },
+  {
+   "path": "locus[1:M].register[0].drive[s7]",
+   "kind": "float",
+   "copy": "drive",
+   "seed": 0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the valve level (0..63, D116) on this socket while the template wins (the energy routing)"
+  },
+  {
+   "path": "locus[1:M].register[0].emission[0]",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 4.326582,
+   "range": [
+    1.0,
+    255.0
+   ],
+   "searchable": true,
+   "reason": "the emission pattern's byte value (D73, D107): how bright its vented pellets are"
+  },
+  {
+   "path": "locus[1:M].register[0].emission[1]",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 22.69079,
+   "range": [
+    1.0,
+    255.0
+   ],
+   "searchable": true,
+   "reason": "the emission pattern's byte value (D73, D107): how bright its vented pellets are"
+  },
+  {
+   "path": "locus[1:M].register[0].emission[2]",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 6.627904,
+   "range": [
+    1.0,
+    255.0
+   ],
+   "searchable": true,
+   "reason": "the emission pattern's byte value (D73, D107): how bright its vented pellets are"
+  },
+  {
+   "path": "locus[1:M].socketTypes",
+   "kind": "structure",
+   "copy": "structural",
+   "seed": "VVVJJJVV",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "locus[1:M].startingStore",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 27.663246,
+   "range": [
+    1.0,
+    110.652985
+   ],
+   "searchable": true,
+   "reason": "the child cell's starting store, moved into it by its GROW from the placenta (D33, D151, D176): searched in stage 3 (reproduction)"
+  },
+  {
+   "path": "locus[1:M].biteBytes",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 14.647471,
+   "range": [
+    1.0,
+    64.0
+   ],
+   "searchable": true,
+   "reason": "the mouth's largest bite (D111), priced like a bone (D112)"
+  },
+  {
+   "path": "locus[1:M].cellGraceGene",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 1.859868,
+   "range": [
+    0.464967,
+    7.439472
+   ],
+   "searchable": true,
+   "reason": "the debt the cell may carry before it dies, in ticks of its own upkeep (D134)"
+  },
+  {
+   "path": "locus[1:M].selfWeight",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 0.393548,
+   "range": [
+    -1.0,
+    1.0
+   ],
+   "searchable": true,
+   "reason": "weight of the cell's own state byte (against its own recent mean) in its activation (D148)"
+  },
+  {
+   "path": "locus[1:M].senseThreshold[fill]",
+   "kind": "float",
+   "copy": "level",
+   "seed": 16,
+   "range": [
+    0,
+    63
+   ],
+   "searchable": true,
+   "reason": "the level its fill reading must reach to set that bit of its signal (D165)"
+  },
+  {
+   "path": "locus[1:M].senseThreshold[taste]",
+   "kind": "float",
+   "copy": "level",
+   "seed": 39,
+   "range": [
+    0,
+    63
+   ],
+   "searchable": true,
+   "reason": "the level its taste reading must reach to set that bit of its signal (D165)"
+  },
+  {
+   "path": "locus[1:M].senseThreshold[acting]",
+   "kind": "float",
+   "copy": "level",
+   "seed": 37,
+   "range": [
+    0,
+    63
+   ],
+   "searchable": true,
+   "reason": "the level its acting reading must reach to set that bit of its signal (D165)"
+  },
+  {
+   "path": "locus[1:M].senseThreshold[solid]",
+   "kind": "float",
+   "copy": "level",
+   "seed": 32,
+   "range": [
+    32.0,
+    32.0
+   ],
+   "searchable": false,
+   "reason": "inert on this cell (only the perceptor has a cone and a light meter)"
+  },
+  {
+   "path": "locus[1:M].senseThreshold[light]",
+   "kind": "float",
+   "copy": "level",
+   "seed": 32,
+   "range": [
+    32.0,
+    32.0
+   ],
+   "searchable": false,
+   "reason": "inert on this cell (only the perceptor has a cone and a light meter)"
+  },
+  {
+   "path": "locus[1:M].storeCeiling",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 64.0,
+   "range": [
+    1.0,
+    296.0
+   ],
+   "searchable": true,
+   "reason": "the cell's gestation store ceiling (D194): its fill bit reads its store against it until the adult SET ceiling"
+  },
+  {
+   "path": "locus[2:A].locusId",
+   "kind": "index",
+   "copy": "exact",
+   "seed": "2",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "locus[2:A].activationBias",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 0.546961,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "searchable": true,
+   "reason": "resting activation: drives the cell's capacity (bite, scan, stroke)"
+  },
+  {
+   "path": "locus[2:A].tasteRadiusFactor",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 0.680514,
+   "range": [
+    0.170128,
+    2.722056
+   ],
+   "searchable": false,
+   "reason": "inert on this cell (its specialised receptor supersedes stem taste)"
+  },
+  {
+   "path": "locus[2:A].senseConeDirection",
+   "kind": "float",
+   "copy": "angle",
+   "seed": 0.029775,
+   "range": [
+    -3.141593,
+    3.141593
+   ],
+   "searchable": false,
+   "reason": "inert on this cell (only the perceptor's capacity reads the cone)"
+  },
+  {
+   "path": "locus[2:A].senseConeHalfAngle",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 0.785253,
+   "range": [
+    0.0,
+    3.141593
+   ],
+   "searchable": false,
+   "reason": "inert on this cell (only the perceptor's capacity reads the cone)"
+  },
+  {
+   "path": "locus[2:A].senseConeRangeFactor",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 1.417378,
+   "range": [
+    0.354344,
+    5.669512
+   ],
+   "searchable": false,
+   "reason": "inert on this cell (only the perceptor's capacity reads the cone)"
+  },
+  {
+   "path": "locus[2:A].register.templates",
+   "kind": "structure",
+   "copy": "structural",
+   "seed": "1",
+   "range": null,
+   "searchable": false,
+   "reason": "template count (D61): structural; the search keeps the seed's architecture (Paul 2026-12-02): template duplication, deletion, insertion and copy are evolution's, in the world's inheritance (applyRegisterStructuralErrors)"
+  },
+  {
+   "path": "locus[2:A].register[0].slots",
+   "kind": "structure",
+   "copy": "structural",
+   "seed": "9 input slots, 8 drives",
+   "range": null,
+   "searchable": false,
+   "reason": "sized by the cell's socket count (D92, structural)"
+  },
+  {
+   "path": "locus[2:A].register[0].pattern[own]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "14",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits the template expects on this input (D165; bit flips)"
+  },
+  {
+   "path": "locus[2:A].register[0].pattern[s0]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "63",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits the template expects on this input (D165; bit flips)"
+  },
+  {
+   "path": "locus[2:A].register[0].pattern[s1]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "27",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits the template expects on this input (D165; bit flips)"
+  },
+  {
+   "path": "locus[2:A].register[0].pattern[s2]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "0",
+   "range": null,
+   "searchable": false,
+   "reason": "inert: no plan axon ends in this socket, so nothing is received there and the slot is left out of the match"
+  },
+  {
+   "path": "locus[2:A].register[0].pattern[s3]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "0",
+   "range": null,
+   "searchable": false,
+   "reason": "inert: no plan axon ends in this socket, so nothing is received there and the slot is left out of the match"
+  },
+  {
+   "path": "locus[2:A].register[0].pattern[s4]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "0",
+   "range": null,
+   "searchable": false,
+   "reason": "inert: no plan axon ends in this socket, so nothing is received there and the slot is left out of the match"
+  },
+  {
+   "path": "locus[2:A].register[0].pattern[s5]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "0",
+   "range": null,
+   "searchable": false,
+   "reason": "inert: no plan axon ends in this socket, so nothing is received there and the slot is left out of the match"
+  },
+  {
+   "path": "locus[2:A].register[0].pattern[s6]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "0",
+   "range": null,
+   "searchable": false,
+   "reason": "inert: no plan axon ends in this socket, so nothing is received there and the slot is left out of the match"
+  },
+  {
+   "path": "locus[2:A].register[0].pattern[s7]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "47",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits the template expects on this input (D165; bit flips)"
+  },
+  {
+   "path": "locus[2:A].register[0].care[own]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "31",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits of this input the template cares about (D165; bit flips)"
+  },
+  {
+   "path": "locus[2:A].register[0].care[s0]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "63",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits of this input the template cares about (D165; bit flips)"
+  },
+  {
+   "path": "locus[2:A].register[0].care[s1]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "63",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits of this input the template cares about (D165; bit flips)"
+  },
+  {
+   "path": "locus[2:A].register[0].care[s2]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "0",
+   "range": null,
+   "searchable": false,
+   "reason": "inert: no plan axon ends in this socket, so nothing is received there and the slot is left out of the match"
+  },
+  {
+   "path": "locus[2:A].register[0].care[s3]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "0",
+   "range": null,
+   "searchable": false,
+   "reason": "inert: no plan axon ends in this socket, so nothing is received there and the slot is left out of the match"
+  },
+  {
+   "path": "locus[2:A].register[0].care[s4]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "0",
+   "range": null,
+   "searchable": false,
+   "reason": "inert: no plan axon ends in this socket, so nothing is received there and the slot is left out of the match"
+  },
+  {
+   "path": "locus[2:A].register[0].care[s5]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "0",
+   "range": null,
+   "searchable": false,
+   "reason": "inert: no plan axon ends in this socket, so nothing is received there and the slot is left out of the match"
+  },
+  {
+   "path": "locus[2:A].register[0].care[s6]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "0",
+   "range": null,
+   "searchable": false,
+   "reason": "inert: no plan axon ends in this socket, so nothing is received there and the slot is left out of the match"
+  },
+  {
+   "path": "locus[2:A].register[0].care[s7]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "31",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits of this input the template cares about (D165; bit flips)"
+  },
+  {
+   "path": "locus[2:A].register[0].drive[s0]",
+   "kind": "float",
+   "copy": "drive",
+   "seed": 8,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the valve level (0..63, D116) on this socket while the template wins (the energy routing)"
+  },
+  {
+   "path": "locus[2:A].register[0].drive[s1]",
+   "kind": "float",
+   "copy": "drive",
+   "seed": 8,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the valve level (0..63, D116) on this socket while the template wins (the energy routing)"
+  },
+  {
+   "path": "locus[2:A].register[0].drive[s2]",
+   "kind": "float",
+   "copy": "drive",
+   "seed": 0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the valve level (0..63, D116) on this socket while the template wins (the energy routing)"
+  },
+  {
+   "path": "locus[2:A].register[0].drive[s3]",
+   "kind": "float",
+   "copy": "drive",
+   "seed": 0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the valve level (0..63, D116) on this socket while the template wins (the energy routing)"
+  },
+  {
+   "path": "locus[2:A].register[0].drive[s4]",
+   "kind": "float",
+   "copy": "drive",
+   "seed": 0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the valve level (0..63, D116) on this socket while the template wins (the energy routing)"
+  },
+  {
+   "path": "locus[2:A].register[0].drive[s5]",
+   "kind": "float",
+   "copy": "drive",
+   "seed": 0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the valve level (0..63, D116) on this socket while the template wins (the energy routing)"
+  },
+  {
+   "path": "locus[2:A].register[0].drive[s6]",
+   "kind": "float",
+   "copy": "drive",
+   "seed": 0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the valve level (0..63, D116) on this socket while the template wins (the energy routing)"
+  },
+  {
+   "path": "locus[2:A].register[0].drive[s7]",
+   "kind": "float",
+   "copy": "drive",
+   "seed": 8,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the valve level (0..63, D116) on this socket while the template wins (the energy routing)"
+  },
+  {
+   "path": "locus[2:A].register[0].emission[0]",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 24.473814,
+   "range": [
+    1.0,
+    255.0
+   ],
+   "searchable": true,
+   "reason": "the emission pattern's byte value (D73, D107): how bright its vented pellets are"
+  },
+  {
+   "path": "locus[2:A].register[0].emission[1]",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 3.967328,
+   "range": [
+    1.0,
+    255.0
+   ],
+   "searchable": true,
+   "reason": "the emission pattern's byte value (D73, D107): how bright its vented pellets are"
+  },
+  {
+   "path": "locus[2:A].register[0].emission[2]",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 8.243126,
+   "range": [
+    1.0,
+    255.0
+   ],
+   "searchable": true,
+   "reason": "the emission pattern's byte value (D73, D107): how bright its vented pellets are"
+  },
+  {
+   "path": "locus[2:A].socketTypes",
+   "kind": "structure",
+   "copy": "structural",
+   "seed": "JJVVFVVJ",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "locus[2:A].startingStore",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 16.180264,
+   "range": [
+    1.0,
+    64.721054
+   ],
+   "searchable": true,
+   "reason": "the child cell's starting store, moved into it by its GROW from the placenta (D33, D151, D176): searched in stage 3 (reproduction)"
+  },
+  {
+   "path": "locus[2:A].biteBytes",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 32.546658,
+   "range": [
+    1.0,
+    64.0
+   ],
+   "searchable": false,
+   "reason": "inert on this cell (only a cell that bites uses its gape)"
+  },
+  {
+   "path": "locus[2:A].cellGraceGene",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 3.325568,
+   "range": [
+    0.831392,
+    13.302272
+   ],
+   "searchable": true,
+   "reason": "the debt the cell may carry before it dies, in ticks of its own upkeep (D134)"
+  },
+  {
+   "path": "locus[2:A].selfWeight",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 0.142329,
+   "range": [
+    -1.0,
+    1.0
+   ],
+   "searchable": true,
+   "reason": "weight of the cell's own state byte (against its own recent mean) in its activation (D148)"
+  },
+  {
+   "path": "locus[2:A].senseThreshold[fill]",
+   "kind": "float",
+   "copy": "level",
+   "seed": 16,
+   "range": [
+    0,
+    63
+   ],
+   "searchable": true,
+   "reason": "the level its fill reading must reach to set that bit of its signal (D165)"
+  },
+  {
+   "path": "locus[2:A].senseThreshold[taste]",
+   "kind": "float",
+   "copy": "level",
+   "seed": 39,
+   "range": [
+    0,
+    63
+   ],
+   "searchable": true,
+   "reason": "the level its taste reading must reach to set that bit of its signal (D165)"
+  },
+  {
+   "path": "locus[2:A].senseThreshold[acting]",
+   "kind": "float",
+   "copy": "level",
+   "seed": 34,
+   "range": [
+    0,
+    63
+   ],
+   "searchable": true,
+   "reason": "the level its acting reading must reach to set that bit of its signal (D165)"
+  },
+  {
+   "path": "locus[2:A].senseThreshold[solid]",
+   "kind": "float",
+   "copy": "level",
+   "seed": 32,
+   "range": [
+    32.0,
+    32.0
+   ],
+   "searchable": false,
+   "reason": "inert on this cell (only the perceptor has a cone and a light meter)"
+  },
+  {
+   "path": "locus[2:A].senseThreshold[light]",
+   "kind": "float",
+   "copy": "level",
+   "seed": 32,
+   "range": [
+    32.0,
+    32.0
+   ],
+   "searchable": false,
+   "reason": "inert on this cell (only the perceptor has a cone and a light meter)"
+  },
+  {
+   "path": "locus[2:A].storeCeiling",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 16.0,
+   "range": [
+    1.0,
+    156.0
+   ],
+   "searchable": true,
+   "reason": "the cell's gestation store ceiling (D194): its fill bit reads its store against it until the adult SET ceiling"
+  },
+  {
+   "path": "locus[3:P].locusId",
+   "kind": "index",
+   "copy": "exact",
+   "seed": "3",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "locus[3:P].activationBias",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 0.977309,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "searchable": true,
+   "reason": "resting activation: drives the cell's capacity (bite, scan, stroke)"
+  },
+  {
+   "path": "locus[3:P].tasteRadiusFactor",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 0.719509,
+   "range": [
+    0.179877,
+    2.878036
+   ],
+   "searchable": false,
+   "reason": "inert on this cell (its specialised receptor supersedes stem taste)"
+  },
+  {
+   "path": "locus[3:P].senseConeDirection",
+   "kind": "float",
+   "copy": "angle",
+   "seed": -1.186452,
+   "range": [
+    -3.141593,
+    3.141593
+   ],
+   "searchable": true,
+   "reason": "the perceptor's cone direction"
+  },
+  {
+   "path": "locus[3:P].senseConeHalfAngle",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 0.694007,
+   "range": [
+    0.0,
+    3.141593
+   ],
+   "searchable": true,
+   "reason": "the perceptor's cone half-angle (sense and its cost per area)"
+  },
+  {
+   "path": "locus[3:P].senseConeRangeFactor",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 0.446647,
+   "range": [
+    0.111662,
+    1.786588
+   ],
+   "searchable": true,
+   "reason": "the perceptor's cone range (sense and its cost per area)"
+  },
+  {
+   "path": "locus[3:P].register.templates",
+   "kind": "structure",
+   "copy": "structural",
+   "seed": "1",
+   "range": null,
+   "searchable": false,
+   "reason": "template count (D61): structural; the search keeps the seed's architecture (Paul 2026-12-02): template duplication, deletion, insertion and copy are evolution's, in the world's inheritance (applyRegisterStructuralErrors)"
+  },
+  {
+   "path": "locus[3:P].register[0].slots",
+   "kind": "structure",
+   "copy": "structural",
+   "seed": "9 input slots, 8 drives",
+   "range": null,
+   "searchable": false,
+   "reason": "sized by the cell's socket count (D92, structural)"
+  },
+  {
+   "path": "locus[3:P].register[0].pattern[own]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "54",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits the template expects on this input (D165; bit flips)"
+  },
+  {
+   "path": "locus[3:P].register[0].pattern[s0]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "63",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits the template expects on this input (D165; bit flips)"
+  },
+  {
+   "path": "locus[3:P].register[0].pattern[s1]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "62",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits the template expects on this input (D165; bit flips)"
+  },
+  {
+   "path": "locus[3:P].register[0].pattern[s2]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "55",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits the template expects on this input (D165; bit flips)"
+  },
+  {
+   "path": "locus[3:P].register[0].pattern[s3]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "0",
+   "range": null,
+   "searchable": false,
+   "reason": "inert: no plan axon ends in this socket, so nothing is received there and the slot is left out of the match"
+  },
+  {
+   "path": "locus[3:P].register[0].pattern[s4]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "0",
+   "range": null,
+   "searchable": false,
+   "reason": "inert: no plan axon ends in this socket, so nothing is received there and the slot is left out of the match"
+  },
+  {
+   "path": "locus[3:P].register[0].pattern[s5]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "0",
+   "range": null,
+   "searchable": false,
+   "reason": "inert: no plan axon ends in this socket, so nothing is received there and the slot is left out of the match"
+  },
+  {
+   "path": "locus[3:P].register[0].pattern[s6]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "0",
+   "range": null,
+   "searchable": false,
+   "reason": "inert: no plan axon ends in this socket, so nothing is received there and the slot is left out of the match"
+  },
+  {
+   "path": "locus[3:P].register[0].pattern[s7]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "0",
+   "range": null,
+   "searchable": false,
+   "reason": "inert: no plan axon ends in this socket, so nothing is received there and the slot is left out of the match"
+  },
+  {
+   "path": "locus[3:P].register[0].care[own]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "47",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits of this input the template cares about (D165; bit flips)"
+  },
+  {
+   "path": "locus[3:P].register[0].care[s0]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "61",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits of this input the template cares about (D165; bit flips)"
+  },
+  {
+   "path": "locus[3:P].register[0].care[s1]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "31",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits of this input the template cares about (D165; bit flips)"
+  },
+  {
+   "path": "locus[3:P].register[0].care[s2]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "61",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits of this input the template cares about (D165; bit flips)"
+  },
+  {
+   "path": "locus[3:P].register[0].care[s3]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "0",
+   "range": null,
+   "searchable": false,
+   "reason": "inert: no plan axon ends in this socket, so nothing is received there and the slot is left out of the match"
+  },
+  {
+   "path": "locus[3:P].register[0].care[s4]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "0",
+   "range": null,
+   "searchable": false,
+   "reason": "inert: no plan axon ends in this socket, so nothing is received there and the slot is left out of the match"
+  },
+  {
+   "path": "locus[3:P].register[0].care[s5]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "0",
+   "range": null,
+   "searchable": false,
+   "reason": "inert: no plan axon ends in this socket, so nothing is received there and the slot is left out of the match"
+  },
+  {
+   "path": "locus[3:P].register[0].care[s6]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "0",
+   "range": null,
+   "searchable": false,
+   "reason": "inert: no plan axon ends in this socket, so nothing is received there and the slot is left out of the match"
+  },
+  {
+   "path": "locus[3:P].register[0].care[s7]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "0",
+   "range": null,
+   "searchable": false,
+   "reason": "inert: no plan axon ends in this socket, so nothing is received there and the slot is left out of the match"
+  },
+  {
+   "path": "locus[3:P].register[0].drive[s0]",
+   "kind": "float",
+   "copy": "drive",
+   "seed": 8,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the valve level (0..63, D116) on this socket while the template wins (the energy routing)"
+  },
+  {
+   "path": "locus[3:P].register[0].drive[s1]",
+   "kind": "float",
+   "copy": "drive",
+   "seed": 8,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the valve level (0..63, D116) on this socket while the template wins (the energy routing)"
+  },
+  {
+   "path": "locus[3:P].register[0].drive[s2]",
+   "kind": "float",
+   "copy": "drive",
+   "seed": 8,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the valve level (0..63, D116) on this socket while the template wins (the energy routing)"
+  },
+  {
+   "path": "locus[3:P].register[0].drive[s3]",
+   "kind": "float",
+   "copy": "drive",
+   "seed": 0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the valve level (0..63, D116) on this socket while the template wins (the energy routing)"
+  },
+  {
+   "path": "locus[3:P].register[0].drive[s4]",
+   "kind": "float",
+   "copy": "drive",
+   "seed": 0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the valve level (0..63, D116) on this socket while the template wins (the energy routing)"
+  },
+  {
+   "path": "locus[3:P].register[0].drive[s5]",
+   "kind": "float",
+   "copy": "drive",
+   "seed": 0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the valve level (0..63, D116) on this socket while the template wins (the energy routing)"
+  },
+  {
+   "path": "locus[3:P].register[0].drive[s6]",
+   "kind": "float",
+   "copy": "drive",
+   "seed": 0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the valve level (0..63, D116) on this socket while the template wins (the energy routing)"
+  },
+  {
+   "path": "locus[3:P].register[0].drive[s7]",
+   "kind": "float",
+   "copy": "drive",
+   "seed": 0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the valve level (0..63, D116) on this socket while the template wins (the energy routing)"
+  },
+  {
+   "path": "locus[3:P].register[0].emission[0]",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 3.701918,
+   "range": [
+    1.0,
+    255.0
+   ],
+   "searchable": true,
+   "reason": "the emission pattern's byte value (D73, D107): how bright its vented pellets are"
+  },
+  {
+   "path": "locus[3:P].register[0].emission[1]",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 14.374796,
+   "range": [
+    1.0,
+    255.0
+   ],
+   "searchable": true,
+   "reason": "the emission pattern's byte value (D73, D107): how bright its vented pellets are"
+  },
+  {
+   "path": "locus[3:P].register[0].emission[2]",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 55.43362,
+   "range": [
+    1.0,
+    255.0
+   ],
+   "searchable": true,
+   "reason": "the emission pattern's byte value (D73, D107): how bright its vented pellets are"
+  },
+  {
+   "path": "locus[3:P].socketTypes",
+   "kind": "structure",
+   "copy": "structural",
+   "seed": "JJJVVVVV",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "locus[3:P].startingStore",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 22.30007,
+   "range": [
+    1.0,
+    89.200279
+   ],
+   "searchable": true,
+   "reason": "the child cell's starting store, moved into it by its GROW from the placenta (D33, D151, D176): searched in stage 3 (reproduction)"
+  },
+  {
+   "path": "locus[3:P].biteBytes",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 32.375767,
+   "range": [
+    1.0,
+    64.0
+   ],
+   "searchable": false,
+   "reason": "inert on this cell (only a cell that bites uses its gape)"
+  },
+  {
+   "path": "locus[3:P].cellGraceGene",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 3.051805,
+   "range": [
+    0.762951,
+    12.20722
+   ],
+   "searchable": true,
+   "reason": "the debt the cell may carry before it dies, in ticks of its own upkeep (D134)"
+  },
+  {
+   "path": "locus[3:P].selfWeight",
+   "kind": "float",
+   "copy": "signed",
+   "seed": -0.169311,
+   "range": [
+    -1.0,
+    1.0
+   ],
+   "searchable": true,
+   "reason": "weight of the cell's own state byte (against its own recent mean) in its activation (D148)"
+  },
+  {
+   "path": "locus[3:P].senseThreshold[fill]",
+   "kind": "float",
+   "copy": "level",
+   "seed": 16,
+   "range": [
+    0,
+    63
+   ],
+   "searchable": true,
+   "reason": "the level its fill reading must reach to set that bit of its signal (D165)"
+  },
+  {
+   "path": "locus[3:P].senseThreshold[taste]",
+   "kind": "float",
+   "copy": "level",
+   "seed": 37,
+   "range": [
+    0,
+    63
+   ],
+   "searchable": true,
+   "reason": "the level its taste reading must reach to set that bit of its signal (D165)"
+  },
+  {
+   "path": "locus[3:P].senseThreshold[acting]",
+   "kind": "float",
+   "copy": "level",
+   "seed": 36,
+   "range": [
+    0,
+    63
+   ],
+   "searchable": true,
+   "reason": "the level its acting reading must reach to set that bit of its signal (D165)"
+  },
+  {
+   "path": "locus[3:P].senseThreshold[solid]",
+   "kind": "float",
+   "copy": "level",
+   "seed": 19,
+   "range": [
+    0,
+    63
+   ],
+   "searchable": true,
+   "reason": "the level its solid reading must reach to set that bit of its signal (D165)"
+  },
+  {
+   "path": "locus[3:P].senseThreshold[light]",
+   "kind": "float",
+   "copy": "level",
+   "seed": 25,
+   "range": [
+    0,
+    63
+   ],
+   "searchable": true,
+   "reason": "the level its light reading must reach to set that bit of its signal (D165)"
+  },
+  {
+   "path": "locus[3:P].storeCeiling",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 22.0,
+   "range": [
+    1.0,
+    156.0
+   ],
+   "searchable": true,
+   "reason": "the cell's gestation store ceiling (D194): its fill bit reads its store against it until the adult SET ceiling"
+  },
+  {
+   "path": "locus[4:C].locusId",
+   "kind": "index",
+   "copy": "exact",
+   "seed": "4",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "locus[4:C].activationBias",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 0.351301,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "searchable": true,
+   "reason": "resting activation: drives the cell's capacity (bite, scan, stroke)"
+  },
+  {
+   "path": "locus[4:C].tasteRadiusFactor",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 0.275988,
+   "range": [
+    0.068997,
+    1.103952
+   ],
+   "searchable": true,
+   "reason": "stem taste radius: its sense of food near it, paid per area"
+  },
+  {
+   "path": "locus[4:C].senseConeDirection",
+   "kind": "float",
+   "copy": "angle",
+   "seed": 0.407322,
+   "range": [
+    -3.141593,
+    3.141593
+   ],
+   "searchable": false,
+   "reason": "inert on this cell (only the perceptor's capacity reads the cone)"
+  },
+  {
+   "path": "locus[4:C].senseConeHalfAngle",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 0.803476,
+   "range": [
+    0.0,
+    3.141593
+   ],
+   "searchable": false,
+   "reason": "inert on this cell (only the perceptor's capacity reads the cone)"
+  },
+  {
+   "path": "locus[4:C].senseConeRangeFactor",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 1.386814,
+   "range": [
+    0.346703,
+    5.547256
+   ],
+   "searchable": false,
+   "reason": "inert on this cell (only the perceptor's capacity reads the cone)"
+  },
+  {
+   "path": "locus[4:C].register.templates",
+   "kind": "structure",
+   "copy": "structural",
+   "seed": "2",
+   "range": null,
+   "searchable": false,
+   "reason": "template count (D61): structural; the search keeps the seed's architecture (Paul 2026-12-02): template duplication, deletion, insertion and copy are evolution's, in the world's inheritance (applyRegisterStructuralErrors)"
+  },
+  {
+   "path": "locus[4:C].register[0].slots",
+   "kind": "structure",
+   "copy": "structural",
+   "seed": "9 input slots, 8 drives",
+   "range": null,
+   "searchable": false,
+   "reason": "sized by the cell's socket count (D92, structural)"
+  },
+  {
+   "path": "locus[4:C].register[0].pattern[own]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "63",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits the template expects on this input (D165; bit flips)"
+  },
+  {
+   "path": "locus[4:C].register[0].pattern[s0]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "8",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits the template expects on this input (D165; bit flips)"
+  },
+  {
+   "path": "locus[4:C].register[0].pattern[s1]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "0",
+   "range": null,
+   "searchable": false,
+   "reason": "inert: no plan axon ends in this socket, so nothing is received there and the slot is left out of the match"
+  },
+  {
+   "path": "locus[4:C].register[0].pattern[s2]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "0",
+   "range": null,
+   "searchable": false,
+   "reason": "inert: no plan axon ends in this socket, so nothing is received there and the slot is left out of the match"
+  },
+  {
+   "path": "locus[4:C].register[0].pattern[s3]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "0",
+   "range": null,
+   "searchable": false,
+   "reason": "inert: no plan axon ends in this socket, so nothing is received there and the slot is left out of the match"
+  },
+  {
+   "path": "locus[4:C].register[0].pattern[s4]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "0",
+   "range": null,
+   "searchable": false,
+   "reason": "inert: no plan axon ends in this socket, so nothing is received there and the slot is left out of the match"
+  },
+  {
+   "path": "locus[4:C].register[0].pattern[s5]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "0",
+   "range": null,
+   "searchable": false,
+   "reason": "inert: no plan axon ends in this socket, so nothing is received there and the slot is left out of the match"
+  },
+  {
+   "path": "locus[4:C].register[0].pattern[s6]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "4",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits the template expects on this input (D165; bit flips)"
+  },
+  {
+   "path": "locus[4:C].register[0].pattern[s7]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "32",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits the template expects on this input (D165; bit flips)"
+  },
+  {
+   "path": "locus[4:C].register[0].care[own]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "63",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits of this input the template cares about (D165; bit flips)"
+  },
+  {
+   "path": "locus[4:C].register[0].care[s0]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "31",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits of this input the template cares about (D165; bit flips)"
+  },
+  {
+   "path": "locus[4:C].register[0].care[s1]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "0",
+   "range": null,
+   "searchable": false,
+   "reason": "inert: no plan axon ends in this socket, so nothing is received there and the slot is left out of the match"
+  },
+  {
+   "path": "locus[4:C].register[0].care[s2]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "0",
+   "range": null,
+   "searchable": false,
+   "reason": "inert: no plan axon ends in this socket, so nothing is received there and the slot is left out of the match"
+  },
+  {
+   "path": "locus[4:C].register[0].care[s3]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "0",
+   "range": null,
+   "searchable": false,
+   "reason": "inert: no plan axon ends in this socket, so nothing is received there and the slot is left out of the match"
+  },
+  {
+   "path": "locus[4:C].register[0].care[s4]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "0",
+   "range": null,
+   "searchable": false,
+   "reason": "inert: no plan axon ends in this socket, so nothing is received there and the slot is left out of the match"
+  },
+  {
+   "path": "locus[4:C].register[0].care[s5]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "0",
+   "range": null,
+   "searchable": false,
+   "reason": "inert: no plan axon ends in this socket, so nothing is received there and the slot is left out of the match"
+  },
+  {
+   "path": "locus[4:C].register[0].care[s6]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "58",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits of this input the template cares about (D165; bit flips)"
+  },
+  {
+   "path": "locus[4:C].register[0].care[s7]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "63",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits of this input the template cares about (D165; bit flips)"
+  },
+  {
+   "path": "locus[4:C].register[0].drive[s0]",
+   "kind": "float",
+   "copy": "drive",
+   "seed": 8,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the valve level (0..63, D116) on this socket while the template wins (the energy routing)"
+  },
+  {
+   "path": "locus[4:C].register[0].drive[s1]",
+   "kind": "float",
+   "copy": "drive",
+   "seed": 0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the valve level (0..63, D116) on this socket while the template wins (the energy routing)"
+  },
+  {
+   "path": "locus[4:C].register[0].drive[s2]",
+   "kind": "float",
+   "copy": "drive",
+   "seed": 0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the valve level (0..63, D116) on this socket while the template wins (the energy routing)"
+  },
+  {
+   "path": "locus[4:C].register[0].drive[s3]",
+   "kind": "float",
+   "copy": "drive",
+   "seed": 0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the valve level (0..63, D116) on this socket while the template wins (the energy routing)"
+  },
+  {
+   "path": "locus[4:C].register[0].drive[s4]",
+   "kind": "float",
+   "copy": "drive",
+   "seed": 0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the valve level (0..63, D116) on this socket while the template wins (the energy routing)"
+  },
+  {
+   "path": "locus[4:C].register[0].drive[s5]",
+   "kind": "float",
+   "copy": "drive",
+   "seed": 0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the valve level (0..63, D116) on this socket while the template wins (the energy routing)"
+  },
+  {
+   "path": "locus[4:C].register[0].drive[s6]",
+   "kind": "float",
+   "copy": "drive",
+   "seed": 8,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the valve level (0..63, D116) on this socket while the template wins (the energy routing)"
+  },
+  {
+   "path": "locus[4:C].register[0].drive[s7]",
+   "kind": "float",
+   "copy": "drive",
+   "seed": 8,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the valve level (0..63, D116) on this socket while the template wins (the energy routing)"
+  },
+  {
+   "path": "locus[4:C].register[0].emission[0]",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 28.314564,
+   "range": [
+    1.0,
+    255.0
+   ],
+   "searchable": true,
+   "reason": "the emission pattern's byte value (D73, D107): how bright its vented pellets are"
+  },
+  {
+   "path": "locus[4:C].register[0].emission[1]",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 2.300647,
+   "range": [
+    1.0,
+    255.0
+   ],
+   "searchable": true,
+   "reason": "the emission pattern's byte value (D73, D107): how bright its vented pellets are"
+  },
+  {
+   "path": "locus[4:C].register[0].emission[2]",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 19.688627,
+   "range": [
+    1.0,
+    255.0
+   ],
+   "searchable": true,
+   "reason": "the emission pattern's byte value (D73, D107): how bright its vented pellets are"
+  },
+  {
+   "path": "locus[4:C].register[1].slots",
+   "kind": "structure",
+   "copy": "structural",
+   "seed": "9 input slots, 8 drives",
+   "range": null,
+   "searchable": false,
+   "reason": "sized by the cell's socket count (D92, structural)"
+  },
+  {
+   "path": "locus[4:C].register[1].pattern[own]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "47",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits the template expects on this input (D165; bit flips)"
+  },
+  {
+   "path": "locus[4:C].register[1].pattern[s0]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "61",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits the template expects on this input (D165; bit flips)"
+  },
+  {
+   "path": "locus[4:C].register[1].pattern[s1]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "0",
+   "range": null,
+   "searchable": false,
+   "reason": "inert: no plan axon ends in this socket, so nothing is received there and the slot is left out of the match"
+  },
+  {
+   "path": "locus[4:C].register[1].pattern[s2]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "0",
+   "range": null,
+   "searchable": false,
+   "reason": "inert: no plan axon ends in this socket, so nothing is received there and the slot is left out of the match"
+  },
+  {
+   "path": "locus[4:C].register[1].pattern[s3]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "0",
+   "range": null,
+   "searchable": false,
+   "reason": "inert: no plan axon ends in this socket, so nothing is received there and the slot is left out of the match"
+  },
+  {
+   "path": "locus[4:C].register[1].pattern[s4]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "0",
+   "range": null,
+   "searchable": false,
+   "reason": "inert: no plan axon ends in this socket, so nothing is received there and the slot is left out of the match"
+  },
+  {
+   "path": "locus[4:C].register[1].pattern[s5]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "0",
+   "range": null,
+   "searchable": false,
+   "reason": "inert: no plan axon ends in this socket, so nothing is received there and the slot is left out of the match"
+  },
+  {
+   "path": "locus[4:C].register[1].pattern[s6]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "61",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits the template expects on this input (D165; bit flips)"
+  },
+  {
+   "path": "locus[4:C].register[1].pattern[s7]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "55",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits the template expects on this input (D165; bit flips)"
+  },
+  {
+   "path": "locus[4:C].register[1].care[own]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "47",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits of this input the template cares about (D165; bit flips)"
+  },
+  {
+   "path": "locus[4:C].register[1].care[s0]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "63",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits of this input the template cares about (D165; bit flips)"
+  },
+  {
+   "path": "locus[4:C].register[1].care[s1]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "0",
+   "range": null,
+   "searchable": false,
+   "reason": "inert: no plan axon ends in this socket, so nothing is received there and the slot is left out of the match"
+  },
+  {
+   "path": "locus[4:C].register[1].care[s2]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "0",
+   "range": null,
+   "searchable": false,
+   "reason": "inert: no plan axon ends in this socket, so nothing is received there and the slot is left out of the match"
+  },
+  {
+   "path": "locus[4:C].register[1].care[s3]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "0",
+   "range": null,
+   "searchable": false,
+   "reason": "inert: no plan axon ends in this socket, so nothing is received there and the slot is left out of the match"
+  },
+  {
+   "path": "locus[4:C].register[1].care[s4]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "0",
+   "range": null,
+   "searchable": false,
+   "reason": "inert: no plan axon ends in this socket, so nothing is received there and the slot is left out of the match"
+  },
+  {
+   "path": "locus[4:C].register[1].care[s5]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "0",
+   "range": null,
+   "searchable": false,
+   "reason": "inert: no plan axon ends in this socket, so nothing is received there and the slot is left out of the match"
+  },
+  {
+   "path": "locus[4:C].register[1].care[s6]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "63",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits of this input the template cares about (D165; bit flips)"
+  },
+  {
+   "path": "locus[4:C].register[1].care[s7]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "55",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits of this input the template cares about (D165; bit flips)"
+  },
+  {
+   "path": "locus[4:C].register[1].drive[s0]",
+   "kind": "float",
+   "copy": "drive",
+   "seed": 8,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the valve level (0..63, D116) on this socket while the template wins (the energy routing)"
+  },
+  {
+   "path": "locus[4:C].register[1].drive[s1]",
+   "kind": "float",
+   "copy": "drive",
+   "seed": 0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the valve level (0..63, D116) on this socket while the template wins (the energy routing)"
+  },
+  {
+   "path": "locus[4:C].register[1].drive[s2]",
+   "kind": "float",
+   "copy": "drive",
+   "seed": 0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the valve level (0..63, D116) on this socket while the template wins (the energy routing)"
+  },
+  {
+   "path": "locus[4:C].register[1].drive[s3]",
+   "kind": "float",
+   "copy": "drive",
+   "seed": 0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the valve level (0..63, D116) on this socket while the template wins (the energy routing)"
+  },
+  {
+   "path": "locus[4:C].register[1].drive[s4]",
+   "kind": "float",
+   "copy": "drive",
+   "seed": 0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the valve level (0..63, D116) on this socket while the template wins (the energy routing)"
+  },
+  {
+   "path": "locus[4:C].register[1].drive[s5]",
+   "kind": "float",
+   "copy": "drive",
+   "seed": 0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the valve level (0..63, D116) on this socket while the template wins (the energy routing)"
+  },
+  {
+   "path": "locus[4:C].register[1].drive[s6]",
+   "kind": "float",
+   "copy": "drive",
+   "seed": 8,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the valve level (0..63, D116) on this socket while the template wins (the energy routing)"
+  },
+  {
+   "path": "locus[4:C].register[1].drive[s7]",
+   "kind": "float",
+   "copy": "drive",
+   "seed": 8,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the valve level (0..63, D116) on this socket while the template wins (the energy routing)"
+  },
+  {
+   "path": "locus[4:C].register[1].emission[0]",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 34.060177,
+   "range": [
+    1.0,
+    255.0
+   ],
+   "searchable": true,
+   "reason": "the emission pattern's byte value (D73, D107): how bright its vented pellets are"
+  },
+  {
+   "path": "locus[4:C].register[1].emission[1]",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 8.227147,
+   "range": [
+    1.0,
+    255.0
+   ],
+   "searchable": true,
+   "reason": "the emission pattern's byte value (D73, D107): how bright its vented pellets are"
+  },
+  {
+   "path": "locus[4:C].register[1].emission[2]",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 1.663614,
+   "range": [
+    1.0,
+    255.0
+   ],
+   "searchable": true,
+   "reason": "the emission pattern's byte value (D73, D107): how bright its vented pellets are"
+  },
+  {
+   "path": "locus[4:C].socketTypes",
+   "kind": "structure",
+   "copy": "structural",
+   "seed": "JVVBVVJJ",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "locus[4:C].startingStore",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 3000.0,
+   "range": [
+    1.0,
+    12000.0
+   ],
+   "searchable": true,
+   "reason": "the child cell's starting store, moved into it by its GROW from the placenta (D33, D151, D176): searched in stage 3 (reproduction)"
+  },
+  {
+   "path": "locus[4:C].biteBytes",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 32.461166,
+   "range": [
+    1.0,
+    64.0
+   ],
+   "searchable": false,
+   "reason": "inert on this cell (only a cell that bites uses its gape)"
+  },
+  {
+   "path": "locus[4:C].cellGraceGene",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 4.121946,
+   "range": [
+    1.030486,
+    16.487783
+   ],
+   "searchable": true,
+   "reason": "the debt the cell may carry before it dies, in ticks of its own upkeep (D134)"
+  },
+  {
+   "path": "locus[4:C].selfWeight",
+   "kind": "float",
+   "copy": "signed",
+   "seed": -0.123856,
+   "range": [
+    -1.0,
+    1.0
+   ],
+   "searchable": true,
+   "reason": "weight of the cell's own state byte (against its own recent mean) in its activation (D148)"
+  },
+  {
+   "path": "locus[4:C].senseThreshold[fill]",
+   "kind": "float",
+   "copy": "level",
+   "seed": 16,
+   "range": [
+    0,
+    63
+   ],
+   "searchable": true,
+   "reason": "the level its fill reading must reach to set that bit of its signal (D165)"
+  },
+  {
+   "path": "locus[4:C].senseThreshold[taste]",
+   "kind": "float",
+   "copy": "level",
+   "seed": 37,
+   "range": [
+    0,
+    63
+   ],
+   "searchable": true,
+   "reason": "the level its taste reading must reach to set that bit of its signal (D165)"
+  },
+  {
+   "path": "locus[4:C].senseThreshold[acting]",
+   "kind": "float",
+   "copy": "level",
+   "seed": 28,
+   "range": [
+    0,
+    63
+   ],
+   "searchable": true,
+   "reason": "the level its acting reading must reach to set that bit of its signal (D165)"
+  },
+  {
+   "path": "locus[4:C].senseThreshold[solid]",
+   "kind": "float",
+   "copy": "level",
+   "seed": 32,
+   "range": [
+    32.0,
+    32.0
+   ],
+   "searchable": false,
+   "reason": "inert on this cell (only the perceptor has a cone and a light meter)"
+  },
+  {
+   "path": "locus[4:C].senseThreshold[light]",
+   "kind": "float",
+   "copy": "level",
+   "seed": 32,
+   "range": [
+    32.0,
+    32.0
+   ],
+   "searchable": false,
+   "reason": "inert on this cell (only the perceptor has a cone and a light meter)"
+  },
+  {
+   "path": "locus[4:C].storeCeiling",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 3000.0,
+   "range": [
+    1.0,
+    1335760.0
+   ],
+   "searchable": true,
+   "reason": "the cell's gestation store ceiling (D194): its fill bit reads its store against it until the adult SET ceiling"
+  },
+  {
+   "path": "axon[1:M>2:A].srcLocusId",
+   "kind": "index",
+   "copy": "exact",
+   "seed": "1",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "axon[1:M>2:A].dstLocusId",
+   "kind": "index",
+   "copy": "exact",
+   "seed": "2",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "axon[1:M>2:A].believeWeightGene",
+   "kind": "float",
+   "copy": "signed",
+   "seed": -0.169835,
+   "range": [
+    -1.0,
+    1.0
+   ],
+   "searchable": true,
+   "reason": "signal weight of the axon (believe channel)"
+  },
+  {
+   "path": "axon[1:M>2:A].believeLearnRate",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 0.01073,
+   "range": [
+    0.002683,
+    0.04292
+   ],
+   "searchable": true,
+   "reason": "learning rate of the signal weight"
+  },
+  {
+   "path": "axon[1:M>2:A].ruleA",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 1.600227,
+   "range": [
+    0.600227,
+    2.600227
+   ],
+   "searchable": true,
+   "reason": "plasticity rule term A"
+  },
+  {
+   "path": "axon[1:M>2:A].ruleB",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 0.147427,
+   "range": [
+    -0.852573,
+    1.147427
+   ],
+   "searchable": true,
+   "reason": "plasticity rule term B"
+  },
+  {
+   "path": "axon[1:M>2:A].ruleC",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 0.011199,
+   "range": [
+    -0.988801,
+    1.011199
+   ],
+   "searchable": true,
+   "reason": "plasticity rule term C"
+  },
+  {
+   "path": "axon[1:M>2:A].ruleD",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 0.078095,
+   "range": [
+    -0.921905,
+    1.078095
+   ],
+   "searchable": true,
+   "reason": "plasticity rule term D"
+  },
+  {
+   "path": "axon[1:M>2:A].feedWeightGene",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 0.430942,
+   "range": [
+    0.01,
+    1.0
+   ],
+   "searchable": true,
+   "reason": "feed weight: the axon's share of its channel (bandwidth)"
+  },
+  {
+   "path": "axon[1:M>2:A].feedLearnRate",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 0.059753,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "searchable": true,
+   "reason": "learning rate of the feed weight (use it or lose it)"
+  },
+  {
+   "path": "axon[1:M>2:A].upkeepGraceGene",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 5.070669,
+   "range": [
+    1.267667,
+    20.282677
+   ],
+   "searchable": true,
+   "reason": "unpaid rent the axon tolerates before it is pruned, in ticks of its paying cell's upkeep (D95, D133)"
+  },
+  {
+   "path": "axon[1:M>2:A].boneRestLength",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 1.738897,
+   "range": [
+    0.434724,
+    6.955588
+   ],
+   "searchable": false,
+   "reason": "bone geometry: the kite's shape (D79) is the stage-1 body; Paul to decide whether stage 1 may reshape it"
+  },
+  {
+   "path": "axon[1:M>2:A].boneMuscle",
+   "kind": "bool",
+   "copy": "exact",
+   "seed": "true",
+   "range": null,
+   "searchable": false,
+   "reason": "bone geometry: the kite's shape (D79) is the stage-1 body; Paul to decide whether stage 1 may reshape it"
+  },
+  {
+   "path": "axon[1:M>2:A].srcSocket",
+   "kind": "index",
+   "copy": "exact",
+   "seed": "4",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "axon[1:M>2:A].dstSocket",
+   "kind": "index",
+   "copy": "exact",
+   "seed": "0",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "axon[1:M>3:P].srcLocusId",
+   "kind": "index",
+   "copy": "exact",
+   "seed": "1",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "axon[1:M>3:P].dstLocusId",
+   "kind": "index",
+   "copy": "exact",
+   "seed": "3",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "axon[1:M>3:P].believeWeightGene",
+   "kind": "float",
+   "copy": "signed",
+   "seed": -0.339072,
+   "range": [
+    -1.0,
+    1.0
+   ],
+   "searchable": true,
+   "reason": "signal weight of the axon (believe channel)"
+  },
+  {
+   "path": "axon[1:M>3:P].believeLearnRate",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 0.005895,
+   "range": [
+    0.001474,
+    0.02358
+   ],
+   "searchable": true,
+   "reason": "learning rate of the signal weight"
+  },
+  {
+   "path": "axon[1:M>3:P].ruleA",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 1.992933,
+   "range": [
+    0.992933,
+    2.992933
+   ],
+   "searchable": true,
+   "reason": "plasticity rule term A"
+  },
+  {
+   "path": "axon[1:M>3:P].ruleB",
+   "kind": "float",
+   "copy": "signed",
+   "seed": -0.359535,
+   "range": [
+    -1.359535,
+    0.640465
+   ],
+   "searchable": true,
+   "reason": "plasticity rule term B"
+  },
+  {
+   "path": "axon[1:M>3:P].ruleC",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 0.068037,
+   "range": [
+    -0.931963,
+    1.068037
+   ],
+   "searchable": true,
+   "reason": "plasticity rule term C"
+  },
+  {
+   "path": "axon[1:M>3:P].ruleD",
+   "kind": "float",
+   "copy": "signed",
+   "seed": -0.1812,
+   "range": [
+    -1.1812,
+    0.8188
+   ],
+   "searchable": true,
+   "reason": "plasticity rule term D"
+  },
+  {
+   "path": "axon[1:M>3:P].feedWeightGene",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 0.602962,
+   "range": [
+    0.01,
+    1.0
+   ],
+   "searchable": true,
+   "reason": "feed weight: the axon's share of its channel (bandwidth)"
+  },
+  {
+   "path": "axon[1:M>3:P].feedLearnRate",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 0.135488,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "searchable": true,
+   "reason": "learning rate of the feed weight (use it or lose it)"
+  },
+  {
+   "path": "axon[1:M>3:P].upkeepGraceGene",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 2.739657,
+   "range": [
+    0.684914,
+    10.958628
+   ],
+   "searchable": true,
+   "reason": "unpaid rent the axon tolerates before it is pruned, in ticks of its paying cell's upkeep (D95, D133)"
+  },
+  {
+   "path": "axon[1:M>3:P].boneRestLength",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 1.237704,
+   "range": [
+    0.309426,
+    4.950816
+   ],
+   "searchable": false,
+   "reason": "bone geometry: the kite's shape (D79) is the stage-1 body; Paul to decide whether stage 1 may reshape it"
+  },
+  {
+   "path": "axon[1:M>3:P].boneMuscle",
+   "kind": "bool",
+   "copy": "exact",
+   "seed": "true",
+   "range": null,
+   "searchable": false,
+   "reason": "bone geometry: the kite's shape (D79) is the stage-1 body; Paul to decide whether stage 1 may reshape it"
+  },
+  {
+   "path": "axon[1:M>3:P].srcSocket",
+   "kind": "index",
+   "copy": "exact",
+   "seed": "5",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "axon[1:M>3:P].dstSocket",
+   "kind": "index",
+   "copy": "exact",
+   "seed": "0",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "axon[1:M>4:C].srcLocusId",
+   "kind": "index",
+   "copy": "exact",
+   "seed": "1",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "axon[1:M>4:C].dstLocusId",
+   "kind": "index",
+   "copy": "exact",
+   "seed": "4",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "axon[1:M>4:C].believeWeightGene",
+   "kind": "float",
+   "copy": "signed",
+   "seed": -0.010575,
+   "range": [
+    -1.0,
+    1.0
+   ],
+   "searchable": true,
+   "reason": "signal weight of the axon (believe channel)"
+  },
+  {
+   "path": "axon[1:M>4:C].believeLearnRate",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 0.016639,
+   "range": [
+    0.00416,
+    0.066556
+   ],
+   "searchable": true,
+   "reason": "learning rate of the signal weight"
+  },
+  {
+   "path": "axon[1:M>4:C].ruleA",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 0.469401,
+   "range": [
+    -0.530599,
+    1.469401
+   ],
+   "searchable": true,
+   "reason": "plasticity rule term A"
+  },
+  {
+   "path": "axon[1:M>4:C].ruleB",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 0.305166,
+   "range": [
+    -0.694834,
+    1.305166
+   ],
+   "searchable": true,
+   "reason": "plasticity rule term B"
+  },
+  {
+   "path": "axon[1:M>4:C].ruleC",
+   "kind": "float",
+   "copy": "signed",
+   "seed": -0.60605,
+   "range": [
+    -1.60605,
+    0.39395
+   ],
+   "searchable": true,
+   "reason": "plasticity rule term C"
+  },
+  {
+   "path": "axon[1:M>4:C].ruleD",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 0.496985,
+   "range": [
+    -0.503015,
+    1.496985
+   ],
+   "searchable": true,
+   "reason": "plasticity rule term D"
+  },
+  {
+   "path": "axon[1:M>4:C].feedWeightGene",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 0.512281,
+   "range": [
+    0.01,
+    1.0
+   ],
+   "searchable": true,
+   "reason": "feed weight: the axon's share of its channel (bandwidth)"
+  },
+  {
+   "path": "axon[1:M>4:C].feedLearnRate",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 0.154155,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "searchable": true,
+   "reason": "learning rate of the feed weight (use it or lose it)"
+  },
+  {
+   "path": "axon[1:M>4:C].upkeepGraceGene",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 2.558533,
+   "range": [
+    0.639633,
+    10.234132
+   ],
+   "searchable": true,
+   "reason": "unpaid rent the axon tolerates before it is pruned, in ticks of its paying cell's upkeep (D95, D133)"
+  },
+  {
+   "path": "axon[1:M>4:C].boneRestLength",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 1.2711,
+   "range": [
+    0.317775,
+    5.0844
+   ],
+   "searchable": false,
+   "reason": "bone geometry: the kite's shape (D79) is the stage-1 body; Paul to decide whether stage 1 may reshape it"
+  },
+  {
+   "path": "axon[1:M>4:C].boneMuscle",
+   "kind": "bool",
+   "copy": "exact",
+   "seed": "true",
+   "range": null,
+   "searchable": false,
+   "reason": "bone geometry: the kite's shape (D79) is the stage-1 body; Paul to decide whether stage 1 may reshape it"
+  },
+  {
+   "path": "axon[1:M>4:C].srcSocket",
+   "kind": "index",
+   "copy": "exact",
+   "seed": "3",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "axon[1:M>4:C].dstSocket",
+   "kind": "index",
+   "copy": "exact",
+   "seed": "0",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "axon[2:A>1:M].srcLocusId",
+   "kind": "index",
+   "copy": "exact",
+   "seed": "2",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "axon[2:A>1:M].dstLocusId",
+   "kind": "index",
+   "copy": "exact",
+   "seed": "1",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "axon[2:A>1:M].believeWeightGene",
+   "kind": "float",
+   "copy": "signed",
+   "seed": -0.08595,
+   "range": [
+    -1.0,
+    1.0
+   ],
+   "searchable": true,
+   "reason": "signal weight of the axon (believe channel)"
+  },
+  {
+   "path": "axon[2:A>1:M].believeLearnRate",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 0.011649,
+   "range": [
+    0.002912,
+    0.046596
+   ],
+   "searchable": true,
+   "reason": "learning rate of the signal weight"
+  },
+  {
+   "path": "axon[2:A>1:M].ruleA",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 0.695,
+   "range": [
+    -0.305,
+    1.695
+   ],
+   "searchable": true,
+   "reason": "plasticity rule term A"
+  },
+  {
+   "path": "axon[2:A>1:M].ruleB",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 0.167395,
+   "range": [
+    -0.832605,
+    1.167395
+   ],
+   "searchable": true,
+   "reason": "plasticity rule term B"
+  },
+  {
+   "path": "axon[2:A>1:M].ruleC",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 0.257689,
+   "range": [
+    -0.742311,
+    1.257689
+   ],
+   "searchable": true,
+   "reason": "plasticity rule term C"
+  },
+  {
+   "path": "axon[2:A>1:M].ruleD",
+   "kind": "float",
+   "copy": "signed",
+   "seed": -0.134544,
+   "range": [
+    -1.134544,
+    0.865456
+   ],
+   "searchable": true,
+   "reason": "plasticity rule term D"
+  },
+  {
+   "path": "axon[2:A>1:M].feedWeightGene",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 0.368977,
+   "range": [
+    0.01,
+    1.0
+   ],
+   "searchable": true,
+   "reason": "feed weight: the axon's share of its channel (bandwidth)"
+  },
+  {
+   "path": "axon[2:A>1:M].feedLearnRate",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 0.006019,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "searchable": true,
+   "reason": "learning rate of the feed weight (use it or lose it)"
+  },
+  {
+   "path": "axon[2:A>1:M].upkeepGraceGene",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 3.599753,
+   "range": [
+    0.899938,
+    14.399012
+   ],
+   "searchable": true,
+   "reason": "unpaid rent the axon tolerates before it is pruned, in ticks of its paying cell's upkeep (D95, D133)"
+  },
+  {
+   "path": "axon[2:A>1:M].boneRestLength",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 1.738897,
+   "range": [
+    0.434724,
+    6.955588
+   ],
+   "searchable": false,
+   "reason": "bone geometry: the kite's shape (D79) is the stage-1 body; Paul to decide whether stage 1 may reshape it"
+  },
+  {
+   "path": "axon[2:A>1:M].boneMuscle",
+   "kind": "bool",
+   "copy": "exact",
+   "seed": "true",
+   "range": null,
+   "searchable": false,
+   "reason": "bone geometry: the kite's shape (D79) is the stage-1 body; Paul to decide whether stage 1 may reshape it"
+  },
+  {
+   "path": "axon[2:A>1:M].srcSocket",
+   "kind": "index",
+   "copy": "exact",
+   "seed": "0",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "axon[2:A>1:M].dstSocket",
+   "kind": "index",
+   "copy": "exact",
+   "seed": "4",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "axon[2:A>3:P].srcLocusId",
+   "kind": "index",
+   "copy": "exact",
+   "seed": "2",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "axon[2:A>3:P].dstLocusId",
+   "kind": "index",
+   "copy": "exact",
+   "seed": "3",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "axon[2:A>3:P].believeWeightGene",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 0.163201,
+   "range": [
+    -1.0,
+    1.0
+   ],
+   "searchable": true,
+   "reason": "signal weight of the axon (believe channel)"
+  },
+  {
+   "path": "axon[2:A>3:P].believeLearnRate",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 0.005913,
+   "range": [
+    0.001478,
+    0.023652
+   ],
+   "searchable": true,
+   "reason": "learning rate of the signal weight"
+  },
+  {
+   "path": "axon[2:A>3:P].ruleA",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 0.975057,
+   "range": [
+    -0.024943,
+    1.975057
+   ],
+   "searchable": true,
+   "reason": "plasticity rule term A"
+  },
+  {
+   "path": "axon[2:A>3:P].ruleB",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 0.105302,
+   "range": [
+    -0.894698,
+    1.105302
+   ],
+   "searchable": true,
+   "reason": "plasticity rule term B"
+  },
+  {
+   "path": "axon[2:A>3:P].ruleC",
+   "kind": "float",
+   "copy": "signed",
+   "seed": -0.163928,
+   "range": [
+    -1.163928,
+    0.836072
+   ],
+   "searchable": true,
+   "reason": "plasticity rule term C"
+  },
+  {
+   "path": "axon[2:A>3:P].ruleD",
+   "kind": "float",
+   "copy": "signed",
+   "seed": -0.007006,
+   "range": [
+    -1.007006,
+    0.992994
+   ],
+   "searchable": true,
+   "reason": "plasticity rule term D"
+  },
+  {
+   "path": "axon[2:A>3:P].feedWeightGene",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 0.197752,
+   "range": [
+    0.01,
+    1.0
+   ],
+   "searchable": true,
+   "reason": "feed weight: the axon's share of its channel (bandwidth)"
+  },
+  {
+   "path": "axon[2:A>3:P].feedLearnRate",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 0.087122,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "searchable": true,
+   "reason": "learning rate of the feed weight (use it or lose it)"
+  },
+  {
+   "path": "axon[2:A>3:P].upkeepGraceGene",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 5.323386,
+   "range": [
+    1.330847,
+    21.293545
+   ],
+   "searchable": true,
+   "reason": "unpaid rent the axon tolerates before it is pruned, in ticks of its paying cell's upkeep (D95, D133)"
+  },
+  {
+   "path": "axon[2:A>3:P].boneRestLength",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 1.229612,
+   "range": [
+    0.307403,
+    4.918448
+   ],
+   "searchable": false,
+   "reason": "bone geometry: the kite's shape (D79) is the stage-1 body; Paul to decide whether stage 1 may reshape it"
+  },
+  {
+   "path": "axon[2:A>3:P].boneMuscle",
+   "kind": "bool",
+   "copy": "exact",
+   "seed": "true",
+   "range": null,
+   "searchable": false,
+   "reason": "bone geometry: the kite's shape (D79) is the stage-1 body; Paul to decide whether stage 1 may reshape it"
+  },
+  {
+   "path": "axon[2:A>3:P].srcSocket",
+   "kind": "index",
+   "copy": "exact",
+   "seed": "7",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "axon[2:A>3:P].dstSocket",
+   "kind": "index",
+   "copy": "exact",
+   "seed": "2",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "axon[2:A>4:C].srcLocusId",
+   "kind": "index",
+   "copy": "exact",
+   "seed": "2",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "axon[2:A>4:C].dstLocusId",
+   "kind": "index",
+   "copy": "exact",
+   "seed": "4",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "axon[2:A>4:C].believeWeightGene",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 0.104252,
+   "range": [
+    -1.0,
+    1.0
+   ],
+   "searchable": true,
+   "reason": "signal weight of the axon (believe channel)"
+  },
+  {
+   "path": "axon[2:A>4:C].believeLearnRate",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 0.004826,
+   "range": [
+    0.001206,
+    0.019304
+   ],
+   "searchable": true,
+   "reason": "learning rate of the signal weight"
+  },
+  {
+   "path": "axon[2:A>4:C].ruleA",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 1.121512,
+   "range": [
+    0.121512,
+    2.121512
+   ],
+   "searchable": true,
+   "reason": "plasticity rule term A"
+  },
+  {
+   "path": "axon[2:A>4:C].ruleB",
+   "kind": "float",
+   "copy": "signed",
+   "seed": -0.246034,
+   "range": [
+    -1.246034,
+    0.753966
+   ],
+   "searchable": true,
+   "reason": "plasticity rule term B"
+  },
+  {
+   "path": "axon[2:A>4:C].ruleC",
+   "kind": "float",
+   "copy": "signed",
+   "seed": -0.239134,
+   "range": [
+    -1.239134,
+    0.760866
+   ],
+   "searchable": true,
+   "reason": "plasticity rule term C"
+  },
+  {
+   "path": "axon[2:A>4:C].ruleD",
+   "kind": "float",
+   "copy": "signed",
+   "seed": -0.114214,
+   "range": [
+    -1.114214,
+    0.885786
+   ],
+   "searchable": true,
+   "reason": "plasticity rule term D"
+  },
+  {
+   "path": "axon[2:A>4:C].feedWeightGene",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 0.273087,
+   "range": [
+    0.01,
+    1.0
+   ],
+   "searchable": true,
+   "reason": "feed weight: the axon's share of its channel (bandwidth)"
+  },
+  {
+   "path": "axon[2:A>4:C].feedLearnRate",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 0.003565,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "searchable": true,
+   "reason": "learning rate of the feed weight (use it or lose it)"
+  },
+  {
+   "path": "axon[2:A>4:C].upkeepGraceGene",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 4.169379,
+   "range": [
+    1.042345,
+    16.677517
+   ],
+   "searchable": true,
+   "reason": "unpaid rent the axon tolerates before it is pruned, in ticks of its paying cell's upkeep (D95, D133)"
+  },
+  {
+   "path": "axon[2:A>4:C].boneRestLength",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 1.230285,
+   "range": [
+    0.307571,
+    4.92114
+   ],
+   "searchable": false,
+   "reason": "bone geometry: the kite's shape (D79) is the stage-1 body; Paul to decide whether stage 1 may reshape it"
+  },
+  {
+   "path": "axon[2:A>4:C].boneMuscle",
+   "kind": "bool",
+   "copy": "exact",
+   "seed": "true",
+   "range": null,
+   "searchable": false,
+   "reason": "bone geometry: the kite's shape (D79) is the stage-1 body; Paul to decide whether stage 1 may reshape it"
+  },
+  {
+   "path": "axon[2:A>4:C].srcSocket",
+   "kind": "index",
+   "copy": "exact",
+   "seed": "1",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "axon[2:A>4:C].dstSocket",
+   "kind": "index",
+   "copy": "exact",
+   "seed": "6",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "axon[3:P>1:M].srcLocusId",
+   "kind": "index",
+   "copy": "exact",
+   "seed": "3",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "axon[3:P>1:M].dstLocusId",
+   "kind": "index",
+   "copy": "exact",
+   "seed": "1",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "axon[3:P>1:M].believeWeightGene",
+   "kind": "float",
+   "copy": "signed",
+   "seed": -0.012189,
+   "range": [
+    -1.0,
+    1.0
+   ],
+   "searchable": true,
+   "reason": "signal weight of the axon (believe channel)"
+  },
+  {
+   "path": "axon[3:P>1:M].believeLearnRate",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 0.013819,
+   "range": [
+    0.003455,
+    0.055276
+   ],
+   "searchable": true,
+   "reason": "learning rate of the signal weight"
+  },
+  {
+   "path": "axon[3:P>1:M].ruleA",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 0.857992,
+   "range": [
+    -0.142008,
+    1.857992
+   ],
+   "searchable": true,
+   "reason": "plasticity rule term A"
+  },
+  {
+   "path": "axon[3:P>1:M].ruleB",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 0.099923,
+   "range": [
+    -0.900077,
+    1.099923
+   ],
+   "searchable": true,
+   "reason": "plasticity rule term B"
+  },
+  {
+   "path": "axon[3:P>1:M].ruleC",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 0.193942,
+   "range": [
+    -0.806058,
+    1.193942
+   ],
+   "searchable": true,
+   "reason": "plasticity rule term C"
+  },
+  {
+   "path": "axon[3:P>1:M].ruleD",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 0.107308,
+   "range": [
+    -0.892692,
+    1.107308
+   ],
+   "searchable": true,
+   "reason": "plasticity rule term D"
+  },
+  {
+   "path": "axon[3:P>1:M].feedWeightGene",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 0.271142,
+   "range": [
+    0.01,
+    1.0
+   ],
+   "searchable": true,
+   "reason": "feed weight: the axon's share of its channel (bandwidth)"
+  },
+  {
+   "path": "axon[3:P>1:M].feedLearnRate",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 0.082035,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "searchable": true,
+   "reason": "learning rate of the feed weight (use it or lose it)"
+  },
+  {
+   "path": "axon[3:P>1:M].upkeepGraceGene",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 1.59216,
+   "range": [
+    0.39804,
+    6.36864
+   ],
+   "searchable": true,
+   "reason": "unpaid rent the axon tolerates before it is pruned, in ticks of its paying cell's upkeep (D95, D133)"
+  },
+  {
+   "path": "axon[3:P>1:M].boneRestLength",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 1.237704,
+   "range": [
+    0.309426,
+    4.950816
+   ],
+   "searchable": false,
+   "reason": "bone geometry: the kite's shape (D79) is the stage-1 body; Paul to decide whether stage 1 may reshape it"
+  },
+  {
+   "path": "axon[3:P>1:M].boneMuscle",
+   "kind": "bool",
+   "copy": "exact",
+   "seed": "true",
+   "range": null,
+   "searchable": false,
+   "reason": "bone geometry: the kite's shape (D79) is the stage-1 body; Paul to decide whether stage 1 may reshape it"
+  },
+  {
+   "path": "axon[3:P>1:M].srcSocket",
+   "kind": "index",
+   "copy": "exact",
+   "seed": "0",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "axon[3:P>1:M].dstSocket",
+   "kind": "index",
+   "copy": "exact",
+   "seed": "5",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "axon[3:P>2:A].srcLocusId",
+   "kind": "index",
+   "copy": "exact",
+   "seed": "3",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "axon[3:P>2:A].dstLocusId",
+   "kind": "index",
+   "copy": "exact",
+   "seed": "2",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "axon[3:P>2:A].believeWeightGene",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 0.236711,
+   "range": [
+    -1.0,
+    1.0
+   ],
+   "searchable": true,
+   "reason": "signal weight of the axon (believe channel)"
+  },
+  {
+   "path": "axon[3:P>2:A].believeLearnRate",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 0.004947,
+   "range": [
+    0.001237,
+    0.019788
+   ],
+   "searchable": true,
+   "reason": "learning rate of the signal weight"
+  },
+  {
+   "path": "axon[3:P>2:A].ruleA",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 0.650351,
+   "range": [
+    -0.349649,
+    1.650351
+   ],
+   "searchable": true,
+   "reason": "plasticity rule term A"
+  },
+  {
+   "path": "axon[3:P>2:A].ruleB",
+   "kind": "float",
+   "copy": "signed",
+   "seed": -0.027734,
+   "range": [
+    -1.027734,
+    0.972266
+   ],
+   "searchable": true,
+   "reason": "plasticity rule term B"
+  },
+  {
+   "path": "axon[3:P>2:A].ruleC",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 0.00181,
+   "range": [
+    -0.99819,
+    1.00181
+   ],
+   "searchable": true,
+   "reason": "plasticity rule term C"
+  },
+  {
+   "path": "axon[3:P>2:A].ruleD",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 0.123808,
+   "range": [
+    -0.876192,
+    1.123808
+   ],
+   "searchable": true,
+   "reason": "plasticity rule term D"
+  },
+  {
+   "path": "axon[3:P>2:A].feedWeightGene",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 0.349726,
+   "range": [
+    0.01,
+    1.0
+   ],
+   "searchable": true,
+   "reason": "feed weight: the axon's share of its channel (bandwidth)"
+  },
+  {
+   "path": "axon[3:P>2:A].feedLearnRate",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 0.187555,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "searchable": true,
+   "reason": "learning rate of the feed weight (use it or lose it)"
+  },
+  {
+   "path": "axon[3:P>2:A].upkeepGraceGene",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 1.590559,
+   "range": [
+    0.39764,
+    6.362236
+   ],
+   "searchable": true,
+   "reason": "unpaid rent the axon tolerates before it is pruned, in ticks of its paying cell's upkeep (D95, D133)"
+  },
+  {
+   "path": "axon[3:P>2:A].boneRestLength",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 1.229612,
+   "range": [
+    0.307403,
+    4.918448
+   ],
+   "searchable": false,
+   "reason": "bone geometry: the kite's shape (D79) is the stage-1 body; Paul to decide whether stage 1 may reshape it"
+  },
+  {
+   "path": "axon[3:P>2:A].boneMuscle",
+   "kind": "bool",
+   "copy": "exact",
+   "seed": "true",
+   "range": null,
+   "searchable": false,
+   "reason": "bone geometry: the kite's shape (D79) is the stage-1 body; Paul to decide whether stage 1 may reshape it"
+  },
+  {
+   "path": "axon[3:P>2:A].srcSocket",
+   "kind": "index",
+   "copy": "exact",
+   "seed": "2",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "axon[3:P>2:A].dstSocket",
+   "kind": "index",
+   "copy": "exact",
+   "seed": "7",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "axon[3:P>4:C].srcLocusId",
+   "kind": "index",
+   "copy": "exact",
+   "seed": "3",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "axon[3:P>4:C].dstLocusId",
+   "kind": "index",
+   "copy": "exact",
+   "seed": "4",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "axon[3:P>4:C].believeWeightGene",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 0.23877,
+   "range": [
+    -1.0,
+    1.0
+   ],
+   "searchable": true,
+   "reason": "signal weight of the axon (believe channel)"
+  },
+  {
+   "path": "axon[3:P>4:C].believeLearnRate",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 0.010531,
+   "range": [
+    0.002633,
+    0.042124
+   ],
+   "searchable": true,
+   "reason": "learning rate of the signal weight"
+  },
+  {
+   "path": "axon[3:P>4:C].ruleA",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 1.320749,
+   "range": [
+    0.320749,
+    2.320749
+   ],
+   "searchable": true,
+   "reason": "plasticity rule term A"
+  },
+  {
+   "path": "axon[3:P>4:C].ruleB",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 0.162757,
+   "range": [
+    -0.837243,
+    1.162757
+   ],
+   "searchable": true,
+   "reason": "plasticity rule term B"
+  },
+  {
+   "path": "axon[3:P>4:C].ruleC",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 0.318811,
+   "range": [
+    -0.681189,
+    1.318811
+   ],
+   "searchable": true,
+   "reason": "plasticity rule term C"
+  },
+  {
+   "path": "axon[3:P>4:C].ruleD",
+   "kind": "float",
+   "copy": "signed",
+   "seed": -0.128523,
+   "range": [
+    -1.128523,
+    0.871477
+   ],
+   "searchable": true,
+   "reason": "plasticity rule term D"
+  },
+  {
+   "path": "axon[3:P>4:C].feedWeightGene",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 0.539718,
+   "range": [
+    0.01,
+    1.0
+   ],
+   "searchable": true,
+   "reason": "feed weight: the axon's share of its channel (bandwidth)"
+  },
+  {
+   "path": "axon[3:P>4:C].feedLearnRate",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 0.048106,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "searchable": true,
+   "reason": "learning rate of the feed weight (use it or lose it)"
+  },
+  {
+   "path": "axon[3:P>4:C].upkeepGraceGene",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 2.574543,
+   "range": [
+    0.643636,
+    10.298172
+   ],
+   "searchable": true,
+   "reason": "unpaid rent the axon tolerates before it is pruned, in ticks of its paying cell's upkeep (D95, D133)"
+  },
+  {
+   "path": "axon[3:P>4:C].boneRestLength",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 1.774149,
+   "range": [
+    0.443537,
+    7.096596
+   ],
+   "searchable": false,
+   "reason": "bone geometry: the kite's shape (D79) is the stage-1 body; Paul to decide whether stage 1 may reshape it"
+  },
+  {
+   "path": "axon[3:P>4:C].boneMuscle",
+   "kind": "bool",
+   "copy": "exact",
+   "seed": "true",
+   "range": null,
+   "searchable": false,
+   "reason": "bone geometry: the kite's shape (D79) is the stage-1 body; Paul to decide whether stage 1 may reshape it"
+  },
+  {
+   "path": "axon[3:P>4:C].srcSocket",
+   "kind": "index",
+   "copy": "exact",
+   "seed": "1",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "axon[3:P>4:C].dstSocket",
+   "kind": "index",
+   "copy": "exact",
+   "seed": "7",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "axon[4:C>1:M].srcLocusId",
+   "kind": "index",
+   "copy": "exact",
+   "seed": "4",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "axon[4:C>1:M].dstLocusId",
+   "kind": "index",
+   "copy": "exact",
+   "seed": "1",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "axon[4:C>1:M].believeWeightGene",
+   "kind": "float",
+   "copy": "signed",
+   "seed": -0.160499,
+   "range": [
+    -1.0,
+    1.0
+   ],
+   "searchable": true,
+   "reason": "signal weight of the axon (believe channel)"
+  },
+  {
+   "path": "axon[4:C>1:M].believeLearnRate",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 0.007371,
+   "range": [
+    0.001843,
+    0.029484
+   ],
+   "searchable": true,
+   "reason": "learning rate of the signal weight"
+  },
+  {
+   "path": "axon[4:C>1:M].ruleA",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 0.889082,
+   "range": [
+    -0.110918,
+    1.889082
+   ],
+   "searchable": true,
+   "reason": "plasticity rule term A"
+  },
+  {
+   "path": "axon[4:C>1:M].ruleB",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 0.155274,
+   "range": [
+    -0.844726,
+    1.155274
+   ],
+   "searchable": true,
+   "reason": "plasticity rule term B"
+  },
+  {
+   "path": "axon[4:C>1:M].ruleC",
+   "kind": "float",
+   "copy": "signed",
+   "seed": -0.075387,
+   "range": [
+    -1.075387,
+    0.924613
+   ],
+   "searchable": true,
+   "reason": "plasticity rule term C"
+  },
+  {
+   "path": "axon[4:C>1:M].ruleD",
+   "kind": "float",
+   "copy": "signed",
+   "seed": -0.125628,
+   "range": [
+    -1.125628,
+    0.874372
+   ],
+   "searchable": true,
+   "reason": "plasticity rule term D"
+  },
+  {
+   "path": "axon[4:C>1:M].feedWeightGene",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 0.507405,
+   "range": [
+    0.01,
+    1.0
+   ],
+   "searchable": true,
+   "reason": "feed weight: the axon's share of its channel (bandwidth)"
+  },
+  {
+   "path": "axon[4:C>1:M].feedLearnRate",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 0.038878,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "searchable": true,
+   "reason": "learning rate of the feed weight (use it or lose it)"
+  },
+  {
+   "path": "axon[4:C>1:M].upkeepGraceGene",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 3.214245,
+   "range": [
+    0.803561,
+    12.85698
+   ],
+   "searchable": true,
+   "reason": "unpaid rent the axon tolerates before it is pruned, in ticks of its paying cell's upkeep (D95, D133)"
+  },
+  {
+   "path": "axon[4:C>1:M].boneRestLength",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 1.2711,
+   "range": [
+    0.317775,
+    5.0844
+   ],
+   "searchable": false,
+   "reason": "bone geometry: the kite's shape (D79) is the stage-1 body; Paul to decide whether stage 1 may reshape it"
+  },
+  {
+   "path": "axon[4:C>1:M].boneMuscle",
+   "kind": "bool",
+   "copy": "exact",
+   "seed": "true",
+   "range": null,
+   "searchable": false,
+   "reason": "bone geometry: the kite's shape (D79) is the stage-1 body; Paul to decide whether stage 1 may reshape it"
+  },
+  {
+   "path": "axon[4:C>1:M].srcSocket",
+   "kind": "index",
+   "copy": "exact",
+   "seed": "0",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "axon[4:C>1:M].dstSocket",
+   "kind": "index",
+   "copy": "exact",
+   "seed": "3",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "axon[4:C>2:A].srcLocusId",
+   "kind": "index",
+   "copy": "exact",
+   "seed": "4",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "axon[4:C>2:A].dstLocusId",
+   "kind": "index",
+   "copy": "exact",
+   "seed": "2",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "axon[4:C>2:A].believeWeightGene",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 0.115973,
+   "range": [
+    -1.0,
+    1.0
+   ],
+   "searchable": true,
+   "reason": "signal weight of the axon (believe channel)"
+  },
+  {
+   "path": "axon[4:C>2:A].believeLearnRate",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 0.016393,
+   "range": [
+    0.004098,
+    0.065572
+   ],
+   "searchable": true,
+   "reason": "learning rate of the signal weight"
+  },
+  {
+   "path": "axon[4:C>2:A].ruleA",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 1.01708,
+   "range": [
+    0.01708,
+    2.01708
+   ],
+   "searchable": true,
+   "reason": "plasticity rule term A"
+  },
+  {
+   "path": "axon[4:C>2:A].ruleB",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 0.039239,
+   "range": [
+    -0.960761,
+    1.039239
+   ],
+   "searchable": true,
+   "reason": "plasticity rule term B"
+  },
+  {
+   "path": "axon[4:C>2:A].ruleC",
+   "kind": "float",
+   "copy": "signed",
+   "seed": -0.059325,
+   "range": [
+    -1.059325,
+    0.940675
+   ],
+   "searchable": true,
+   "reason": "plasticity rule term C"
+  },
+  {
+   "path": "axon[4:C>2:A].ruleD",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 0.329403,
+   "range": [
+    -0.670597,
+    1.329403
+   ],
+   "searchable": true,
+   "reason": "plasticity rule term D"
+  },
+  {
+   "path": "axon[4:C>2:A].feedWeightGene",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 0.294887,
+   "range": [
+    0.01,
+    1.0
+   ],
+   "searchable": true,
+   "reason": "feed weight: the axon's share of its channel (bandwidth)"
+  },
+  {
+   "path": "axon[4:C>2:A].feedLearnRate",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 0.061145,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "searchable": true,
+   "reason": "learning rate of the feed weight (use it or lose it)"
+  },
+  {
+   "path": "axon[4:C>2:A].upkeepGraceGene",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 1.933379,
+   "range": [
+    0.483345,
+    7.733516
+   ],
+   "searchable": true,
+   "reason": "unpaid rent the axon tolerates before it is pruned, in ticks of its paying cell's upkeep (D95, D133)"
+  },
+  {
+   "path": "axon[4:C>2:A].boneRestLength",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 1.230285,
+   "range": [
+    0.307571,
+    4.92114
+   ],
+   "searchable": false,
+   "reason": "bone geometry: the kite's shape (D79) is the stage-1 body; Paul to decide whether stage 1 may reshape it"
+  },
+  {
+   "path": "axon[4:C>2:A].boneMuscle",
+   "kind": "bool",
+   "copy": "exact",
+   "seed": "true",
+   "range": null,
+   "searchable": false,
+   "reason": "bone geometry: the kite's shape (D79) is the stage-1 body; Paul to decide whether stage 1 may reshape it"
+  },
+  {
+   "path": "axon[4:C>2:A].srcSocket",
+   "kind": "index",
+   "copy": "exact",
+   "seed": "6",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "axon[4:C>2:A].dstSocket",
+   "kind": "index",
+   "copy": "exact",
+   "seed": "1",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "axon[4:C>3:P].srcLocusId",
+   "kind": "index",
+   "copy": "exact",
+   "seed": "4",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "axon[4:C>3:P].dstLocusId",
+   "kind": "index",
+   "copy": "exact",
+   "seed": "3",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "axon[4:C>3:P].believeWeightGene",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 0.116409,
+   "range": [
+    -1.0,
+    1.0
+   ],
+   "searchable": true,
+   "reason": "signal weight of the axon (believe channel)"
+  },
+  {
+   "path": "axon[4:C>3:P].believeLearnRate",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 0.00527,
+   "range": [
+    0.001318,
+    0.02108
+   ],
+   "searchable": true,
+   "reason": "learning rate of the signal weight"
+  },
+  {
+   "path": "axon[4:C>3:P].ruleA",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 0.336436,
+   "range": [
+    -0.663564,
+    1.336436
+   ],
+   "searchable": true,
+   "reason": "plasticity rule term A"
+  },
+  {
+   "path": "axon[4:C>3:P].ruleB",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 0.381638,
+   "range": [
+    -0.618362,
+    1.381638
+   ],
+   "searchable": true,
+   "reason": "plasticity rule term B"
+  },
+  {
+   "path": "axon[4:C>3:P].ruleC",
+   "kind": "float",
+   "copy": "signed",
+   "seed": -0.211368,
+   "range": [
+    -1.211368,
+    0.788632
+   ],
+   "searchable": true,
+   "reason": "plasticity rule term C"
+  },
+  {
+   "path": "axon[4:C>3:P].ruleD",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 0.25697,
+   "range": [
+    -0.74303,
+    1.25697
+   ],
+   "searchable": true,
+   "reason": "plasticity rule term D"
+  },
+  {
+   "path": "axon[4:C>3:P].feedWeightGene",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 0.496839,
+   "range": [
+    0.01,
+    1.0
+   ],
+   "searchable": true,
+   "reason": "feed weight: the axon's share of its channel (bandwidth)"
+  },
+  {
+   "path": "axon[4:C>3:P].feedLearnRate",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 0.081477,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "searchable": true,
+   "reason": "learning rate of the feed weight (use it or lose it)"
+  },
+  {
+   "path": "axon[4:C>3:P].upkeepGraceGene",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 1.496593,
+   "range": [
+    0.374148,
+    5.986372
+   ],
+   "searchable": true,
+   "reason": "unpaid rent the axon tolerates before it is pruned, in ticks of its paying cell's upkeep (D95, D133)"
+  },
+  {
+   "path": "axon[4:C>3:P].boneRestLength",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 1.774149,
+   "range": [
+    0.443537,
+    7.096596
+   ],
+   "searchable": false,
+   "reason": "bone geometry: the kite's shape (D79) is the stage-1 body; Paul to decide whether stage 1 may reshape it"
+  },
+  {
+   "path": "axon[4:C>3:P].boneMuscle",
+   "kind": "bool",
+   "copy": "exact",
+   "seed": "true",
+   "range": null,
+   "searchable": false,
+   "reason": "bone geometry: the kite's shape (D79) is the stage-1 body; Paul to decide whether stage 1 may reshape it"
+  },
+  {
+   "path": "axon[4:C>3:P].srcSocket",
+   "kind": "index",
+   "copy": "exact",
+   "seed": "7",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "axon[4:C>3:P].dstSocket",
+   "kind": "index",
+   "copy": "exact",
+   "seed": "1",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "organism.peripheralStoreCapFactor",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 1.232127,
+   "range": [
+    0.5,
+    2.0
+   ],
+   "searchable": false,
+   "reason": "D194: no longer sets the computer's, actuator's or perceptor's capacity (each cell's own store ceiling does: its recipe's gestation ceiling and its program's adult SET ceiling, both searched); read only by the legacy rule (a hand-built cell with no ceiling, the conversion of a file written before ceilings, the gen-0 spawn's seed of its adult ceilings); and the floor of the mouth's legacy symmorphosis rule, max(32, 32 x it), read only by a mouth with no ceiling of its own (D195: the mouth's capacity is its own ceiling)"
+  },
+  {
+   "path": "organism.hubStoreCapFactor",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 0.966261,
+   "range": [
+    0.5,
+    2.0
+   ],
+   "searchable": false,
+   "reason": "D194: no longer sets the computer's, actuator's or perceptor's capacity (each cell's own store ceiling does: its recipe's gestation ceiling and its program's adult SET ceiling, both searched); read only by the legacy rule (a hand-built cell with no ceiling, the conversion of a file written before ceilings, the gen-0 spawn's seed of its adult ceilings)"
+  },
+  {
+   "path": "organism.tumbleRateFactor",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 0.985083,
+   "range": [
+    0.246271,
+    3.940332
+   ],
+   "searchable": false,
+   "reason": "locomotion with no energy flow in the clean room (the feed bag follows the mouth); a foraging (stage 3) gene"
+  },
+  {
+   "path": "organism.tumbleTurnFactor",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 0.975621,
+   "range": [
+    0.243905,
+    3.902484
+   ],
+   "searchable": false,
+   "reason": "locomotion with no energy flow in the clean room (the feed bag follows the mouth); a foraging (stage 3) gene"
+  },
+  {
+   "path": "organism.tumbleChiralityBias",
+   "kind": "float",
+   "copy": "signed",
+   "seed": -0.000319,
+   "range": [
+    -0.85,
+    0.85
+   ],
+   "searchable": false,
+   "reason": "locomotion with no energy flow in the clean room (the feed bag follows the mouth); a foraging (stage 3) gene"
+  },
+  {
+   "path": "organism.perceptorLightWeight",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 0.500276,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "searchable": false,
+   "reason": "retired (D162): the state byte's weights are per cell (lightWeight, tasteWeight); read only to load files written before them"
+  },
+  {
+   "path": "organism.eligibilityTicks",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 16.782574,
+   "range": [
+    4.195643,
+    67.130295
+   ],
+   "searchable": true,
+   "reason": "eligibility trace of learning (ticks)"
+  },
+  {
+   "path": "organism.forgetTicks",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 3552.704834,
+   "range": [
+    888.176208,
+    14210.819336
+   ],
+   "searchable": true,
+   "reason": "forgetting time of the feed weights and sacs (ticks)"
+  },
+  {
+   "path": "organism.handedness",
+   "kind": "enum",
+   "copy": "structural",
+   "seed": "right",
+   "range": null,
+   "searchable": false,
+   "reason": "the body's hand (D67): flips the whole plan; structural"
+  },
+  {
+   "path": "fruiting.cord.restLength",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 1.26,
+   "range": [
+    0.315,
+    5.04
+   ],
+   "searchable": false,
+   "reason": "bone geometry: the kite's shape (D79) is the stage-1 body; Paul to decide whether stage 1 may reshape it"
+  },
+  {
+   "path": "fruiting.cord.exitSocket",
+   "kind": "index",
+   "copy": "structural",
+   "seed": "0",
+   "range": null,
+   "searchable": false,
+   "reason": "fruiting factory: budding is blocked in stage 1 (bud-off fixture, D106), so it is never expressed and not selected on"
+  },
+  {
+   "path": "fruiting.cord.axon.srcLocusId",
+   "kind": "index",
+   "copy": "exact",
+   "seed": "0",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "fruiting.cord.axon.dstLocusId",
+   "kind": "index",
+   "copy": "exact",
+   "seed": "0",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "fruiting.cord.axon.believeWeightGene",
+   "kind": "float",
+   "copy": "signed",
+   "seed": -0.12711,
+   "range": [
+    -1.0,
+    1.0
+   ],
+   "searchable": true,
+   "reason": "signal weight of the axon (believe channel)"
+  },
+  {
+   "path": "fruiting.cord.axon.believeLearnRate",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 0.008314,
+   "range": [
+    0.002079,
+    0.033256
+   ],
+   "searchable": true,
+   "reason": "learning rate of the signal weight"
+  },
+  {
+   "path": "fruiting.cord.axon.ruleA",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 0.968304,
+   "range": [
+    -0.031696,
+    1.968304
+   ],
+   "searchable": true,
+   "reason": "plasticity rule term A"
+  },
+  {
+   "path": "fruiting.cord.axon.ruleB",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 0.001221,
+   "range": [
+    -0.998779,
+    1.001221
+   ],
+   "searchable": true,
+   "reason": "plasticity rule term B"
+  },
+  {
+   "path": "fruiting.cord.axon.ruleC",
+   "kind": "float",
+   "copy": "signed",
+   "seed": -0.241225,
+   "range": [
+    -1.241225,
+    0.758775
+   ],
+   "searchable": true,
+   "reason": "plasticity rule term C"
+  },
+  {
+   "path": "fruiting.cord.axon.ruleD",
+   "kind": "float",
+   "copy": "signed",
+   "seed": -0.275485,
+   "range": [
+    -1.275485,
+    0.724515
+   ],
+   "searchable": true,
+   "reason": "plasticity rule term D"
+  },
+  {
+   "path": "fruiting.cord.axon.feedWeightGene",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 1.0,
+   "range": [
+    0.01,
+    1.0
+   ],
+   "searchable": true,
+   "reason": "feed weight: the axon's share of its channel (bandwidth)"
+  },
+  {
+   "path": "fruiting.cord.axon.feedLearnRate",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 0.107852,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "searchable": true,
+   "reason": "learning rate of the feed weight (use it or lose it)"
+  },
+  {
+   "path": "fruiting.cord.axon.upkeepGraceGene",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 2.593318,
+   "range": [
+    0.648329,
+    10.373272
+   ],
+   "searchable": true,
+   "reason": "unpaid rent the axon tolerates before it is pruned, in ticks of its paying cell's upkeep (D95, D133)"
+  },
+  {
+   "path": "fruiting.cord.axon.boneRestLength",
+   "kind": "float",
+   "copy": "exact",
+   "seed": 1.26,
+   "range": [
+    1.26,
+    1.26
+   ],
+   "searchable": false,
+   "reason": "bone geometry: the kite's shape (D79) is the stage-1 body; Paul to decide whether stage 1 may reshape it"
+  },
+  {
+   "path": "fruiting.cord.axon.boneMuscle",
+   "kind": "bool",
+   "copy": "exact",
+   "seed": "false",
+   "range": null,
+   "searchable": false,
+   "reason": "bone geometry: the kite's shape (D79) is the stage-1 body; Paul to decide whether stage 1 may reshape it"
+  },
+  {
+   "path": "fruiting.cord.axon.srcSocket",
+   "kind": "index",
+   "copy": "exact",
+   "seed": "255",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "fruiting.cord.axon.dstSocket",
+   "kind": "index",
+   "copy": "exact",
+   "seed": "255",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "fruiting.placenta.storeCapacity",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 150124.15625,
+   "range": [
+    37531.039063,
+    600496.625
+   ],
+   "searchable": true,
+   "reason": "the placenta's store capacity: what it can hold to pay its bud's program"
+  },
+  {
+   "path": "fruiting.placenta.cell.locusId",
+   "kind": "index",
+   "copy": "exact",
+   "seed": "0",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "fruiting.placenta.cell.activationBias",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 0.512011,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "searchable": true,
+   "reason": "resting activation: drives the cell's capacity (bite, scan, stroke)"
+  },
+  {
+   "path": "fruiting.placenta.cell.tasteRadiusFactor",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 0.7,
+   "range": [
+    0.175,
+    2.8
+   ],
+   "searchable": false,
+   "reason": "inert on this cell (its specialised receptor supersedes stem taste)"
+  },
+  {
+   "path": "fruiting.placenta.cell.senseConeDirection",
+   "kind": "float",
+   "copy": "angle",
+   "seed": 0.0,
+   "range": [
+    -3.141593,
+    3.141593
+   ],
+   "searchable": false,
+   "reason": "inert on this cell (only the perceptor's capacity reads the cone)"
+  },
+  {
+   "path": "fruiting.placenta.cell.senseConeHalfAngle",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 0.785398,
+   "range": [
+    0.0,
+    3.141593
+   ],
+   "searchable": false,
+   "reason": "inert on this cell (only the perceptor's capacity reads the cone)"
+  },
+  {
+   "path": "fruiting.placenta.cell.senseConeRangeFactor",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 1.4,
+   "range": [
+    0.35,
+    5.6
+   ],
+   "searchable": false,
+   "reason": "inert on this cell (only the perceptor's capacity reads the cone)"
+  },
+  {
+   "path": "fruiting.placenta.cell.register.templates",
+   "kind": "structure",
+   "copy": "structural",
+   "seed": "2",
+   "range": null,
+   "searchable": false,
+   "reason": "template count (D61): structural; the search keeps the seed's architecture (Paul 2026-12-02): template duplication, deletion, insertion and copy are evolution's, in the world's inheritance (applyRegisterStructuralErrors)"
+  },
+  {
+   "path": "fruiting.placenta.cell.register[0].slots",
+   "kind": "structure",
+   "copy": "structural",
+   "seed": "9 input slots, 8 drives",
+   "range": null,
+   "searchable": false,
+   "reason": "sized by the cell's socket count (D92, structural)"
+  },
+  {
+   "path": "fruiting.placenta.cell.register[0].pattern[own]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "61",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits the template expects on this input (D165; bit flips)"
+  },
+  {
+   "path": "fruiting.placenta.cell.register[0].pattern[s0]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "0",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits the template expects on this input (D165; bit flips)"
+  },
+  {
+   "path": "fruiting.placenta.cell.register[0].pattern[s1]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "0",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits the template expects on this input (D165; bit flips)"
+  },
+  {
+   "path": "fruiting.placenta.cell.register[0].pattern[s2]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "0",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits the template expects on this input (D165; bit flips)"
+  },
+  {
+   "path": "fruiting.placenta.cell.register[0].pattern[s3]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "0",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits the template expects on this input (D165; bit flips)"
+  },
+  {
+   "path": "fruiting.placenta.cell.register[0].pattern[s4]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "0",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits the template expects on this input (D165; bit flips)"
+  },
+  {
+   "path": "fruiting.placenta.cell.register[0].pattern[s5]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "0",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits the template expects on this input (D165; bit flips)"
+  },
+  {
+   "path": "fruiting.placenta.cell.register[0].pattern[s6]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "8",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits the template expects on this input (D165; bit flips)"
+  },
+  {
+   "path": "fruiting.placenta.cell.register[0].pattern[s7]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "0",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits the template expects on this input (D165; bit flips)"
+  },
+  {
+   "path": "fruiting.placenta.cell.register[0].care[own]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "63",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits of this input the template cares about (D165; bit flips)"
+  },
+  {
+   "path": "fruiting.placenta.cell.register[0].care[s0]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "63",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits of this input the template cares about (D165; bit flips)"
+  },
+  {
+   "path": "fruiting.placenta.cell.register[0].care[s1]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "61",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits of this input the template cares about (D165; bit flips)"
+  },
+  {
+   "path": "fruiting.placenta.cell.register[0].care[s2]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "63",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits of this input the template cares about (D165; bit flips)"
+  },
+  {
+   "path": "fruiting.placenta.cell.register[0].care[s3]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "55",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits of this input the template cares about (D165; bit flips)"
+  },
+  {
+   "path": "fruiting.placenta.cell.register[0].care[s4]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "63",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits of this input the template cares about (D165; bit flips)"
+  },
+  {
+   "path": "fruiting.placenta.cell.register[0].care[s5]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "63",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits of this input the template cares about (D165; bit flips)"
+  },
+  {
+   "path": "fruiting.placenta.cell.register[0].care[s6]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "47",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits of this input the template cares about (D165; bit flips)"
+  },
+  {
+   "path": "fruiting.placenta.cell.register[0].care[s7]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "63",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits of this input the template cares about (D165; bit flips)"
+  },
+  {
+   "path": "fruiting.placenta.cell.register[0].drive[s0]",
+   "kind": "float",
+   "copy": "drive",
+   "seed": 0,
+   "range": [
+    0.0,
+    0.0
+   ],
+   "searchable": false,
+   "reason": "inert: a junction with no outbound plan axon moves nothing"
+  },
+  {
+   "path": "fruiting.placenta.cell.register[0].drive[s1]",
+   "kind": "float",
+   "copy": "drive",
+   "seed": 0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the valve level (0..63, D116) on this socket while the template wins (the energy routing)"
+  },
+  {
+   "path": "fruiting.placenta.cell.register[0].drive[s2]",
+   "kind": "float",
+   "copy": "drive",
+   "seed": 4,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the valve level (0..63, D116) on this socket while the template wins (the energy routing)"
+  },
+  {
+   "path": "fruiting.placenta.cell.register[0].drive[s3]",
+   "kind": "float",
+   "copy": "drive",
+   "seed": 0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the valve level (0..63, D116) on this socket while the template wins (the energy routing)"
+  },
+  {
+   "path": "fruiting.placenta.cell.register[0].drive[s4]",
+   "kind": "float",
+   "copy": "drive",
+   "seed": 63,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the valve level (0..63, D116) on this socket while the template wins (the energy routing)"
+  },
+  {
+   "path": "fruiting.placenta.cell.register[0].drive[s5]",
+   "kind": "float",
+   "copy": "drive",
+   "seed": 2,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the valve level (0..63, D116) on this socket while the template wins (the energy routing)"
+  },
+  {
+   "path": "fruiting.placenta.cell.register[0].drive[s6]",
+   "kind": "float",
+   "copy": "drive",
+   "seed": 0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the valve level (0..63, D116) on this socket while the template wins (the energy routing)"
+  },
+  {
+   "path": "fruiting.placenta.cell.register[0].drive[s7]",
+   "kind": "float",
+   "copy": "drive",
+   "seed": 1,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the valve level (0..63, D116) on this socket while the template wins (the energy routing)"
+  },
+  {
+   "path": "fruiting.placenta.cell.register[0].emission[0]",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 12.223271,
+   "range": [
+    1.0,
+    255.0
+   ],
+   "searchable": true,
+   "reason": "the emission pattern's byte value (D73, D107): how bright its vented pellets are"
+  },
+  {
+   "path": "fruiting.placenta.cell.register[0].emission[1]",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 19.764853,
+   "range": [
+    1.0,
+    255.0
+   ],
+   "searchable": true,
+   "reason": "the emission pattern's byte value (D73, D107): how bright its vented pellets are"
+  },
+  {
+   "path": "fruiting.placenta.cell.register[0].emission[2]",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 7.622739,
+   "range": [
+    1.0,
+    255.0
+   ],
+   "searchable": true,
+   "reason": "the emission pattern's byte value (D73, D107): how bright its vented pellets are"
+  },
+  {
+   "path": "fruiting.placenta.cell.register[1].slots",
+   "kind": "structure",
+   "copy": "structural",
+   "seed": "9 input slots, 8 drives",
+   "range": null,
+   "searchable": false,
+   "reason": "sized by the cell's socket count (D92, structural)"
+  },
+  {
+   "path": "fruiting.placenta.cell.register[1].pattern[own]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "63",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits the template expects on this input (D165; bit flips)"
+  },
+  {
+   "path": "fruiting.placenta.cell.register[1].pattern[s0]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "63",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits the template expects on this input (D165; bit flips)"
+  },
+  {
+   "path": "fruiting.placenta.cell.register[1].pattern[s1]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "63",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits the template expects on this input (D165; bit flips)"
+  },
+  {
+   "path": "fruiting.placenta.cell.register[1].pattern[s2]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "63",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits the template expects on this input (D165; bit flips)"
+  },
+  {
+   "path": "fruiting.placenta.cell.register[1].pattern[s3]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "63",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits the template expects on this input (D165; bit flips)"
+  },
+  {
+   "path": "fruiting.placenta.cell.register[1].pattern[s4]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "63",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits the template expects on this input (D165; bit flips)"
+  },
+  {
+   "path": "fruiting.placenta.cell.register[1].pattern[s5]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "62",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits the template expects on this input (D165; bit flips)"
+  },
+  {
+   "path": "fruiting.placenta.cell.register[1].pattern[s6]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "63",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits the template expects on this input (D165; bit flips)"
+  },
+  {
+   "path": "fruiting.placenta.cell.register[1].pattern[s7]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "63",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits the template expects on this input (D165; bit flips)"
+  },
+  {
+   "path": "fruiting.placenta.cell.register[1].care[own]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "63",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits of this input the template cares about (D165; bit flips)"
+  },
+  {
+   "path": "fruiting.placenta.cell.register[1].care[s0]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "63",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits of this input the template cares about (D165; bit flips)"
+  },
+  {
+   "path": "fruiting.placenta.cell.register[1].care[s1]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "63",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits of this input the template cares about (D165; bit flips)"
+  },
+  {
+   "path": "fruiting.placenta.cell.register[1].care[s2]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "63",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits of this input the template cares about (D165; bit flips)"
+  },
+  {
+   "path": "fruiting.placenta.cell.register[1].care[s3]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "63",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits of this input the template cares about (D165; bit flips)"
+  },
+  {
+   "path": "fruiting.placenta.cell.register[1].care[s4]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "45",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits of this input the template cares about (D165; bit flips)"
+  },
+  {
+   "path": "fruiting.placenta.cell.register[1].care[s5]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "63",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits of this input the template cares about (D165; bit flips)"
+  },
+  {
+   "path": "fruiting.placenta.cell.register[1].care[s6]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "63",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits of this input the template cares about (D165; bit flips)"
+  },
+  {
+   "path": "fruiting.placenta.cell.register[1].care[s7]",
+   "kind": "bits",
+   "copy": "bitflip",
+   "seed": "63",
+   "range": null,
+   "searchable": true,
+   "reason": "the bits of this input the template cares about (D165; bit flips)"
+  },
+  {
+   "path": "fruiting.placenta.cell.register[1].drive[s0]",
+   "kind": "float",
+   "copy": "drive",
+   "seed": 0,
+   "range": [
+    0.0,
+    0.0
+   ],
+   "searchable": false,
+   "reason": "inert: a junction with no outbound plan axon moves nothing"
+  },
+  {
+   "path": "fruiting.placenta.cell.register[1].drive[s1]",
+   "kind": "float",
+   "copy": "drive",
+   "seed": 1,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the valve level (0..63, D116) on this socket while the template wins (the energy routing)"
+  },
+  {
+   "path": "fruiting.placenta.cell.register[1].drive[s2]",
+   "kind": "float",
+   "copy": "drive",
+   "seed": 0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the valve level (0..63, D116) on this socket while the template wins (the energy routing)"
+  },
+  {
+   "path": "fruiting.placenta.cell.register[1].drive[s3]",
+   "kind": "float",
+   "copy": "drive",
+   "seed": 0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the valve level (0..63, D116) on this socket while the template wins (the energy routing)"
+  },
+  {
+   "path": "fruiting.placenta.cell.register[1].drive[s4]",
+   "kind": "float",
+   "copy": "drive",
+   "seed": 63,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the valve level (0..63, D116) on this socket while the template wins (the energy routing)"
+  },
+  {
+   "path": "fruiting.placenta.cell.register[1].drive[s5]",
+   "kind": "float",
+   "copy": "drive",
+   "seed": 0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the valve level (0..63, D116) on this socket while the template wins (the energy routing)"
+  },
+  {
+   "path": "fruiting.placenta.cell.register[1].drive[s6]",
+   "kind": "float",
+   "copy": "drive",
+   "seed": 0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the valve level (0..63, D116) on this socket while the template wins (the energy routing)"
+  },
+  {
+   "path": "fruiting.placenta.cell.register[1].drive[s7]",
+   "kind": "float",
+   "copy": "drive",
+   "seed": 0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the valve level (0..63, D116) on this socket while the template wins (the energy routing)"
+  },
+  {
+   "path": "fruiting.placenta.cell.register[1].emission[0]",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 2.384473,
+   "range": [
+    1.0,
+    255.0
+   ],
+   "searchable": true,
+   "reason": "the emission pattern's byte value (D73, D107): how bright its vented pellets are"
+  },
+  {
+   "path": "fruiting.placenta.cell.register[1].emission[1]",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 12.540927,
+   "range": [
+    1.0,
+    255.0
+   ],
+   "searchable": true,
+   "reason": "the emission pattern's byte value (D73, D107): how bright its vented pellets are"
+  },
+  {
+   "path": "fruiting.placenta.cell.register[1].emission[2]",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 33.221645,
+   "range": [
+    1.0,
+    255.0
+   ],
+   "searchable": true,
+   "reason": "the emission pattern's byte value (D73, D107): how bright its vented pellets are"
+  },
+  {
+   "path": "fruiting.placenta.cell.socketTypes",
+   "kind": "structure",
+   "copy": "structural",
+   "seed": "JVVVJVVV",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "fruiting.placenta.cell.startingStore",
+   "kind": "float",
+   "copy": "scale",
+   "seed": -1.0,
+   "range": [
+    1.0,
+    -1.0
+   ],
+   "searchable": false,
+   "reason": "the placenta is built from its sac (D146) and never grown by the program, so its starting-store gene is not read"
+  },
+  {
+   "path": "fruiting.placenta.cell.biteBytes",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 32.0,
+   "range": [
+    1.0,
+    64.0
+   ],
+   "searchable": false,
+   "reason": "inert on this cell (only a cell that bites uses its gape)"
+  },
+  {
+   "path": "fruiting.placenta.cell.cellGraceGene",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 3.678844,
+   "range": [
+    0.919711,
+    14.715376
+   ],
+   "searchable": true,
+   "reason": "the debt the cell may carry before it dies, in ticks of its own upkeep (D134)"
+  },
+  {
+   "path": "fruiting.placenta.cell.selfWeight",
+   "kind": "float",
+   "copy": "signed",
+   "seed": -0.143503,
+   "range": [
+    -1.0,
+    1.0
+   ],
+   "searchable": true,
+   "reason": "weight of the cell's own state byte (against its own recent mean) in its activation (D148)"
+  },
+  {
+   "path": "fruiting.placenta.cell.senseThreshold[fill]",
+   "kind": "float",
+   "copy": "level",
+   "seed": 34,
+   "range": [
+    0,
+    63
+   ],
+   "searchable": true,
+   "reason": "the level its fill reading must reach to set that bit of its signal (D165)"
+  },
+  {
+   "path": "fruiting.placenta.cell.senseThreshold[taste]",
+   "kind": "float",
+   "copy": "level",
+   "seed": 45,
+   "range": [
+    0,
+    63
+   ],
+   "searchable": true,
+   "reason": "the level its taste reading must reach to set that bit of its signal (D165)"
+  },
+  {
+   "path": "fruiting.placenta.cell.senseThreshold[acting]",
+   "kind": "float",
+   "copy": "level",
+   "seed": 34,
+   "range": [
+    0,
+    63
+   ],
+   "searchable": true,
+   "reason": "the level its acting reading must reach to set that bit of its signal (D165)"
+  },
+  {
+   "path": "fruiting.placenta.cell.senseThreshold[solid]",
+   "kind": "float",
+   "copy": "level",
+   "seed": 32,
+   "range": [
+    32.0,
+    32.0
+   ],
+   "searchable": false,
+   "reason": "inert on this cell (only the perceptor has a cone and a light meter)"
+  },
+  {
+   "path": "fruiting.placenta.cell.senseThreshold[light]",
+   "kind": "float",
+   "copy": "level",
+   "seed": 32,
+   "range": [
+    32.0,
+    32.0
+   ],
+   "searchable": false,
+   "reason": "inert on this cell (only the perceptor has a cone and a light meter)"
+  },
+  {
+   "path": "fruiting.placenta.cell.storeCeiling",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 0.0,
+   "range": [
+    0.0,
+    0.0
+   ],
+   "searchable": false,
+   "reason": "inert on the placenta's cell (its capacity is fruiting.placenta.storeCapacity)"
+  },
+  {
+   "path": "fruiting.placenta.feedAxon.srcLocusId",
+   "kind": "index",
+   "copy": "exact",
+   "seed": "0",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "fruiting.placenta.feedAxon.dstLocusId",
+   "kind": "index",
+   "copy": "exact",
+   "seed": "0",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "fruiting.placenta.feedAxon.believeWeightGene",
+   "kind": "float",
+   "copy": "signed",
+   "seed": -0.054575,
+   "range": [
+    -1.0,
+    1.0
+   ],
+   "searchable": true,
+   "reason": "signal weight of the axon (believe channel)"
+  },
+  {
+   "path": "fruiting.placenta.feedAxon.believeLearnRate",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 0.014714,
+   "range": [
+    0.003678,
+    0.058856
+   ],
+   "searchable": true,
+   "reason": "learning rate of the signal weight"
+  },
+  {
+   "path": "fruiting.placenta.feedAxon.ruleA",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 1.083415,
+   "range": [
+    0.083415,
+    2.083415
+   ],
+   "searchable": true,
+   "reason": "plasticity rule term A"
+  },
+  {
+   "path": "fruiting.placenta.feedAxon.ruleB",
+   "kind": "float",
+   "copy": "signed",
+   "seed": -0.017522,
+   "range": [
+    -1.017522,
+    0.982478
+   ],
+   "searchable": true,
+   "reason": "plasticity rule term B"
+  },
+  {
+   "path": "fruiting.placenta.feedAxon.ruleC",
+   "kind": "float",
+   "copy": "signed",
+   "seed": 0.129957,
+   "range": [
+    -0.870043,
+    1.129957
+   ],
+   "searchable": true,
+   "reason": "plasticity rule term C"
+  },
+  {
+   "path": "fruiting.placenta.feedAxon.ruleD",
+   "kind": "float",
+   "copy": "signed",
+   "seed": -0.148193,
+   "range": [
+    -1.148193,
+    0.851807
+   ],
+   "searchable": true,
+   "reason": "plasticity rule term D"
+  },
+  {
+   "path": "fruiting.placenta.feedAxon.feedWeightGene",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 1.0,
+   "range": [
+    0.01,
+    1.0
+   ],
+   "searchable": true,
+   "reason": "feed weight: the axon's share of its channel (bandwidth)"
+  },
+  {
+   "path": "fruiting.placenta.feedAxon.feedLearnRate",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 0.093187,
+   "range": [
+    0.0,
+    1.0
+   ],
+   "searchable": true,
+   "reason": "learning rate of the feed weight (use it or lose it)"
+  },
+  {
+   "path": "fruiting.placenta.feedAxon.upkeepGraceGene",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 3.178848,
+   "range": [
+    0.794712,
+    12.715392
+   ],
+   "searchable": true,
+   "reason": "unpaid rent the axon tolerates before it is pruned, in ticks of its paying cell's upkeep (D95, D133)"
+  },
+  {
+   "path": "fruiting.placenta.feedAxon.boneRestLength",
+   "kind": "float",
+   "copy": "exact",
+   "seed": 1.26,
+   "range": [
+    1.26,
+    1.26
+   ],
+   "searchable": false,
+   "reason": "bone geometry: the kite's shape (D79) is the stage-1 body; Paul to decide whether stage 1 may reshape it"
+  },
+  {
+   "path": "fruiting.placenta.feedAxon.boneMuscle",
+   "kind": "bool",
+   "copy": "exact",
+   "seed": "false",
+   "range": null,
+   "searchable": false,
+   "reason": "bone geometry: the kite's shape (D79) is the stage-1 body; Paul to decide whether stage 1 may reshape it"
+  },
+  {
+   "path": "fruiting.placenta.feedAxon.srcSocket",
+   "kind": "index",
+   "copy": "exact",
+   "seed": "4",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "fruiting.placenta.feedAxon.dstSocket",
+   "kind": "index",
+   "copy": "exact",
+   "seed": "255",
+   "range": null,
+   "searchable": false,
+   "reason": "structural (morphology, sockets, ids): stage 1 keeps the kite's plan; the search's operators are continuous"
+  },
+  {
+   "path": "fruiting.buildOrder",
+   "kind": "structure",
+   "copy": "structural",
+   "seed": "1 2 3 4",
+   "range": null,
+   "searchable": false,
+   "reason": "fruiting factory: budding is blocked in stage 1 (bud-off fixture, D106), so it is never expressed and not selected on"
+  },
+  {
+   "path": "program[44].SET.drive[t0,@]",
+   "kind": "float",
+   "copy": "level",
+   "seed": 61.0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the value a SET writes to drive[t0,@] (D190; its target and place are architecture)"
+  },
+  {
+   "path": "program[45].SET.drive[t0,@+1]",
+   "kind": "float",
+   "copy": "level",
+   "seed": 22.0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the value a SET writes to drive[t0,@+1] (D190; its target and place are architecture)"
+  },
+  {
+   "path": "program[46].SET.drive[t0,@+2]",
+   "kind": "float",
+   "copy": "level",
+   "seed": 25.0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the value a SET writes to drive[t0,@+2] (D190; its target and place are architecture)"
+  },
+  {
+   "path": "program[47].SET.threshold[fill]",
+   "kind": "float",
+   "copy": "level",
+   "seed": 29.0,
+   "range": [
+    0,
+    63
+   ],
+   "searchable": true,
+   "reason": "the value a SET writes to threshold[fill] (D190; its target and place are architecture)"
+  },
+  {
+   "path": "program[50].SET.drive[t0,@]",
+   "kind": "float",
+   "copy": "level",
+   "seed": 2.0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the value a SET writes to drive[t0,@] (D190; its target and place are architecture)"
+  },
+  {
+   "path": "program[51].SET.drive[t0,@-1]",
+   "kind": "float",
+   "copy": "level",
+   "seed": 4.0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the value a SET writes to drive[t0,@-1] (D190; its target and place are architecture)"
+  },
+  {
+   "path": "program[52].SET.threshold[fill]",
+   "kind": "float",
+   "copy": "level",
+   "seed": 36.0,
+   "range": [
+    0,
+    63
+   ],
+   "searchable": true,
+   "reason": "the value a SET writes to threshold[fill] (D190; its target and place are architecture)"
+  },
+  {
+   "path": "program[56].SET.drive[t0,@]",
+   "kind": "float",
+   "copy": "level",
+   "seed": 0.0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the value a SET writes to drive[t0,@] (D190; its target and place are architecture)"
+  },
+  {
+   "path": "program[57].SET.drive[t0,@+1]",
+   "kind": "float",
+   "copy": "level",
+   "seed": 51.0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the value a SET writes to drive[t0,@+1] (D190; its target and place are architecture)"
+  },
+  {
+   "path": "program[58].SET.drive[t0,@+2]",
+   "kind": "float",
+   "copy": "level",
+   "seed": 6.0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the value a SET writes to drive[t0,@+2] (D190; its target and place are architecture)"
+  },
+  {
+   "path": "program[59].SET.threshold[fill]",
+   "kind": "float",
+   "copy": "level",
+   "seed": 26.0,
+   "range": [
+    0,
+    63
+   ],
+   "searchable": true,
+   "reason": "the value a SET writes to threshold[fill] (D190; its target and place are architecture)"
+  },
+  {
+   "path": "program[63].SET.drive[t0,@]",
+   "kind": "float",
+   "copy": "level",
+   "seed": 60.0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the value a SET writes to drive[t0,@] (D190; its target and place are architecture)"
+  },
+  {
+   "path": "program[64].SET.drive[t0,@-2]",
+   "kind": "float",
+   "copy": "level",
+   "seed": 63.0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the value a SET writes to drive[t0,@-2] (D190; its target and place are architecture)"
+  },
+  {
+   "path": "program[65].SET.drive[t0,@-1]",
+   "kind": "float",
+   "copy": "level",
+   "seed": 58.0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the value a SET writes to drive[t0,@-1] (D190; its target and place are architecture)"
+  },
+  {
+   "path": "program[66].SET.drive[t1,@]",
+   "kind": "float",
+   "copy": "level",
+   "seed": 9.0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the value a SET writes to drive[t1,@] (D190; its target and place are architecture)"
+  },
+  {
+   "path": "program[67].SET.drive[t1,@-2]",
+   "kind": "float",
+   "copy": "level",
+   "seed": 1.0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the value a SET writes to drive[t1,@-2] (D190; its target and place are architecture)"
+  },
+  {
+   "path": "program[68].SET.drive[t1,@-1]",
+   "kind": "float",
+   "copy": "level",
+   "seed": 1.0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the value a SET writes to drive[t1,@-1] (D190; its target and place are architecture)"
+  },
+  {
+   "path": "program[69].SET.threshold[fill]",
+   "kind": "float",
+   "copy": "level",
+   "seed": 24.0,
+   "range": [
+    0,
+    63
+   ],
+   "searchable": true,
+   "reason": "the value a SET writes to threshold[fill] (D190; its target and place are architecture)"
+  },
+  {
+   "path": "program[70].SET.ceiling",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 333940.0,
+   "range": [
+    1.0,
+    1335760.0
+   ],
+   "searchable": true,
+   "reason": "the value a SET writes to ceiling (D190; its target and place are architecture)"
+  },
+  {
+   "path": "program[72].SET.ceiling",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 74.0,
+   "range": [
+    1.0,
+    296.0
+   ],
+   "searchable": true,
+   "reason": "the value a SET writes to ceiling (D190; its target and place are architecture)"
+  },
+  {
+   "path": "program[75].SET.drive[t0,@+1]",
+   "kind": "float",
+   "copy": "level",
+   "seed": 63.0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the value a SET writes to drive[t0,@+1] (D190; its target and place are architecture)"
+  },
+  {
+   "path": "program[76].SET.ceiling",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 39.0,
+   "range": [
+    1.0,
+    156.0
+   ],
+   "searchable": true,
+   "reason": "the value a SET writes to ceiling (D190; its target and place are architecture)"
+  },
+  {
+   "path": "program[80].SET.ceiling",
+   "kind": "float",
+   "copy": "scale",
+   "seed": 39.0,
+   "range": [
+    1.0,
+    156.0
+   ],
+   "searchable": true,
+   "reason": "the value a SET writes to ceiling (D190; its target and place are architecture)"
+  },
+  {
+   "path": "program[81].SET.drive[t0,@+4]",
+   "kind": "float",
+   "copy": "level",
+   "seed": 5.0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the value a SET writes to drive[t0,@+4] (D190; its target and place are architecture)"
+  },
+  {
+   "path": "program[82].SET.drive[t0,@-3]",
+   "kind": "float",
+   "copy": "level",
+   "seed": 4.0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the value a SET writes to drive[t0,@-3] (D190; its target and place are architecture)"
+  },
+  {
+   "path": "program[83].SET.drive[t0,@-2]",
+   "kind": "float",
+   "copy": "level",
+   "seed": 3.0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the value a SET writes to drive[t0,@-2] (D190; its target and place are architecture)"
+  },
+  {
+   "path": "program[85].SET.drive[t0,@-3]",
+   "kind": "float",
+   "copy": "level",
+   "seed": 1.0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the value a SET writes to drive[t0,@-3] (D190; its target and place are architecture)"
+  },
+  {
+   "path": "program[88].SET.drive[t0,@+2]",
+   "kind": "float",
+   "copy": "level",
+   "seed": 1.0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the value a SET writes to drive[t0,@+2] (D190; its target and place are architecture)"
+  },
+  {
+   "path": "program[89].SET.drive[t0,@+3]",
+   "kind": "float",
+   "copy": "level",
+   "seed": 1.0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the value a SET writes to drive[t0,@+3] (D190; its target and place are architecture)"
+  },
+  {
+   "path": "program[90].SET.drive[t0,@+4]",
+   "kind": "float",
+   "copy": "level",
+   "seed": 4.0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the value a SET writes to drive[t0,@+4] (D190; its target and place are architecture)"
+  },
+  {
+   "path": "program[91].SET.drive[t0,@-2]",
+   "kind": "float",
+   "copy": "level",
+   "seed": 1.0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the value a SET writes to drive[t0,@-2] (D190; its target and place are architecture)"
+  },
+  {
+   "path": "program[95].SET.drive[t0,@+1]",
+   "kind": "float",
+   "copy": "level",
+   "seed": 1.0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the value a SET writes to drive[t0,@+1] (D190; its target and place are architecture)"
+  },
+  {
+   "path": "program[96].SET.drive[t0,@+3]",
+   "kind": "float",
+   "copy": "level",
+   "seed": 63.0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the value a SET writes to drive[t0,@+3] (D190; its target and place are architecture)"
+  },
+  {
+   "path": "program[97].SET.drive[t0,@-3]",
+   "kind": "float",
+   "copy": "level",
+   "seed": 4.0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the value a SET writes to drive[t0,@-3] (D190; its target and place are architecture)"
+  },
+  {
+   "path": "program[98].SET.drive[t1,@+1]",
+   "kind": "float",
+   "copy": "level",
+   "seed": 8.0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the value a SET writes to drive[t1,@+1] (D190; its target and place are architecture)"
+  },
+  {
+   "path": "program[99].SET.drive[t1,@+2]",
+   "kind": "float",
+   "copy": "level",
+   "seed": 1.0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the value a SET writes to drive[t1,@+2] (D190; its target and place are architecture)"
+  },
+  {
+   "path": "program[100].SET.drive[t1,@+3]",
+   "kind": "float",
+   "copy": "level",
+   "seed": 63.0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the value a SET writes to drive[t1,@+3] (D190; its target and place are architecture)"
+  },
+  {
+   "path": "program[101].SET.drive[t1,@+4]",
+   "kind": "float",
+   "copy": "level",
+   "seed": 1.0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the value a SET writes to drive[t1,@+4] (D190; its target and place are architecture)"
+  },
+  {
+   "path": "program[102].SET.drive[t1,@-3]",
+   "kind": "float",
+   "copy": "level",
+   "seed": 3.0,
+   "range": [
+    0.0,
+    63.0
+   ],
+   "searchable": true,
+   "reason": "the value a SET writes to drive[t1,@-3] (D190; its target and place are architecture)"
+  }
+ ],
+ "notGenes": [
+  {
+   "name": "kChompFieldBytes",
+   "value": "32",
+   "gene": false,
+   "reason": "the mouth's largest bite: a world constant in this tree; D111 makes it a heritable gene (being built by another agent): list it as a gene once it is in the genome"
+  },
+  {
+   "name": "kStemCellBasalCostPerTick",
+   "value": "1",
+   "gene": false,
+   "reason": "basal rent per cell per tick: physics (what life costs), not a gene"
+  },
+  {
+   "name": "registerSlotUpkeepPerTick (the entropy rate, D138)",
+   "value": "0.03",
+   "gene": false,
+   "reason": "register upkeep per slot: physics"
+  },
+  {
+   "name": "axon rent at nominal length (entropy rate x kStemCellBasalCostPerTick, D132)",
+   "value": "0.03",
+   "gene": false,
+   "reason": "axon rent: physics, x length / 1.26 a tick (was kAxonTransitBasalCostPerTick, 1)"
+  },
+  {
+   "name": "kAxonChannelCapacity",
+   "value": "64",
+   "gene": false,
+   "reason": "axon channel size: physics"
+  },
+  {
+   "name": "kEnergonMaxBytesPerBlob",
+   "value": "64",
+   "gene": false,
+   "reason": "the world's string cap: physics (D110 moves it to 64)"
+  },
+  {
+   "name": "kNeuronStoreMaxBytes",
+   "value": "32",
+   "gene": false,
+   "reason": "base peripheral store of the legacy rule (the mouth's floor); since D194 a cell's capacity is its own store ceiling (recipe and SET ceiling)"
+  },
+  {
+   "name": "kWalletCapFactorMin / kWalletCapFactorMax",
+   "value": "0.5 / 2",
+   "gene": false,
+   "reason": "the cap factors' guard: physics (the cap factors are not searched since D194)"
+  },
+  {
+   "name": "entropy rate (chaosJitterRate, misalignmentRate; D138)",
+   "value": "0.03",
+   "gene": false,
+   "reason": "the world's entropy rate: a per-world setting (default kEntropyRate), never a gene; the search's operators are its own"
+  },
+  {
+   "name": "kTicksPerDay",
+   "value": "1800",
+   "gene": false,
+   "reason": "the day: physics; sets the life-2 feeding period"
+  },
+  {
+   "name": "feed schedule (life 2)",
+   "value": "on kTicksPerDay/2, off kTicksPerDay/2",
+   "gene": false,
+   "reason": "fixture (method), not physics or a gene: a harness parameter (Paul to confirm)"
+  },
+  {
+   "name": "bud-off fixture",
+   "value": "off",
+   "gene": false,
+   "reason": "stage 3 (reproduction, D182): budding is the test, so the bud site is free"
+  },
+  {
+   "name": "spawn seed",
+   "value": "42",
+   "gene": false,
+   "reason": "the clean room's spawn stream: a run parameter, not a gene"
+  }
+ ]
+}

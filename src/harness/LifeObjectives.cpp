@@ -507,6 +507,12 @@ void ReproRecorder::sample(const CellPopulation& population, std::uint64_t tick,
     row.stage = row.childAlive && childHorizon_ > 0 && row.childAge >= childHorizon_
                     ? ReproStage::ChildSurvived
                     : ReproStage::Born;
+    // D197 (Paul 2026-12-05): a child that lives longer scores higher: within Born the fraction is
+    // the share of the horizon the child has lived (a dead child keeps the age it reached).
+    if (row.stage == ReproStage::Born && childHorizon_ > 0) {
+      row.fraction = std::min(1.0, static_cast<double>(row.childAge) /
+                                       static_cast<double>(childHorizon_));
+    }
   } else if (row.placenta && row.atLaunch && row.cellsPlanned > 0 &&
              row.cellsBuilt == row.cellsPlanned) {
     row.stage = ReproStage::Launch;

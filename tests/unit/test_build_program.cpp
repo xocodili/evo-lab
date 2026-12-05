@@ -26,6 +26,7 @@
 #include "sim/AxonBones.hpp"
 #include "sim/AxonGrowth.hpp"
 #include "sim/BarrenWorld.hpp"
+#include "sim/Capacities.hpp"
 #include "sim/CellConstants.hpp"
 #include "sim/Energon.hpp"
 #include "sim/Chaos.hpp"
@@ -562,11 +563,31 @@ TEST_CASE("build 4: the wait loop reaches BIRTH only when M and what it receives
     // LABEL, IF BIT, 3 x AND RX, 2 PTRs between them and 1 back, JMP?, BIRTH. Was 15 (the looped
     // launch: LABEL, PTR, IF, LOOP, 3 x (RX, PTR, }), JMP?, BIRTH). D181 (2026-12-04): plus the
     // setters' block between LABEL born and BIRTH, straight-line (the authored kite: A's walk and
-    // its two SETs, 5).
+    // its SETs, 5; three drive SETs, counted 2026-12-05). D191 (2026-12-05): plus one SET
+    // threshold[fill] on each of the four cells (their adult 32 against the gestation 16), and the
+    // walks to P and C: 15 (7 SETs, 8 walking). D194 (2026-12-05): plus one SET ceiling on A, P
+    // and C (their adult capacity against the gestation ceiling, the starting store), each where
+    // the head already stands: 18 (was 15). D195 (2026-12-05): plus one SET ceiling on M (its
+    // adult ceiling against its gestation ceiling, max(starting store, 64)), where the head stands:
+    // 19 (was 18). D196 (2026-12-05): plus one drive SET per bud-site, vent and flagellum valve
+    // whose adult level is not 0 (the gestation seed shuts them): three, on cells the head already
+    // visits, no extra walking: 6 drive SETs (was 3), 22 (was 19).
     const int bornLine = lineOf(built.program, b::Op::Label, 1);
     REQUIRE(bornLine > built.waitLine);
     const int setters = built.birthLine - bornLine - 1;
-    CHECK(setters == 5);
+    int thresholdSets = 0;
+    int driveSets = 0;
+    int ceilingSets = 0;
+    for (const b::Instruction& in : built.program) {
+      if (in.line <= bornLine || in.line >= built.birthLine || in.op != b::Op::Set) continue;
+      (in.gene.kind == b::GeneKind::Threshold  ? thresholdSets
+       : in.gene.kind == b::GeneKind::Ceiling ? ceilingSets
+                                               : driveSets) += 1;
+    }
+    CHECK(thresholdSets == 4);
+    CHECK(driveSets == 6);
+    CHECK(ceilingSets == 4);
+    CHECK(setters == 22);
     CHECK(built.machine->executed() - start == 10 + setters);
     std::cout << "[build 4] all full: BIRTH after " << built.machine->executed() - start
               << " instructions\n";
@@ -764,7 +785,12 @@ TEST_CASE("build 6: each operation on its own", "[build-program][part][gate1]") 
   }
   SECTION("GE reads the cursor cell's genes") {
     const b::GenePath fill{b::GeneKind::Threshold, 0, static_cast<int>(SenseBit::Fill)};
-    const float seed = static_cast<float>(evolab::senseThresholdSeed());
+    // M as built holds its recipe's fill threshold: the gestation value (D191, 16; was the seed,
+    // 32, before D191 gave the recipes a lenient fill threshold).
+    const float seed = static_cast<float>(evolab::gestationFillThreshold());
+    REQUIRE(static_cast<float>(
+                body.findNode(M)->senseThresholds[evolab::senseThresholdSlot(SenseBit::Fill)]) ==
+            seed);
     CHECK(run({b::ge(TestMode::If, fill, seed)}, M, mouthR, 0)->head().flag);
     CHECK_FALSE(run({b::ge(TestMode::If, fill, seed + 1.0f)}, M, mouthR, 0)->head().flag);
     CHECK(run({b::ge(TestMode::If, fill, seed + 1.0f, true)}, M, mouthR, 0)->head().flag);
@@ -813,18 +839,20 @@ TEST_CASE("build 6: each operation on its own", "[build-program][part][gate1]") 
       run({b::set(drive, 2.0f), b::add(drive, -5.0f)}, A, actuatorR, 0);
       CHECK(body.findNode(A)->energyRegister.templates[0].drive[0] == 3);
     }
-    // threshold: 0..63. seed + 40 reflects at 63.
+    // threshold: 0..63. As built + 60 reflects at 63 (D191: M holds the gestation 16, so the
+    // step is 60; was the seed 32 + 40).
     {
-      const int seed = evolab::senseThresholdSeed();
-      run({b::add(fill, 40.0f)}, M, mouthR, 0);
+      const int held = body.findNode(M)->senseThresholds[evolab::senseThresholdSlot(SenseBit::Fill)];
+      REQUIRE(held + 60 > 63);
+      run({b::add(fill, 60.0f)}, M, mouthR, 0);
       CHECK(body.findNode(M)->senseThresholds[evolab::senseThresholdSlot(SenseBit::Fill)] ==
-            63 - (seed + 40 - 63));
+            63 - (held + 60 - 63));
       // Touch has no threshold: fizzles.
       const b::GenePath touch{b::GeneKind::Threshold, 0, static_cast<int>(SenseBit::Touch)};
       CHECK(run({b::set(touch, 1.0f)}, M, mouthR, 0)->fizzled() == 1);
     }
-    // The settable genes, listed.
-    CHECK(b::settableGenes().size() == 4);
+    // The settable genes, listed (D194: the store ceiling is the fifth).
+    CHECK(b::settableGenes().size() == 5);
   }
   SECTION("LOOP n runs its block n times; LOOP 0 skips it; loops nest") {
     auto three = run({b::loop(3), b::ptr(1), b::loopEnd()}, M, mouthR, 0);
@@ -1790,8 +1818,11 @@ const evolab::ProgramCellValues* bornValues(const std::vector<evolab::ProgramCel
 
 }  // namespace
 
-TEST_CASE("build 15: D181: a child is built on its gestation drives (junctions at 63); the "
-          "program's SETs lay in the adult drives before BIRTH, each paid per bit",
+TEST_CASE("build 15: D181, D191, D195, D196: a child is built on its gestation values (only the "
+          "mouth pushes: its junctions at 63, the actuator's, perceptor's and computer's at 8; "
+          "every bud-site, vent and flagellum valve 0; fill threshold 16); the launch reads full on "
+          "them; the program's SETs lay in the adult drives and fill thresholds before BIRTH, each "
+          "paid per bit",
           "[build-program][part][gate1]") {
   const double price = b::BuildMachine::instructionPrice(evolab::kEntropyRate);
   bool born = false;
@@ -1801,13 +1832,43 @@ TEST_CASE("build 15: D181: a child is built on its gestation drives (junctions a
     const evolab::Genome plan = bud.genome;
     const std::vector<evolab::ProgramCellValues> adult = evolab::programBirthValues(plan);
     REQUIRE(adult.size() == 4);
-    // Before the launch: every child cell holds its recipe's values, the gestation values: each
-    // junction driven at 63 in every template, every other drive the adult's.
+    // Before the launch: every child cell holds its recipe's values, the gestation values: only
+    // the mouth pushes (D195): the mouth's junctions driven at 63 in every template, the
+    // actuator's, perceptor's and computer's at 8 (lround(63 / 8); was D192's computer 21 and 63
+    // for the others); D196: every bud-site, vent and flagellum valve 0 in every template (no
+    // budding, venting or swimming in the womb), whatever the kind, known by socket type; its fill
+    // threshold the lenient 16 (D191), every other threshold the adult's.
+    REQUIRE(static_cast<int>(evolab::gestationFillThreshold()) == 16);
+    REQUIRE(static_cast<int>(evolab::gestationJunctionDrive(evolab::NeuronType::Mouth)) == 63);
+    for (const evolab::NeuronType k : {evolab::NeuronType::Computer, evolab::NeuronType::Perceptor,
+                                       evolab::NeuronType::Actuator}) {
+      REQUIRE(static_cast<int>(evolab::gestationJunctionDrive(k)) == 8);
+    }
+    for (const evolab::NeuronType k : {evolab::NeuronType::Mouth, evolab::NeuronType::Computer,
+                                       evolab::NeuronType::Perceptor, evolab::NeuronType::Actuator}) {
+      for (const SocketType st : {SocketType::BudSite, SocketType::Vent, SocketType::Flagellum}) {
+        REQUIRE(static_cast<int>(evolab::gestationSocketDrive(k, st)) == 0);  // D196
+      }
+      REQUIRE(evolab::gestationSocketDrive(k, SocketType::Junction) ==
+              evolab::gestationJunctionDrive(k));
+    }
+    int computerJunctions = 0;
+    int shutValves = 0;      // D196: bud-site, vent and flagellum valves held at 0 in gestation
+    int shutRestores = 0;    // of those, the ones whose adult level is not 0 (a SET restores it)
+    std::map<SocketType, int> shutByType;
+    int mouthJunctions = 0;
+    int nearZeroJunctions = 0;
+    const std::size_t fillSlot = evolab::senseThresholdSlot(SenseBit::Fill);
     std::map<std::uint32_t, std::uint32_t> cellOfLocus;  // locus -> the child cell on the parent
     int setsExpected = 0;
     int bitsExpected = 0;
+    int thresholdSetsExpected = 0;
+    int thresholdBitsExpected = 0;
+    int lenientReads = 0;
     for (std::size_t i = 0; i < plan.loci.size(); ++i) {
       const evolab::LocusGenes& recipe = plan.loci[i];
+      const evolab::NeuronType kind = plan.morphology.loci[i].type;
+      const int gestationDrive = kind == evolab::NeuronType::Mouth ? 63 : 8;  // D195, by kind
       const std::uint32_t cellId = bud.builtNodeIds[i];
       cellOfLocus[recipe.locusId] = cellId;
       const evolab::SkeletonNode* cell = g.parent.findNode(cellId);
@@ -1820,9 +1881,15 @@ TEST_CASE("build 15: D181: a child is built on its gestation drives (junctions a
         for (std::size_t s = 0; s < a->drives[t].size(); ++s) {
           const int have = cell->energyRegister.templates[t].drive[s];
           if (cell->socketTypes[s] == SocketType::Junction) {
-            CHECK(have == 63);
+            CHECK(have == gestationDrive);
+            computerJunctions += kind == evolab::NeuronType::Computer ? 1 : 0;
+            mouthJunctions += kind == evolab::NeuronType::Mouth ? 1 : 0;
+            nearZeroJunctions += kind != evolab::NeuronType::Mouth ? 1 : 0;
           } else {
-            CHECK(have == a->drives[t][s]);
+            CHECK(have == 0);  // D196: shut whatever its adult level
+            ++shutValves;
+            ++shutByType[cell->socketTypes[s]];
+            shutRestores += a->drives[t][s] != 0 ? 1 : 0;
           }
           if (have != a->drives[t][s]) {
             ++setsExpected;
@@ -1830,16 +1897,78 @@ TEST_CASE("build 15: D181: a child is built on its gestation drives (junctions a
           }
         }
       }
+      CHECK(cell->senseThresholds == recipe.senseThresholds);
+      CHECK(static_cast<int>(cell->senseThresholds[fillSlot]) == 16);
+      for (std::size_t k = 0; k < cell->senseThresholds.size(); ++k) {
+        if (k != fillSlot) CHECK(cell->senseThresholds[k] == a->thresholds[k]);
+      }
+      // D194: built on its recipe's (gestation) store ceiling; a SET ceiling lays in the adult one
+      // where they differ.
+      CHECK(cell->storeCeiling == static_cast<std::uint32_t>(std::lround(recipe.storeCeiling)));
+      if (cell->storeCeiling != a->ceiling) {
+        ++setsExpected;
+        bitsExpected += std::popcount(cell->storeCeiling ^ a->ceiling);
+      }
+      const int fillAdult = a->thresholds[fillSlot];
+      if (fillAdult != 16) {
+        ++setsExpected;
+        ++thresholdSetsExpected;
+        const int flipped = std::popcount(static_cast<unsigned>(16 ^ fillAdult));
+        bitsExpected += flipped;
+        thresholdBitsExpected += flipped;
+      }
+      // What the launch loop reads is the cell's fill bit on its own (gestation) threshold: a store
+      // at a quarter of its capacity (level 16) reads full now, and would not on an adult threshold
+      // above 16. On a copy of the parent, so nothing real moves.
+      {
+        evolab::Organism probe = g.parent;
+        evolab::SkeletonNode* pc = probe.findNode(cellId);
+        REQUIRE(pc != nullptr);
+        const std::size_t cap = evolab::stem::cellCapacity(probe, *pc);
+        const auto fillBit = [&](std::size_t units) {
+          pc->store.assign(units, evolab::kNeuronConfidenceNeutral);
+          return (evolab::stem::stemStateByte(probe, *pc) >> static_cast<int>(SenseBit::Fill)) & 1u;
+        };
+        const std::size_t quarter =
+            static_cast<std::size_t>(std::ceil(static_cast<double>(cap) * 16.0 / 63.0));
+        const long quarterLevel = std::lround(static_cast<float>(quarter) /
+                                              static_cast<float>(cap) * 63.0f);
+        const std::size_t below =
+            static_cast<std::size_t>(std::floor(static_cast<double>(cap) * 15.0 / 63.0));
+        CHECK(quarterLevel >= 16);
+        CHECK(fillBit(quarter) == 1u);
+        CHECK(fillBit(below) == 0u);  // level 15 at most: hungry
+        if (fillAdult > quarterLevel) {
+          pc->senseThresholds[fillSlot] = static_cast<std::uint8_t>(fillAdult);
+          CHECK(fillBit(quarter) == 0u);  // on the adult threshold the same store is not full
+          ++lenientReads;
+        }
+      }
     }
+    CHECK(computerJunctions > 0);  // the computer was found by its kind and held 8
+    CHECK(mouthJunctions > 0);     // the mouth held 63
+    CHECK(nearZeroJunctions >= 9); // A, P and C: 3 junctions each, at least one template
+    // D196: the kite's actuator vents and flagellum and its computer's bud site, every template.
+    CHECK(shutByType[SocketType::Vent] >= 2);
+    CHECK(shutByType[SocketType::Flagellum] >= 1);
+    CHECK(shutByType[SocketType::BudSite] >= 1);
+    CHECK(shutRestores > 0);  // some adult vent, flagellum or bud-site valve drives: a SET restores it
     CHECK(setsExpected > 0);
+    CHECK(thresholdSetsExpected > 0);
+    CHECK(lenientReads > 0);
     // The launch comes true; then the setters, each paid: the instruction price plus the entropy
     // rate per bit flipped (D69/D116), all entropy, nothing else moved.
     forceFill(g.parent, [](const evolab::SkeletonNode&) { return true; }, g.childCells);
     int sets = 0;
     int bits = 0;
+    int thresholdSets = 0;
+    int thresholdBits = 0;
     int bad = 0;
     for (int i = 0; i < 1000 && g.machine->nextLine() != g.birthLine; ++i) {
       const int line = g.machine->nextLine();
+      const auto at = std::find_if(g.program.begin(), g.program.end(),
+                                   [&](const b::Instruction& in) { return in.line == line; });
+      REQUIRE(at != g.program.end());
       const Books before = books(g.parent, g.placentaId);
       REQUIRE(g.machine->step() == b::StepOutcome::Executed);
       const b::InstructionBill& bill = g.machine->lastBill();
@@ -1853,17 +1982,27 @@ TEST_CASE("build 15: D181: a child is built on its gestation drives (junctions a
         CHECK(bill.structure == 0u);
         CHECK(bill.moved == 0u);
         CHECK(bill.bitsChanged > 0);
+        if (at->gene.kind == b::GeneKind::Threshold) {
+          CHECK(at->gene.index == static_cast<int>(SenseBit::Fill));
+          ++thresholdSets;
+          thresholdBits += bill.bitsChanged;
+        }
       }
     }
     REQUIRE(g.machine->nextLine() == g.birthLine);
     CHECK(bad == 0);
     CHECK(sets == setsExpected);
     CHECK(bits == bitsExpected);
-    // Just before BIRTH: exactly the adult drives.
+    CHECK(thresholdSets == thresholdSetsExpected);
+    CHECK(thresholdBits == thresholdBitsExpected);
+    // Just before BIRTH: exactly the adult drives (the bud-site, vent and flagellum valves
+    // included, D196) and thresholds.
     for (const auto& [locus, cellId] : cellOfLocus) {
       const evolab::SkeletonNode* cell = g.parent.findNode(cellId);
       REQUIRE(cell != nullptr);
       CHECK(drivesOf(cell->energyRegister) == drivesOf(*bornValues(adult, locus)));
+      CHECK(cell->senseThresholds == bornValues(adult, locus)->thresholds);
+      CHECK(cell->storeCeiling == bornValues(adult, locus)->ceiling);  // D194
     }
     REQUIRE(g.machine->step() == b::StepOutcome::Executed);  // BIRTH
     if (!g.machine->release().born) {
@@ -1877,6 +2016,8 @@ TEST_CASE("build 15: D181: a child is built on its gestation drives (junctions a
       const evolab::SkeletonNode* cell = child.findNode(locus);
       REQUIRE(cell != nullptr);
       CHECK(drivesOf(cell->energyRegister) == drivesOf(*bornValues(adult, locus)));
+      CHECK(cell->senseThresholds == bornValues(adult, locus)->thresholds);
+      CHECK(cell->senseThresholds[fillSlot] != 16);  // its adult threshold (32 at this seed)
     }
     // The child carries the plan: gestation values in its recipes, the SETs in its program, so
     // read back it is that plan (extractGenome reads a value the setters laid in as its recipe's;
@@ -1885,13 +2026,15 @@ TEST_CASE("build 15: D181: a child is built on its gestation drives (junctions a
     read.lineage = child.nodes.front().plan->lineage;
     CHECK(evolab::genomeToJson(read) == evolab::genomeToJson(*child.nodes.front().plan));
     std::cout << "[build 15] born on attempt " << attempt << ": " << sets << " SETs flipped "
-              << bits << " bits\n";
+              << bits << " bits (" << thresholdSets << " threshold SETs, " << thresholdBits
+              << " bits); D196: " << shutValves << " valves shut in gestation, " << shutRestores
+              << " restored by a SET\n";
   }
   CHECK(born);
 }
 
-TEST_CASE("build 16: D181, D187: the gen-0 spawn and a file spawn end on the adult values, run by "
-          "their own SETs, and read back as their plan",
+TEST_CASE("build 16: D181, D187, D191: the gen-0 spawn and a file spawn end on the adult values "
+          "(drives and fill thresholds), run by their own SETs, and read back as their plan",
           "[build-program][part][gate1]") {
   for (const std::uint64_t seed : {42ull, 7ull, 2026ull}) {
     INFO("seed " << seed);
@@ -1899,26 +2042,50 @@ TEST_CASE("build 16: D181, D187: the gen-0 spawn and a file spawn end on the adu
     REQUIRE(body.nodes.front().plan != nullptr);
     const evolab::Genome& plan = *body.nodes.front().plan;
     // The plan: recipes at the gestation values, one SET per valve whose seeded (adult) level is
-    // not its gestation level.
+    // not its gestation level, and one per cell whose adult fill threshold is not 16 (D191).
     const std::vector<evolab::ProgramCellValues> adult = evolab::programBirthValues(plan);
     REQUIRE(adult.size() == 4);
     int sets = 0;
     for (const b::Instruction& in : plan.program) sets += in.op == b::Op::Set ? 1 : 0;
     int differ = 0;
-    for (const evolab::LocusGenes& recipe : plan.loci) {
+    for (std::size_t i = 0; i < plan.loci.size(); ++i) {
+      const evolab::LocusGenes& recipe = plan.loci[i];
+      const evolab::NeuronType kind = plan.morphology.loci[i].type;
       const evolab::SkeletonNode* cell = body.findNode(recipe.locusId);
       REQUIRE(cell != nullptr);
       const evolab::ProgramCellValues* a = bornValues(adult, recipe.locusId);
       REQUIRE(a != nullptr);
+      // D195: the recipe's junctions at its kind's gestation drive (the mouth's 63, the
+      // actuator's, perceptor's and computer's 8; was D192's computer 21, else 63).
+      for (std::size_t t = 0; t < recipe.energyRegister.templates.size(); ++t) {
+        for (std::size_t s = 0; s < recipe.socketTypes.size(); ++s) {
+          if (recipe.socketTypes[s] == SocketType::Junction) {
+            CHECK(static_cast<int>(recipe.energyRegister.templates[t].drive[s]) ==
+                  (kind == evolab::NeuronType::Mouth ? 63 : 8));
+          } else {
+            CHECK(recipe.energyRegister.templates[t].drive[s] == 0);  // D196
+          }
+        }
+      }
       // The body lives on its plan's adult values.
       CHECK(drivesOf(cell->energyRegister) == drivesOf(*a));
-      CHECK(evolab::gestationValues(recipe).energyRegister.templates.size() ==
+      CHECK(evolab::gestationValues(recipe, kind).energyRegister.templates.size() ==
             recipe.energyRegister.templates.size());
       const std::vector<int> r = drivesOf(recipe.energyRegister);
       const std::vector<int> d = drivesOf(*a);
       REQUIRE(r.size() == d.size());
       for (std::size_t k = 0; k < r.size(); ++k) differ += r[k] != d[k] ? 1 : 0;
-      CHECK(drivesOf(evolab::gestationValues(recipe).energyRegister) == r);  // already gestation
+      CHECK(drivesOf(evolab::gestationValues(recipe, kind).energyRegister) == r);  // gestation
+      // D191: the recipe's fill threshold is the gestation 16; the body lives on its adult
+      // thresholds (the seed's, 32), laid in by its SET.
+      const std::size_t fill = evolab::senseThresholdSlot(SenseBit::Fill);
+      CHECK(static_cast<int>(recipe.senseThresholds[fill]) == 16);
+      CHECK(evolab::gestationValues(recipe, kind).senseThresholds == recipe.senseThresholds);
+      CHECK(cell->senseThresholds == a->thresholds);
+      CHECK(cell->senseThresholds == evolab::seedSenseThresholds());
+      differ += a->thresholds[fill] != recipe.senseThresholds[fill] ? 1 : 0;
+      // D194: and one SET ceiling per cell whose adult store ceiling is not its gestation one.
+      differ += a->ceiling != static_cast<std::uint32_t>(std::lround(recipe.storeCeiling)) ? 1 : 0;
     }
     CHECK(sets == differ);
     CHECK(sets > 0);
@@ -1932,13 +2099,15 @@ TEST_CASE("build 16: D181, D187: the gen-0 spawn and a file spawn end on the adu
       const evolab::SkeletonNode* ref = body.findNode(n.id);
       REQUIRE(ref != nullptr);
       CHECK(drivesOf(n.energyRegister) == drivesOf(ref->energyRegister));
+      CHECK(n.senseThresholds == ref->senseThresholds);
     }
     CHECK(evolab::genomeToJson(evolab::extractGenome(spawned)) == evolab::genomeToJson(plan));
     std::cout << "[build 16] seed " << seed << ": " << sets << " SETs; plan " << plan.program.size()
               << " instructions\n";
   }
-  // data/genomes/gen0-kite.json spawned from file: its recipes are gestation values and the body
-  // ends on the adult values.
+  // data/genomes/gen0-kite.json spawned from file: its recipes are gestation values (junctions at
+  // 63 on the mouth, 8 on the actuator, perceptor and computer: D195) and the body ends on the
+  // adult values.
   evolab::Genome file;
   REQUIRE(evolab::loadGenomeFile(std::string(EVOLAB_SOURCE_DIR) + "/data/genomes/gen0-kite.json",
                                  file));
@@ -1946,16 +2115,488 @@ TEST_CASE("build 16: D181, D187: the gen-0 spawn and a file spawn end on the adu
       file, 1, 0.0f, 0.0f, 1.0f, 0, 0, 0.0f, evolab::kEntropyRate);
   REQUIRE(fromFile.nodes.size() == 4);
   const std::vector<evolab::ProgramCellValues> adult = evolab::programBirthValues(file);
-  for (const evolab::LocusGenes& recipe : file.loci) {
+  int fileComputerJunctions = 0;
+  for (std::size_t i = 0; i < file.loci.size(); ++i) {
+    const evolab::LocusGenes& recipe = file.loci[i];
+    const bool computer = file.morphology.loci[i].type == evolab::NeuronType::Computer;
     for (std::size_t t = 0; t < recipe.energyRegister.templates.size(); ++t) {
       for (std::size_t s = 0; s < recipe.socketTypes.size(); ++s) {
         if (recipe.socketTypes[s] == SocketType::Junction) {
-          CHECK(static_cast<int>(recipe.energyRegister.templates[t].drive[s]) == 63);
+          CHECK(static_cast<int>(recipe.energyRegister.templates[t].drive[s]) ==
+                (file.morphology.loci[i].type == evolab::NeuronType::Mouth ? 63 : 8));
+          fileComputerJunctions += computer ? 1 : 0;
+        } else {
+          CHECK(recipe.energyRegister.templates[t].drive[s] == 0);  // D196
         }
       }
     }
+    CHECK(static_cast<int>(recipe.senseThresholds[evolab::senseThresholdSlot(SenseBit::Fill)]) ==
+          16);
     const evolab::SkeletonNode* cell = fromFile.findNode(recipe.locusId);
     REQUIRE(cell != nullptr);
     CHECK(drivesOf(cell->energyRegister) == drivesOf(*bornValues(adult, recipe.locusId)));
+    CHECK(cell->senseThresholds == bornValues(adult, recipe.locusId)->thresholds);
+    CHECK(cell->senseThresholds == evolab::seedSenseThresholds());
+  }  CHECK(fileComputerJunctions == 6);  // 3 junctions x 2 templates
+}
+
+TEST_CASE("build 17: D194: a gestating cell's store ceiling is its recipe's; SET ceiling changes it, "
+          "pays the price of change per bit flipped, and the fill bit reads against it",
+          "[build-program][part][gate1]") {
+  Gestating g(100, true, kFunding);
+  const evolab::SkeletonNode* c = nullptr;
+  for (std::uint32_t id : g.childCells) {
+    if (g.parent.findNode(id)->neuron == NeuronType::Computer) c = g.parent.findNode(id);
+  }
+  REQUIRE(c != nullptr);
+  const int computerR = g.library.cellRecipe("computer");
+  REQUIRE(computerR >= 0);
+  const evolab::LocusGenes* recipe = evolab::genomeLocusGenes(
+      *g.library.genome, g.library.cells[static_cast<std::size_t>(computerR)].locusId);
+  REQUIRE(recipe != nullptr);
+  // Built on its recipe's ceiling: the gestation seed, its starting store (born full), and that is
+  // its capacity (not the organism's cap-factor rule, ~345,600 B).
+  const std::uint32_t gestation = evolab::gestationStoreCeiling(*recipe, NeuronType::Computer);
+  CHECK(static_cast<std::uint32_t>(recipe->storeCeiling) == gestation);
+  CHECK(c->storeCeiling == gestation);
+  CHECK(evolab::capacity::storeCapacity(g.parent, *c) == gestation);
+  CHECK(evolab::capacity::storeCapacity(g.parent, *c) <
+        evolab::capacity::legacyStoreCeiling(NeuronType::Computer,
+                                             g.parent.peripheralStoreCapFactor,
+                                             g.parent.hubStoreCapFactor));
+  const std::size_t store = c->store.size();
+  REQUIRE(store > 0);
+  REQUIRE(store <= gestation);  // what GROW moved, its hop loss gone
+  const auto fillBit = [&]() {
+    return (evolab::stem::stemStateByte(g.parent, *g.parent.findNode(c->id)) &
+            (1u << static_cast<unsigned>(SenseBit::Fill))) != 0;
+  };
+  // Born (nearly) full: its fill reads full against its gestation ceiling.
+  CHECK(fillBit());
+  // SET ceiling to 8x its store: the same store now reads below its gestation fill threshold (16:
+  // level lround(63 / 8) = 8); SET it back to the store: full again. Each pays the instruction
+  // price plus the entropy rate per bit the ceiling flips (D69/D116); GE ceiling reads it.
+  const b::GenePath ceiling{b::GeneKind::Ceiling, 0, 0};
+  const auto big = static_cast<std::uint32_t>(8 * store);
+  const auto popcount = [](std::uint32_t x) { return std::popcount(x); };
+  const std::vector<int> expected = {popcount(gestation ^ big), 0,
+                                     popcount(big ^ static_cast<std::uint32_t>(store))};
+  b::BuildMachine m(g.parent, g.library,
+                    {b::set(ceiling, static_cast<float>(big)),
+                     b::ge(TestMode::If, ceiling, static_cast<float>(big)),
+                     b::set(ceiling, static_cast<float>(store))},
+                    c->id, computerR, 0);
+  m.payFrom(g.placentaId, evolab::kEntropyRate, evolab::Rng(11));
+  const double rate = evolab::kEntropyRate;
+  int bad = 0;
+  for (std::size_t i = 0; i < expected.size(); ++i) {
+    const Books before = books(g.parent, g.placentaId);
+    REQUIRE(m.step() == b::StepOutcome::Executed);
+    const b::InstructionBill& bill = m.lastBill();
+    bad += checkBalance(before, books(g.parent, g.placentaId), bill, 300 + static_cast<int>(i));
+    const double exact = rate * (1.0 + expected[i]);
+    CHECK(bill.bitsChanged == expected[i]);
+    CHECK(bill.ceiling == static_cast<std::uint64_t>(std::ceil(exact)));
+    CHECK(bill.entropy == bill.paid);
+    if (i == 0) {
+      CHECK(g.parent.findNode(c->id)->storeCeiling == big);
+      CHECK(evolab::capacity::storeCapacity(g.parent, *g.parent.findNode(c->id)) == big);
+      CHECK_FALSE(fillBit());
+    } else if (i == 1) {
+      CHECK(m.head().flag);  // GE ceiling: the cell's own ceiling is at least `big`
+    }
+  }
+  CHECK(bad == 0);
+  CHECK(g.parent.findNode(c->id)->storeCeiling == store);
+  CHECK(fillBit());
+  // A ceiling SET below 1 reflects at 1 (D64): SET -2 -> 4.
+  b::BuildMachine low(g.parent, g.library, {b::set(ceiling, -2.0f)}, c->id, computerR, 0);
+  REQUIRE(low.step() == b::StepOutcome::Executed);
+  CHECK(g.parent.findNode(c->id)->storeCeiling == 4u);
+}
+
+TEST_CASE("build 18: D194, D195: gen-0 built as if born, and a file spawn, hold exactly the "
+          "capacities the cap-factor rule (the mouth: its legacy rule at spawn) gave every cell; the "
+          "plan's SET ceilings lay them in",
+          "[build-program][part][gate1]") {
+  // The capacity every cell had before D194 (the cap-factor rule; the mouth's symmorphosis
+  // unchanged), on the body's own cap factors.
+  const auto before = [](const evolab::Organism& o, const evolab::SkeletonNode& n) {
+    const std::size_t rule = evolab::capacity::legacyStoreCeiling(
+        n.neuron, o.peripheralStoreCapFactor, o.hubStoreCapFactor);
+    return n.neuron == NeuronType::Mouth
+               ? std::max(rule, evolab::stem::outboundDrainCapacity(o, n))
+               : rule;
+  };
+  for (const std::uint64_t seed : {42ull, 7ull, 2026ull}) {
+    INFO("seed " << seed);
+    const evolab::Organism body = spawnGen0(seed, 0.0f, 0.0f);
+    REQUIRE(body.nodes.size() == 4);
+    for (const evolab::SkeletonNode& n : body.nodes) {
+      INFO("cell " << n.id);
+      CHECK(evolab::capacity::storeCapacity(body, n) == before(body, n));
+      CHECK((n.storeCeiling > 0) == evolab::capacity::hasOwnStoreCeiling(n.neuron));
+    }
+    // Its plan: each computer, actuator and perceptor recipe at its gestation ceiling (its
+    // starting store); the program leaves each at the body's ceiling by BIRTH (its SET ceiling).
+    const evolab::Genome& plan = *body.nodes.front().plan;
+    const std::vector<evolab::ProgramCellValues> born = evolab::programBirthValues(plan);
+    int ceilingSets = 0;
+    for (const b::Instruction& in : plan.program) {
+      ceilingSets += in.op == b::Op::Set && in.gene.kind == b::GeneKind::Ceiling ? 1 : 0;
+    }
+    CHECK(ceilingSets == 4);  // D195: the mouth's too (was 3)
+    for (std::size_t i = 0; i < plan.loci.size(); ++i) {
+      const evolab::LocusGenes& recipe = plan.loci[i];
+      const bool own = evolab::capacity::hasOwnStoreCeiling(plan.morphology.loci[i].type);
+      const evolab::SkeletonNode* cell = body.findNode(recipe.locusId);
+      REQUIRE(cell != nullptr);
+      CHECK(static_cast<std::uint32_t>(recipe.storeCeiling) ==
+            (own ? evolab::gestationStoreCeiling(recipe, plan.morphology.loci[i].type) : 0u));
+      CHECK(bornValues(born, recipe.locusId)->ceiling == cell->storeCeiling);
+    }
+    // The plan spawned as if born (a file spawn's path): the same capacities.
+    const evolab::Organism spawned = evolab::spawnOrganismFromGenome(
+        plan, 9, 0.0f, 0.0f, 1.0f, 0, 0, 0.0f, evolab::kEntropyRate);
+    REQUIRE(spawned.nodes.size() == 4);
+    for (const evolab::SkeletonNode& n : spawned.nodes) {
+      CHECK(evolab::capacity::storeCapacity(spawned, n) ==
+            evolab::capacity::storeCapacity(body, *body.findNode(n.id)));
+    }
+  }
+  // The genome files spawned: every computer, actuator and perceptor the capacity the file's cap
+  // factors gave it. The mouth (D195): its adult SET ceiling. gen0-kite.json is the gen-0 spawn,
+  // whose mouth is seeded by its legacy rule at spawn (the old capacity exactly); the two converted
+  // files carry the measured seed (setAdultMouthCeiling: the rounded mean of the old moving
+  // capacity over a fed life-1 run, room 42, rate 0.03): ind646 62, the stage-3 seed 68.
+  const std::vector<std::pair<const char*, std::uint32_t>> files = {
+      {"/data/genomes/gen0-kite.json", 0u},
+      {"/data/genomes/library/stage2-pass1-ind646.v4.json", 62u},
+      {"/data/genomes/library/stage3-seed-ind623-bud32.v4.json", 68u}};
+  for (const auto& [path, mouthSeed] : files) {
+    INFO(path);
+    evolab::Genome file;
+    REQUIRE(evolab::loadGenomeFile(std::string(EVOLAB_SOURCE_DIR) + path, file));
+    const evolab::Organism o = evolab::spawnOrganismFromGenome(file, 1, 0.0f, 0.0f, 1.0f, 0, 0,
+                                                               0.0f, evolab::kEntropyRate);
+    REQUIRE(o.nodes.size() == 4);
+    for (const evolab::SkeletonNode& n : o.nodes) {
+      INFO("cell " << n.id);
+      if (n.neuron == NeuronType::Mouth && mouthSeed > 0) {
+        CHECK(evolab::capacity::storeCapacity(o, n) == mouthSeed);
+      } else {
+        CHECK(evolab::capacity::storeCapacity(o, n) == before(o, n));
+      }
+    }
+  }
+}
+
+TEST_CASE("build 19: D195: the mouth's store ceiling is its recipe's in gestation (at least one "
+          "channel) and its adult SET value after the launch; the fill bit reads against it; a "
+          "mouth with none keeps its legacy rule",
+          "[build-program][part][gate1]") {
+  Gestating g(100, true, kFunding);  // the placenta pays; head on LABEL wait
+  const evolab::BudState& bud = g.parent.buds.front();
+  const evolab::Genome plan = bud.genome;
+  const std::vector<evolab::ProgramCellValues> adult = evolab::programBirthValues(plan);
+  REQUIRE(adult.size() == 4);
+  std::uint32_t mouthId = 0;
+  const evolab::LocusGenes* recipe = nullptr;
+  for (std::size_t i = 0; i < plan.loci.size(); ++i) {
+    if (plan.morphology.loci[i].type == NeuronType::Mouth) {
+      mouthId = bud.builtNodeIds[i];
+      recipe = &plan.loci[i];
+    }
+  }
+  REQUIRE(recipe != nullptr);
+  REQUIRE(evolab::capacity::hasOwnStoreCeiling(NeuronType::Mouth));
+  // The gestation ceiling: max(starting store, one axon channel), derived (no new constant).
+  const std::uint32_t gestation = evolab::gestationStoreCeiling(*recipe, NeuronType::Mouth);
+  CHECK(gestation == std::max(static_cast<std::uint32_t>(std::max(1L, std::lround(recipe->startingStore))),
+                              evolab::kAxonChannelCapacity));
+  CHECK(static_cast<std::uint32_t>(std::lround(recipe->storeCeiling)) == gestation);
+  const std::uint32_t adultCeiling = bornValues(adult, recipe->locusId)->ceiling;
+  REQUIRE(adultCeiling > 0);
+  REQUIRE(adultCeiling != gestation);  // so the SET is there and the bit test below means something
+  const auto mouth = [&]() -> evolab::SkeletonNode& { return *g.parent.findNode(mouthId); };
+  const auto fillOn = [&](evolab::Organism& o, evolab::SkeletonNode& n, std::size_t units) {
+    n.store.assign(units, evolab::kNeuronConfidenceNeutral);
+    return (evolab::stem::stemStateByte(o, n) >> static_cast<int>(SenseBit::Fill)) & 1u;
+  };
+  // In gestation: its capacity is its recipe's ceiling, whatever its axons drain (no symmorphosis).
+  CHECK(mouth().storeCeiling == gestation);
+  CHECK(evolab::capacity::storeCapacity(g.parent, mouth()) == gestation);
+  const std::size_t fillSlot = evolab::senseThresholdSlot(SenseBit::Fill);
+  {
+    evolab::Organism probe = g.parent;
+    evolab::SkeletonNode& m = *probe.findNode(mouthId);
+    const int threshold = m.senseThresholds[fillSlot];
+    const auto atLevel = [&](int level, std::uint32_t cap) {
+      return static_cast<std::size_t>(std::ceil(static_cast<double>(cap) * level / 63.0));
+    };
+    CHECK(fillOn(probe, m, gestation) == 1u);  // at its ceiling: full
+    CHECK(fillOn(probe, m, atLevel(threshold, gestation)) == 1u);
+    CHECK(fillOn(probe, m, atLevel(threshold, gestation) - 2) == 0u);
+  }
+  // The launch comes true; the SETs run; just before BIRTH the mouth holds its adult ceiling.
+  forceFill(g.parent, [](const evolab::SkeletonNode&) { return true; }, g.childCells);
+  for (int i = 0; i < 1000 && g.machine->nextLine() != g.birthLine; ++i) {
+    REQUIRE(g.machine->step() == b::StepOutcome::Executed);
+  }
+  REQUIRE(g.machine->nextLine() == g.birthLine);
+  CHECK(mouth().storeCeiling == adultCeiling);
+  CHECK(evolab::capacity::storeCapacity(g.parent, mouth()) == adultCeiling);
+  {
+    // The fill bit now reads the same store against the adult ceiling.
+    evolab::Organism probe = g.parent;
+    evolab::SkeletonNode& m = *probe.findNode(mouthId);
+    const int threshold = m.senseThresholds[fillSlot];
+    const auto need = static_cast<std::size_t>(
+        std::ceil(static_cast<double>(adultCeiling) * threshold / 63.0));
+    CHECK(fillOn(probe, m, std::min<std::size_t>(adultCeiling, need + 1)) == 1u);
+    CHECK(fillOn(probe, m, need > 2 ? need - 2 : 0) == 0u);
+  }
+  // A mouth with no ceiling of its own (0: a hand-built body) keeps the legacy rule: symmorphosis,
+  // at least the peripheral floor.
+  {
+    evolab::Organism probe = g.parent;
+    evolab::SkeletonNode& m = *probe.findNode(mouthId);
+    m.storeCeiling = 0;
+    CHECK(evolab::capacity::storeCapacity(probe, m) ==
+          evolab::capacity::legacyMouthCeiling(probe, m));
+    CHECK(evolab::capacity::legacyMouthCeiling(probe, m) ==
+          std::max(evolab::capacity::legacyStoreCeiling(NeuronType::Mouth,
+                                                       probe.peripheralStoreCapFactor,
+                                                       probe.hubStoreCapFactor),
+                   evolab::stem::outboundDrainCapacity(probe, m)));
+  }
+  std::cout << "[build 19] mouth ceiling: gestation " << gestation << ", adult " << adultCeiling
+            << "\n";
+}
+
+TEST_CASE("build 20: D195: a program genome of the seed before (D192's valves, no mouth ceiling) "
+          "upgraded keeps its program and every value at BIRTH; its recipes hold the D195 seed",
+          "[build-program][part][gate1]") {
+  for (const std::uint64_t seed : {42ull, 7ull}) {
+    INFO("seed " << seed);
+    const evolab::Organism body = spawnGen0(seed, 0.0f, 0.0f);
+    // A genome as a /5 file held it: D192's valve seed (the computer's junctions 21, the others
+    // 63) and no mouth ceiling; its program as the general rule wrote it.
+    evolab::Genome old = *body.nodes.front().plan;
+    for (std::size_t i = 0; i < old.loci.size(); ++i) {
+      const NeuronType kind = old.morphology.loci[i].type;
+      evolab::LocusGenes& cell = old.loci[i];
+      if (kind == NeuronType::Mouth) cell.storeCeiling = 0.0f;
+      for (evolab::RegisterTemplate& t : cell.energyRegister.templates) {
+        for (std::size_t s = 0; s < t.drive.size() && s < cell.socketTypes.size(); ++s) {
+          if (cell.socketTypes[s] == SocketType::Junction) {
+            t.drive[s] = kind == NeuronType::Computer ? 21 : 63;
+          }
+        }
+      }
+    }
+    // ... and no SET ceiling for the mouth: its SET is replaced by a repeat of the SET
+    // threshold[fill] just before it (a no-op on every value), so the program keeps its length.
+    std::uint32_t mouthLocus = 0;
+    for (std::size_t i = 0; i < old.loci.size(); ++i) {
+      if (old.morphology.loci[i].type == NeuronType::Mouth) mouthLocus = old.loci[i].locusId;
+    }
+    {
+      const std::vector<evolab::ProgramCellValues> v = evolab::programBirthValues(old);
+      int replaced = 0;
+      for (std::size_t k = 1; k < old.program.size(); ++k) {
+        if (old.program[k].op != b::Op::Set || old.program[k].gene.kind != b::GeneKind::Ceiling) {
+          continue;
+        }
+        evolab::Genome probe = old;
+        probe.program[k].value += 4096.0f;
+        if (bornValues(evolab::programBirthValues(probe), mouthLocus)->ceiling ==
+            bornValues(v, mouthLocus)->ceiling) {
+          continue;
+        }
+        REQUIRE(old.program[k - 1].op == b::Op::Set);
+        REQUIRE(old.program[k - 1].gene.kind == b::GeneKind::Threshold);
+        const int line = old.program[k].line;
+        old.program[k] = old.program[k - 1];
+        old.program[k].line = line;
+        ++replaced;
+        break;  // the mouth's one SET ceiling
+      }
+      REQUIRE(replaced == 1);
+    }
+    const std::vector<evolab::ProgramCellValues> before = evolab::programBirthValues(old);
+    REQUIRE(before.size() == 4);
+    REQUIRE(bornValues(before, mouthLocus)->ceiling == 0u);  // as a /5 file: none
+    evolab::Genome up = old;
+    const evolab::ProgramConversion conv = evolab::upgradeProgramGenome(up);
+    INFO(conv.why);
+    REQUIRE(conv.converted);
+    // The old program is kept: the upgrade only inserts before BIRTH.
+    REQUIRE(up.program.size() > old.program.size());
+    const std::size_t birth = old.program.size() - 1;
+    for (std::size_t k = 0; k < birth; ++k) {
+      CHECK(b::sameProgram({up.program[k]}, {old.program[k]}));
+    }
+    CHECK(up.program.back().op == b::Op::Birth);
+    // The recipes: only the mouth pushes (63; the others 8), the mouth's gestation ceiling.
+    for (std::size_t i = 0; i < up.loci.size(); ++i) {
+      const NeuronType kind = up.morphology.loci[i].type;
+      const evolab::LocusGenes& cell = up.loci[i];
+      for (const evolab::RegisterTemplate& t : cell.energyRegister.templates) {
+        for (std::size_t s = 0; s < t.drive.size() && s < cell.socketTypes.size(); ++s) {
+          if (cell.socketTypes[s] == SocketType::Junction) {
+            CHECK(static_cast<int>(t.drive[s]) == (kind == NeuronType::Mouth ? 63 : 8));
+          }
+        }
+      }
+      if (kind == NeuronType::Mouth) {
+        CHECK(static_cast<std::uint32_t>(cell.storeCeiling) ==
+              evolab::gestationStoreCeiling(cell, NeuronType::Mouth));
+      }
+      CHECK(cell.senseThresholds == old.loci[i].senseThresholds);  // thresholds untouched
+    }
+    // Every value at BIRTH is the one it was; the mouth's ceiling (none before) the old rule at the
+    // axon genes' feed weights, which is the mouth's capacity on the spawned body.
+    const std::vector<evolab::ProgramCellValues> after = evolab::programBirthValues(up);
+    REQUIRE(after.size() == before.size());
+    for (std::size_t i = 0; i < after.size(); ++i) {
+      const evolab::ProgramCellValues& was = *bornValues(before, after[i].locusId);
+      CHECK(after[i].drives == was.drives);
+      CHECK(after[i].types == was.types);
+      CHECK(after[i].thresholds == was.thresholds);
+      const evolab::SkeletonNode* cell = body.findNode(after[i].locusId);
+      REQUIRE(cell != nullptr);
+      if (cell->neuron == NeuronType::Mouth) {
+        CHECK(after[i].ceiling == evolab::capacity::legacyMouthCeiling(body, *cell));
+      } else {
+        CHECK(after[i].ceiling == was.ceiling);
+      }
+    }
+    // The upgraded genome built as if born lives on exactly those values.
+    const evolab::Organism spawned = evolab::spawnOrganismFromGenome(
+        up, 9, 0.0f, 0.0f, 1.0f, 0, 0, 0.0f, evolab::kEntropyRate);
+    REQUIRE(spawned.nodes.size() == 4);
+    for (const evolab::SkeletonNode& n : spawned.nodes) {
+      const evolab::ProgramCellValues& v = *bornValues(after, n.id);
+      CHECK(drivesOf(n.energyRegister) == drivesOf(v));
+      CHECK(n.storeCeiling == v.ceiling);
+    }
+    // setAdultMouthCeiling (the measured seed) changes the one SET that lays it in.
+    evolab::Genome seeded = up;
+    REQUIRE(evolab::setAdultMouthCeiling(seeded, 62));
+    for (const evolab::ProgramCellValues& v : evolab::programBirthValues(seeded)) {
+      const evolab::ProgramCellValues& u = *bornValues(after, v.locusId);
+      const bool isMouth = body.findNode(v.locusId)->neuron == NeuronType::Mouth;
+      CHECK(v.ceiling == (isMouth ? 62u : u.ceiling));
+      CHECK(v.drives == u.drives);
+    }
+    std::cout << "[build 20] seed " << seed << ": program " << old.program.size() << " -> "
+              << up.program.size() << " instructions\n";
+  }
+}
+
+TEST_CASE("build 21: D196: a program genome of the seed before (its bud-site, vent and flagellum "
+          "valves driving in gestation, no SETs for them) upgraded shuts them in its recipes and "
+          "restores every one before BIRTH, keeping every value at BIRTH",
+          "[build-program][part][gate1]") {
+  for (const std::uint64_t seed : {42ull, 7ull}) {
+    INFO("seed " << seed);
+    const evolab::Organism body = spawnGen0(seed, 0.0f, 0.0f);
+    const evolab::Genome plan = *body.nodes.front().plan;
+    const std::vector<evolab::ProgramCellValues> adult = evolab::programBirthValues(plan);
+    REQUIRE(adult.size() == 4);
+    // The genome as a file written before D196 held it: each recipe's bud-site, vent and flagellum
+    // drives at their adult levels, and no SET drive for any of them (each SET drive whose value
+    // decides such a valve at BIRTH, found by the dry run, is taken out; a SET drive moves no
+    // pointer, so the walk is unchanged).
+    evolab::Genome old = plan;
+    std::map<std::uint32_t, std::size_t> recipeOf;
+    for (std::size_t i = 0; i < old.loci.size(); ++i) recipeOf[old.loci[i].locusId] = i;
+    int shutWithAdult = 0;  // valves (template, socket) of these types whose adult level is not 0
+    for (const evolab::ProgramCellValues& v : adult) {
+      evolab::LocusGenes& cell = old.loci[recipeOf.at(v.locusId)];
+      for (std::size_t t = 0; t < v.drives.size(); ++t) {
+        for (std::size_t s = 0; s < v.drives[t].size() && s < cell.socketTypes.size(); ++s) {
+          if (cell.socketTypes[s] == SocketType::Junction) continue;
+          REQUIRE(cell.energyRegister.templates[t].drive[s] == 0);  // the D196 seed
+          cell.energyRegister.templates[t].drive[s] = v.drives[t][s];
+          shutWithAdult += v.drives[t][s] != 0 ? 1 : 0;
+        }
+      }
+    }
+    REQUIRE(shutWithAdult > 0);
+    std::vector<std::size_t> drop;
+    for (std::size_t k = 0; k < old.program.size(); ++k) {
+      const b::Instruction& in = old.program[k];
+      if (in.op != b::Op::Set || in.gene.kind != b::GeneKind::Drive) continue;
+      evolab::Genome probe = old;
+      probe.program[k].value = in.value == 0.0f ? 1.0f : 0.0f;
+      bool nonJunction = false;
+      for (const evolab::ProgramCellValues& v : evolab::programBirthValues(probe)) {
+        const evolab::ProgramCellValues& a = *bornValues(adult, v.locusId);
+        for (std::size_t t = 0; t < v.drives.size(); ++t) {
+          for (std::size_t s = 0; s < v.drives[t].size(); ++s) {
+            if (v.drives[t][s] != a.drives[t][s] && a.types[s] != SocketType::Junction) {
+              nonJunction = true;
+            }
+          }
+        }
+      }
+      if (nonJunction) drop.push_back(k);
+    }
+    REQUIRE(static_cast<int>(drop.size()) == shutWithAdult);  // one SET per such valve
+    for (auto it = drop.rbegin(); it != drop.rend(); ++it) {
+      old.program.erase(old.program.begin() + static_cast<std::ptrdiff_t>(*it));
+    }
+    for (std::size_t k = 0; k < old.program.size(); ++k) old.program[k].line = static_cast<int>(k) + 1;
+    const std::vector<evolab::ProgramCellValues> before = evolab::programBirthValues(old);
+    REQUIRE(before.size() == 4);
+    for (const evolab::ProgramCellValues& v : before) {
+      CHECK(v.drives == bornValues(adult, v.locusId)->drives);  // the same adult as the plan
+    }
+    // Upgraded: the program kept up to BIRTH, the recipes shut, the SETs restored before BIRTH.
+    evolab::Genome up = old;
+    const evolab::ProgramConversion conv = evolab::upgradeProgramGenome(up);
+    INFO(conv.why);
+    REQUIRE(conv.converted);
+    const std::size_t birth = old.program.size() - 1;
+    for (std::size_t k = 0; k < birth; ++k) {
+      CHECK(b::sameProgram({up.program[k]}, {old.program[k]}));
+    }
+    CHECK(up.program.back().op == b::Op::Birth);
+    int added = 0;
+    for (std::size_t k = birth; k < up.program.size(); ++k) {
+      added += up.program[k].op == b::Op::Set && up.program[k].gene.kind == b::GeneKind::Drive;
+    }
+    CHECK(added == shutWithAdult);
+    for (const evolab::LocusGenes& cell : up.loci) {
+      for (const evolab::RegisterTemplate& t : cell.energyRegister.templates) {
+        for (std::size_t s = 0; s < t.drive.size() && s < cell.socketTypes.size(); ++s) {
+          if (cell.socketTypes[s] != SocketType::Junction) CHECK(t.drive[s] == 0);
+        }
+      }
+    }
+    const std::vector<evolab::ProgramCellValues> after = evolab::programBirthValues(up);
+    REQUIRE(after.size() == before.size());
+    for (const evolab::ProgramCellValues& v : after) {
+      const evolab::ProgramCellValues& was = *bornValues(before, v.locusId);
+      CHECK(v.drives == was.drives);
+      CHECK(v.types == was.types);
+      CHECK(v.thresholds == was.thresholds);
+      CHECK(v.ceiling == was.ceiling);
+    }
+    // Upgraded again, nothing changes (a /6 file already on the seeds).
+    evolab::Genome twice = up;
+    REQUIRE(evolab::upgradeProgramGenome(twice).converted);
+    CHECK(evolab::genomeToJson(twice) == evolab::genomeToJson(up));
+    // Built as if born, it lives on those values.
+    const evolab::Organism spawned = evolab::spawnOrganismFromGenome(
+        up, 9, 0.0f, 0.0f, 1.0f, 0, 0, 0.0f, evolab::kEntropyRate);
+    REQUIRE(spawned.nodes.size() == 4);
+    for (const evolab::SkeletonNode& n : spawned.nodes) {
+      CHECK(drivesOf(n.energyRegister) == drivesOf(*bornValues(after, n.id)));
+    }
+    std::cout << "[build 21] seed " << seed << ": " << shutWithAdult << " valves shut; program "
+              << old.program.size() << " -> " << up.program.size() << " instructions\n";
   }
 }
