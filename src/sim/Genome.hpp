@@ -148,13 +148,64 @@ inline SenseThresholds seedSenseThresholds() {
   return t;
 }
 
+// --- Graded signals on a 32-bit axon (D202, Paul 2026-12-06; proposals/signal-levels-v1.md) ----
+// An axon carries one 32-bit word a tick (physics: the axon's width). Its layout is a gene of the
+// axon (AxonGenes::layout, NeuralAxon::layout): a width in bits per sense (SenseBit order), each
+// 0..32, total at most 32; the fields are packed in sense order from bit 0, each Gray-coded. Width
+// 0: the axon does not carry that sense. Seed (and every converted genome): width 1 per sense,
+// which packs exactly D165's 6-bit signal. Both ends read the axon's own layout.
+using SignalWord = std::uint32_t;
+inline constexpr unsigned kSignalWordBits = 8u * sizeof(SignalWord);  // the axon's width
+using SignalLayout = std::array<std::uint8_t, kSignalBits>;
+inline SignalLayout seedSignalLayout() {
+  SignalLayout l{};
+  l.fill(1);
+  return l;
+}
+// The layout's capacity (its bore): the total of its widths.
+unsigned signalLayoutBits(const SignalLayout& layout);
+// Every width at most kSignalWordBits and their total at most kSignalWordBits.
+bool signalLayoutValid(const SignalLayout& layout);
+// Bore (Paul's ruling, D202): an axon's construction cost and rent scale with its capacity,
+// normalised to today's at kSignalBits (the six senses): capacity / kSignalBits (exactly 1 at the
+// seed layout). An unused bit still pays.
+float axonBoreShare(const SignalLayout& layout);
+
+// --- Matching by distance (D202 step 2, Paul 2026-12-06) -------------------------------------
+// Per input slot and per sense, a template holds an expected level and a care level, each an
+// integer register 0..63 like a valve (D116). One slot's six levels, SenseBit order:
+using SenseLevels = std::array<std::uint8_t, kSignalBits>;
+// One SenseLevels per input slot (own signal, then one per socket; D92: 1 + the socket count).
+struct SlotSenseLevels : std::vector<SenseLevels> {
+  using std::vector<SenseLevels>::vector;
+  void fill(const SenseLevels& v) { std::fill(begin(), end(), v); }
+};
+// The conversion of D165's 6-bit masks (Paul's rule, D202): bit 1 -> level 63, bit 0 -> level 0.
+SenseLevels levelsFromBits(std::uint8_t bits);
+// Back to a 6-bit mask (bit s set when level s is in the upper half, 32 or more): exact on a
+// converted slot (levels 0 and 63). Tests only (since D202 step 5).
+std::uint8_t bitsFromLevels(const SenseLevels& levels);
+// --- Care (D202 step 2; PROVISIONAL, Paul's question 5 is open) ------------------------------
+// Graded: a care level 0..63 weighs its sense by level / 63 (careWeight). A yes/no care is the
+// subset {0, 63}. Every rule of care is here, so narrowing it to a bit changes only these: the
+// weight (careWeight), the range a file may hold (careLevelValid) and the copy (copyCareLevel).
+inline constexpr std::uint8_t kCareLevelMax = kSignalBitMask;  // a 6-bit register (D116), 0..63
+inline std::uint8_t careLevelFromBit(bool cares) { return cares ? kCareLevelMax : 0; }
+inline bool careLevelValid(std::uint8_t level) { return level <= kCareLevelMax; }
+// The care weight in level units (an integer 0..63; c = careWeight / 63): kept in integer units so
+// a sum of care weights is exact.
+inline unsigned careWeight(std::uint8_t level) { return level; }
+// A care level's copy error (one draw): graded, the level jitter (jitterLevel, +-1 at the rate).
+std::uint8_t copyCareLevel(std::uint8_t level, float rate, Rng& rng);
+
 struct RegisterTemplate {
-  // Per input slot (own signal, then one per socket): the expected 6-bit pattern and the 6-bit care
-  // mask (D165). match = agreeing cared bits / cared bits over the present slots (a slot with no
-  // delivery is left out; no cared bit at all: 0). Copy: every bit of both flips at the copy's
-  // jitter rate (one draw per bit).
-  SocketLevels pattern = SocketLevels(kRegisterInputSlots, 0);
-  SocketLevels care = SocketLevels(kRegisterInputSlots, 0);
+  // Per input slot (own signal, then one per socket) and per sense: the expected level and the
+  // care level (D202; D165's pattern and care bits converted as 63 x bit). match = 1 - sum c |x -
+  // e| / sum c over the present slots and their carried senses (x the received field's fraction
+  // of its width, e = expected / 63, c = care / 63; a slot with no delivery, a sense not carried:
+  // left out; no care at all: 0). Copy: see copyGenomeWithEntropy.
+  SlotSenseLevels expected = SlotSenseLevels(kRegisterInputSlots, SenseLevels{});
+  SlotSenseLevels care = SlotSenseLevels(kRegisterInputSlots, SenseLevels{});
   // Routing: the valve on each socket while this template wins, a level 0..63 (D116); the push
   // applies valveDrive(level) = level / 63. A valve copies exactly unless a mutation event fires
   // (probability = the copy's jitter rate, kEntropyRate at the world's dial, per valve per copy);
@@ -359,6 +410,9 @@ struct AxonGenes {
   // end in the nearest free socket (normaliseAxonSockets). See AxonBones.hpp.
   std::uint8_t srcSocket = kNoSocket;
   std::uint8_t dstSocket = kNoSocket;
+  // Signal layout (D202): bits per sense on this axon's 32-bit word (see SignalLayout). Seed and
+  // conversion: width 1 per sense. Copied with the axon's other genes.
+  SignalLayout layout = seedSignalLayout();
 };
 
 // Handedness (D67, 2026-11-27, Paul): an organism-wide, heritable sense of turn for the body's
@@ -675,7 +729,8 @@ std::uint8_t patternFromLevel(float level, const SenseThresholds& thresholds);
 // D165: a template converted from the old numeric form (expected levels per input slot, one width,
 // dropped): pattern per slot from patternFromLevel at `thresholds`, care mask 0x3F on every slot
 // marked wired (the own slot and each socket with an inbound axon) and 0 elsewhere (pattern 0
-// there too). The drives and emission are the caller's. No draws.
+// there too); D202: each bit as a level (levelsFromBits, care 63). The drives and emission are
+// the caller's. No draws.
 void setTemplateFromLevels(RegisterTemplate& t, const std::vector<float>& expected,
                            const std::vector<bool>& wired, const SenseThresholds& thresholds);
 // The input slots of a locus that are wired in `genome` (own slot, and 1 + s for each socket s
@@ -685,6 +740,8 @@ std::vector<bool> genomeWiredSlots(const Genome& genome, std::uint32_t locusId, 
 // Bit-flip copy of a 6-bit register (D165): each of the 6 bits flips with probability `rate`
 // (one draw per bit; none at rate 0).
 std::uint8_t flipBits(std::uint8_t bits, float rate, Rng& rng);
+// (D202 step 5 retired flipSenseLevels, the 63 - level flip: the world's copy jitters levels
+// since step 4 and the seed search moves them as numeric genes.)
 
 // --- Extract --------------------------------------------------------------------------------
 // Read the genome off a body: every live cell (except the ids in `exclude`, e.g. a bud still
@@ -767,11 +824,14 @@ struct GenomeCopyReport {
 // then, appended last, the socket-count errors (D92: per socket per cell, the loci in genome
 // order, then the placenta's cell); the cell grace genes (D134); then the self weights (D148: one
 // draw per cell, the loci in genome order, then the placenta's cell); then the sense thresholds
-// (D165: six per cell, same order); then every template's pattern and care bits (D165: one draw
-// per bit, same order; the retired numeric pattern's draws are still made, and discarded, where
-// they were). No draw at rate 0. After the type draws, a planned bond whose
+// (D165: six per cell, same order); then every template's expected and care levels (D202 step 4:
+// each by the level jitter, +-1 at the rate, on the draws D165's bit flips took, one per level
+// where there was one per bit, same order; the retired numeric pattern's draws are still made,
+// and discarded, where they were). No draw at rate 0. After the type draws, a planned bond whose
 // socket is no longer a junction re-seats (no draws). Then, appended last (D173), the program's
-// copy errors (copyProgramWithEntropy); a genome with no program draws nothing there.
+// copy errors (copyProgramWithEntropy); a genome with no program draws nothing there. Then the
+// store ceilings (D194) and, last, every axon gene's layout (D202: per sense, +-1 bit at the rate,
+// reflecting at 0 and at the word's 32), each on its own forked stream.
 Genome copyGenomeWithEntropy(const Genome& source, Rng& rng, const GenomeCopyRates& rates,
                              const PlacentaPlan& placenta = {}, GenomeCopyReport* report = nullptr);
 // Structural copy errors of one template stack, as the copy applies them (D61, D165: exposed for

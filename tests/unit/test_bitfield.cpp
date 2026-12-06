@@ -35,6 +35,7 @@
 #include <fstream>
 #include <iostream>
 #include <map>
+#include <set>
 #include <sstream>
 #include <string>
 #include <tuple>
@@ -120,14 +121,14 @@ TEST_CASE("bitfield 2: templates match bit by bit through their care masks; the 
   in[1 + 1] = 0b000101;                     // a neighbour: touching, full
   // A: cares about own touch and fill: expects touching and hungry: 2 of 2.
   RegisterTemplate a;
-  a.pattern[evolab::kRegisterOwnSlot] = 0b000100;
-  a.care[evolab::kRegisterOwnSlot] = 0b000101;
+  a.expected[evolab::kRegisterOwnSlot] = evolab::levelsFromBits(0b000100);
+  a.care[evolab::kRegisterOwnSlot] = evolab::levelsFromBits(0b000101);
   // B: cares about every bit of both: 6 of 6 own, 5 of 6 on socket 1 (fill differs): 11 of 12.
   RegisterTemplate b;
-  b.pattern[evolab::kRegisterOwnSlot] = 0b000100;
-  b.pattern[1 + 1] = 0b000100;
-  b.care[evolab::kRegisterOwnSlot] = 0x3F;
-  b.care[1 + 1] = 0x3F;
+  b.expected[evolab::kRegisterOwnSlot] = evolab::levelsFromBits(0b000100);
+  b.expected[1 + 1] = evolab::levelsFromBits(0b000100);
+  b.care[evolab::kRegisterOwnSlot] = evolab::levelsFromBits(0x3F);
+  b.care[1 + 1] = evolab::levelsFromBits(0x3F);
   CHECK(evolab::stem::templateMatch(a, in) == 1.0f);
   CHECK(evolab::stem::templateMatch(b, in) == Catch::Approx(11.0f / 12.0f));
   evolab::EnergyRegister reg;
@@ -136,7 +137,7 @@ TEST_CASE("bitfield 2: templates match bit by bit through their care masks; the 
   CHECK(evolab::stem::bestTemplate(reg, in, &match) == 1);
   CHECK(match == 1.0f);
   // Care decides: the same pattern with no care bit on the slot that differs ties A's share.
-  b.care[1 + 1] = 0;
+  b.care[1 + 1] = evolab::levelsFromBits(0);
   reg.templates = {b, a};
   CHECK(evolab::stem::templateMatch(b, in) == 1.0f);
   CHECK(evolab::stem::bestTemplate(reg, in) == 0);  // 6/6 = 2/2: the earlier wins
@@ -146,18 +147,19 @@ TEST_CASE("bitfield 2: templates match bit by bit through their care masks; the 
   // is a tie, which the earlier template wins.
   const auto own = [](std::uint8_t pattern, std::uint8_t care) {
     RegisterTemplate t;
-    t.pattern[evolab::kRegisterOwnSlot] = pattern;
-    t.care[evolab::kRegisterOwnSlot] = care;
+    t.expected[evolab::kRegisterOwnSlot] = evolab::levelsFromBits(pattern);
+    t.care[evolab::kRegisterOwnSlot] = evolab::levelsFromBits(care);
     return t;
   };
   const RegisterTemplate twoOfThree = own(0b000101, 0b000111);   // bit 0 differs
   const RegisterTemplate threeOfFive = own(0b000111, 0b011111);  // bits 0, 1 differ
   const RegisterTemplate twoOfFour = own(0b000111, 0b001111);    // bits 0, 1 differ
   const RegisterTemplate oneOfTwo = own(0b000101, 0b000101);     // bit 0 differs
-  REQUIRE(evolab::stem::templateMatchCount(twoOfThree, in).agreeing == 2);
-  REQUIRE(evolab::stem::templateMatchCount(threeOfFive, in).agreeing == 3);
-  REQUIRE(evolab::stem::templateMatchCount(twoOfFour, in).cared == 4);
-  REQUIRE(evolab::stem::templateMatchCount(oneOfTwo, in).agreeing == 1);
+  // D202: the sums are in care-level units (a cared bit weighs 63).
+  REQUIRE(evolab::stem::templateMatchCount(twoOfThree, in).agreeing() == 2 * 63.0);
+  REQUIRE(evolab::stem::templateMatchCount(threeOfFive, in).agreeing() == 3 * 63.0);
+  REQUIRE(evolab::stem::templateMatchCount(twoOfFour, in).cared == 4 * 63.0);
+  REQUIRE(evolab::stem::templateMatchCount(oneOfTwo, in).agreeing() == 1 * 63.0);
   reg.templates = {threeOfFive, twoOfThree};
   CHECK(evolab::stem::bestTemplate(reg, in) == 1);
   reg.templates = {twoOfThree, threeOfFive};
@@ -168,7 +170,7 @@ TEST_CASE("bitfield 2: templates match bit by bit through their care masks; the 
   CHECK(evolab::stem::bestTemplate(reg, in) == 0);
   // No cared bit present (an absent slot): match 0.
   RegisterTemplate absent;
-  absent.care[1 + 5] = 0x3F;
+  absent.care[1 + 5] = evolab::levelsFromBits(0x3F);
   CHECK(evolab::stem::templateMatch(absent, in) == 0.0f);
 }
 
@@ -191,13 +193,13 @@ TEST_CASE("bitfield 3: a pinned, starving actuator with a second template \"touc
   // and fill and expecting touch 1, fill 0. (Test-authored genes: the search and evolution find
   // such templates; nothing here is in the world's code.)
   RegisterTemplate clear = a.energyRegister.templates[0];
-  clear.pattern.assign(clear.pattern.size(), 0);
-  clear.care.assign(clear.care.size(), 0);
-  clear.care[kRegisterOwnSlot] = 1u << bit(SenseBit::Touch);
+  clear.expected.assign(clear.expected.size(), evolab::SenseLevels{});
+  clear.care.assign(clear.care.size(), evolab::SenseLevels{});
+  clear.care[kRegisterOwnSlot] = evolab::levelsFromBits(1u << bit(SenseBit::Touch));
   clear.drive[flagellum] = kSignalLevelMax;
   RegisterTemplate blocked = clear;
-  blocked.pattern[kRegisterOwnSlot] = 1u << bit(SenseBit::Touch);
-  blocked.care[kRegisterOwnSlot] = (1u << bit(SenseBit::Touch)) | (1u << bit(SenseBit::Fill));
+  blocked.expected[kRegisterOwnSlot] = evolab::levelsFromBits(1u << bit(SenseBit::Touch));
+  blocked.care[kRegisterOwnSlot] = evolab::levelsFromBits((1u << bit(SenseBit::Touch)) | (1u << bit(SenseBit::Fill)));
   blocked.drive[flagellum] = 0;
   a.energyRegister.templates = {clear, blocked};
 
@@ -221,9 +223,9 @@ TEST_CASE("bitfield 3: a pinned, starving actuator with a second template \"touc
   a.store.assign(cap / 4, 100);
   const std::uint64_t pinnedWork = tick(1, 1.0f);
   const SkeletonNode& act = *o.findNode(kCampActuatorId);
-  INFO("signal " << static_cast<int>(act.lastEmittedByte));
-  CHECK((act.lastEmittedByte >> bit(SenseBit::Touch) & 1u) == 1u);
-  CHECK((act.lastEmittedByte >> bit(SenseBit::Fill) & 1u) == 0u);
+  INFO("signal " << static_cast<int>(act.lastEmitted.onBits()));
+  CHECK((act.lastEmitted.onBits() >> bit(SenseBit::Touch) & 1u) == 1u);
+  CHECK((act.lastEmitted.onBits() >> bit(SenseBit::Fill) & 1u) == 0u);
   CHECK(act.lastTemplate == 1);
   CHECK(act.lastMatch == 1.0f);
   CHECK(pinnedWork == 0u);
@@ -234,8 +236,8 @@ TEST_CASE("bitfield 3: a pinned, starving actuator with a second template \"touc
   // (No per-cell ledger check: the test sets the actuator's store directly.)
 }
 
-TEST_CASE("bitfield 4: the seed search's bit flips change pattern and care bits, reproducibly; "
-          "never a template count or a sense threshold; the numeric genes still apply by path",
+TEST_CASE("bitfield 4: the seed search moves expected and care levels as numeric genes, one "
+          "per sense (D202 step 5); never a template count; the numeric genes apply by path",
           "[bitfield][search][part][gate1]") {
   using namespace evolab;
   Genome seed;
@@ -246,59 +248,64 @@ TEST_CASE("bitfield 4: the seed search's bit flips change pattern and care bits,
       readFile(std::string(EVOLAB_SOURCE_DIR) + "/data/search/stage1-genes.json"), seed, space,
       &error));
   INFO(error);
-  // Paul 2026-12-02: no template count is searched (a list written before the ruling marks them
-  // searchable: they are recorded as ignored, never searched), and a threshold is not bit-flipped.
-  CHECK(space.bitPaths.count("locus[4:C].register[0].pattern[own]") == 1u);
-  CHECK(space.bitPaths.count("locus[1:M].senseThreshold[touch]") == 0u);
-  for (const std::string& p : space.bitPaths) {
-    CHECK(p.find("senseThreshold") == std::string::npos);
-    CHECK(p.find(".templates") == std::string::npos);
-  }
-  bool thresholdSearched = false;
+  // Paul 2026-12-02: no template count is searched. D202 step 5: each sense of a template slot's
+  // expected and care levels is its own numeric gene on 0..63 (was: one 6-bit entry for the
+  // bit-flip operator), and a threshold is numeric too.
+  std::set<std::string> searched;
   for (const harness::SearchGene& g : space.genes) {
     CHECK(g.path.find(".templates") == std::string::npos);
-    thresholdSearched = thresholdSearched || g.path == "locus[1:M].senseThreshold[fill]";
+    CHECK(g.path.find(".pattern[") == std::string::npos);
+    searched.insert(g.path);
+    if (g.path.find(".expected[") != std::string::npos ||
+        g.path.find(".care[") != std::string::npos) {
+      CHECK(g.lo == 0.0f);
+      CHECK(g.hi == static_cast<float>(kSignalLevelMax));
+    }
   }
-  CHECK(thresholdSearched);  // numerically
+  CHECK(searched.count("locus[4:C].register[0].expected[own].fill") == 1u);
+  CHECK(searched.count("locus[4:C].register[0].care[own].light") == 1u);
+  CHECK(searched.count("locus[1:M].senseThreshold[fill]") == 1u);
+  CHECK(searched.count("locus[1:M].senseThreshold[touch]") == 0u);
   for (const std::string& p : space.structuralIgnored) {
     CHECK(p.find(".register.templates") != std::string::npos);
   }
   const std::string seedArchitecture = harness::architectureText(seed);
-  // At a rate of 0.25 per bit (the search's rate is its mutation probability; a high one here so
-  // a few trials show every outcome).
-  int changedGenomes = 0;
-  int changedRegisters = 0;
-  for (std::uint64_t k = 1; k <= 40; ++k) {
-    Genome g = seed;
+  // Every searched gene set to a value in its range: the template levels take values other than
+  // 0 and 63 (the retired flip only ever gave 63 - level), the architecture stays the seed's.
+  int graded = 0;
+  for (std::uint64_t k = 1; k <= 20; ++k) {
     Rng rng(k);
-    changedRegisters += harness::mutateBits(g, space, 0.25f, rng);
-    changedGenomes += genomeToJson(g) != genomeToJson(seed) ? 1 : 0;
-    // Reproducible: the same stream gives the same genome.
-    Genome again = seed;
-    Rng rng2(k);
-    harness::mutateBits(again, space, 0.25f, rng2);
-    CHECK(genomeToJson(again) == genomeToJson(g));
-    // The architecture is the seed's; the thresholds are untouched (no bit flips on a level).
+    std::vector<float> x = harness::readGenes(seed, space);
+    for (std::size_t j = 0; j < x.size(); ++j) {
+      x[j] = space.genes[j].lo + (space.genes[j].hi - space.genes[j].lo) * rng.range(0.0f, 1.0f);
+    }
+    Genome g;
     std::string why;
+    REQUIRE(harness::varyIndividual(seed, space, x, seedArchitecture, g, &why));
     CHECK(harness::sameArchitecture(seedArchitecture, g, &why));
     INFO(why);
     for (std::size_t i = 0; i < g.loci.size(); ++i) {
-      CHECK(g.loci[i].senseThresholds == seed.loci[i].senseThresholds);
       CHECK(g.loci[i].energyRegister.templates.size() ==
             seed.loci[i].energyRegister.templates.size());
+      for (const RegisterTemplate& t : g.loci[i].energyRegister.templates) {
+        for (const SenseLevels& slot : t.expected) {
+          for (const std::uint8_t level : slot) {
+            graded += level != 0 && level != kSignalLevelMax ? 1 : 0;
+          }
+        }
+      }
     }
-    // The numeric genes apply onto the varied genome by path.
+    // Reproducible: the same vector gives the same genome; it applies onto itself unchanged.
+    Genome again;
+    std::vector<float> y = x;
+    REQUIRE(harness::varyIndividual(seed, space, y, seedArchitecture, again, &why));
+    CHECK(genomeToJson(again) == genomeToJson(g));
+    CHECK(y == x);
     CHECK(harness::applyGenesOnto(g, space, harness::readGenes(g, space), &why));
+    CHECK(genomeToJson(again) == genomeToJson(g));
   }
-  std::cout << "[bitfield 4] 40 genomes at rate 0.25: " << changedGenomes << " changed, "
-            << changedRegisters << " registers flipped\n";
-  CHECK(changedGenomes > 0);
-  CHECK(changedRegisters >= changedGenomes);
-  // Rate 0: nothing moves.
-  Genome still = seed;
-  Rng rng(1);
-  CHECK(harness::mutateBits(still, space, 0.0f, rng) == 0);
-  CHECK(genomeToJson(still) == genomeToJson(seed));
+  std::cout << "[bitfield 4] 20 genomes: " << graded << " expected levels strictly between 0 and 63\n";
+  CHECK(graded > 0);
   // The guard sees a structural change (a template the world's operator would add).
   Genome grown = seed;
   grown.loci[0].energyRegister.templates.push_back(grown.loci[0].energyRegister.templates[0]);
@@ -319,17 +326,20 @@ TEST_CASE("bitfield 5: the genome file round-trips thresholds, patterns and care
       t = static_cast<std::uint8_t>((v += 7) & kSignalBitMask);
     }
     for (RegisterTemplate& t : l.energyRegister.templates) {
-      for (std::size_t k = 0; k < t.pattern.size(); ++k) {
-        t.pattern[k] = static_cast<std::uint8_t>((v += 5) & kSignalBitMask);
-        t.care[k] = static_cast<std::uint8_t>((v += 11) & kSignalBitMask);
+      for (std::size_t k = 0; k < t.expected.size(); ++k) {
+        t.expected[k] = evolab::levelsFromBits(static_cast<std::uint8_t>((v += 5) & kSignalBitMask));
+        t.care[k] = evolab::levelsFromBits(static_cast<std::uint8_t>((v += 11) & kSignalBitMask));
       }
     }
   }
   g.fruiting.placenta.cell.senseThresholds[senseThresholdSlot(SenseBit::Light)] = 9;
   const std::string text = genomeToJson(g);
-  CHECK(text.find("\"format\": \"evolab.genome/6\"") != std::string::npos);  // D195 (was /5, /4, /3)
+  CHECK(text.find("\"format\": \"evolab.genome/7\"") != std::string::npos);  // D202 (was /6, /5, /4, /3)
   CHECK(text.find("\"width\"") == std::string::npos);
-  CHECK(text.find("\"expected\"") == std::string::npos);
+  // D202 (format 7): "expected" is back, as six levels per slot (the /2 key was a level per slot);
+  // the 6-bit "pattern" masks are gone (was: no "expected" key at all).
+  CHECK(text.find("\"expected\": [[") != std::string::npos);
+  CHECK(text.find("\"pattern\"") == std::string::npos);
   Genome back;
   std::string error;
   REQUIRE(genomeFromJson(text, back, &error));
@@ -338,8 +348,8 @@ TEST_CASE("bitfield 5: the genome file round-trips thresholds, patterns and care
     REQUIRE(back.loci[i].energyRegister.templates.size() ==
             g.loci[i].energyRegister.templates.size());
     for (std::size_t t = 0; t < g.loci[i].energyRegister.templates.size(); ++t) {
-      CHECK(back.loci[i].energyRegister.templates[t].pattern ==
-            g.loci[i].energyRegister.templates[t].pattern);
+      CHECK(back.loci[i].energyRegister.templates[t].expected ==
+            g.loci[i].energyRegister.templates[t].expected);
       CHECK(back.loci[i].energyRegister.templates[t].care ==
             g.loci[i].energyRegister.templates[t].care);
     }
@@ -394,12 +404,13 @@ TEST_CASE("bitfield 5: the genome file round-trips thresholds, patterns and care
     CHECK(l.senseThresholds == gestating);
     const std::vector<bool> wired = genomeWiredSlots(legacy, l.locusId, l.socketTypes.size() + 1);
     for (const RegisterTemplate& t : l.energyRegister.templates) {
-      REQUIRE(t.pattern.size() == wired.size());
+      REQUIRE(t.expected.size() == wired.size());
       for (std::size_t k = 0; k < wired.size(); ++k) {
-        CHECK(t.care[k] == (wired[k] ? kSignalBitMask : 0));
-        CHECK((t.pattern[k] == 0 || t.pattern[k] == kSignalBitMask));
+        CHECK(bitsFromLevels(t.care[k]) == (wired[k] ? kSignalBitMask : 0));
+        CHECK(t.care[k] == levelsFromBits(bitsFromLevels(t.care[k])));  // D202: levels 0 or 63
+        CHECK((bitsFromLevels(t.expected[k]) == 0 || bitsFromLevels(t.expected[k]) == kSignalBitMask));
         if (!wired[k]) {
-          CHECK(t.pattern[k] == 0);
+          CHECK(bitsFromLevels(t.expected[k]) == 0);
         }
       }
     }
@@ -437,7 +448,6 @@ TEST_CASE("bitfield 6: the seed search's variation and crossover keep the seed's
     seedGenes.push_back(g.seed);
   }
   const nsga2::Params params{};  // the search's defaults
-  const float rate = 1.0f / static_cast<float>(space.genes.size());  // as runSeedSearch
   const auto shape = [](const Genome& g) {
     std::vector<std::size_t> templates, sockets;
     std::vector<std::tuple<std::uint32_t, std::uint32_t, std::size_t, std::size_t>> axons;
@@ -452,15 +462,15 @@ TEST_CASE("bitfield 6: the seed search's variation and crossover keep the seed's
   };
   const auto seedShape = shape(seed);
   // Gen 0 as the search makes it, then offspring generations (tournaments, SBX, polynomial
-  // mutation, the bit flips, a child's bits from its first parent) until 2,000 draws.
+  // mutation; a child's unsearched values from its first parent) until 2,000 draws. D202 step 5:
+  // no bit flips; the expected and care levels and the axon layouts are numeric genes.
   const std::size_t n = 20;
   std::uint64_t nextId = 1;
   nsga2::Rng rng(nsga2::generationSeed(7, 0));
   std::vector<nsga2::Individual> pop = nsga2::firstPopulation(seedGenes, bounds, params, n,
                                                               nextId, rng);
   std::map<std::uint64_t, Genome> genomeOf;
-  Rng bitRng(rng.engine());
-  int draws = 0, kept = 0, bitsMoved = 0, thresholdsMoved = 0;
+  int draws = 0, kept = 0, bitsMoved = 0, thresholdsMoved = 0, widened = 0;
   const auto check = [&](const Genome& child) {
     ++draws;
     std::string why;
@@ -474,17 +484,21 @@ TEST_CASE("bitfield 6: the seed search's variation and crossover keep the seed's
       const auto& st = seed.loci[i].energyRegister.templates;
       bool moved = false;
       for (std::size_t t = 0; t < std::min(ct.size(), st.size()); ++t) {
-        moved = moved || ct[t].pattern != st[t].pattern || ct[t].care != st[t].care;
+        moved = moved || ct[t].expected != st[t].expected || ct[t].care != st[t].care;
       }
       bitsMoved += moved ? 1 : 0;
       thresholdsMoved += child.loci[i].senseThresholds != seed.loci[i].senseThresholds ? 1 : 0;
+    }
+    // D202 step 5: every axon layout fits the word after crossover and mutation (the repair).
+    for (const AxonGenes& a : child.axons) {
+      CHECK(signalLayoutValid(a.layout));
+      widened += a.layout != seedSignalLayout() ? 1 : 0;
     }
   };
   for (std::size_t i = 0; i < pop.size(); ++i) {
     Genome g = seed;
     if (i > 0) {
-      REQUIRE(harness::varyIndividual(seed, space, pop[i].genes, rate, bitRng, seedArchitecture,
-                                      g, &error));
+      REQUIRE(harness::varyIndividual(seed, space, pop[i].genes, seedArchitecture, g, &error));
     }
     check(g);
     genomeOf[pop[i].id] = g;
@@ -493,11 +507,10 @@ TEST_CASE("bitfield 6: the seed search's variation and crossover keep the seed's
     nsga2::Rng grng(nsga2::generationSeed(7, gen));
     std::vector<nsga2::Individual> kids =
         nsga2::makeOffspring(pop, bounds, params, n, gen, nextId, grng);
-    Rng genBitRng(grng.engine());
     for (nsga2::Individual& k : kids) {
       Genome g;
-      REQUIRE(harness::varyIndividual(genomeOf.at(k.parentA), space, k.genes, rate, genBitRng,
-                                      seedArchitecture, g, &error));
+      REQUIRE(harness::varyIndividual(genomeOf.at(k.parentA), space, k.genes, seedArchitecture, g,
+                                      &error));
       check(g);
       genomeOf[k.id] = g;
     }
@@ -505,8 +518,10 @@ TEST_CASE("bitfield 6: the seed search's variation and crossover keep the seed's
   }
   std::cout << "[bitfield 6] " << draws << " draws: " << kept
             << " with the seed's architecture; cells with moved pattern/care bits " << bitsMoved
-            << ", with moved thresholds (numeric operator) " << thresholdsMoved << "\n";
+            << ", with moved thresholds (numeric operator) " << thresholdsMoved
+            << "; axons with a layout other than the seed's " << widened << "\n";
   CHECK(draws >= 2000);
   CHECK(kept == draws);
-  CHECK(bitsMoved > 0);  // the bit-flip operator is live
+  CHECK(bitsMoved > 0);  // the expected and care levels move (numeric operator, D202 step 5)
+  CHECK(widened > 0);    // and so do the axon layouts
 }

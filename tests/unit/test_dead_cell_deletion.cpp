@@ -543,6 +543,7 @@ TEST_CASE("deletion 5: a corpse's open stick can be grafted again",
   const std::int64_t energyBefore = populationEnergy(population);
   // The mouth's shell and the stick's own mass (D117: gen-0 axons hold their build price).
   const std::uint32_t mouthShell = population[0].findNode(M)->structuralMass;
+  const std::uint32_t mouthDebt = population[0].findNode(M)->debtBytes;
   const std::uint32_t stickMass =
       population[0].findNeuralAxonById(fixture.stickId)->structuralMass;
   engine::core::random::WorldRandom random(9);
@@ -560,14 +561,18 @@ TEST_CASE("deletion 5: a corpse's open stick can be grafted again",
   CHECK(recipient.nodes.back().neuron == NeuronType::Mouth);  // the stick's live cell moved
   // The joining axon holds the insertion as structural mass; the grafted mouth its own shell.
   CHECK(recipient.nodes.back().structuralMass == mouthShell);
+  // D145 amended (Paul 2026-12-06): the grafted mouth, the cell that brought the stick, paid the
+  // insertion from its store; what its store could not pay is its debt (until 2026-12-06 the
+  // touched cell paid, and its store covered the whole price here).
+  const float owed = static_cast<float>(recipient.nodes.back().debtBytes - mouthDebt);
   bool joined = false;
   for (const evolab::NeuralAxon& axon : recipient.neuralAxons) {
     // Priced as the joining bone (D143, 2026-11-30: stem::lengthBuildCost; was
     // kHgtInsertionCostBytes x length / 1.26).
     const float cost = evolab::stem::lengthBuildCost(evolab::stem::axonBoneLength(axon));
     const float insertion = static_cast<float>(axon.structuralMass) - static_cast<float>(stickMass);
-    joined = joined || (axon.structuralMass > stickMass && insertion >= std::floor(cost) &&
-                        insertion <= std::ceil(cost));
+    joined = joined || (axon.structuralMass > stickMass && insertion + owed >= std::floor(cost) &&
+                        insertion + owed <= std::ceil(cost));
   }
   CHECK(joined);
   CHECK(population[0].alive);  // C and A still live on the donor
@@ -762,7 +767,7 @@ TEST_CASE("deletion 9: a dead cell's light goes out (D66): its outbound axons ca
   for (const evolab::NeuralAxon* axon : outboundOfP(population.front())) {
     REQUIRE(axon->lastReceived.valid);
     CHECK(axon->lastReceived.tick == tick);
-    lit += axon->lastReceived.byte > 0 ? 1 : 0;
+    lit += axon->lastReceived.word > 0 ? 1 : 0;
   }
   REQUIRE(lit > 0);
   evolab::Rng rng(3);
@@ -772,9 +777,9 @@ TEST_CASE("deletion 9: a dead cell's light goes out (D66): its outbound axons ca
     int checked = 0;
     for (const evolab::NeuralAxon* axon : outboundOfP(organism)) {
       INFO(when << ": axon " << axon->id << " P->" << axon->dstNodeId);
-      CHECK(axon->lastSentByte == 0);
+      CHECK(axon->lastSentWord == 0);
       CHECK(axon->lastReceived.valid);
-      CHECK(axon->lastReceived.byte == 0);
+      CHECK(axon->lastReceived.word == 0);
       ++checked;
     }
     return checked;

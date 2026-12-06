@@ -1,6 +1,6 @@
 {
-  "format": "evolab.genome/6",
-  "note": "stage-2 search front, generation 16, individual 646: eaten_share 0, approach 0.14723962, life2 0.999540518 Converted to evolab.genome/6 from the /3 file stage2-pass1-ind646.json (kept) by evo-lab --convert-genome (D173, D183): cells re-expressed in the growth tree's frames, every socket and bone where it was. Program: the general conversion rule (D183; no program is written in C++): each locus grown off the locus it grew from in build order, each GROW naming its joining axon's recipe; one WIRE per other axon gene naming its own recipe (D179); then the launch loop on the first cell (IF BIT fill, AND RX fill on each of its sockets that holds an inbound axon, JMP? born, JMP wait, LABEL born), then the adult values laid in (D181: each cell in build order, one SET drive[t,@+k] per valve whose adult level differs from its gestation level, then SET threshold[fill] where its adult fill threshold differs from its gestation one, D191, then SET ceiling where its adult store ceiling differs from its gestation one, D194), then BIRTH. The recipes hold the gestation values (D195's valve seed: only the mouth pushes, its junctions at full, level 63, in every template, the actuator's, perceptor's and computer's near zero, an eighth of full, level 8, so they keep what arrives; D196's: every child cell's bud-site, vent and flagellum valves 0 in every template, no budding, venting or swimming in the womb; D191's seed: every child cell's fill threshold lenient, level 16, a quarter of the scale, so the launch loop reads full on a store a placenta can afford; D194's and D195's: every cell's store ceiling its starting store, at least 1 (the mouth's at least one axon channel, 64), so a child cell is born full, the adult ceiling today's capacity (the mouth's its old symmorphosis at its axon genes' feed weights); every other value the adult's). The launch loop and the setters are SEEDS (made-up starting values, D68-style), for evolution to change. D195: the mouth's adult SET ceiling seeded at 62 bytes, what the old moving (symmorphosis) ceiling held on the fed adult: the rounded mean of the mouth's legacy capacity over the ticks it lived in a fed life-1 run (stage 1, room 42, entropy rate 0.03, 5400 ticks) of the body built as if born, measured on the build before D195 and passed in (evo-lab --convert-genome --mouth-ceiling). A seed, heritable and searchable.",
+  "format": "evolab.genome/7",
+  "note": "stage-2 search front, generation 16, individual 646: eaten_share 0, approach 0.14723962, life2 0.999540518 Converted to evolab.genome/7 from the /3 file stage2-pass1-ind646.json (kept) by evo-lab --convert-genome (D173, D183): cells re-expressed in the growth tree's frames, every socket and bone where it was. Program: the general conversion rule (D183; no program is written in C++): each locus grown off the locus it grew from in build order, each GROW naming its joining axon's recipe, and right after each GROW (D203: build each cell, then wire it) one WIRE per other axon gene between that cell and the cells already grown, naming its own recipe (D179), the genes out of it first, then the genes into it, each in gene order (a gene with no other cell of the plan at its far end is wired after the cells); then the launch loop on the first cell (IF BIT fill, AND RX fill on each of its sockets that holds an inbound axon, JMP? born, JMP wait, LABEL born), then the adult values laid in (D181: each cell in build order, one SET drive[t,@+k] per valve whose adult level differs from its gestation level, then SET threshold[fill] where its adult fill threshold differs from its gestation one, D191, then SET ceiling where its adult store ceiling differs from its gestation one, D194), then BIRTH. The recipes hold the gestation values (D195's valve seed: only the mouth pushes, its junctions at full, level 63, in every template, the actuator's, perceptor's and computer's near zero, an eighth of full, level 8, so they keep what arrives; D196's: every child cell's bud-site, vent and flagellum valves 0 in every template, no budding, venting or swimming in the womb; D191's seed: every child cell's fill threshold lenient, level 16, a quarter of the scale, so the launch loop reads full on a store a placenta can afford; D194's and D195's: every cell's store ceiling its starting store, at least 1 (the mouth's at least one axon channel, 64), so a child cell is born full, the adult ceiling today's capacity (the mouth's its old symmorphosis at its axon genes' feed weights); every other value the adult's). The launch loop and the setters are SEEDS (made-up starting values, D68-style), for evolution to change. D195: the mouth's adult SET ceiling seeded at 62 bytes, what the old moving (symmorphosis) ceiling held on the fed adult: the rounded mean of the mouth's legacy capacity over the ticks it lived in a fed life-1 run (stage 1, room 42, entropy rate 0.03, 5400 ticks) of the body built as if born, measured on the build before D195 and passed in (evo-lab --convert-genome --mouth-ceiling). A seed, heritable and searchable.",
   "recipes": {
     "cells": [
       {
@@ -23,7 +23,7 @@
           "senseThresholds": [16, 44, 28, 32, 32],
           "storeCeiling": 64.000000,
           "energyRegister": [
-            {"pattern": [59, 0, 0, 0, 55, 62, 63, 0, 0], "care": [63, 0, 0, 0, 31, 63, 63, 0, 0], "drive": [0, 0, 0, 63, 63, 63, 0, 0], "emission": [1.086727, 16.330606, 1.000023]}
+            {"expected": [[63, 63, 0, 63, 63, 63], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], [63, 63, 63, 0, 63, 63], [0, 63, 63, 63, 63, 63], [63, 63, 63, 63, 63, 63], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0]], "care": [[63, 63, 63, 63, 63, 63], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], [63, 63, 63, 63, 63, 0], [63, 63, 63, 63, 63, 63], [63, 63, 63, 63, 63, 63], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0]], "drive": [0, 0, 0, 63, 63, 63, 0, 0], "emission": [1.086727, 16.330606, 1.000023]}
           ]
         }
       },
@@ -47,7 +47,7 @@
           "senseThresholds": [16, 34, 33, 32, 32],
           "storeCeiling": 15.000000,
           "energyRegister": [
-            {"pattern": [63, 63, 59, 0, 0, 0, 0, 0, 47], "care": [31, 63, 63, 0, 0, 0, 0, 0, 31], "drive": [8, 8, 0, 0, 0, 0, 0, 8], "emission": [1.008338, 1.085323, 4.293078]}
+            {"expected": [[63, 63, 63, 63, 63, 63], [63, 63, 63, 63, 63, 63], [63, 63, 0, 63, 63, 63], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], [63, 63, 63, 63, 0, 63]], "care": [[63, 63, 63, 63, 63, 0], [63, 63, 63, 63, 63, 63], [63, 63, 63, 63, 63, 63], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], [63, 63, 63, 63, 63, 0]], "drive": [8, 8, 0, 0, 0, 0, 0, 8], "emission": [1.008338, 1.085323, 4.293078]}
           ]
         }
       },
@@ -71,7 +71,7 @@
           "senseThresholds": [16, 33, 37, 32, 33],
           "storeCeiling": 15.000000,
           "energyRegister": [
-            {"pattern": [55, 63, 62, 55, 0, 0, 0, 0, 0], "care": [47, 61, 31, 61, 0, 0, 0, 0, 0], "drive": [8, 8, 8, 0, 0, 0, 0, 0], "emission": [1.970036, 1.736188, 28.930676]}
+            {"expected": [[63, 63, 63, 0, 63, 63], [63, 63, 63, 63, 63, 63], [0, 63, 63, 63, 63, 63], [63, 63, 63, 0, 63, 63], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0]], "care": [[63, 63, 63, 63, 0, 63], [63, 0, 63, 63, 63, 63], [63, 63, 63, 63, 63, 0], [63, 0, 63, 63, 63, 63], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0]], "drive": [8, 8, 8, 0, 0, 0, 0, 0], "emission": [1.970036, 1.736188, 28.930676]}
           ]
         }
       },
@@ -95,8 +95,8 @@
           "senseThresholds": [16, 32, 26, 32, 32],
           "storeCeiling": 172738.000000,
           "energyRegister": [
-            {"pattern": [63, 0, 0, 0, 0, 0, 0, 4, 32], "care": [63, 31, 0, 0, 0, 0, 0, 59, 63], "drive": [8, 0, 0, 0, 0, 0, 8, 8], "emission": [17.675245, 1.808107, 13.963602]},
-            {"pattern": [63, 61, 0, 0, 0, 0, 0, 63, 55], "care": [63, 63, 0, 0, 0, 0, 0, 63, 63], "drive": [8, 0, 0, 0, 0, 0, 8, 8], "emission": [34.005363, 14.716483, 3.397243]}
+            {"expected": [[63, 63, 63, 63, 63, 63], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], [0, 0, 63, 0, 0, 0], [0, 0, 0, 0, 0, 63]], "care": [[63, 63, 63, 63, 63, 63], [63, 63, 63, 63, 63, 0], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], [63, 63, 0, 63, 63, 63], [63, 63, 63, 63, 63, 63]], "drive": [8, 0, 0, 0, 0, 0, 8, 8], "emission": [17.675245, 1.808107, 13.963602]},
+            {"expected": [[63, 63, 63, 63, 63, 63], [63, 0, 63, 63, 63, 63], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], [63, 63, 63, 63, 63, 63], [63, 63, 63, 0, 63, 63]], "care": [[63, 63, 63, 63, 63, 63], [63, 63, 63, 63, 63, 63], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], [63, 63, 63, 63, 63, 63], [63, 63, 63, 63, 63, 63]], "drive": [8, 0, 0, 0, 0, 0, 8, 8], "emission": [34.005363, 14.716483, 3.397243]}
           ]
         }
       }
@@ -121,7 +121,8 @@
           "ruleD": 0.137035,
           "feedWeightGene": 0.423787,
           "feedLearnRate": 0.012531,
-          "upkeepGraceGene": 3.562325
+          "upkeepGraceGene": 3.562325,
+          "layout": [1, 1, 1, 1, 1, 1]
         }
       },
       {
@@ -143,7 +144,8 @@
           "ruleD": -0.127726,
           "feedWeightGene": 0.593741,
           "feedLearnRate": 0.143340,
-          "upkeepGraceGene": 3.146487
+          "upkeepGraceGene": 3.146487,
+          "layout": [1, 1, 1, 1, 1, 1]
         }
       },
       {
@@ -165,7 +167,8 @@
           "ruleD": 0.278088,
           "feedWeightGene": 0.461394,
           "feedLearnRate": 0.052556,
-          "upkeepGraceGene": 3.253778
+          "upkeepGraceGene": 3.253778,
+          "layout": [1, 1, 1, 1, 1, 1]
         }
       },
       {
@@ -187,7 +190,8 @@
           "ruleD": -0.138935,
           "feedWeightGene": 0.362413,
           "feedLearnRate": 0.102059,
-          "upkeepGraceGene": 2.533957
+          "upkeepGraceGene": 2.533957,
+          "layout": [1, 1, 1, 1, 1, 1]
         }
       },
       {
@@ -209,7 +213,8 @@
           "ruleD": 0.041939,
           "feedWeightGene": 0.099759,
           "feedLearnRate": 0.099448,
-          "upkeepGraceGene": 4.514581
+          "upkeepGraceGene": 4.514581,
+          "layout": [1, 1, 1, 1, 1, 1]
         }
       },
       {
@@ -231,7 +236,8 @@
           "ruleD": 0.040911,
           "feedWeightGene": 0.311643,
           "feedLearnRate": 0.000627,
-          "upkeepGraceGene": 3.756573
+          "upkeepGraceGene": 3.756573,
+          "layout": [1, 1, 1, 1, 1, 1]
         }
       },
       {
@@ -253,7 +259,8 @@
           "ruleD": 0.096144,
           "feedWeightGene": 0.282040,
           "feedLearnRate": 0.056914,
-          "upkeepGraceGene": 1.864360
+          "upkeepGraceGene": 1.864360,
+          "layout": [1, 1, 1, 1, 1, 1]
         }
       },
       {
@@ -275,7 +282,8 @@
           "ruleD": 0.197397,
           "feedWeightGene": 0.339046,
           "feedLearnRate": 0.003819,
-          "upkeepGraceGene": 2.989404
+          "upkeepGraceGene": 2.989404,
+          "layout": [1, 1, 1, 1, 1, 1]
         }
       },
       {
@@ -297,7 +305,8 @@
           "ruleD": -0.117776,
           "feedWeightGene": 0.473393,
           "feedLearnRate": 0.041888,
-          "upkeepGraceGene": 2.567461
+          "upkeepGraceGene": 2.567461,
+          "layout": [1, 1, 1, 1, 1, 1]
         }
       },
       {
@@ -319,7 +328,8 @@
           "ruleD": -0.195740,
           "feedWeightGene": 0.400061,
           "feedLearnRate": 0.044455,
-          "upkeepGraceGene": 2.986391
+          "upkeepGraceGene": 2.986391,
+          "layout": [1, 1, 1, 1, 1, 1]
         }
       },
       {
@@ -341,7 +351,8 @@
           "ruleD": 0.091059,
           "feedWeightGene": 0.205142,
           "feedLearnRate": 0.153230,
-          "upkeepGraceGene": 4.288682
+          "upkeepGraceGene": 4.288682,
+          "layout": [1, 1, 1, 1, 1, 1]
         }
       },
       {
@@ -363,7 +374,8 @@
           "ruleD": 0.224413,
           "feedWeightGene": 0.434584,
           "feedLearnRate": 0.069929,
-          "upkeepGraceGene": 1.692920
+          "upkeepGraceGene": 1.692920,
+          "layout": [1, 1, 1, 1, 1, 1]
         }
       }
     ]
@@ -374,84 +386,91 @@
     "TO ; 3",
     "PTR 4 ; 4",
     "GROW actuator kite ; 5",
-    "PTR 1 ; 6",
-    "GROW perceptor axon#2 ; 7",
-    "PTR -2 ; 8",
-    "GROW computer axon#3 ; 9",
-    "PTR 1 ; 10",
+    "TO ; 6",
+    "WIRE axon#4 ; 7",
+    "BACK ; 8",
+    "PTR 1 ; 9",
+    "GROW perceptor axon#2 ; 10",
     "TO ; 11",
-    "WIRE axon#4 ; 12",
-    "PTR -1 ; 13",
-    "WIRE axon#5 ; 14",
-    "PTR 2 ; 15",
-    "WIRE axon#6 ; 16",
-    "BACK ; 17",
-    "PTR 1 ; 18",
-    "TO ; 19",
-    "WIRE axon#7 ; 20",
-    "PTR 2 ; 21",
-    "WIRE axon#8 ; 22",
-    "PTR -1 ; 23",
-    "WIRE axon#9 ; 24",
-    "BACK ; 25",
-    "PTR -2 ; 26",
-    "TO ; 27",
-    "WIRE axon#10 ; 28",
-    "PTR -2 ; 29",
-    "WIRE axon#11 ; 30",
-    "PTR 1 ; 31",
-    "WIRE axon#12 ; 32",
-    "BACK ; 33",
-    "LABEL 0001 ; 34",
-    "IF BIT fill ; 35",
-    "AND RX fill ; 36",
+    "WIRE axon#7 ; 12",
+    "PTR 2 ; 13",
+    "WIRE axon#8 ; 14",
+    "BACK ; 15",
+    "PTR -1 ; 16",
+    "TO ; 17",
+    "PTR -1 ; 18",
+    "WIRE axon#5 ; 19",
+    "BACK ; 20",
+    "PTR -1 ; 21",
+    "GROW computer axon#3 ; 22",
+    "TO ; 23",
+    "WIRE axon#10 ; 24",
+    "PTR -2 ; 25",
+    "WIRE axon#11 ; 26",
+    "PTR 1 ; 27",
+    "WIRE axon#12 ; 28",
+    "BACK ; 29",
+    "PTR 1 ; 30",
+    "TO ; 31",
+    "PTR 1 ; 32",
+    "WIRE axon#6 ; 33",
+    "BACK ; 34",
+    "PTR 1 ; 35",
+    "TO ; 36",
     "PTR 1 ; 37",
-    "AND RX fill ; 38",
-    "PTR 1 ; 39",
-    "AND RX fill ; 40",
-    "PTR -2 ; 41",
-    "JMP? 1101 ; 42",
-    "JMP 1110 ; 43",
-    "LABEL 0010 ; 44",
-    "SET drive[0,@] 52.000000 ; 45",
-    "SET drive[0,@+1] 18.000000 ; 46",
-    "SET drive[0,@+2] 20.000000 ; 47",
-    "SET threshold[fill] 30.000000 ; 48",
-    "SET ceiling 62.000000 ; 49",
-    "PTR 1 ; 50",
-    "TO ; 51",
-    "SET drive[0,@] 2.000000 ; 52",
-    "SET drive[0,@+1] 63.000000 ; 53",
-    "SET drive[0,@+3] 2.000000 ; 54",
-    "SET drive[0,@+4] 1.000000 ; 55",
-    "SET drive[0,@-3] 2.000000 ; 56",
-    "SET drive[0,@-2] 4.000000 ; 57",
-    "SET drive[0,@-1] 7.000000 ; 58",
-    "SET threshold[fill] 38.000000 ; 59",
-    "SET ceiling 32.000000 ; 60",
-    "BACK ; 61",
-    "PTR 1 ; 62",
-    "TO ; 63",
-    "SET drive[0,@] 1.000000 ; 64",
-    "SET drive[0,@+1] 57.000000 ; 65",
-    "SET drive[0,@+2] 9.000000 ; 66",
-    "SET threshold[fill] 27.000000 ; 67",
-    "SET ceiling 32.000000 ; 68",
-    "BACK ; 69",
-    "PTR -2 ; 70",
-    "TO ; 71",
-    "SET drive[0,@] 63.000000 ; 72",
-    "SET drive[0,@-2] 63.000000 ; 73",
-    "SET drive[0,@-1] 56.000000 ; 74",
-    "SET drive[1,@] 0.000000 ; 75",
-    "SET drive[1,@+1] 2.000000 ; 76",
-    "SET drive[1,@+2] 7.000000 ; 77",
-    "SET drive[1,@+4] 3.000000 ; 78",
-    "SET drive[1,@-2] 0.000000 ; 79",
-    "SET drive[1,@-1] 5.000000 ; 80",
-    "SET threshold[fill] 21.000000 ; 81",
-    "SET ceiling 347813.000000 ; 82",
-    "BIRTH ; 83"
+    "WIRE axon#9 ; 38",
+    "BACK ; 39",
+    "PTR -2 ; 40",
+    "LABEL 0001 ; 41",
+    "IF BIT fill ; 42",
+    "AND RX fill ; 43",
+    "PTR 1 ; 44",
+    "AND RX fill ; 45",
+    "PTR 1 ; 46",
+    "AND RX fill ; 47",
+    "PTR -2 ; 48",
+    "JMP? 1101 ; 49",
+    "JMP 1110 ; 50",
+    "LABEL 0010 ; 51",
+    "SET drive[0,@] 52.000000 ; 52",
+    "SET drive[0,@+1] 18.000000 ; 53",
+    "SET drive[0,@+2] 20.000000 ; 54",
+    "SET threshold[fill] 30.000000 ; 55",
+    "SET ceiling 62.000000 ; 56",
+    "PTR 1 ; 57",
+    "TO ; 58",
+    "SET drive[0,@] 2.000000 ; 59",
+    "SET drive[0,@+1] 63.000000 ; 60",
+    "SET drive[0,@+3] 2.000000 ; 61",
+    "SET drive[0,@+4] 1.000000 ; 62",
+    "SET drive[0,@-3] 2.000000 ; 63",
+    "SET drive[0,@-2] 4.000000 ; 64",
+    "SET drive[0,@-1] 7.000000 ; 65",
+    "SET threshold[fill] 38.000000 ; 66",
+    "SET ceiling 32.000000 ; 67",
+    "BACK ; 68",
+    "PTR 1 ; 69",
+    "TO ; 70",
+    "SET drive[0,@] 1.000000 ; 71",
+    "SET drive[0,@+1] 57.000000 ; 72",
+    "SET drive[0,@+2] 9.000000 ; 73",
+    "SET threshold[fill] 27.000000 ; 74",
+    "SET ceiling 32.000000 ; 75",
+    "BACK ; 76",
+    "PTR -2 ; 77",
+    "TO ; 78",
+    "SET drive[0,@] 63.000000 ; 79",
+    "SET drive[0,@-2] 63.000000 ; 80",
+    "SET drive[0,@-1] 56.000000 ; 81",
+    "SET drive[1,@] 0.000000 ; 82",
+    "SET drive[1,@+1] 2.000000 ; 83",
+    "SET drive[1,@+2] 7.000000 ; 84",
+    "SET drive[1,@+4] 3.000000 ; 85",
+    "SET drive[1,@-2] 0.000000 ; 86",
+    "SET drive[1,@-1] 5.000000 ; 87",
+    "SET threshold[fill] 21.000000 ; 88",
+    "SET ceiling 347813.000000 ; 89",
+    "BIRTH ; 90"
   ],
   "organism": {
     "peripheralStoreCapFactor": 0.874928,
@@ -487,7 +506,8 @@
           "ruleD": 0.000000,
           "feedWeightGene": 0.330000,
           "feedLearnRate": 0.050000,
-          "upkeepGraceGene": 3.000000
+          "upkeepGraceGene": 3.000000,
+          "layout": [1, 1, 1, 1, 1, 1]
         }
       }
     },
@@ -511,8 +531,8 @@
           "senseThresholds": [32, 32, 32, 32, 32],
           "storeCeiling": 0.000000,
           "energyRegister": [
-            {"pattern": [63, 0, 0, 0, 0, 0, 0, 0, 0], "care": [63, 63, 63, 63, 63, 63, 63, 63, 63], "drive": [0, 0, 0, 0, 63, 0, 0, 0], "emission": [1.000000, 1.000000, 1.000000]},
-            {"pattern": [63, 63, 63, 63, 63, 63, 63, 63, 63], "care": [63, 63, 63, 63, 63, 63, 63, 63, 63], "drive": [0, 0, 0, 0, 0, 0, 0, 0], "emission": [1.000000, 1.000000, 1.000000]}
+            {"expected": [[63, 63, 63, 63, 63, 63], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0]], "care": [[63, 63, 63, 63, 63, 63], [63, 63, 63, 63, 63, 63], [63, 63, 63, 63, 63, 63], [63, 63, 63, 63, 63, 63], [63, 63, 63, 63, 63, 63], [63, 63, 63, 63, 63, 63], [63, 63, 63, 63, 63, 63], [63, 63, 63, 63, 63, 63], [63, 63, 63, 63, 63, 63]], "drive": [0, 0, 0, 0, 63, 0, 0, 0], "emission": [1.000000, 1.000000, 1.000000]},
+            {"expected": [[63, 63, 63, 63, 63, 63], [63, 63, 63, 63, 63, 63], [63, 63, 63, 63, 63, 63], [63, 63, 63, 63, 63, 63], [63, 63, 63, 63, 63, 63], [63, 63, 63, 63, 63, 63], [63, 63, 63, 63, 63, 63], [63, 63, 63, 63, 63, 63], [63, 63, 63, 63, 63, 63]], "care": [[63, 63, 63, 63, 63, 63], [63, 63, 63, 63, 63, 63], [63, 63, 63, 63, 63, 63], [63, 63, 63, 63, 63, 63], [63, 63, 63, 63, 63, 63], [63, 63, 63, 63, 63, 63], [63, 63, 63, 63, 63, 63], [63, 63, 63, 63, 63, 63], [63, 63, 63, 63, 63, 63]], "drive": [0, 0, 0, 0, 0, 0, 0, 0], "emission": [1.000000, 1.000000, 1.000000]}
           ]
         }
       },
@@ -534,7 +554,8 @@
           "ruleD": 0.000000,
           "feedWeightGene": 0.330000,
           "feedLearnRate": 0.050000,
-          "upkeepGraceGene": 3.000000
+          "upkeepGraceGene": 3.000000,
+          "layout": [1, 1, 1, 1, 1, 1]
         }
       }
     }

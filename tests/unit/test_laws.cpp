@@ -488,10 +488,16 @@ void walk(Census& c, const std::string& p, const evolab::RegisterTemplate& a,
   c.rare(p + ".slots", aPattern.size() == bPattern.size() && aCare.size() == bCare.size() &&
                            aDrive.size() == bDrive.size());
   for (std::size_t k = 0; k < std::min(aPattern.size(), bPattern.size()); ++k) {
-    c.field(p + ".pattern", Rule::Bits, aPattern[k], bPattern[k]);  // D165
+    // D202 step 4: each expected level by the level jitter (+-1 at the dial, as a valve; was
+    // D165's bit flips).
+    for (std::size_t b = 0; b < evolab::kSignalBits; ++b) {
+      c.field(p + ".expected", Rule::Drive, aPattern[k][b], bPattern[k][b]);
+    }
   }
   for (std::size_t k = 0; k < std::min(aCare.size(), bCare.size()); ++k) {
-    c.field(p + ".care", Rule::Bits, aCare[k], bCare[k]);
+    for (std::size_t b = 0; b < evolab::kSignalBits; ++b) {
+      c.field(p + ".care", Rule::Drive, aCare[k][b], bCare[k][b]);  // PROVISIONAL graded care
+    }
   }
   for (std::size_t k = 0; k < std::min(aDrive.size(), bDrive.size()); ++k) {
     c.field(p + ".drive", Rule::Drive, aDrive[k], bDrive[k]);
@@ -551,9 +557,9 @@ void walk(Census& c, const std::string& p, const evolab::LocusGenes& a,
 void walk(Census& c, const std::string& p, const evolab::AxonGenes& a, const evolab::AxonGenes& b,
           bool bone) {
   const auto& [aSrc, aDst, aBelieve, aBelieveRate, aRuleA, aRuleB, aRuleC, aRuleD, aFeed,
-               aFeedRate, aGrace, aBoneLength, aBoneMuscle, aSrcSocket, aDstSocket] = a;
+               aFeedRate, aGrace, aBoneLength, aBoneMuscle, aSrcSocket, aDstSocket, aLayout] = a;
   const auto& [bSrc, bDst, bBelieve, bBelieveRate, bRuleA, bRuleB, bRuleC, bRuleD, bFeed,
-               bFeedRate, bGrace, bBoneLength, bBoneMuscle, bSrcSocket, bDstSocket] = b;
+               bFeedRate, bGrace, bBoneLength, bBoneMuscle, bSrcSocket, bDstSocket, bLayout] = b;
   c.exact(p + ".srcLocusId", aSrc == bSrc);
   c.exact(p + ".dstLocusId", aDst == bDst);
   c.field(p + ".believeWeightGene", Rule::Signed, aBelieve, bBelieve, -1.0f, 1.0f);
@@ -570,6 +576,11 @@ void walk(Census& c, const std::string& p, const evolab::AxonGenes& a, const evo
   c.exact(p + ".boneMuscle", aBoneMuscle == bBoneMuscle);
   c.exact(p + ".srcSocket", aSrcSocket == bSrcSocket);
   c.exact(p + ".dstSocket", aDstSocket == bDstSocket);
+  // D202 step 4: each width moves one bit at the dial (as a valve's level, reflecting at 0 and at
+  // the word's 32 in all).
+  for (std::size_t s = 0; s < evolab::kSignalBits; ++s) {
+    c.field(p + ".layout", Rule::Drive, aLayout[s], bLayout[s]);
+  }
 }
 
 void walk(Census& c, const evolab::OrganismGenes& a, const evolab::OrganismGenes& b) {
@@ -878,13 +889,17 @@ struct Scrambler {
     templates.resize(below(4));
     for (evolab::RegisterTemplate& t : templates) {
       auto& [pattern, care, drive, emission] = t;
-      pattern.resize(below(13));  // D165: 6-bit registers
-      for (std::uint8_t& x : pattern) {
-        x = static_cast<std::uint8_t>(below(evolab::kSignalLevelMax + 1u));
+      pattern.resize(below(13));  // D202: six levels 0..63 per slot (expected, care)
+      for (evolab::SenseLevels& levels : pattern) {
+        for (std::uint8_t& x : levels) {
+          x = static_cast<std::uint8_t>(below(evolab::kSignalLevelMax + 1u));
+        }
       }
       care.resize(below(13));
-      for (std::uint8_t& x : care) {
-        x = static_cast<std::uint8_t>(below(evolab::kSignalLevelMax + 1u));
+      for (evolab::SenseLevels& levels : care) {
+        for (std::uint8_t& x : levels) {
+          x = static_cast<std::uint8_t>(below(evolab::kSignalLevelMax + 1u));
+        }
       }
       // Valves are levels 0..63 (D116).
       drive.resize(below(13));
@@ -921,7 +936,7 @@ struct Scrambler {
   }
   void axon(evolab::AxonGenes& a) {
     auto& [src, dst, believe, believeRate, ruleA, ruleB, ruleC, ruleD, feed, feedRate, grace,
-           boneLength, boneMuscle, srcSocket, dstSocket] = a;
+           boneLength, boneMuscle, srcSocket, dstSocket, layout] = a;
     src = id();
     dst = id();  // 0: an unended axon gene (D102)
     believe = f();
@@ -937,6 +952,9 @@ struct Scrambler {
     boneMuscle = flag();
     srcSocket = socket();
     dstSocket = socket();
+    for (std::uint8_t& w : layout) {
+      w = static_cast<std::uint8_t>(below(6));  // D202: widths 0..5, total at most 30 (valid)
+    }
   }
   evolab::Genome genome() {
     evolab::Genome g;
@@ -1269,7 +1287,7 @@ TEST_CASE("law 3c: genome copy census: at the world's structural dial (3%) every
     // Template stacks with two or more distinct templates: every structural event on one of
     // them (deletion, duplication, insertion, copy from another) changes the stack.
     auto sameTemplate = [](const evolab::RegisterTemplate& x, const evolab::RegisterTemplate& y) {
-      return x.pattern == y.pattern && x.care == y.care && x.drive == y.drive;
+      return x.expected == y.expected && x.care == y.care && x.drive == y.drive;
     };
     bool stacksIdentical = true;
     for (const evolab::LocusGenes& l : source.loci) {
@@ -1331,7 +1349,7 @@ TEST_CASE("law 3c: genome copy census: at the world's structural dial (3%) every
         // Every per-socket gene follows the count: a drive per socket, [own, s0..s(n-1)].
         for (const evolab::RegisterTemplate& t : c->energyRegister.templates) {
           CHECK(t.drive.size() == c->socketTypes.size());
-          CHECK(t.pattern.size() == c->socketTypes.size() + 1);  // D165 (was expected)
+          CHECK(t.expected.size() == c->socketTypes.size() + 1);  // D202 (D165: pattern)
           CHECK(t.care.size() == c->socketTypes.size() + 1);
         }
       }
@@ -1582,7 +1600,7 @@ void perturbNonGenomeState(evolab::Organism& o) {
     a.preMeanPrimed = true;
     a.lastCarriedBytes = 9;
     a.lastDrive = 0.8f;
-    a.lastSentByte = 200;
+    a.lastSentWord = 200;
     a.transitArrearsTicks = 3;
     k += 0.01f;
   }
@@ -1591,7 +1609,7 @@ void perturbNonGenomeState(evolab::Organism& o) {
     n.energyMean = 3.5f;
     n.energyMeanPrimed = true;
     n.selfMeanPrimed = true;  // D148
-    n.lastEmittedByte = 201;
+    n.lastEmitted = evolab::OwnSignal::fromBits(41);  // D202 (was the byte 201)
     n.lastTemplate = 1;
     n.lastMatch = 0.42f;
     n.tasteSalience = 0.6f;

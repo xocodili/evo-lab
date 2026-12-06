@@ -74,7 +74,10 @@
 
 namespace evolab {
 
-inline constexpr const char* kGenomeFormat = "evolab.genome/6";
+inline constexpr const char* kGenomeFormat = "evolab.genome/7";
+// The format before the axon layouts (D202): read (every axon at the seed layout, width 1 per
+// sense, and templates converted by the rule), never written.
+inline constexpr const char* kGenomeFormat6 = "evolab.genome/6";
 // The format before the mouth's store ceiling and the D195 valve seed: read, upgraded
 // (upgradeProgramGenome), never written.
 inline constexpr const char* kGenomeFormat5 = "evolab.genome/5";
@@ -85,6 +88,15 @@ inline constexpr const char* kGenomeFormat3 = "evolab.genome/3";
 // The format before the bit fields (D165): read and converted (see above), never written.
 inline constexpr const char* kGenomeFormatLegacy = "evolab.genome/2";
 
+// --- Graded signals on a 32-bit axon (D202, Paul 2026-12-06; format evolab.genome/7) -----------
+// A /7 file is a /6 file whose every axon component (recipes, the cord's and the placenta's feed
+// axon) also carries "layout": six widths in bits (SenseBit order: fill, taste, touch, acting,
+// solid, light), each 0..32, total at most 32; and every template holds, per input slot, six
+// expected levels and six care levels ("expected": [[6 levels] per slot], "care": [[6 levels] per
+// slot], each 0..63; the care levels PROVISIONAL, graded) in place of the 6-bit "pattern" and
+// "care" masks. A /6 file (and older) is read with every axon at the seed layout (width 1 per
+// sense: D165 exactly) and every mask bit b as level 63 b (Paul's conversion rule). Writing is /7
+// only.
 // --- The store ceilings (D194, Paul 2026-12-05; format evolab.genome/5, agent "ceil") ----------
 // A /5 file is a /4 file whose every cell recipe component (the loci's and the placenta's cell)
 // also carries "storeCeiling" (bytes, a whole number written with 6 decimals, 0: none): the
@@ -275,6 +287,37 @@ BuildTree growthTree(const Genome& genome);
 // The sentence a converted genome's file note carries (D183): the program is the general rule's;
 // its launch loop and its adult-value setters are seeds (D181).
 const char* launchSeedNote();
+
+// D203 (Paul 2026-12-06: "build each cell, then wire it"): a stored program's build section
+// rewritten in the general rule's order. The build section is every instruction before the first
+// LABEL; it must hold only PTR, TO, BACK, GROW and WIRE, every GROW must build and every WIRE
+// must bond to a cell already grown (a dry walk of the section, as the program's dry run walks
+// it: TO and BACK along the first bond in the socket, a WIRE's far end the plan's neighbour
+// there). Rebuilt: each GROW in its old order (same cell and axon recipes) off the cell and socket
+// it grew from, then at once every WIRE of the section between that cell and the cells grown
+// before it, the ones out of it first, then the ones into it, each in axon-recipe order (ties in
+// their old order); the head walked between them by BACK, PTR (shortest turn) and TO along the
+// tree the GROWs made, as the general rule walks; then back to the root, the pointer where the old
+// section left it. Everything from the first LABEL on is kept verbatim (report lines renumbered).
+// Refuses (why) a section that does not fit, or a result whose dry run differs (the tree, the
+// values at BIRTH, the head at BIRTH, the WIREs). No draws.
+struct BuildReorder {
+  bool reordered = false;          // the program was rewritten (it may come out the same)
+  std::string why;                 // why not
+  std::size_t oldLength = 0;       // instructions before / after
+  std::size_t newLength = 0;
+  std::size_t oldBuildLength = 0;  // the build section's (before the first LABEL)
+  std::size_t newBuildLength = 0;
+  std::vector<int> newIndexOf;     // per old instruction: its new index (-1: a cursor move of
+                                   // the old build section, which has no counterpart)
+};
+BuildReorder reorderBuildSection(Genome& genome);
+// The file tool (`evo-lab --reorder-build IN OUT`): IN read as it was written (no conversion),
+// its build section reordered (reorderBuildSection), OUT written with the old note plus a D203
+// sentence. A file with no program is refused (its program is written by the general rule on
+// load, already in D203 order). `report`, if given, gets the reorder.
+bool reorderGenomeFile(const std::string& inPath, const std::string& outPath,
+                       std::string* error = nullptr, BuildReorder* report = nullptr);
 
 // The JSON text of a genome. Throws std::invalid_argument on a genome that cannot be written (a
 // non-finite value; loci and morphology loci that disagree).

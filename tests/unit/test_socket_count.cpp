@@ -202,7 +202,7 @@ void checkSized(const Genome& g) {
     CHECK(l.socketTypes.size() >= 1);
     for (const evolab::RegisterTemplate& t : l.energyRegister.templates) {
       CHECK(t.drive.size() == l.socketTypes.size());
-      CHECK(t.pattern.size() == l.socketTypes.size() + 1);  // D165 (was expected)
+      CHECK(t.expected.size() == l.socketTypes.size() + 1);  // D202 (D165: pattern)
       CHECK(t.care.size() == l.socketTypes.size() + 1);
     }
   };
@@ -455,14 +455,14 @@ TEST_CASE("sockets 2: duplication, insertion and deletion of a socket: each at t
       const evolab::RegisterTemplate& b = before.energyRegister.templates[t];
       const evolab::RegisterTemplate& a = after.energyRegister.templates[t];
       CHECK(a.drive[site + 1] == b.drive[site]);
-      CHECK(a.pattern[1 + site + 1] == b.pattern[1 + site]);  // D165 (was expected)
+      CHECK(a.expected[1 + site + 1] == b.expected[1 + site]);  // D202 (D165: pattern)
       CHECK(a.care[1 + site + 1] == b.care[1 + site]);
-      CHECK(a.pattern[evolab::kRegisterOwnSlot] == b.pattern[evolab::kRegisterOwnSlot]);
+      CHECK(a.expected[evolab::kRegisterOwnSlot] == b.expected[evolab::kRegisterOwnSlot]);
       CHECK(a.care[evolab::kRegisterOwnSlot] == b.care[evolab::kRegisterOwnSlot]);
       for (std::size_t k = 0; k < kBase; ++k) {
         const std::size_t now = k <= site ? k : k + 1;
         CHECK(a.drive[now] == b.drive[k]);
-        CHECK(a.pattern[1 + now] == b.pattern[1 + k]);
+        CHECK(a.expected[1 + now] == b.expected[1 + k]);
         CHECK(a.care[1 + now] == b.care[1 + k]);
       }
     }
@@ -505,8 +505,9 @@ TEST_CASE("sockets 2: duplication, insertion and deletion of a socket: each at t
         CHECK(a.drive[at + 1] == 0.0f);
         // D165: a fresh socket's pattern is random bits, its care 0 (was: an expected level on
         // the scale).
-        CHECK(a.pattern[1 + at + 1] <= evolab::kSignalLevelMax);
-        CHECK(a.care[1 + at + 1] == 0);
+        CHECK(a.expected[1 + at + 1] ==
+              evolab::levelsFromBits(evolab::bitsFromLevels(a.expected[1 + at + 1])));  // D202
+        CHECK(a.care[1 + at + 1] == evolab::SenseLevels{});
         CHECK(a.drive[at] == before.energyRegister.templates[t].drive[at]);
       }
       CHECK(after.socketTypes[0] == before.socketTypes[0]);
@@ -797,7 +798,7 @@ TEST_CASE("sockets 5: gen-0 is unchanged: 8 sockets per cell, the same kite",
     CHECK(evolab::socketCount(n) == kBase);
     for (const evolab::RegisterTemplate& t : n.energyRegister.templates) {
       CHECK(t.drive.size() == kBase);
-      CHECK(t.pattern.size() == evolab::kRegisterInputSlots);  // D165 (was expected)
+      CHECK(t.expected.size() == evolab::kRegisterInputSlots);  // D202 (D165: pattern)
       CHECK(t.care.size() == evolab::kRegisterInputSlots);
     }
   }
@@ -874,8 +875,8 @@ TEST_CASE("sockets 6: a body with other counts keeps its ledger and is determini
         n.socketTypes.resize(it->second, SocketType::Vent);
         for (evolab::RegisterTemplate& t : n.energyRegister.templates) {
           t.drive.resize(it->second, 0.0f);
-          t.pattern.resize(it->second + 1, 0);  // D165 (was expected levels of 3.5)
-          t.care.resize(it->second + 1, 0);
+          t.expected.resize(it->second + 1, evolab::SenseLevels{});  // D202 (D165: bits)
+          t.care.resize(it->second + 1, evolab::SenseLevels{});
         }
       }
     };

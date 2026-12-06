@@ -187,6 +187,12 @@ CliArgs parseCliArgs(int argc, char** argv) {
       }
       args.convertGenomeIn = argv[++i];
       args.convertGenomeOut = argv[++i];
+    } else if (arg == "--reorder-build") {
+      if (i + 2 >= argc) {
+        throw std::runtime_error("--reorder-build needs IN and OUT");
+      }
+      args.reorderBuildIn = argv[++i];
+      args.reorderBuildOut = argv[++i];
     } else if (arg == "--mouth-ceiling") {
       if (i + 1 >= argc) {
         throw std::runtime_error("Missing value for --mouth-ceiling");
@@ -236,6 +242,9 @@ void printHelp() {
             << "                       and gains the gestation seeds: store ceilings, the mouth's\n"
             << "                       too, only the mouth pushing, no bud site, vent or flagellum\n"
             << "                       driving; D194, D195, D196) and exit\n"
+            << "  --reorder-build IN OUT  D203: rewrite a program genome's build section (before\n"
+            << "                       its first LABEL) as each GROW then the WIREs between its\n"
+            << "                       cell and the cells before it; print the index map; exit\n"
             << "  --mouth-ceiling N    With --convert-genome: seed the mouth's adult SET ceiling\n"
             << "                       at N bytes (a measured value, D195)\n"
             << "  --exit               Exit after headless run (for smoke tests)\n"

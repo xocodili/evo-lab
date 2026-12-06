@@ -116,6 +116,27 @@ float geneDecimal(float x) {
   return geneTextToFloat(geneDecimalText(x));
 }
 
+unsigned signalLayoutBits(const SignalLayout& layout) {
+  unsigned total = 0;
+  for (const std::uint8_t w : layout) {
+    total += w;
+  }
+  return total;
+}
+
+bool signalLayoutValid(const SignalLayout& layout) {
+  for (const std::uint8_t w : layout) {
+    if (w > kSignalWordBits) {
+      return false;
+    }
+  }
+  return signalLayoutBits(layout) <= kSignalWordBits;
+}
+
+float axonBoreShare(const SignalLayout& layout) {
+  return static_cast<float>(signalLayoutBits(layout)) / static_cast<float>(kSignalBits);
+}
+
 std::uint8_t senseThresholdSeed() {
   // kPushAnyPatternExpectedSeed (old 0..7 scale) on the level scale: 31.5, rounded once (32).
   return static_cast<std::uint8_t>(std::lround(levelSeed(kPushAnyPatternExpectedSeed)));
@@ -135,14 +156,32 @@ std::uint8_t patternFromLevel(float level, const SenseThresholds& thresholds) {
   return bits;
 }
 
+SenseLevels levelsFromBits(std::uint8_t bits) {
+  SenseLevels levels{};
+  for (std::size_t b = 0; b < kSignalBits; ++b) {
+    levels[b] = ((bits >> b) & 1u) != 0 ? kSignalBitMask : std::uint8_t{0};  // 63 x bit
+  }
+  return levels;
+}
+
+std::uint8_t bitsFromLevels(const SenseLevels& levels) {
+  std::uint8_t bits = 0;
+  for (std::size_t b = 0; b < kSignalBits; ++b) {
+    if (levels[b] > kSignalBitMask / 2u) {  // 32..63: the upper half of the 6-bit register
+      bits = static_cast<std::uint8_t>(bits | (1u << b));
+    }
+  }
+  return bits;
+}
+
 void setTemplateFromLevels(RegisterTemplate& t, const std::vector<float>& expected,
                            const std::vector<bool>& wired, const SenseThresholds& thresholds) {
-  t.pattern.assign(expected.size(), 0);
-  t.care.assign(expected.size(), 0);
+  t.expected.assign(expected.size(), SenseLevels{});
+  t.care.assign(expected.size(), SenseLevels{});
   for (std::size_t i = 0; i < expected.size(); ++i) {
     if (i < wired.size() && wired[i]) {
-      t.pattern[i] = patternFromLevel(expected[i], thresholds);
-      t.care[i] = kSignalBitMask;
+      t.expected[i] = levelsFromBits(patternFromLevel(expected[i], thresholds));
+      t.care[i] = levelsFromBits(kSignalBitMask);  // D202: care 63 on every sense
     }
   }
 }
@@ -159,6 +198,12 @@ std::vector<bool> genomeWiredSlots(const Genome& genome, std::uint32_t locusId, 
     }
   }
   return wired;
+}
+
+std::uint8_t copyCareLevel(std::uint8_t level, float rate, Rng& rng) {
+  // PROVISIONAL graded care (D202 question 5): the level jitter, as an expected level. (A yes/no
+  // care would flip here instead: 63 - level on the same one draw.)
+  return jitterLevel(level, rate, rng);
 }
 
 std::uint8_t flipBits(std::uint8_t bits, float rate, Rng& rng) {
@@ -178,8 +223,8 @@ namespace {
 void hold(float& x) { x = geneDecimal(x); }
 
 void holdTemplate(RegisterTemplate& t) {
-  auto& [pattern, care, drive, emission] = t;  // exact field count
-  (void)pattern;                                // bits: integer genes (D165)
+  auto& [expected, care, drive, emission] = t;  // exact field count
+  (void)expected;                                // levels: integer genes (D202)
   (void)care;
   (void)drive;                                  // levels: integer genes (D116)
   for (float& e : emission) {
@@ -212,12 +257,13 @@ void holdLocus(LocusGenes& l) {
 void holdAxon(AxonGenes& a) {
   auto& [src, dst, believeWeightGene, believeLearnRate, ruleA, ruleB, ruleC, ruleD,
          feedWeightGene, feedLearnRate, upkeepGraceGene, boneRestLength, boneMuscle, srcSocket,
-         dstSocket] = a;  // exact field count
+         dstSocket, layout] = a;  // exact field count
   (void)src;
   (void)dst;
   (void)boneMuscle;
   (void)srcSocket;
   (void)dstSocket;
+  (void)layout;  // widths: integer genes (D202)
   for (float* x : {&believeWeightGene, &believeLearnRate, &ruleA, &ruleB, &ruleC, &ruleD,
                    &feedWeightGene, &feedLearnRate, &upkeepGraceGene, &boneRestLength}) {
     hold(*x);
@@ -354,7 +400,7 @@ void jitterTemplate(RegisterTemplate& t, float rate, Rng& rng) {
   if (rate <= 0.0f) {
     return;
   }
-  for (std::size_t k = 0; k < t.pattern.size(); ++k) {
+  for (std::size_t k = 0; k < t.expected.size(); ++k) {
     (void)rng.range(-rate, rate);  // the retired expected level's draw
   }
   (void)jitterScale(1.0f, rate, rng);  // the retired width's draw
@@ -369,15 +415,21 @@ void jitterTemplate(RegisterTemplate& t, float rate, Rng& rng) {
   }
 }
 
-// D165: every bit of every pattern and care mask of a stack flips at the rate (one draw per bit:
-// per template, its patterns' slots in order, then its masks').
-void flipTemplateBits(EnergyRegister& reg, float rate, Rng& rng) {
+// D202 step 4 (replaces D165's bit flips, on the same draws: one per level where there was one
+// per bit, per template its expected slots in order, then its care slots, each slot's senses in
+// order): every expected level by the level jitter (jitterLevel, +-1 at the rate, reflecting at
+// 0 and 63, as a valve, D116), every care level by copyCareLevel.
+void jitterTemplateLevels(EnergyRegister& reg, float rate, Rng& rng) {
   for (RegisterTemplate& t : reg.templates) {
-    for (std::uint8_t& p : t.pattern) {
-      p = flipBits(p, rate, rng);
+    for (SenseLevels& e : t.expected) {
+      for (std::uint8_t& level : e) {
+        level = jitterLevel(level, rate, rng);
+      }
     }
-    for (std::uint8_t& c : t.care) {
-      c = flipBits(c, rate, rng);
+    for (SenseLevels& c : t.care) {
+      for (std::uint8_t& level : c) {
+        level = copyCareLevel(level, rate, rng);
+      }
     }
   }
 }
@@ -437,8 +489,9 @@ void applyRegisterStructuralErrors(EnergyRegister& reg, float rate, Rng& rng) {
       case TemplateOp::Insertion: {
         out.push_back(t);
         RegisterTemplate novel = t;
-        for (std::uint8_t& p : novel.pattern) {
-          p = static_cast<std::uint8_t>(rng.range(0, static_cast<int>(kSignalBitMask)));
+        for (SenseLevels& e : novel.expected) {  // D202: a random 6-bit pattern as levels
+          e = levelsFromBits(
+              static_cast<std::uint8_t>(rng.range(0, static_cast<int>(kSignalBitMask))));
         }
         out.push_back(novel);
         break;
@@ -479,6 +532,36 @@ constexpr std::uint64_t kSaltProgram = 0x9806A3B1D17E5EEDULL;
 // The store ceilings' own copy stream (D194; forked from the copy's, so no draw of the copy moved:
 // a stream key, not a tunable).
 constexpr std::uint64_t kSaltStoreCeiling = 0x5C0BCE11ULL;
+
+// D202 step 4: the axon layouts' own copy stream (forked from the copy's after every other draw,
+// so no draw of the copy, of the program or of the ceilings moved, and the copy's stream is left
+// as it was: a stream key, not a tunable).
+constexpr std::uint64_t kSaltSignalLayout = 0x1A7055EDULL;
+
+// D202 step 4: an axon layout's copy error: per sense (SenseBit order), one draw at the rate; when
+// it fires, the width moves one bit down or up with equal chance (jitterLevel's draw: u < rate,
+// down when u < rate / 2), reflecting at 0 (0 -> 1) and at the word's total (an up step that
+// would pass kSignalWordBits in all goes down instead; a width-0 sense of a full word stays).
+void copySignalLayout(SignalLayout& layout, float rate, Rng& rng) {
+  for (std::size_t s = 0; s < kSignalBits; ++s) {
+    const float u = rng.unit();
+    if (u >= rate) {
+      continue;
+    }
+    bool down = u < 0.5f * rate;
+    const unsigned total = signalLayoutBits(layout);
+    if (down && layout[s] == 0) {
+      down = false;  // reflect at 0
+    }
+    if (!down && total >= kSignalWordBits) {
+      if (layout[s] == 0) {
+        continue;  // nowhere to go
+      }
+      down = true;  // reflect at the word's total
+    }
+    layout[s] = static_cast<std::uint8_t>(down ? layout[s] - 1 : layout[s] + 1);
+  }
+}
 
 // D194: a store ceiling's copy error: multiplicative at the dial, rounded to whole bytes, at least
 // 1; none (0) stays none.
@@ -1303,11 +1386,12 @@ void rebuildCellSockets(Genome& genome, LocusGenes& cell, std::uint32_t locusId,
     RegisterTemplate& tpl = cell.energyRegister.templates[t];
     SocketLevels drive(newCount, 0);
     // D165: a kept or duplicated socket keeps its pattern and care mask; a fresh one gets random
-    // pattern bits and no care (it is not wired: a care bit comes only by a bit flip).
-    SocketLevels pattern(1 + newCount, 0);
-    SocketLevels care(1 + newCount, 0);
-    if (!tpl.pattern.empty()) {
-      pattern[kRegisterOwnSlot] = tpl.pattern[kRegisterOwnSlot];
+    // pattern bits and no care (it is not wired: a care bit comes only by a bit flip). D202: as
+    // levels (levelsFromBits).
+    SlotSenseLevels pattern(1 + newCount, SenseLevels{});
+    SlotSenseLevels care(1 + newCount, SenseLevels{});
+    if (!tpl.expected.empty()) {
+      pattern[kRegisterOwnSlot] = tpl.expected[kRegisterOwnSlot];
     }
     if (!tpl.care.empty()) {
       care[kRegisterOwnSlot] = tpl.care[kRegisterOwnSlot];
@@ -1317,15 +1401,16 @@ void rebuildCellSockets(Genome& genome, LocusGenes& cell, std::uint32_t locusId,
       if (r.from >= 0) {
         const auto k = static_cast<std::size_t>(r.from);
         drive[i] = k < tpl.drive.size() ? tpl.drive[k] : std::uint8_t{0};
-        pattern[1 + i] = 1 + k < tpl.pattern.size() ? tpl.pattern[1 + k] : std::uint8_t{0};
-        care[1 + i] = 1 + k < tpl.care.size() ? tpl.care[1 + k] : std::uint8_t{0};
+        pattern[1 + i] = 1 + k < tpl.expected.size() ? tpl.expected[1 + k] : SenseLevels{};
+        care[1 + i] = 1 + k < tpl.care.size() ? tpl.care[1 + k] : SenseLevels{};
       } else {
         drive[i] = valveLevel(kPushEmptySocketDriveSeed);  // a fresh socket's valve is closed
-        pattern[1 + i] = t < r.freshPattern.size() ? r.freshPattern[t] : std::uint8_t{0};
+        pattern[1 + i] =
+            levelsFromBits(t < r.freshPattern.size() ? r.freshPattern[t] : std::uint8_t{0});
       }
     }
     tpl.drive = std::move(drive);
-    tpl.pattern = std::move(pattern);
+    tpl.expected = std::move(pattern);
     tpl.care = std::move(care);
   }
   cell.socketTypes = std::move(types);
@@ -1654,6 +1739,7 @@ Genome extractGenome(const Organism& organism, const std::vector<std::uint32_t>&
     genes.boneMuscle = axon.boneMuscle;  // its direction is no gene (D185): its socket's
     genes.srcSocket = axon.srcSocket;
     genes.dstSocket = unended ? kNoSocket : axon.dstSocket;
+    genes.layout = axon.layout;  // D202
     genome.axons.push_back(genes);
   }
 
@@ -1864,12 +1950,12 @@ Genome copyGenomeWithEntropy(const Genome& source, Rng& rng, const GenomeCopyRat
       jitterThresholds(locus);
     }
     jitterThresholds(copy.fruiting.placenta.cell);
-    // Then the pattern and care bits of every template (D165), the loci in genome order, then the
-    // placenta's cell, on the stacks as the structural errors left them.
+    // Then the expected and care levels of every template (D202; D165's bits before), the loci
+    // in genome order, then the placenta's cell, on the stacks as the structural errors left them.
     for (LocusGenes& locus : copy.loci) {
-      flipTemplateBits(locus.energyRegister, r, rng);
+      jitterTemplateLevels(locus.energyRegister, r, rng);
     }
-    flipTemplateBits(copy.fruiting.placenta.cell.energyRegister, r, rng);
+    jitterTemplateLevels(copy.fruiting.placenta.cell.energyRegister, r, rng);
   }
   // The program (D173), appended last, on its own stream forked from the copy's (fork does not
   // advance it: no draw of the copy moved, and the copy's stream is left as it was).
@@ -1887,6 +1973,17 @@ Genome copyGenomeWithEntropy(const Genome& source, Rng& rng, const GenomeCopyRat
     }
     copy.fruiting.placenta.cell.storeCeiling =
         copyStoreCeiling(copy.fruiting.placenta.cell.storeCeiling, r, ceilingRng);
+  }
+  // Axon layouts (D202 step 4): every axon gene's widths (genome order, then the cord's, then the
+  // placenta's feed axon), on their own stream forked from the copy's (no earlier draw moved).
+  // None at rate 0.
+  if (r > 0.0f) {
+    Rng layoutRng = rng.fork(kSaltSignalLayout);
+    for (AxonGenes& a : copy.axons) {
+      copySignalLayout(a.layout, r, layoutRng);
+    }
+    copySignalLayout(copy.fruiting.cord.axon.layout, r, layoutRng);
+    copySignalLayout(copy.fruiting.placenta.feedAxon.layout, r, layoutRng);
   }
   holdGeneDecimals(copy);  // D121: the copy's real genes held to 6 decimals
   return copy;
@@ -2082,6 +2179,7 @@ NeuralAxon buildAxon(const AxonGenes& genes, std::uint32_t srcNodeId, std::uint3
   axon.boneMuscle = genes.boneMuscle;
   axon.srcSocket = genes.srcSocket;
   axon.dstSocket = genes.dstSocket;
+  axon.layout = genes.layout;  // D202
   // Learned state starts at the genes.
   axon.believeWeight = genes.believeWeightGene;
   axon.feedWeight = genes.feedWeightGene;
@@ -2093,8 +2191,8 @@ namespace {
 // A template sized for a cell with `count` sockets (D92): [own, s0 .. s(n-1)] and n drives.
 RegisterTemplate sizedTemplate(std::size_t count) {
   RegisterTemplate t;
-  t.pattern.assign(1 + count, 0);
-  t.care.assign(1 + count, 0);
+  t.expected.assign(1 + count, SenseLevels{});
+  t.care.assign(1 + count, SenseLevels{});
   t.drive.assign(count, 0);
   return t;
 }
@@ -2145,7 +2243,7 @@ RegisterTemplate anyPatternTemplate(std::uint8_t level, std::size_t count,
 // unless its event fires, and then it opens one level. One draw per valve, as before.
 void jitterSeedTemplate(RegisterTemplate& t, float entropyRate, Rng& rng) {
   const float rate = chaosJitterRate(entropyRate);
-  for (std::size_t k = 0; k < t.pattern.size(); ++k) {
+  for (std::size_t k = 0; k < t.expected.size(); ++k) {
     (void)rng.range(-rate, rate);  // the retired expected level's draw
   }
   (void)jitterScale(1.0f, rate, rng);  // the retired width's draw

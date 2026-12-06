@@ -10,5 +10,8 @@ int runHeadlessDebugSession(const CliArgs& args);
 int writeGen0Genome(const CliArgs& args);
 // --convert-genome IN OUT: a legacy genome file converted to /4 (convertGenomeFile, D183).
 int convertGenome(const CliArgs& args);
+// --reorder-build IN OUT: a program genome's build section in D203 order (reorderGenomeFile);
+// prints the instruction counts and every old instruction index's new one.
+int reorderBuild(const CliArgs& args);
 
 }  // namespace evolab

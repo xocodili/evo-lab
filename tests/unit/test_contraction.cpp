@@ -456,12 +456,12 @@ TEST_CASE("contraction 4: the joint-bending muscle no longer acts: signal traffi
   // traffic of its fibres (campAxonBundleTension).
   std::uint8_t byte = 0;
   for (evolab::SkeletonNode& node : loud.nodes) {
-    node.lastEmittedByte = static_cast<std::uint8_t>(byte++ % 2 == 0 ? 0 : evolab::kNeuronConfidenceMax);
+    node.lastEmitted = evolab::OwnSignal::fromBits(static_cast<std::uint8_t>(byte++ % 2 == 0 ? 0 : evolab::kNeuronConfidenceMax));
   }
   for (evolab::NeuralAxon& axon : loud.neuralAxons) {
     axon.believeWeight = 1.0f;
     axon.lastReceived.valid = true;
-    axon.lastReceived.byte = evolab::kNeuronConfidenceMax;
+    axon.lastReceived.word = evolab::kNeuronConfidenceMax;
   }
   for (int t = 0; t < 60; ++t) {
     quiet.updateKinematics(k.tank.world, kCell, kHeight);

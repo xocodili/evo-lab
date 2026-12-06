@@ -11,9 +11,17 @@
 // the genes marked searchable, within their ranges, by its own operators (the search is method,
 // D58/D106: not the world's 3% jitter).
 //
-// Paths: locus[<id>:<type letter>].<field>, register[<t>].pattern[own|s<k>] / care[own|s<k>] /
-// drive[s<k>], senseThreshold[fill|taste|touch|acting|solid|light] (sockets in the cell's own count, D98); axon[<src>:<T>><dst>:<T>].<field> (a
-// repeat of the same pair gets #2, #3, ...); organism.<field>; fruiting.<...>; morphology.<...>.
+// Paths: locus[<id>:<type letter>].<field>, register[<t>].expected[own|s<k>].<sense> /
+// care[own|s<k>].<sense> / drive[s<k>], senseThreshold[fill|taste|acting|solid|light] (sockets in
+// the cell's own count, D98; <sense> one of fill, taste, touch, acting, solid, light);
+// axon[<src>:<T>><dst>:<T>].<field> and .layout[<sense>] (a repeat of the same pair gets #2, #3,
+// ...); organism.<field>; fruiting.<...>; morphology.<...>.
+//
+// D202 step 5 (2026-12-06): a template's expected and care levels and an axon's layout widths are
+// integer level genes, one entry per sense, searched by the numeric operators and applied rounded,
+// as a valve (D116). Expected and care: 0..63 (care: 0..kCareLevelMax). A layout width: 0..32
+// (kSignalWordBits; width 0 allowed, never seeded); an axon's total is held at <= 32 by
+// repairSignalLayouts (applyGenes, applyGenesOnto). No bit-flip operator is left in the search.
 //
 // Proposed ranges (a draft rule for Paul, search method only): a gene with a copy guard on both
 // sides takes the guard ([0, 1] for a drive or a bias, [0, 63] for an expected level); an angle
@@ -21,6 +29,7 @@
 // (clipped to its guard); an additive gene without guards takes [seed - 1, seed + 1].
 
 #include "sim/Genome.hpp"
+#include "sim/NeuronSignal.hpp"
 
 #include <cstdint>
 #include <set>
@@ -29,9 +38,11 @@
 
 namespace evolab::harness {
 
-enum class GeneKind { Float, Bool, Index, Enum, Structure, Bits };
+// (D202 step 5 retired GeneKind::Bits and CopyRule::BitFlip: no 6-bit register is left in the
+// catalog.)
+enum class GeneKind { Float, Bool, Index, Enum, Structure };
 // How the world's copy treats it (Genome.cpp, copyGenomeWithEntropy; law 3's rules).
-enum class CopyRule { Exact, Scale, Signed, Angle, Level, Drive, Structural, BitFlip };
+enum class CopyRule { Exact, Scale, Signed, Angle, Level, Drive, Structural };
 
 const char* geneKindName(GeneKind kind);
 const char* copyRuleName(CopyRule rule);
@@ -41,11 +52,14 @@ struct GeneEntry {
   GeneKind kind = GeneKind::Float;
   CopyRule rule = CopyRule::Exact;
   float* value = nullptr;  // Float genes: the value in the genome the catalog walked
-  std::uint8_t* level = nullptr;  // a valve level (D116): searched as a number, applied rounded
-  // D165: a 6-bit register the search's bit-flip operator moves (a template's pattern or care
-  // mask: kind Bits). A sense threshold is a level (a Float gene with `level`), searched by the
-  // numeric operator only (Paul 2026-12-02: no bit flips on a threshold).
-  std::uint8_t* bits = nullptr;
+  // An integer level gene: searched as a number on [lo, hi] within 0..levelMax, applied rounded.
+  // A valve level (D116), a sense threshold, and since D202 step 5 a template's expected or care
+  // level of one sense (0..63) and an axon's width of one sense (0..kSignalWordBits).
+  std::uint8_t* level = nullptr;
+  std::uint8_t levelMax = kSignalLevelMax;  // the gene's guard (the file's range must lie in it)
+  // D202 step 5: a layout width's axon layout (`level` points at one of its widths), so the
+  // total can be held at <= kSignalWordBits after the values are applied (repairSignalLayouts).
+  SignalLayout* layout = nullptr;
   // A real-stored gene the world reads as an integer (D190: the value argument of a SET or ADD on
   // an integer gene, a drive or a threshold): searched as a number, applied rounded.
   bool integer = false;
@@ -82,7 +96,9 @@ struct WorldConstantEntry {
 // `stage` 3: the bud-off fixture is off (D182).
 std::vector<WorldConstantEntry> stage1WorldConstants(float entropyRate, int stage = 1);
 
-// The draft gene list as JSON ("evolab.search-genes/1").
+// The draft gene list as JSON (kGeneListFormat). D202 step 5 bumped the format to /2: a /1 list
+// (6-bit pattern and care entries, no axon layouts) is refused by the loader, never read in part.
+inline constexpr const char* kGeneListFormat = "evolab.search-genes/2";
 std::string geneListToJson(const std::vector<GeneEntry>& genes, const std::string& seedGenomePath,
                            const std::string& note, float entropyRate, int stage = 1);
 
@@ -96,10 +112,6 @@ struct SearchGene {
 };
 struct SearchSpace {
   std::vector<SearchGene> genes;
-  // D165: the searchable bit genes (template patterns and care masks), by their exact paths. The
-  // search never changes a genome's architecture (Paul 2026-12-02), so every individual has the
-  // seed's templates and these paths are the seed's.
-  std::set<std::string> bitPaths;
   // Entries the file marks searchable that are structural (a template count): never searched (the
   // search keeps the seed's architecture; structure is evolution's, in the world). Listed so the
   // caller can say the file is stale (a gene list written before 2026-12-02's ruling).
@@ -109,38 +121,45 @@ struct SearchSpace {
   std::vector<std::string> missingFromFile;  // catalog paths the file does not list
 };
 
-// Read a gene list against a seed genome: every entry's path must be one of the seed's catalog
-// paths, and every searchable entry a Float gene with a finite range lo <= hi that holds the
-// seed's value, or a bit gene. False (and `error`) otherwise. A structural entry marked
-// searchable is not searched (structuralIgnored).
+// Read a gene list (format kGeneListFormat) against a seed genome: every entry's path must be one
+// of the seed's catalog paths, and every searchable entry a Float gene with a finite range
+// lo <= hi that holds the seed's value (a level gene's range inside 0..levelMax). False (and
+// `error`) otherwise: another format (a /1 list written before D202 step 5) is refused whole. A
+// structural entry marked searchable is not searched (structuralIgnored).
 bool loadSearchSpace(const std::string& path, const Genome& seed, SearchSpace& out,
                      std::string* error = nullptr);
 bool searchSpaceFromJson(const std::string& text, const Genome& seed, SearchSpace& out,
                          std::string* error = nullptr);
 
 // The seed genome with the searchable genes set to `values` (one per SearchSpace gene, clamped
-// to their ranges). False if the genome no longer has one of the paths.
+// to their ranges; then repairSignalLayouts against the seed). False if the genome no longer has
+// one of the paths.
 bool applyGenes(const Genome& seed, const SearchSpace& space, const std::vector<float>& values,
                 Genome& out, std::string* error = nullptr);
 // The values of the searchable genes in `genome` (it has the seed's architecture: a path it does
 // not have throws std::invalid_argument; no value is filled in from the seed).
 std::vector<float> readGenes(const Genome& genome, const SearchSpace& space);
 
-// D165: set the searchable genes onto `genome` itself (its own bit genes kept), clamped to their
-// ranges, rounded on levels; then held to 6 decimals. The genome has the seed's architecture, so
-// every path is there: false (and `error`) if one is not.
+// Set the searchable genes onto `genome` itself, clamped to their ranges, rounded on levels; then
+// repairSignalLayouts against the genome as it was; then held to 6 decimals. The genome has the
+// seed's architecture, so every path is there: false (and `error`) if one is not.
 bool applyGenesOnto(Genome& genome, const SearchSpace& space, const std::vector<float>& values,
                     std::string* error = nullptr);
-// The search's bitwise operator on one genome (search method, not the world's copy): every bit of
-// every searchable bit gene (pattern, care mask) flips with probability `rate`. Draws on `rng` in
-// catalog order. Never changes the architecture (Paul 2026-12-02: no template duplication,
-// deletion, insertion or copy in the search; those are applyRegisterStructuralErrors's, in the
-// world's inheritance only). Returns the number of registers that changed.
-int mutateBits(Genome& genome, const SearchSpace& space, float rate, Rng& rng);
+
+// D202 step 5: the search's repair of an axon layout whose widths, as set by crossover and
+// mutation, total more than kSignalWordBits (32). The rule (deterministic, general, no constant):
+// against the layout the values were set onto (`before`, which is valid), take one bit off each
+// sense whose width rose above its width in `before`, in sense order (fill, taste, touch, acting,
+// solid, light), and repeat those passes until the total fits. A sense that did not rise is never
+// lowered, and no sense goes below its width in `before`, so the passes always end (at worst at
+// `before`'s own widths, whose total fits). A layout within 32 is left as it is. Returns the number
+// of bits taken off, or -1 if it cannot fit (only when `before` is itself over 32, which a loaded
+// genome never is: GenomeIO refuses such a layout).
+int repairSignalLayout(SignalLayout& layout, const SignalLayout& before);
 
 // A genome's architecture as text: every catalog path (so every cell, socket, template, input
 // slot, drive and axon, in order) and the value of every entry that is not a searched value (not
-// a Float or Bits gene): locus ids, socket types, template counts, slot sizes, axon ends and
+// a Float gene): locus ids, socket types, template counts, slot sizes, axon ends and
 // sockets, bone muscles, the hand, the build order, the morphology; and the whole build program
 // (D178), every field of every instruction except the value argument of a SET or ADD (D190: a
 // searchable value). Two genomes have the same architecture iff their texts are equal.

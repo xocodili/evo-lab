@@ -71,9 +71,11 @@ int freeHubSocket(const Organism& organism, std::uint32_t hubId, std::uint8_t fi
 // The placenta's build cost: one build step (a cell, a bone and the cord axon), held as
 // structural mass (D55): the flat step cost in the placenta; the cord axon and its bone, each
 // priced by the cord's length (D143, 2026-11-30: stem::lengthBuildCost, each about 14% of a
-// cell's build at the nominal 1.26), in the cord axon.
-float cordBuildCost(float cordLength) {
-  return 2.0f * stem::lengthBuildCost(cordLength);
+// cell's build at the nominal 1.26), in the cord axon. D202 (bore): the cord axon's part times its
+// capacity / kSignalBits (its genes' layout; exactly today's at the seed layout), its bone's not.
+float cordBuildCost(float cordLength, const SignalLayout& cordLayout) {
+  const float length = stem::lengthBuildCost(cordLength);
+  return length * axonBoreShare(cordLayout) + length;
 }
 // The cord's length in a factory's genes (nominal if never set).
 float factoryCordLength(const FruitingGenes& factory) {
@@ -130,7 +132,8 @@ float placentaCapacityCost(const FruitingGenes& factory, float entropyRate) {
 // cost, the cord (by its length) and its capacities (D128).
 std::uint32_t placentaBuildCeiling(const FruitingGenes& factory, float entropyRate) {
   return kParthenogenesisStepBasalCost +
-         static_cast<std::uint32_t>(std::ceil(cordBuildCost(factoryCordLength(factory)))) +
+         static_cast<std::uint32_t>(
+             std::ceil(cordBuildCost(factoryCordLength(factory), factory.cord.axon.layout))) +
          static_cast<std::uint32_t>(std::ceil(placentaCapacityCost(factory, entropyRate)));
 }
 // The cord's and the placenta's capacities' structural mass in whole bytes: each cost by
@@ -147,7 +150,8 @@ PlacentaMass drawPlacentaMass(const FruitingGenes& factory, const Rng& rng, std:
                               std::uint8_t socket, float entropyRate) {
   Rng costRng = rng.fork((static_cast<std::uint64_t>(cellId) << 8) | socket);
   PlacentaMass mass;
-  mass.cord = costRng.roundStochastic(cordBuildCost(factoryCordLength(factory)));
+  mass.cord = costRng.roundStochastic(
+      cordBuildCost(factoryCordLength(factory), factory.cord.axon.layout));
   const float capacities = placentaCapacityCost(factory, entropyRate);
   mass.capacities = capacities > 0.0f ? costRng.roundStochastic(capacities) : 0u;
   return mass;

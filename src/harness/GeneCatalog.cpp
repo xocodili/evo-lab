@@ -29,7 +29,6 @@ const char* geneKindName(GeneKind kind) {
     case GeneKind::Index: return "index";
     case GeneKind::Enum: return "enum";
     case GeneKind::Structure: return "structure";
-    case GeneKind::Bits: return "bits";
   }
   return "?";
 }
@@ -43,7 +42,6 @@ const char* copyRuleName(CopyRule rule) {
     case CopyRule::Level: return "level";
     case CopyRule::Drive: return "drive";
     case CopyRule::Structural: return "structural";
-    case CopyRule::BitFlip: return "bitflip";
   }
   return "?";
 }
@@ -56,6 +54,9 @@ constexpr float kPi = 3.14159265358979323846f;
 // The draft range rule (GeneCatalog.hpp): search method, not world physics.
 constexpr float kScaleSpan = 4.0f;   // multiplicative genes: [seed / 4, seed x 4]
 constexpr float kSignedSpan = 1.0f;  // additive genes with no guard: [seed - 1, seed + 1]
+
+// The senses by name, in SenseBit order (paths only).
+const char* const kSenseName[kSignalBits] = {"fill", "taste", "touch", "acting", "solid", "light"};
 
 // Reasons (one line each).
 const char* const kWhyBudding =
@@ -134,18 +135,23 @@ struct Walker {
     return out.back();
   }
 
-  // A valve level (D116): an integer 0..kSignalLevelMax, searched as a number on that range and
-  // written back rounded to the nearest level.
-  void level(const std::string& path, std::uint8_t& v, const std::string& fixedReason,
-             const std::string& searchReason, CopyRule rule = CopyRule::Drive) {
+  // A valve level (D116): an integer 0..`max` (kSignalLevelMax unless given), searched as a
+  // number on that range and written back rounded to the nearest level.
+  GeneEntry& level(const std::string& path, std::uint8_t& v, const std::string& fixedReason,
+                   const std::string& searchReason, CopyRule rule = CopyRule::Drive,
+                   std::uint8_t max = kSignalLevelMax) {
     GeneEntry& e = add(path, GeneKind::Float, rule, std::to_string(v),
                        fixedReason.empty(), fixedReason.empty() ? searchReason : fixedReason);
     e.level = &v;
+    e.levelMax = max;
     e.lo = 0.0f;
-    e.hi = static_cast<float>(kSignalLevelMax);
+    e.hi = static_cast<float>(max);
     if (!e.searchable) {
       e.lo = e.hi = static_cast<float>(v);
     }
+    e.lo = std::min(e.lo, static_cast<float>(v));
+    e.hi = std::max(e.hi, static_cast<float>(v));
+    return e;
   }
 
   // A float gene with its rule and copy guard; `fixedReason` empty = searchable.
@@ -196,7 +202,6 @@ struct Walker {
         break;
       case CopyRule::Exact:
       case CopyRule::Structural:
-      case CopyRule::BitFlip:
         e.lo = e.hi = v;
         break;
     }
@@ -206,31 +211,34 @@ struct Walker {
 
   void walk(const std::string& p, RegisterTemplate& t, const CellContext& cell,
             const SocketTypes& types, const std::string& cellFixed) {
-    auto& [pattern, care, drive, emission] = t;
+    auto& [pattern, care, drive, emission] = t;  // pattern: the expected levels (D202)
     const std::size_t sockets = drive.size();
     add(p + ".slots", GeneKind::Structure, CopyRule::Structural,
         std::to_string(pattern.size()) + " input slots, " + std::to_string(sockets) + " drives",
         false, "sized by the cell's socket count (D92, structural)");
-    // D165: the pattern and care mask of each input slot, 6-bit registers moved by the search's
-    // bit-flip operator (not the numeric ones).
+    // D202 step 5: per input slot and per sense, the expected level and the care level, integer
+    // registers like a valve (D116), one entry per sense, searched by the numeric operators and
+    // applied rounded (the world's copy moves them +-1, jitterLevel). Expected on 0..63, care on
+    // 0..kCareLevelMax (the one place care's range is set, Genome.hpp). An inert slot (no plan
+    // axon ends in its socket) stays fixed, sense by sense, as D165's slot entries did.
     for (const bool isCare : {false, true}) {
-      SocketLevels& bitsOf = isCare ? care : pattern;
-      for (std::size_t k = 0; k < bitsOf.size(); ++k) {
+      SlotSenseLevels& levelsOf = isCare ? care : pattern;
+      for (std::size_t k = 0; k < levelsOf.size(); ++k) {
         const std::string slot = k == 0 ? "own" : "s" + std::to_string(k - 1);
         std::string fixed = cellFixed;
         if (fixed.empty() && k > 0 && cell.inbound.count(k - 1) == 0) {
           fixed = "inert: no plan axon ends in this socket, so nothing is received there and the "
                   "slot is left out of the match";
         }
-        GeneEntry& e = add(p + (isCare ? ".care[" : ".pattern[") + slot + "]", GeneKind::Bits,
-                           CopyRule::BitFlip, std::to_string(bitsOf[k]), fixed.empty(),
-                           fixed.empty()
-                               ? (isCare ? "the bits of this input the template cares about "
-                                           "(D165; bit flips)"
-                                         : "the bits the template expects on this input (D165; "
-                                           "bit flips)")
-                               : fixed);
-        e.bits = &bitsOf[k];
+        for (std::size_t s = 0; s < kSignalBits; ++s) {
+          level(p + (isCare ? ".care[" : ".expected[") + slot + "]." + kSenseName[s],
+                levelsOf[k][s], fixed,
+                isCare ? std::string("the weight (0..63, c = level / 63) the template gives this "
+                                     "sense of this input in its match (D202)")
+                       : std::string("the level (0..63, e = level / 63) the template expects of "
+                                     "this sense on this input (D202)"),
+                CopyRule::Drive, isCare ? kCareLevelMax : kSignalLevelMax);
+        }
       }
     }
     for (std::size_t s = 0; s < sockets; ++s) {
@@ -319,8 +327,6 @@ struct Walker {
         !cellFixed.empty() ? cellFixed
         : cone             ? ""
                            : "inert on this cell (only the perceptor has a cone and a light meter)";
-    static const char* const kSense[kSignalBits] = {"fill", "taste", "touch",
-                                                    "acting", "solid", "light"};
     for (std::size_t b = 0; b < kSignalBits; ++b) {
       if (b == static_cast<std::size_t>(SenseBit::Touch)) {
         continue;  // touch is yes or no: no threshold (2026-12-02)
@@ -328,8 +334,8 @@ struct Walker {
       const bool meter = b == static_cast<std::size_t>(SenseBit::Solid) ||
                          b == static_cast<std::size_t>(SenseBit::Light);
       std::uint8_t& threshold = thresholds[senseThresholdSlot(b)];
-      level(p + ".senseThreshold[" + kSense[b] + "]", threshold, meter ? meterFixed : cellFixed,
-            std::string("the level its ") + kSense[b] +
+      level(p + ".senseThreshold[" + kSenseName[b] + "]", threshold,
+            meter ? meterFixed : cellFixed, std::string("the level its ") + kSenseName[b] +
                 " reading must reach to set that bit of its signal (D165)",
             CopyRule::Level);
     }
@@ -367,7 +373,7 @@ struct Walker {
   // searched (stage 3: bone geometry, as a plan axon's).
   void walk(const std::string& p, AxonGenes& a, bool planAxon) {
     auto& [src, dst, believe, believeRate, ruleA, ruleB, ruleC, ruleD, feed, feedRate, grace,
-           boneLength, boneMuscle, srcSocket, dstSocket] = a;
+           boneLength, boneMuscle, srcSocket, dstSocket, layout] = a;
     const std::string fixed = planAxon || budding() ? "" : kWhyBudding;
     const char* const boneFixed = planAxon || budding() ? kWhyBone : kWhyBudding;
     add(p + ".srcLocusId", GeneKind::Index, CopyRule::Exact, std::to_string(src), false,
@@ -398,6 +404,20 @@ struct Walker {
         kWhyStructure);
     add(p + ".dstSocket", GeneKind::Index, CopyRule::Exact, std::to_string(dstSocket), false,
         kWhyStructure);
+    // D202 step 5: the axon's signal layout, one width per sense (0..kSignalWordBits; width 0: the
+    // axon does not carry that sense), searched by the numeric operators and applied rounded (the
+    // world's copy moves a width +-1, reflecting at 0 and at the total 32). Searchable by the rule
+    // that decides the axon's other values: a plan axon in every stage, the cord's and the feed
+    // axon only where budding is expressed (stage 3). The total is held at <= 32 after crossover
+    // and mutation by repairSignalLayout.
+    for (std::size_t s = 0; s < kSignalBits; ++s) {
+      GeneEntry& e = level(p + ".layout[" + kSenseName[s] + "]", layout[s], fixed,
+                           std::string("the axon's width in bits for its ") + kSenseName[s] +
+                               " field (D202): 2^w levels; its bore (total bits, <= 32) sets its "
+                               "build cost and rent",
+                           CopyRule::Drive, static_cast<std::uint8_t>(kSignalWordBits));
+      e.layout = &layout;
+    }
   }
 
   void walk(OrganismGenes& o) {
@@ -475,11 +495,9 @@ struct Walker {
         target = "drive[t" + std::to_string(in.gene.index) + "," + at(in.gene.offset) + "]";
         break;
       case build::GeneKind::Threshold: {
-        static const char* const kSense[kSignalBits] = {"fill", "taste", "touch",
-                                                        "acting", "solid", "light"};
         target = "threshold[" +
                  (in.gene.index >= 0 && in.gene.index < static_cast<int>(kSignalBits)
-                      ? std::string(kSense[in.gene.index])
+                      ? std::string(kSenseName[in.gene.index])
                       : std::to_string(in.gene.index)) +
                  "]";
         break;
@@ -666,7 +684,7 @@ std::string geneListToJson(const std::vector<GeneEntry>& genes, const std::strin
   for (const GeneEntry& g : genes) {
     searchable += g.searchable ? 1 : 0;
   }
-  out << "{\n  \"format\": \"evolab.search-genes/1\",\n";
+  out << "{\n  \"format\": \"" << kGeneListFormat << "\",\n";
   out << "  \"note\": " << json::quote(note) << ",\n";
   out << "  \"seedGenome\": " << json::quote(seedGenomePath) << ",\n";
   out << "  \"rangeRule\": "
@@ -718,8 +736,15 @@ bool searchSpaceFromJson(const std::string& text, const Genome& seed, SearchSpac
     return fail("gene list: " + parseError);
   }
   const json::Value* format = root.find("format");
-  if (format == nullptr || format->text != "evolab.search-genes/1") {
-    return fail("gene list: format is not evolab.search-genes/1");
+  if (format != nullptr && format->text == "evolab.search-genes/1") {
+    // D202 step 5: a /1 list holds each template slot's pattern and care as one 6-bit entry and no
+    // axon layout. Read in part it would drop genes silently, so it is refused whole.
+    return fail("gene list: format evolab.search-genes/1 was written before D202 step 5 (6-bit "
+                "pattern and care entries, no axon layouts); regenerate it from its seed genome "
+                "(evo-lab-search --write-gene-list) and carry its hand-set ranges over");
+  }
+  if (format == nullptr || format->text != kGeneListFormat) {
+    return fail(std::string("gene list: format is not ") + kGeneListFormat);
   }
   const json::Value* genes = root.find("genes");
   if (genes == nullptr || genes->type != json::Value::Type::Array) {
@@ -759,15 +784,7 @@ bool searchSpaceFromJson(const std::string& text, const Genome& seed, SearchSpac
       continue;
     }
     const GeneEntry& entry = *it->second;
-    // D165: a pattern or care mask joins the bit-flip operator (a sense threshold is a level: the
-    // numeric operator only). A structural entry is never searched (Paul 2026-12-02): recorded.
-    if (entry.kind == GeneKind::Bits) {
-      if (entry.bits == nullptr) {
-        return fail("gene list: " + path->text + " is a bit gene without a register");
-      }
-      space.bitPaths.insert(path->text);
-      continue;
-    }
+    // A structural entry is never searched (Paul 2026-12-02): recorded.
     if (entry.kind == GeneKind::Structure) {
       space.structuralIgnored.push_back(path->text);
       continue;
@@ -788,6 +805,12 @@ bool searchSpaceFromJson(const std::string& text, const Genome& seed, SearchSpac
     sg.hi = static_cast<float>(range->items[1].number);
     if (!std::isfinite(sg.lo) || !std::isfinite(sg.hi) || sg.lo > sg.hi) {
       return fail("gene list: " + path->text + " has a bad range");
+    }
+    // A level gene's range lies in its guard (0..levelMax: 63 for a level, 32 for a layout width).
+    if (entry.level != nullptr &&
+        (sg.lo < 0.0f || sg.hi > static_cast<float>(entry.levelMax))) {
+      return fail("gene list: " + path->text + " has a range outside its levels 0.." +
+                  std::to_string(entry.levelMax));
     }
     const json::Value* fileSeed = g.find("seed");
     if (fileSeed == nullptr || fileSeed->type != json::Value::Type::Number ||
@@ -822,45 +845,13 @@ bool loadSearchSpace(const std::string& path, const Genome& seed, SearchSpace& o
   return searchSpaceFromJson(text.str(), seed, out, error);
 }
 
-bool applyGenes(const Genome& seed, const SearchSpace& space, const std::vector<float>& values,
-                Genome& out, std::string* error) {
-  if (values.size() != space.genes.size()) {
-    if (error != nullptr) {
-      *error = "gene vector size differs from the search space";
-    }
-    return false;
-  }
-  out = seed;
-  const std::vector<GeneEntry> catalog = catalogGenes(out);
-  std::map<std::string, const GeneEntry*> byPath;
-  for (const GeneEntry& g : catalog) {
-    if (g.value != nullptr || g.level != nullptr) {
-      byPath[g.path] = &g;
-    }
-  }
-  for (std::size_t i = 0; i < values.size(); ++i) {
-    const auto it = byPath.find(space.genes[i].path);
-    if (it == byPath.end()) {
-      if (error != nullptr) {
-        *error = "the genome has no gene " + space.genes[i].path;
-      }
-      return false;
-    }
-    const float v = std::clamp(values[i], space.genes[i].lo, space.genes[i].hi);
-    if (it->second->value != nullptr) {
-      // D190: a SET or ADD value on an integer gene is applied rounded (as the machine reads it).
-      *it->second->value = it->second->integer ? std::round(v) : v;
-    } else {
-      *it->second->level = static_cast<std::uint8_t>(std::clamp(
-          std::lround(v), 0L, static_cast<long>(kSignalLevelMax)));
-    }
-  }
-  holdGeneDecimals(out);  // D121: a searched genome is held to 6 decimals like any other
-  return true;
-}
+namespace {
 
-bool applyGenesOnto(Genome& genome, const SearchSpace& space, const std::vector<float>& values,
-                    std::string* error) {
+// Set `values` onto the catalog genes of `genome` (clamped to the space's ranges; levels and
+// integer genes rounded), then hold every axon layout the values touched at <= kSignalWordBits
+// against its widths before (repairSignalLayout), then hold the genome to 6 decimals (D121).
+bool setGenes(Genome& genome, const SearchSpace& space, const std::vector<float>& values,
+              const char* missingWhy, std::string* error) {
   if (values.size() != space.genes.size()) {
     if (error != nullptr) {
       *error = "gene vector size differs from the search space";
@@ -874,12 +865,19 @@ bool applyGenesOnto(Genome& genome, const SearchSpace& space, const std::vector<
       byPath[g.path] = &g;
     }
   }
+  // D202 step 5: each axon layout as it was before the values are set (the repair's reference).
+  std::map<SignalLayout*, SignalLayout> layoutsBefore;
+  for (const SearchGene& sg : space.genes) {
+    const auto it = byPath.find(sg.path);
+    if (it != byPath.end() && it->second->layout != nullptr) {
+      layoutsBefore.emplace(it->second->layout, *it->second->layout);
+    }
+  }
   for (std::size_t i = 0; i < values.size(); ++i) {
     const auto it = byPath.find(space.genes[i].path);
     if (it == byPath.end()) {
       if (error != nullptr) {
-        *error = "the genome has no gene " + space.genes[i].path +
-                 " (its architecture is not the seed's)";
+        *error = "the genome has no gene " + space.genes[i].path + missingWhy;
       }
       return false;
     }
@@ -889,26 +887,50 @@ bool applyGenesOnto(Genome& genome, const SearchSpace& space, const std::vector<
       *it->second->value = it->second->integer ? std::round(v) : v;
     } else {
       *it->second->level = static_cast<std::uint8_t>(
-          std::clamp(std::lround(v), 0L, static_cast<long>(kSignalLevelMax)));
+          std::clamp(std::lround(v), 0L, static_cast<long>(it->second->levelMax)));
     }
   }
-  holdGeneDecimals(genome);  // D121
+  for (auto& [layout, before] : layoutsBefore) {
+    if (repairSignalLayout(*layout, before) < 0) {
+      if (error != nullptr) {
+        *error = "an axon layout totals more than 32 bits and its genome's own layout did too";
+      }
+      return false;
+    }
+  }
+  holdGeneDecimals(genome);  // D121: a searched genome is held to 6 decimals like any other
   return true;
 }
 
-int mutateBits(Genome& genome, const SearchSpace& space, float rate, Rng& rng) {
-  if (rate <= 0.0f) {
-    return 0;
-  }
-  int changed = 0;
-  for (const GeneEntry& g : catalogGenes(genome)) {
-    if (g.kind == GeneKind::Bits && g.bits != nullptr && space.bitPaths.count(g.path) != 0) {
-      const std::uint8_t before = *g.bits;
-      *g.bits = flipBits(*g.bits, rate, rng);
-      changed += *g.bits != before ? 1 : 0;
+}  // namespace
+
+bool applyGenes(const Genome& seed, const SearchSpace& space, const std::vector<float>& values,
+                Genome& out, std::string* error) {
+  out = seed;
+  return setGenes(out, space, values, "", error);
+}
+
+bool applyGenesOnto(Genome& genome, const SearchSpace& space, const std::vector<float>& values,
+                    std::string* error) {
+  return setGenes(genome, space, values, " (its architecture is not the seed's)", error);
+}
+
+int repairSignalLayout(SignalLayout& layout, const SignalLayout& before) {
+  int taken = 0;
+  while (signalLayoutBits(layout) > kSignalWordBits) {
+    bool lowered = false;
+    for (std::size_t s = 0; s < kSignalBits && signalLayoutBits(layout) > kSignalWordBits; ++s) {
+      if (layout[s] > before[s]) {
+        --layout[s];
+        ++taken;
+        lowered = true;
+      }
+    }
+    if (!lowered) {
+      return -1;  // nothing rose and it is still over: `before` itself does not fit
     }
   }
-  return changed;
+  return taken;
 }
 
 std::string architectureText(const Genome& genome) {
@@ -916,7 +938,7 @@ std::string architectureText(const Genome& genome) {
   std::string out;
   for (const GeneEntry& g : catalogGenes(copy)) {
     out += g.path;
-    if (g.kind != GeneKind::Float && g.kind != GeneKind::Bits) {
+    if (g.kind != GeneKind::Float) {
       out += " = " + g.seedText;
     }
     out += '\n';

@@ -56,10 +56,10 @@ private:
 inline void hashRegister(StateHasher& h, const EnergyRegister& reg) {
   h.value(reg.templates.size());
   for (const RegisterTemplate& t : reg.templates) {
-    for (std::uint8_t b : t.pattern) {  // D165: the bit patterns and care masks
+    for (const evolab::SenseLevels& b : t.expected) {  // D202: the expected and care levels
       h.value(b);
     }
-    for (std::uint8_t b : t.care) {
+    for (const evolab::SenseLevels& b : t.care) {
       h.value(b);
     }
     for (std::uint8_t d : t.drive) {
@@ -97,11 +97,11 @@ inline void hashNode(StateHasher& h, const SkeletonNode& n) {
   h.f(n.perceptIntensity);
   h.f(n.actuatorResistance);
   h.f(n.energyMean);
-  h.f(n.selfWeight);  // D148: the gene (the recent means of its own bits: selfBitMean below)
+  h.f(n.selfWeight);  // D148: the gene (the recent means of its own bits: selfSenseMean below)
   for (std::uint8_t t : n.senseThresholds) {  // D165: the sense thresholds, the bit means
     h.value(t);
   }
-  for (float m : n.selfBitMean) {
+  for (float m : n.selfSenseMean) {
     h.f(m);
   }
   h.f(n.touchReading);
@@ -111,7 +111,10 @@ inline void hashNode(StateHasher& h, const SkeletonNode& n) {
   h.value(n.tankBytes);  // the storage tank (D157): grown and rented down tick by tick
   h.value(n.debtBytes);
   h.value(n.basalArrearsTicks);
-  h.value(n.lastEmittedByte);
+  for (std::size_t s = 0; s < n.lastEmitted.width.size(); ++s) {  // D202: the own signal
+    h.value(n.lastEmitted.width[s]);
+    h.value(n.lastEmitted.code[s]);
+  }
   h.value(n.lastTemplate);
   h.f(n.lastMatch);
   h.value(n.levelBitsFlipped);
@@ -154,16 +157,19 @@ inline void hashAxon(StateHasher& h, const NeuralAxon& a) {
   h.f(a.feedWeight);
   h.f(a.eligibility);
   h.f(a.preMean);
-  for (std::size_t b = 0; b < a.bitWeight.size(); ++b) {  // D165: per-bit learned state
-    h.f(a.bitWeight[b]);
-    h.f(a.bitEligibility[b]);
-    h.f(a.bitMean[b]);
+  for (std::size_t b = 0; b < a.senseWeight.size(); ++b) {  // D165: per-bit learned state
+    h.f(a.senseWeight[b]);
+    h.f(a.senseEligibility[b]);
+    h.f(a.senseMean[b]);
   }
   h.value(a.lastCarriedBytes);
   h.value(a.lastDeliveredBytes);
   h.value(a.lastBandwidthBytes);
   h.f(a.lastDrive);
-  h.value(a.lastSentByte);
+  h.value(a.lastSentWord);
+  for (std::uint8_t w : a.layout) {  // D202: the layout gene
+    h.value(w);
+  }
   h.value(a.upkeepDebtBytes);
   h.f(a.upkeepGraceGene);
 }

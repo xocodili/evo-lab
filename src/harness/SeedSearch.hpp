@@ -61,12 +61,14 @@ bool runSeedSearch(const Genome& seed, const SearchSpace& space, const SearchOpt
 
 // The search's variation of one individual (Paul 2026-12-02: the search tunes values only, never
 // architecture): `out` = `parent` (an individual of the search, so the seed's architecture) with
-// `genes` (NSGA-II's crossover and mutation of the float genes) set onto it, then the bit flips of
-// the patterns and care masks at `bitRate` (mutateBits); `genes` is read back as applied. No
-// structural operator. The child's architecture is then checked against `seedArchitecture`
-// (architectureText of the seed): asserted in a debug build; false (and `error`) in any build.
+// `genes` (NSGA-II's crossover and mutation of the searched genes) set onto it (applyGenesOnto:
+// levels rounded, D202 step 5's axon layouts repaired to <= 32 bits against the parent's);
+// `genes` is read back as applied. No structural operator and, since D202 step 5, no bit-flip
+// operator (the expected and care levels are numeric genes). The child's architecture is then
+// checked against `seedArchitecture` (architectureText of the seed): asserted in a debug build;
+// false (and `error`) in any build.
 bool varyIndividual(const Genome& parent, const SearchSpace& space, std::vector<float>& genes,
-                    float bitRate, Rng& rng, const std::string& seedArchitecture, Genome& out,
+                    const std::string& seedArchitecture, Genome& out,
                     std::string* error = nullptr);
 
 // Evaluate a batch of genomes on `threads` threads (results in input order; every room of every

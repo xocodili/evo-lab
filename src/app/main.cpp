@@ -21,6 +21,9 @@ int main(int argc, char** argv) {
     if (!args.saveGen0GenomePath.empty()) {
       return evolab::writeGen0Genome(args);
     }
+    if (!args.reorderBuildIn.empty()) {
+      return evolab::reorderBuild(args);
+    }
     if (!args.convertGenomeIn.empty()) {
       return evolab::convertGenome(args);
     }

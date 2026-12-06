@@ -2,8 +2,8 @@
 //
 // When a live cell of one camper touches the open end of a dying camper's dangling axon, the
 // donor cell holding that axon's live end moves, whole, onto the toucher: it keeps its store and
-// genes, the stub becomes the axon joining it to the touching cell, the toucher pays the
-// insertion, and the move pays the world entropy rate as heat. Brush a dying computer and you
+// genes, the stub becomes the axon joining it to the touching cell, the arriving cell pays the
+// insertion (D145 amended by Paul 2026-12-06; the toucher paid until then), and the move pays the world entropy rate as heat. Brush a dying computer and you
 // carry two computers. Gates are physics: the graft happens at the dock rate, energy is
 // conserved up to booked heat, and every cell's ledger balances.
 
@@ -267,14 +267,19 @@ TEST_CASE("HGT graft: brushing a dying computer grafts it, with its store",
   CHECK(recipientAfter.skeletonLinks().size() == recipientLinks + 1);
   CHECK(recipientAfter.neuralAxons.size() == recipientAxons + 1);
 
-  // The grafted cell is the ghost's hub: its store came with it, less the entropy of the move.
+  // The grafted cell is the ghost's hub: its store came with it, less the insertion it paid to
+  // dock (D145 amended, Paul 2026-12-06: the arriving cell pays; until then the touched cell
+  // did) and then the entropy of the move on what it still held.
   const evolab::SkeletonNode& grafted = recipientAfter.nodes.back();
   CHECK(grafted.neuron == NeuronType::Computer);
   CHECK(grafted.alive);
-  const double expected =
-      static_cast<double>(ghostHubStore) * (1.0 - evolab::conversionLossRate(evolab::kEntropyRate));
-  CHECK(std::abs(static_cast<double>(grafted.store.size()) - expected) <= 1.0);
   CHECK(grafted.ledgerGraftIn == ghostHubStore);
+  const std::uint64_t insertionPaid = grafted.ledgerBuiltOut;  // its only build: the insertion
+  CHECK(insertionPaid > 0);
+  CHECK(insertionPaid <= ghostHubStore);
+  const double expected = static_cast<double>(ghostHubStore - insertionPaid) *
+                          (1.0 - evolab::conversionLossRate(evolab::kEntropyRate));
+  CHECK(std::abs(static_cast<double>(grafted.store.size()) - expected) <= 1.0);
 
   // It is joined by an axon (the old stub) and a bone to the cell that touched it.
   bool joined = false;
@@ -319,8 +324,9 @@ TEST_CASE("HGT graft: brushing a dying computer grafts it, with its store",
   // The insertion is held as the joining axon's structural mass (D55; it was heat), priced by
   // the joining bone's length (D143, 2026-11-30: the bone price, stem::lengthBuildCost; was
   // kHgtInsertionCostBytes x length / 1.26), whole bytes by stochastic rounding, and the move's
-  // entropy is heat. D145: the touched cell pays it up front from its store, into the bone; what
-  // it cannot pay is its debt.
+  // entropy is heat. D145 (amended 2026-12-06): the grafted cell, which brought the stub, pays it
+  // up front from its store, into the bone; what it cannot pay is its debt. The recipient's own
+  // cells pay nothing.
   const auto totalDebt = [](const evolab::Organism& o) {
     std::uint64_t d = 0;
     for (const evolab::SkeletonNode& n : o.nodes) {
@@ -336,6 +342,7 @@ TEST_CASE("HGT graft: brushing a dying computer grafts it, with its store",
       const float cost = evolab::stem::lengthBuildCost(evolab::stem::axonBoneLength(axon));
       CHECK(static_cast<float>(axon.structuralMass + owed) >= std::floor(cost));
       CHECK(static_cast<float>(axon.structuralMass + owed) <= std::ceil(cost));
+      CHECK(axon.structuralMass == insertionPaid);  // the stub held none: all of it the insertion
       // The recipient gains the grafted cell's structure and the joining bone's. (Until
       // 2026-12-02 this was the whole population's structure change; the donor's dead cells now
       // hold their small tanks' structure, rounded up, and release it at the donor's death.)
@@ -628,6 +635,17 @@ TEST_CASE("HGT graft: an internal re-dock can create a twin, which carries energ
   }
   evolab::SkeletonNode* mouth = docked.findNode(M);
   evolab::stem::spendFromCell(docked, *mouth, static_cast<std::uint32_t>(mouth->store.size()));
+  // D145 amended (Paul 2026-12-06): P, the live end that brought both open axons, paid both
+  // insertions (two long bones: the cells sit far apart), which emptied it. Give it store again
+  // for the wires (booked as a birth credit and an endowment, so the ledgers balance), as the
+  // graft test above does for its sender. (Until 2026-12-06 M, the cell docked into, paid.)
+  {
+    evolab::SkeletonNode& sender = *docked.findNode(P);
+    CHECK(sender.store.empty());
+    sender.store.insert(sender.store.end(), 200, evolab::kNeuronConfidenceNeutral);
+    sender.ledgerBirthIn += 200;
+    docked.ledgerEndowment += 200;
+  }
   REQUIRE(docked.findNode(P)->store.size() > 0);
   evolab::Rng rng(7);
   evolab::stem::push(docked, 1, evolab::kEntropyRate, rng);

@@ -7,6 +7,7 @@
 #include "engine/core/kinematics/Math.hpp"
 #include "engine/core/kinematics/NodeMediumDrag.hpp"
 
+#include "sim/AxonBones.hpp"
 #include "sim/BarrenWorld.hpp"
 #include "sim/CampTopology.hpp"
 #include "sim/OrganismKinematicBirth.hpp"
@@ -90,8 +91,13 @@ TEST_CASE("camp birth layout expands the gen-0 kite from mouth anchor", "[engine
   REQUIRE(std::atan2(mouth->worldX - actuator->worldX, mouth->worldZ - actuator->worldZ) ==
           Catch::Approx(0.25f).margin(1e-4f));
   REQUIRE(organism.bodyDynamics.rootVelX == Catch::Approx(0.0f));
+  // Every joint at rest, to the bone graph's own angle tolerance (kBoneAngleSnapRad). D203
+  // (2026-12-06): the program builds each cell, then wires it, so the body's axons are created in
+  // another order; the bone graph takes each pair's reference bone and its sums in axon-id
+  // (creation) order (buildBoneGraph), so the A-P, A-C and P-C bones are averaged from their other
+  // axon first, and one joint reads -9.5e-7 rad (2^-20, float rounding). Was: exactly 0.
   for (float delta : organism.bodyDynamics.jointYawDelta) {
-    REQUIRE(delta == Catch::Approx(0.0f));
+    REQUIRE(delta == Catch::Approx(0.0f).margin(evolab::kBoneAngleSnapRad));
   }
 }
 

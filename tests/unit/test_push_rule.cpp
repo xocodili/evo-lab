@@ -106,8 +106,8 @@ evolab::Organism stemBody(const std::vector<evolab::SkeletonNode>& cells,
 
 RegisterTemplate anyPattern(const std::array<float, evolab::kRegisterSocketCount>& drive) {
   RegisterTemplate t;  // D165: "any pattern" is a template that cares about no bit
-  t.pattern.fill(0);
-  t.care.fill(0);
+  t.expected.fill(evolab::levelsFromBits(0));
+  t.care.fill(evolab::levelsFromBits(0));
   for (std::size_t k = 0; k < drive.size() && k < t.drive.size(); ++k) {
     t.drive[k] = evolab::valveLevel(drive[k]);  // each drive rounded to its level (D116)
   }
@@ -230,7 +230,7 @@ double fillOf(const evolab::Organism& o, std::uint32_t id) {
 }
 
 bool templatesEqual(const RegisterTemplate& a, const RegisterTemplate& b) {
-  return a.pattern == b.pattern && a.care == b.care && a.drive == b.drive;
+  return a.expected == b.expected && a.care == b.care && a.drive == b.drive;
 }
 
 bool registersEqual(const evolab::EnergyRegister& a, const evolab::EnergyRegister& b) {
@@ -253,10 +253,10 @@ TEST_CASE("push 1: the best-matching template wins and its routing is applied", 
   using evolab::stem::RegisterInputs;
   SECTION("the match formula (D165: agreeing cared bits / cared bits), absent slots left out") {
     RegisterTemplate t;
-    t.pattern[evolab::kRegisterOwnSlot] = 0b000101;
-    t.care[evolab::kRegisterOwnSlot] = 0b000111;
-    t.pattern[1 + 2] = 0b100000;
-    t.care[1 + 2] = 0b110000;
+    t.expected[evolab::kRegisterOwnSlot] = evolab::levelsFromBits(0b000101);
+    t.care[evolab::kRegisterOwnSlot] = evolab::levelsFromBits(0b000111);
+    t.expected[1 + 2] = evolab::levelsFromBits(0b100000);
+    t.care[1 + 2] = evolab::levelsFromBits(0b110000);
     RegisterInputs in(evolab::kRegisterInputSlots);
     in[evolab::kRegisterOwnSlot] = 0b000111;  // bits 0, 2 agree, bit 1 does not: 2 of 3
     in[1 + 2] = 0b110000;                     // socket 2: bit 5 agrees, bit 4 does not: 1 of 2
@@ -265,8 +265,8 @@ TEST_CASE("push 1: the best-matching template wins and its routing is applied", 
     in[evolab::kRegisterOwnSlot] = 0b111111;
     CHECK(evolab::stem::templateMatch(t, in) == Catch::Approx(3.0f / 5.0f));
     // What a template expects on an absent slot does not matter.
-    t.pattern[1 + 5] = 0b111111;
-    t.care[1 + 7] = 0b111111;
+    t.expected[1 + 5] = evolab::levelsFromBits(0b111111);
+    t.care[1 + 7] = evolab::levelsFromBits(0b111111);
     CHECK(evolab::stem::templateMatch(t, in) == Catch::Approx(3.0f / 5.0f));
     in.assign(evolab::kRegisterInputSlots, std::nullopt);
     CHECK(evolab::stem::templateMatch(t, in) == 0.0f);
@@ -276,10 +276,10 @@ TEST_CASE("push 1: the best-matching template wins and its routing is applied", 
     RegisterTemplate low = anyPattern(drives({{0, 1.0f}}));
     RegisterTemplate high = anyPattern(drives({{1, 1.0f}}));
     // D165: every bit cared about; low expects all bits 0, high all bits 1.
-    low.pattern.fill(0);
-    high.pattern.fill(0x3F);
-    low.care.fill(0x3F);
-    high.care.fill(0x3F);
+    low.expected.fill(evolab::levelsFromBits(0));
+    high.expected.fill(evolab::levelsFromBits(0x3F));
+    low.care.fill(evolab::levelsFromBits(0x3F));
+    high.care.fill(evolab::levelsFromBits(0x3F));
     evolab::EnergyRegister reg;
     reg.templates = {low, high};
     RegisterInputs in(evolab::kRegisterInputSlots);
@@ -306,12 +306,12 @@ TEST_CASE("push 1: the best-matching template wins and its routing is applied", 
     RegisterTemplate feedEast = anyPattern(drives({{2, 1.0f}}));
     // D165: feedNorth expects a signal of bit 0 only, feedEast of bits 1 and 2 (levels 1 and 6),
     // every bit cared about.
-    feedNorth.pattern.fill(1);
-    feedEast.pattern.fill(6);
-    feedNorth.care.fill(0x3F);
-    feedEast.care.fill(0x3F);
+    feedNorth.expected.fill(evolab::levelsFromBits(1));
+    feedEast.expected.fill(evolab::levelsFromBits(6));
+    feedNorth.care.fill(evolab::levelsFromBits(0x3F));
+    feedEast.care.fill(evolab::levelsFromBits(0x3F));
     o.findNode(1)->energyRegister.templates = {feedNorth, feedEast};
-    o.findNode(1)->lastEmittedByte = 1;
+    o.findNode(1)->lastEmitted = evolab::OwnSignal::fromBits(1);
     // What X received last on each socket.
     for (evolab::NeuralAxon& a : o.neuralAxons) {
       if (a.dstNodeId == 1) {
@@ -330,7 +330,7 @@ TEST_CASE("push 1: the best-matching template wins and its routing is applied", 
         a.lastReceived = {6, true, 8};
       }
     }
-    o.findNode(1)->lastEmittedByte = 6;
+    o.findNode(1)->lastEmitted = evolab::OwnSignal::fromBits(6);
     evolab::stem::push(o, 8, evolab::kEntropyRate, rng);
     CHECK(o.findNode(1)->lastTemplate == 1);
     CHECK(carriedOn(o, 1, 2) == 0u);
@@ -909,10 +909,10 @@ TEST_CASE("push 10: register templates are inherited: exact without entropy, jit
     for (evolab::SkeletonNode& n : parent.nodes) {
       for (RegisterTemplate& t : n.energyRegister.templates) {
         // D165: patterns and care masks are bits (was expected levels and a width).
-        for (std::size_t k = 0; k < t.pattern.size(); ++k) {
+        for (std::size_t k = 0; k < t.expected.size(); ++k) {
           v += 1.0f;
-          t.pattern[k] = static_cast<std::uint8_t>(static_cast<int>(v * 7.0f) & 0x3F);
-          t.care[k] = static_cast<std::uint8_t>(static_cast<int>(v * 13.0f) & 0x3F);
+          t.expected[k] = evolab::levelsFromBits(static_cast<std::uint8_t>(static_cast<int>(v * 7.0f) & 0x3F));
+          t.care[k] = evolab::levelsFromBits(static_cast<std::uint8_t>(static_cast<int>(v * 13.0f) & 0x3F));
         }
         for (std::size_t s = 0; s < t.drive.size(); ++s) {
           t.drive[s] = evolab::valveLevel(std::fmod(0.13f * (v + static_cast<float>(s)), 1.0f));
@@ -1018,12 +1018,14 @@ TEST_CASE("push 10: register templates are inherited: exact without entropy, jit
         const auto& p = germline.loci[k].energyRegister.templates;
         REQUIRE(q.size() == p.size());
         for (std::size_t t = 0; t < q.size(); ++t) {
-          for (std::size_t s = 0; s < q[t].pattern.size(); ++s) {
+          for (std::size_t s = 0; s < q[t].expected.size(); ++s) {
             // D165: bits flip (was: an expected level moved by up to r of the scale, a width by
-            // up to r of itself); a copy stays a 6-bit register.
-            outOfBounds += q[t].pattern[s] <= evolab::kSignalLevelMax ? 0 : 1;
-            outOfBounds += q[t].care[s] <= evolab::kSignalLevelMax ? 0 : 1;
-            varied += q[t].pattern[s] != p[t].pattern[s] || q[t].care[s] != p[t].care[s] ? 1 : 0;
+            // up to r of itself); a copy stays on the 6-bit register (D202: every level 0..63).
+            for (std::size_t b = 0; b < evolab::kSignalBits; ++b) {
+              outOfBounds += q[t].expected[s][b] <= evolab::kSignalLevelMax ? 0 : 1;
+              outOfBounds += q[t].care[s][b] <= evolab::kSignalLevelMax ? 0 : 1;
+            }
+            varied += q[t].expected[s] != p[t].expected[s] || q[t].care[s] != p[t].care[s] ? 1 : 0;
           }
           for (std::size_t s = 0; s < q[t].drive.size(); ++s) {
             // A valve moves one level at most (D116; was by up to r on [0, 1]).
@@ -1851,9 +1853,9 @@ TEST_CASE("push 16: power-up: a gen-0 cell starts switched on and pays nothing f
       INFO("cell " << n.id);
       // The spawn state is the cell's seeded first state: the level it secretes, and a winner
       // (the template that wins with every cell lit so, switchOnAtSpawn).
-      CHECK(n.lastEmittedByte == evolab::stem::stemStateByte(o, n));
+      CHECK(n.lastEmitted.onBits() == evolab::stem::stemStateByte(o, n));
       CHECK(n.lastTemplate >= 0);
-      wouldHavePaid += levelBits(n.lastEmittedByte) + valveBitsOf(n, n.lastTemplate);
+      wouldHavePaid += levelBits(n.lastEmitted.onBits()) + valveBitsOf(n, n.lastTemplate);
     }
     evolab::Rng rng(1);
     evolab::stem::emitSignals(o, 1, evolab::kEntropyRate, rng);
@@ -1866,19 +1868,19 @@ TEST_CASE("push 16: power-up: a gen-0 cell starts switched on and pays nothing f
         continue;
       }
       const evolab::SkeletonNode& s = *spawned.findNode(n.id);
-      INFO("cell " << n.id << " level " << int{s.lastEmittedByte} << " -> " << int{n.lastEmittedByte}
+      INFO("cell " << n.id << " level " << int{s.lastEmitted.onBits()} << " -> " << int{n.lastEmitted.onBits()}
                    << " winner " << s.lastTemplate << " -> " << n.lastTemplate);
-      if (n.lastEmittedByte == s.lastEmittedByte) {
+      if (n.lastEmitted.onBits() == s.lastEmitted.onBits()) {
         ++sameLevel;
         CHECK(n.levelBitsFlipped == 0);
       } else {
-        CHECK(n.levelBitsFlipped == levelBits(n.lastEmittedByte ^ s.lastEmittedByte));
+        CHECK(n.levelBitsFlipped == levelBits(n.lastEmitted.onBits() ^ s.lastEmitted.onBits()));
       }
       if (n.lastTemplate == s.lastTemplate) {
         ++sameWinner;
         CHECK(n.valveBitsFlipped == 0);
       }
-      if (n.lastEmittedByte == s.lastEmittedByte && n.lastTemplate == s.lastTemplate) {
+      if (n.lastEmitted.onBits() == s.lastEmitted.onBits() && n.lastTemplate == s.lastTemplate) {
         CHECK(evolab::stem::changeCostThisTick(n, evolab::kEntropyRate) == 0.0f);
       }
       paid += evolab::stem::changeCostThisTick(n, evolab::kEntropyRate);
@@ -1916,24 +1918,24 @@ TEST_CASE("push 16: power-up: a gen-0 cell starts switched on and pays nothing f
       }
     }
     REQUIRE(built != 0);
-    CHECK(mother.findNode(built)->lastEmittedByte == 0);  // dark
+    CHECK(mother.findNode(built)->lastEmitted.onBits() == 0);  // dark
     CHECK(mother.findNode(built)->lastTemplate == -1);    // every valve closed
     evolab::Rng rng(1);
     evolab::stem::emitSignals(mother, 1, evolab::kEntropyRate, rng);
     evolab::stem::push(mother, 1, evolab::kEntropyRate, rng);
     const evolab::SkeletonNode first = *mother.findNode(built);
-    const int powerUp = levelBits(first.lastEmittedByte) + valveBitsOf(first, first.lastTemplate);
+    const int powerUp = levelBits(first.lastEmitted.onBits()) + valveBitsOf(first, first.lastTemplate);
     std::cout << "[push 16] placenta-built cell " << built << ": level "
-              << int{first.lastEmittedByte} << ", winner " << first.lastTemplate
+              << int{first.lastEmitted.onBits()} << ", winner " << first.lastTemplate
               << ", power-up " << powerUp << " bits (" << powerUp * evolab::kEntropyRate << ")\n";
-    CHECK(first.levelBitsFlipped == levelBits(first.lastEmittedByte));
+    CHECK(first.levelBitsFlipped == levelBits(first.lastEmitted.onBits()));
     CHECK(first.valveBitsFlipped == valveBitsOf(first, first.lastTemplate));
     CHECK(powerUp > 0);
     // The next tick changes from that state, not from dark and closed again.
     evolab::stem::emitSignals(mother, 2, evolab::kEntropyRate, rng);
     evolab::stem::push(mother, 2, evolab::kEntropyRate, rng);
     const evolab::SkeletonNode& second = *mother.findNode(built);
-    CHECK(second.levelBitsFlipped == levelBits(second.lastEmittedByte ^ first.lastEmittedByte));
+    CHECK(second.levelBitsFlipped == levelBits(second.lastEmitted.onBits() ^ first.lastEmitted.onBits()));
     CHECK(second.valveBitsFlipped ==
           evolab::stem::valveBitsFlipped(second.energyRegister, first.lastTemplate,
                                          second.lastTemplate, evolab::socketCount(second)));

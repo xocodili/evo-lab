@@ -69,6 +69,7 @@ add_executable(evo-lab-tests
   unit/test_storage_tank.cpp
   unit/test_senses.cpp
   unit/test_bitfield.cpp
+  unit/test_signal_word.cpp
   unit/test_build_program.cpp
   unit/test_genome_program.cpp
   unit/test_program_world.cpp

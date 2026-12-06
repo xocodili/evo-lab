@@ -50,6 +50,10 @@ struct CliArgs {
   // conversion rule (convertGenomeFile, sim/GenomeIO.hpp) and exit.
   std::string convertGenomeIn;
   std::string convertGenomeOut;
+  // --reorder-build IN OUT: a program genome's build section reordered (D203,
+  // reorderGenomeFile, sim/GenomeIO.hpp) and exit.
+  std::string reorderBuildIn;
+  std::string reorderBuildOut;
   // --mouth-ceiling N (D195): with --convert-genome, seed the mouth's adult SET ceiling at N bytes
   // (a measured value, setAdultMouthCeiling); 0: the conversion's own seed.
   std::uint32_t mouthCeiling = 0;

@@ -245,4 +245,22 @@ int convertGenome(const CliArgs& args) {
   return 0;
 }
 
+int reorderBuild(const CliArgs& args) {
+  std::string error;
+  BuildReorder r;
+  if (!reorderGenomeFile(args.reorderBuildIn, args.reorderBuildOut, &error, &r)) {
+    std::cerr << "build reorder failed: " << error << '\n';
+    return 1;
+  }
+  std::cout << "build section reordered: " << args.reorderBuildIn << " -> " << args.reorderBuildOut
+            << "\ninstructions " << r.oldLength << " -> " << r.newLength << ", build section "
+            << r.oldBuildLength << " -> " << r.newBuildLength << "\nindex map (old -> new, 0-based;"
+            << " -1: a cursor move of the old build section):";
+  for (std::size_t i = 0; i < r.newIndexOf.size(); ++i) {
+    std::cout << ' ' << i << "->" << r.newIndexOf[i];
+  }
+  std::cout << '\n';
+  return 0;
+}
+
 }  // namespace evolab

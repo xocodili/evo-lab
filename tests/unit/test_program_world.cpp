@@ -173,9 +173,6 @@ TEST_CASE("search 1: the build program is architecture (D178): the search's guar
     ++setValues;
   }
   CHECK(setValues > 0);
-  for (const std::string& p : space.bitPaths) {
-    CHECK(p.find("program") == std::string::npos);
-  }
   const std::string architecture = evolab::harness::architectureText(seed);
   CHECK(architecture.find("program[0]") != std::string::npos);
   // Any change to any instruction argument is a change of architecture.
@@ -210,7 +207,7 @@ TEST_CASE("search 1: the build program is architecture (D178): the search's guar
     pointer.program.front().a += 1;
     CHECK_FALSE(evolab::harness::sameArchitecture(architecture, pointer, &why));
   }
-  // The search's variation (its bit flips and gene values) leaves the program as it is, but for
+  // The search's variation (its gene values) leaves the program as it is, but for
   // its SET and ADD values (D190): the architecture is unchanged.
   const std::vector<float> genes = evolab::harness::readGenes(seed, space);
   for (std::uint64_t k = 1; k <= 30; ++k) {
@@ -221,7 +218,7 @@ TEST_CASE("search 1: the build program is architecture (D178): the search's guar
     }
     evolab::Genome out;
     std::string why;
-    REQUIRE(evolab::harness::varyIndividual(seed, space, x, 0.25f, rng, architecture, out, &why));
+    REQUIRE(evolab::harness::varyIndividual(seed, space, x, architecture, out, &why));
     CHECK(evolab::harness::sameArchitecture(architecture, out, &why));
     REQUIRE(out.program.size() == seed.program.size());
     for (std::size_t i = 0; i < seed.program.size(); ++i) {

@@ -369,7 +369,7 @@ std::vector<std::string> compareKites(const evolab::Organism& ref, const evolab:
 
 // The fixture's forced fill: each cell `full` says has its signal's fill bit on (the others off),
 // and every cell's signal is delivered along its outbound axons as emitSignals delivers it
-// (writeAxonConfidence; no faults: a forced signal). Only cells in `only` (empty: all) are touched.
+// (writeAxonSignal; no faults: a forced signal). Only cells in `only` (empty: all) are touched.
 template <typename Full>
 void forceFill(evolab::Organism& body, Full full, const std::vector<std::uint32_t>& only = {}) {
   constexpr std::uint8_t kFill = 1u << static_cast<int>(SenseBit::Fill);
@@ -377,11 +377,12 @@ void forceFill(evolab::Organism& body, Full full, const std::vector<std::uint32_
     if (!only.empty() && std::find(only.begin(), only.end(), n.id) == only.end()) {
       continue;
     }
-    n.lastEmittedByte = full(n) ? static_cast<std::uint8_t>(n.lastEmittedByte | kFill)
-                                : static_cast<std::uint8_t>(n.lastEmittedByte & ~kFill);
+    const std::uint8_t bits = n.lastEmitted.onBits();
+    n.lastEmitted = evolab::OwnSignal::fromBits(full(n) ? static_cast<std::uint8_t>(bits | kFill)
+                                                        : static_cast<std::uint8_t>(bits & ~kFill));
     for (evolab::NeuralAxon& a : body.neuralAxons) {
       if (a.srcNodeId == n.id && a.uncappedNodeId == 0) {
-        evolab::writeAxonConfidence(a, n.lastEmittedByte, 1);
+        evolab::writeAxonSignal(a, evolab::packForAxon(n.lastEmitted, a.layout), 1);
       }
     }
   }
@@ -470,10 +471,11 @@ TEST_CASE("build 2: under D99 as built (Strict) the reverse wires stay loose",
           "[build-program][part][gate1]") {
   // Records the conflict for Paul: the D99 ray cast bonds only at an EMPTY facing junction, so a
   // wire whose facing junction already holds its pair's forward axon stays loose at the surface.
-  // The converted program (D183) wires in genome order: A first (A->M loose: M's socket to A
-  // holds M->A; A->P and A->C bond); then P (P->M, P->A loose; P->C bonds); then C (all three
-  // loose). 3 grown + 3 wired bonds, 6 loose. (Was, the kite program wiring C, A, P: C->A, C->P
-  // and A->P bonded.)
+  // The converted program (D183, D203) builds each cell, then wires it: A, then A->M (loose: M's
+  // socket to A holds M->A); P, then P->M (loose), P->A (bonds: A's socket to P is still empty),
+  // A->P (loose); C, then C->M (loose), C->A and C->P (bond), A->C and P->C (loose). 3 grown + 3
+  // wired bonds, 6 loose. (Was, before D203, all GROWs then the WIREs in genome order: A->P, A->C
+  // and P->C bonded; before that, the kite program wiring C, A, P: C->A, C->P and A->P.)
   const evolab::Organism ref = factoryKite();
   Built built(ref, authoredKite(), b::WireRoom::Strict);
   int loose = 0;
@@ -493,14 +495,15 @@ TEST_CASE("build 2: under D99 as built (Strict) the reverse wires stay loose",
     }
     return false;
   };
-  CHECK(has(NeuronType::Actuator, NeuronType::Perceptor));
-  CHECK(has(NeuronType::Actuator, NeuronType::Computer));
-  CHECK(has(NeuronType::Perceptor, NeuronType::Computer));
+  CHECK(has(NeuronType::Perceptor, NeuronType::Actuator));
+  CHECK(has(NeuronType::Computer, NeuronType::Actuator));
+  CHECK(has(NeuronType::Computer, NeuronType::Perceptor));
   CHECK_FALSE(has(NeuronType::Actuator, NeuronType::Mouth));
-  CHECK_FALSE(has(NeuronType::Perceptor, NeuronType::Actuator));
+  CHECK_FALSE(has(NeuronType::Perceptor, NeuronType::Mouth));
+  CHECK_FALSE(has(NeuronType::Actuator, NeuronType::Perceptor));
   CHECK_FALSE(has(NeuronType::Computer, NeuronType::Mouth));
-  CHECK_FALSE(has(NeuronType::Computer, NeuronType::Actuator));
-  CHECK_FALSE(has(NeuronType::Computer, NeuronType::Perceptor));
+  CHECK_FALSE(has(NeuronType::Actuator, NeuronType::Computer));
+  CHECK_FALSE(has(NeuronType::Perceptor, NeuronType::Computer));
   CHECK(compareKites(ref, built.body).size() > 0);
 }
 
@@ -765,7 +768,7 @@ TEST_CASE("build 6: each operation on its own", "[build-program][part][gate1]") 
   SECTION("KIND and BIT") {
     CHECK(run({b::kind(TestMode::If, NeuronType::Mouth)}, M, mouthR, 0)->head().flag);
     CHECK_FALSE(run({b::kind(TestMode::If, NeuronType::Computer)}, M, mouthR, 0)->head().flag);
-    body.findNode(M)->lastEmittedByte = 0b000001;  // fill on, taste off
+    body.findNode(M)->lastEmitted = evolab::OwnSignal::fromBits(0b000001);  // fill on, taste off
     CHECK(run({b::bit(TestMode::If, SenseBit::Fill)}, M, mouthR, 0)->head().flag);
     CHECK_FALSE(run({b::bit(TestMode::If, SenseBit::Taste)}, M, mouthR, 0)->head().flag);
     CHECK(run({b::bit(TestMode::If, SenseBit::Taste, true)}, M, mouthR, 0)->head().flag);
@@ -1031,7 +1034,8 @@ TEST_CASE("build 8: RX reads the signal arriving at the pointer socket",
     CHECK(flagAfter(body, built.library, {b::bit(TestMode::If, SenseBit::Fill)}, M, toC));
     // C's own signal now says full, but what was delivered (a fault, D165, or not yet sent) says
     // hungry: RX reads the delivered byte.
-    body.findNode(C)->lastEmittedByte |= kFill;
+    body.findNode(C)->lastEmitted = evolab::OwnSignal::fromBits(
+        static_cast<std::uint8_t>(body.findNode(C)->lastEmitted.onBits() | kFill));
     CHECK_FALSE(flagAfter(body, built.library, {b::rx(TestMode::If, SenseBit::Fill)}, M, toC));
     // Modes: IF BIT fill AND RX (C) -> false; OR RX (A) -> true; AND NOT RX (C) -> true.
     CHECK_FALSE(flagAfter(body, built.library,

@@ -751,7 +751,7 @@ bool BuildMachine::test(const Instruction& in) const {
         return true;  // D187: as if born, every cell full
       }
       return in.a >= 0 && in.a < static_cast<int>(kSignalBits) &&
-             ((cell->lastEmittedByte >> in.a) & 1u) != 0u;
+             (cell->lastEmitted.onBits() >> in.a & 1u) != 0u;  // D202: the sense is on
     case Op::Is:
       return head_.pointer < cell->socketTypes.size() &&
              static_cast<int>(cell->socketTypes[head_.pointer]) == in.a;
@@ -770,7 +770,8 @@ bool BuildMachine::test(const Instruction& in) const {
             body_.findNode(axon.srcNodeId) == nullptr) {
           continue;
         }
-        return axon.lastReceived.valid && ((axon.lastReceived.byte >> in.a) & 1u) != 0u;
+        return axon.lastReceived.valid &&  // D202: the sense is on (level > 0) on the axon
+               fieldLevel(axon.lastReceived.word, axon.layout, static_cast<std::size_t>(in.a)) > 0;
       }
       return false;  // no inbound axon bonded at the pointer socket
     }
@@ -955,7 +956,7 @@ bool BuildMachine::prepareGrow(const Instruction& in, GrowPlan& plan) const {
   // planned length.
   plan.specialties = specialtyPrice(genome, recipe.locusId, cell, rate_);
   plan.axonPrice =
-      stem::lengthBuildCost(stem::axonBoneLength(axon)) + stem::lengthBuildCost(length);
+      stem::axonBuildCost(axon, stem::axonBoneLength(axon)) + stem::lengthBuildCost(length);
   plan.share = startingShare(genome, recipe.locusId);
   plan.cell = std::move(cell);
   plan.axon = std::move(axon);
@@ -1085,7 +1086,7 @@ bool BuildMachine::prepareWire(const Instruction& in, WirePlan& plan) const {
     axon.boneMuscle = recipe.genes.boneMuscle;
   }
   plan.bonded = bonded;
-  plan.price = stem::lengthBuildCost(stem::axonBoneLength(axon));
+  plan.price = stem::axonBuildCost(axon, stem::axonBoneLength(axon));  // D202: its bore
   plan.axon = std::move(axon);
   return true;
 }

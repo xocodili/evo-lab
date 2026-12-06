@@ -5,7 +5,8 @@
 // it) nearest the direction from that cell to the tip, ties by the organism's hand, and only
 // where its new bone has room in the body. Of those re-docks a further entropy share docks onto
 // the axon's own live cell instead: an autapse. With no such socket nothing happens and nothing
-// is paid. The cell docked onto pays the insertion (D55); every ledger balances.
+// is paid. The arriving cell (the open axon's live end) pays the insertion (D55; D145 amended 2026-12-06,
+// until then the cell docked onto paid); every ledger balances.
 //
 // Fixture: the gen-0 kite (M north, P west, C east, A south) laid out at rest, with P dead and
 // deleted, so M, C and A each hold two free-tipped sticks toward where P was. The mouth's
@@ -203,6 +204,8 @@ TEST_CASE("redock 2: a re-dock goes into the free junction nearest the tip, pays
   const std::uint8_t expected = freeJunctions(o, A).front();
   const std::uint64_t aStore = o.findNode(A)->store.size();
   const std::uint32_t aDebt = o.findNode(A)->debtBytes;
+  const std::uint64_t mStore = o.findNode(M)->store.size();
+  const std::uint32_t mDebt = o.findNode(M)->debtBytes;
   const std::int64_t energy = evolab::stem::organismEnergy(o);
   const std::size_t axons = o.neuralAxons.size();
   const std::size_t pairs = o.bonePairs().size();
@@ -228,16 +231,20 @@ TEST_CASE("redock 2: a re-dock goes into the free junction nearest the tip, pays
             measured)) < 1.0e-3f);
   CHECK_FALSE(axon.boneMuscle);
   CHECK(o.bonePairs().size() == pairs + 1);  // the M - A pair is back
-  // The insertion: A paid it, the axon holds it (D55); nothing made or lost. Its price is the
+  // The insertion: M paid it, the axon holds it (D55); nothing made or lost. Its price is the
   // bone price on the seated length (D143, 2026-11-30: stem::lengthBuildCost; was
   // kHgtInsertionCostBytes x length / 1.26), whole bytes by stochastic rounding: the fraction's
-  // floor or ceiling. D145: paid up front from A's store, into the bone; the rest is A's debt.
+  // floor or ceiling. D145 as amended by Paul 2026-12-06: the ARRIVING cell pays, the open axon's
+  // live end (M), up front from its store, into the bone; the rest is M's debt. A, the cell it
+  // docked into, pays nothing. (Until 2026-12-06 A, the receiving cell, paid.)
   const float price = evolab::stem::lengthBuildCost(axon.boneRestLength);
-  const std::uint64_t paid = aStore - o.findNode(A)->store.size();
-  const std::uint64_t owed = o.findNode(A)->debtBytes - aDebt;
+  const std::uint64_t paid = mStore - o.findNode(M)->store.size();
+  const std::uint64_t owed = o.findNode(M)->debtBytes - mDebt;
   CHECK(static_cast<float>(paid + owed) >= std::floor(price));
   CHECK(static_cast<float>(paid + owed) <= std::ceil(price));
-  CHECK((owed == 0 || o.findNode(A)->store.empty()));  // owes only what its store could not pay
+  CHECK((owed == 0 || o.findNode(M)->store.empty()));  // owes only what its store could not pay
+  CHECK(o.findNode(A)->store.size() == aStore);  // the receiving cell pays nothing
+  CHECK(o.findNode(A)->debtBytes == aDebt);
   CHECK(axon.structuralMass >= paid);
   CHECK(evolab::stem::organismEnergy(o) == energy);
   CHECK(evolab::stem::ledgerImbalancedNodes(o) == 0);

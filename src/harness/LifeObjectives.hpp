@@ -62,7 +62,7 @@ struct CellTick {
   std::uint64_t outToSacs = 0;
   int winningTemplate = -1;
   float match = 0.0f;
-  std::uint8_t stateByte = 0;  // the level it emitted (its signal level, 0..63)
+  std::uint8_t stateByte = 0;  // its signal's senses on (bit s: sense s above threshold, D202)
   float activation = 0.0f;
   float x = 0.0f;
   float z = 0.0f;
@@ -217,7 +217,7 @@ enum class ReproStage : int {
   Born = 5,          // a viable child released (D30: plan executed, four cell types); a child
                      //   that dies before the horizon stays here; fraction 0 (D151, D182: a birth
                      //   without survival scores below 1)
-  ChildSurvived = 6  // the child alive at the horizon after its birth (D151): the bar; score 1
+  ChildSurvived = 6  // the child healthy (D198) at the horizon after its birth (D151): the bar; score 1
 };
 inline constexpr int kReproStageMax = static_cast<int>(ReproStage::ChildSurvived);
 const char* reproStageName(ReproStage stage);
@@ -252,6 +252,8 @@ struct ReproTick {
   std::uint64_t birthTick = 0;
   bool childAlive = false;
   std::uint64_t childAge = 0;
+  bool childHealthy = false;              // D198: all four cell types alive (persisting)
+  std::uint64_t childHealthyTicks = 0;    // D198: ticks since BIRTH the child has been healthy
   ReproStage stage = ReproStage::None;
   double fraction = 0.0;
   double value() const { return static_cast<double>(static_cast<int>(stage)) + fraction; }
@@ -274,6 +276,7 @@ private:
   std::uint64_t childHorizon_ = 0;
   std::uint32_t childId_ = 0;
   std::uint64_t childBornTick_ = 0;
+  std::uint64_t childHealthyTicks_ = 0;
   bool birthReached_ = false;
   // The first bud as last seen (its placenta's id: 0 when there was none) and whether its head
   // stood on BIRTH then (a bud gone the next tick with no birth was then released by BIRTH as

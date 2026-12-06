@@ -20,6 +20,7 @@
 #include <memory>
 #include <sstream>
 #include <stdexcept>
+#include <tuple>
 #include <utility>
 
 namespace evolab {
@@ -148,10 +149,20 @@ void objArray(std::string& out, int indent, const std::vector<T>& items, Fn each
   out += "\n" + std::string(static_cast<std::size_t>(indent), ' ') + "]";
 }
 
+// D202 (format 7): per input slot its six levels, SenseBit order.
+std::string slotLevelsList(const SlotSenseLevels& slots) {
+  std::string out = "[";
+  for (std::size_t i = 0; i < slots.size(); ++i) {
+    out += (i == 0 ? "" : ", ") +
+           levelList(std::vector<std::uint8_t>(slots[i].begin(), slots[i].end()));
+  }
+  return out + "]";
+}
+
 void writeTemplate(std::string& out, int indent, const RegisterTemplate& t) {
-  const auto& [pattern, care, drive, emission] = t;  // exact field count (law 3)
+  const auto& [expected, care, drive, emission] = t;  // exact field count (law 3)
   (void)indent;
-  out += "{\"pattern\": " + levelList(pattern) + ", \"care\": " + levelList(care) +
+  out += "{\"expected\": " + slotLevelsList(expected) + ", \"care\": " + slotLevelsList(care) +
          ", \"drive\": " + levelList(drive) + ", \"emission\": " +
          floatList(std::vector<float>(emission.begin(), emission.end())) + "}";
 }
@@ -208,7 +219,7 @@ void writeAxon(std::string& out, int indent, const AxonGenes& genes,
                const std::string* name = nullptr) {
   const auto& [src, dst, believeWeightGene, believeLearnRate, ruleA, ruleB, ruleC, ruleD,
                feedWeightGene, feedLearnRate, upkeepGraceGene, boneRestLength, boneMuscle,
-               srcSocket, dstSocket] = genes;  // exact field count (law 3)
+               srcSocket, dstSocket, layout] = genes;  // exact field count (law 3)
   Obj o(out, indent);
   if (name != nullptr) {
     o.raw("name", quoted(*name));  // its recipe name (D173, format 4)
@@ -236,6 +247,7 @@ void writeAxon(std::string& out, int indent, const AxonGenes& genes,
     c.f("feedWeightGene", feedWeightGene);
     c.f("feedLearnRate", feedLearnRate);
     c.f("upkeepGraceGene", upkeepGraceGene);
+    c.raw("layout", levelList(std::vector<std::uint8_t>(layout.begin(), layout.end())));  // D202
     c.close();
   }
   o.close();
@@ -840,20 +852,54 @@ struct LegacyRead {
 thread_local LegacyRead* tLegacy = nullptr;
 // D194: reading a file of evolab.genome/5 or /6 (its cells carry "storeCeiling").
 thread_local bool tCeilings = false;
+// D202: reading a file of evolab.genome/7 (its axons carry "layout").
+thread_local bool tLayouts = false;
 
 RegisterTemplate readTemplate(const Json& v, const std::string& path,
                               std::vector<std::vector<float>>* legacyLevels) {
   In in(v, path);
   RegisterTemplate t;
-  auto& [pattern, care, drive, emission] = t;  // exact field count (law 3)
+  auto& [expected, care, drive, emission] = t;  // exact field count (law 3)
   if (legacyLevels != nullptr) {
     (void)in.f("width");  // the width gene is retired (D165)
     legacyLevels->push_back(readFloatList(in, "expected"));
+  } else if (tLayouts) {
+    // D202 (format 7): per slot six expected and six care levels, each 0..63 (care: careLevelValid,
+    // PROVISIONAL graded).
+    const auto readSlots = [&](const char* key) {
+      const Json& list = arrayAt(in, key);
+      SlotSenseLevels slots;
+      for (std::size_t i = 0; i < list.items.size(); ++i) {
+        const std::string at = in.path(key) + "[" + std::to_string(i) + "]";
+        const Json& item = list.items[i];
+        if (item.kind != Json::Kind::Array) throw ReadError(at + ": expected an array");
+        if (item.items.size() != kSignalBits) {
+          throw ReadError(at + ": expected " + std::to_string(kSignalBits) + " levels");
+        }
+        SenseLevels levels{};
+        for (std::size_t b = 0; b < kSignalBits; ++b) {
+          levels[b] = static_cast<std::uint8_t>(In::readUnsigned(
+              item.items[b], at + "[" + std::to_string(b) + "]", kSignalLevelMax));
+        }
+        slots.push_back(levels);
+      }
+      return slots;
+    };
+    expected = readSlots("expected");
+    care = readSlots("care");
+    for (std::size_t i = 0; i < care.size(); ++i) {
+      for (const std::uint8_t c : care[i]) {
+        if (!careLevelValid(c)) throw ReadError(in.path("care") + ": a care level out of range");
+      }
+    }
   } else {
+    // D165's 6-bit masks (formats 3 to 6), converted by D202's rule: bit p -> level 63p.
     const std::vector<std::uint8_t> pt = readLevelList(in, "pattern");
     const std::vector<std::uint8_t> cr = readLevelList(in, "care");
-    pattern.assign(pt.begin(), pt.end());
-    care.assign(cr.begin(), cr.end());
+    expected.clear();
+    care.clear();
+    for (const std::uint8_t bits : pt) expected.push_back(levelsFromBits(bits));
+    for (const std::uint8_t bits : cr) care.push_back(levelsFromBits(bits));
   }
   const std::vector<std::uint8_t> d = readLevelList(in, "drive");
   drive.assign(d.begin(), d.end());
@@ -977,7 +1023,7 @@ AxonGenes readAxon(const Json& v, const std::string& path, std::string* name = n
   AxonGenes genes;
   auto& [src, dst, believeWeightGene, believeLearnRate, ruleA, ruleB, ruleC, ruleD,
          feedWeightGene, feedLearnRate, upkeepGraceGene, boneRestLength, boneMuscle, srcSocket,
-         dstSocket] = genes;  // exact field count (law 3)
+         dstSocket, layout] = genes;  // exact field count (law 3)
   src = in.id("src");
   dst = in.id("dst");
   {
@@ -1011,6 +1057,21 @@ AxonGenes readAxon(const Json& v, const std::string& path, std::string* name = n
       }
     }
     upkeepGraceGene = c.f("upkeepGraceGene");
+    // D202 (format 7): the axon's signal layout; before it, the seed (width 1 per sense).
+    layout = seedSignalLayout();
+    if (tLayouts) {
+      const std::vector<std::uint8_t> widths = readLevelList(c, "layout");
+      if (widths.size() != kSignalBits) {
+        throw ReadError(c.path("layout") + ": expected " + std::to_string(kSignalBits) +
+                        " widths");
+      }
+      std::copy(widths.begin(), widths.end(), layout.begin());
+      if (!signalLayoutValid(layout)) {
+        throw ReadError(c.path("layout") + ": each width at most " +
+                        std::to_string(kSignalWordBits) + " bits and their total at most " +
+                        std::to_string(kSignalWordBits));
+      }
+    }
     c.done();
   }
   in.done();
@@ -1414,7 +1475,8 @@ bool genomeFromJson(std::string_view text, Genome& out, std::string* error,
     // D173: formats 6, 5 and 4 hold the recipes and the program (5 and 6 also the store ceilings,
     // D194; 6 the mouth's too and the D195 valve seed); 5 and 4 are upgraded and 3 and 2
     // converted (below).
-    const bool v6 = format == kGenomeFormat;
+    const bool v7 = format == kGenomeFormat;  // D202: the axon layouts
+    const bool v6 = v7 || format == kGenomeFormat6;
     const bool v5 = v6 || format == kGenomeFormat5;
     const bool v4 = v5 || format == kGenomeFormat4;  // recipes and a program
     if (format == kGenomeFormatLegacy) {
@@ -1423,10 +1485,12 @@ bool genomeFromJson(std::string_view text, Genome& out, std::string* error,
       top.fail("format \"" + format + "\" is not \"" + kGenomeFormat + "\"");
     }
     tCeilings = v5;
+    tLayouts = v7;
     struct Reset {
       ~Reset() {
         tLegacy = nullptr;
         tCeilings = false;
+        tLayouts = false;
       }
     } reset;
     if (top.has("note")) {
@@ -1649,7 +1713,8 @@ bool convertGenomeFile(const std::string& inPath, const std::string& outPath,
   // is upgraded the same way (its recipes' bud-site, vent and flagellum drives to 0, the adult
   // SETs before BIRTH restoring them); one already on the seeds comes out with its program as it
   // was. A /6 file is never upgraded on read (a search's tuned gestation values are kept).
-  if (format == kGenomeFormat4 || format == kGenomeFormat5 || format == kGenomeFormat) {
+  if (format == kGenomeFormat4 || format == kGenomeFormat5 || format == kGenomeFormat6 ||
+      format == kGenomeFormat) {
     const ProgramConversion conv = upgradeProgramGenome(genome);
     if (!conv.converted) {
       if (error != nullptr) *error = inPath + ": cannot upgrade it: " + conv.why;
@@ -1660,9 +1725,10 @@ bool convertGenomeFile(const std::string& inPath, const std::string& outPath,
     if (slash != std::string::npos) base = base.substr(slash + 1);
     std::string note = oldNote;
     note += note.empty() ? "" : " ";
-    note += (format == kGenomeFormat ? std::string("Upgraded from the ") + kGenomeFormat + " file "
-                                     : "Converted to " + std::string(kGenomeFormat) + " from the " +
-                                           format.substr(format.find_last_of('/')) + " file ") +
+    const bool current = format == kGenomeFormat6 || format == kGenomeFormat;  // D202: /6 = /7
+    note += (current ? std::string("Upgraded from the ") + format + " file "
+                     : "Converted to " + std::string(kGenomeFormat) + " from the " +
+                           format.substr(format.find_last_of('/')) + " file ") +
             base + " by evo-lab --convert-genome (D194, D195, D196): ";
     note += upgradeSeedNote();
     if (!seedMouth(genome, note)) return false;
@@ -1828,7 +1894,11 @@ static NeuronType recipeKind(const Genome& genome, std::size_t recipe) {
 const char* launchSeedNote() {
   return "Program: the general conversion rule (D183; no program is written in C++): each locus "
          "grown off the locus it grew from in build order, each GROW naming its joining axon's "
-         "recipe; one WIRE per other axon gene naming its own recipe (D179); then the launch loop "
+         "recipe, and right after each GROW (D203: build each cell, then wire it) one WIRE per "
+         "other axon gene between that cell and the cells already grown, naming its own recipe "
+         "(D179), the genes out of it first, then the genes into it, each in gene order (a gene "
+         "with no other cell of the plan at its far end is wired after the cells); then the "
+         "launch loop "
          "on the first cell (IF BIT fill, AND RX fill on each of its sockets that holds an inbound "
          "axon, JMP? born, JMP wait, LABEL born), then the adult values laid in (D181: each cell in "
          "build order, one SET drive[t,@+k] per valve whose adult level differs from its gestation "
@@ -1930,8 +2000,24 @@ build::Program programOnTree(const Genome& g, const BuildTree& tree, std::string
       pointer = 0;
     }
   };
-  // 2. Each other locus, in build order, off the locus it grew from.
-  std::vector<bool> grown(g.axons.size(), false);
+  // 2. Each other locus, in build order, off the locus it grew from; then at once (D203, Paul
+  // 2026-12-06: "build each cell, then wire it") every other axon gene between it and the cells
+  // already grown, one WIRE each from its source cell and socket, its own recipe: the genes out of
+  // it first, then the genes into it, each in gene order (the kite: M; A, A->M; P, P->M, P->A,
+  // A->P; C, C->M, C->A, C->P, A->C, P->C). Until D203 every GROW came first and every WIRE after.
+  std::vector<bool> grown(g.axons.size(), false);  // a joining axon (GROW) or a WIRE emitted
+  std::vector<std::uint32_t> built = {root};       // the cells grown so far, in build order
+  const auto wireGene = [&](std::size_t j) {
+    const AxonGenes& ax = g.axons[j];
+    if (recipeOfLocus(g, ax.srcLocusId) < 0 || ax.srcSocket == kNoSocket) {
+      return false;
+    }
+    goTo(ax.srcLocusId);
+    turnTo(ax.srcSocket);
+    emit(Op::Wire, static_cast<int>(j));
+    grown[j] = true;
+    return true;
+  };
   for (std::size_t i = 1; i < tree.size(); ++i) {
     const std::uint32_t id = tree[i].locusId;
     const std::uint32_t par = tree[i].parentId;
@@ -1962,17 +2048,26 @@ build::Program programOnTree(const Genome& g, const BuildTree& tree, std::string
     parent[id] = par;
     attach[id] = s;
     grown[static_cast<std::size_t>(gene)] = true;
+    const auto before = [&](std::uint32_t x) {
+      return std::find(built.begin(), built.end(), x) != built.end();
+    };
+    for (int into = 0; into < 2; ++into) {  // out of it, then into it
+      for (std::size_t j = 0; j < g.axons.size(); ++j) {
+        const AxonGenes& ax = g.axons[j];
+        const bool pair = into == 0 ? ax.srcLocusId == id && before(ax.dstLocusId)
+                                    : ax.dstLocusId == id && before(ax.srcLocusId);
+        if (grown[j] || !pair) continue;
+        if (!wireGene(j)) return fail("axon gene " + std::to_string(j) + " has no source socket");
+      }
+    }
+    built.push_back(id);
   }
-  // 3. Every other axon gene, one WIRE each from its source cell and socket, its own recipe.
+  // 3. Every axon gene not yet wired (one whose other end is no other cell of the plan: a loose
+  // gene, or a self-loop), one WIRE each from its source cell and socket, its own recipe, after
+  // the cells, in gene order, as every WIRE was before D203.
   for (std::size_t j = 0; j < g.axons.size(); ++j) {
     if (grown[j]) continue;
-    const AxonGenes& ax = g.axons[j];
-    if (recipeOfLocus(g, ax.srcLocusId) < 0 || ax.srcSocket == kNoSocket) {
-      return fail("axon gene " + std::to_string(j) + " has no source socket");
-    }
-    goTo(ax.srcLocusId);
-    turnTo(ax.srcSocket);
-    emit(Op::Wire, static_cast<int>(j));
+    if (!wireGene(j)) return fail("axon gene " + std::to_string(j) + " has no source socket");
   }
   // 4. The launch loop (a seed), on the first cell: its own fill, and what arrives at each of its
   // sockets that holds an inbound axon of the body.
@@ -2384,6 +2479,376 @@ ProgramConversion upgradeProgramGenome(Genome& genome) {
   genome = std::move(g);
   result.converted = true;
   return result;
+}
+
+// --- D203: a stored program's build section in the general rule's order ----------------------
+
+namespace {
+
+// A dry walk of a build section (PTR, TO, BACK, GROW, WIRE only), as the program's dry run walks
+// it (Genome.cpp's DryRun: the same bond list, the same TO/BACK, the same GROW checks, a WIRE's
+// far end the plan's neighbour there). Cells are named by locus id, the placenta 0.
+struct SectionWalk {
+  struct Bond {
+    std::uint32_t a = 0;
+    std::uint8_t sa = kNoSocket;
+    std::uint32_t b = 0;
+    bool loose = true;
+    std::uint8_t sb = kNoSocket;
+  };
+  struct Step {
+    std::size_t index = 0;   // in the old program
+    bool grow = false;
+    std::uint32_t cell = 0;  // GROW: the cell grown; WIRE: its source
+    std::uint32_t at = 0;    // GROW: the cell it grew off; WIRE: its far end
+    std::uint8_t socket = kNoSocket;  // on the cell it grew off / the WIRE's source socket
+    build::Instruction in;
+  };
+  const Genome& g;
+  std::vector<std::uint32_t> cells = {0};
+  std::vector<Bond> bonds;
+  std::vector<Step> steps;
+  std::uint32_t cursor = 0;
+  int pointer = 0;
+  explicit SectionWalk(const Genome& genome) : g(genome) {}
+
+  std::size_t recipeOf(std::uint32_t id) const {
+    if (id == 0) return placentaRecipeIndex(g);
+    for (std::size_t i = 0; i < g.loci.size(); ++i) {
+      if (g.loci[i].locusId == id) return i;
+    }
+    return static_cast<std::size_t>(-1);
+  }
+  int count(std::uint32_t id) const {
+    const std::size_t r = recipeOf(id);
+    const LocusGenes& l = r == placentaRecipeIndex(g) ? g.fruiting.placenta.cell : g.loci[r];
+    return static_cast<int>(std::max<std::size_t>(1, l.socketTypes.size()));
+  }
+  bool has(std::uint32_t id) const {
+    return std::find(cells.begin(), cells.end(), id) != cells.end();
+  }
+  bool held(std::uint32_t id, std::uint8_t s) const {
+    for (const Bond& b : bonds) {
+      if ((b.a == id && b.sa == s) || (!b.loose && b.b == id && b.sb == s)) return true;
+    }
+    return false;
+  }
+  bool move(std::uint8_t s) {
+    for (const Bond& b : bonds) {
+      if (b.loose) continue;
+      if (b.a == cursor && b.sa == s) {
+        cursor = b.b;
+        pointer = b.sb;
+        return true;
+      }
+      if (b.b == cursor && b.sb == s) {
+        cursor = b.a;
+        pointer = b.sa;
+        return true;
+      }
+    }
+    return false;
+  }
+  void addBond(const Bond& n) {
+    for (const Bond& b : bonds) {
+      if (b.a == n.a && b.sa == n.sa && b.loose == n.loose && b.b == n.b && b.sb == n.sb) return;
+    }
+    bonds.push_back(n);
+  }
+  bool neighbour(std::uint32_t id, std::uint8_t s, std::uint32_t& o, std::uint8_t& os) const {
+    if (id == 0) return false;
+    for (const AxonGenes& a : g.axons) {
+      std::uint32_t other = 0;
+      std::uint8_t otherSocket = kNoSocket;
+      if (a.srcLocusId == id && a.srcSocket == s && a.dstLocusId != 0 && a.dstLocusId != id) {
+        other = a.dstLocusId;
+        otherSocket = a.dstSocket;
+      } else if (a.dstLocusId == id && a.dstSocket == s && a.srcLocusId != id) {
+        other = a.srcLocusId;
+        otherSocket = a.srcSocket;
+      } else {
+        continue;
+      }
+      if (other != 0 && has(other) && otherSocket < count(other)) {
+        o = other;
+        os = otherSocket;
+        return true;
+      }
+    }
+    return false;
+  }
+  // Walks program[0, end). False (why) where the section does not fit.
+  bool walk(const build::Program& program, std::size_t end, std::string& why) {
+    using build::Op;
+    for (std::size_t i = 0; i < end; ++i) {
+      const build::Instruction& in = program[i];
+      const std::string at = "instruction " + std::to_string(i + 1);
+      switch (in.op) {
+        case Op::Ptr: {
+          const int n = count(cursor);
+          pointer = ((pointer + in.a) % n + n) % n;
+          break;
+        }
+        case Op::To:
+        case Op::Back:
+          if (!move(in.op == Op::To ? static_cast<std::uint8_t>(pointer) : 0)) {
+            why = at + ": " + (in.op == Op::To ? "TO" : "BACK") + " has no bond to follow";
+            return false;
+          }
+          break;
+        case Op::Grow: {
+          if (in.a < 0 || in.a >= static_cast<int>(g.loci.size()) || in.b < 0 ||
+              in.b >= static_cast<int>(axonRecipeCount(g))) {
+            why = at + ": GROW names no recipe";
+            return false;
+          }
+          const std::uint32_t id = g.loci[static_cast<std::size_t>(in.a)].locusId;
+          const std::vector<float> lengths = recipePlannedLengths(g, recipeOf(cursor));
+          const auto s = static_cast<std::uint8_t>(pointer);
+          if (has(id) || pointer >= count(cursor) || held(cursor, s) || s >= lengths.size() ||
+              lengths[s] < 0.0f) {
+            why = at + ": GROW builds nothing";
+            return false;
+          }
+          cells.push_back(id);
+          addBond({cursor, s, id, false, 0});
+          steps.push_back({i, true, id, cursor, s, in});
+          break;
+        }
+        case Op::Wire: {
+          if (in.a < 0 || in.a >= static_cast<int>(axonRecipeCount(g)) || pointer >= count(cursor)) {
+            why = at + ": WIRE builds nothing";
+            return false;
+          }
+          std::uint32_t o = 0;
+          std::uint8_t os = kNoSocket;
+          const auto s = static_cast<std::uint8_t>(pointer);
+          if (!neighbour(cursor, s, o, os)) {
+            why = at + ": WIRE lays a loose axon (no cell grown at its far end)";
+            return false;
+          }
+          addBond({cursor, s, o, false, os});
+          steps.push_back({i, false, cursor, o, s, in});
+          break;
+        }
+        default:
+          why = at + ": the build section holds an instruction other than PTR, TO, BACK, GROW and WIRE";
+          return false;
+      }
+    }
+    return true;
+  }
+};
+
+}  // namespace
+
+BuildReorder reorderBuildSection(Genome& genome) {
+  using build::Op;
+  BuildReorder result;
+  const build::Program& old = genome.program;
+  result.oldLength = old.size();
+  const auto fail = [&](const std::string& w) {
+    result.why = w;
+    return result;
+  };
+  if (old.empty()) return fail("no program");
+  std::size_t end = 0;
+  while (end < old.size() && old[end].op != Op::Label) ++end;
+  if (end == old.size()) return fail("no LABEL ends the build section");
+  result.oldBuildLength = end;
+  SectionWalk walk(genome);
+  std::string why;
+  if (!walk.walk(old, end, why)) return fail(why);
+  if (walk.steps.empty() || !walk.steps.front().grow || walk.steps.front().at != 0) {
+    return fail("the build section does not begin by growing its first cell off the placenta");
+  }
+  const std::uint32_t root = walk.steps.front().cell;
+  if (walk.cursor != root) return fail("the build section does not end on its first cell");
+  const int endPointer = walk.pointer;
+
+  // The tree the GROWs made, and the head walked on it as the general rule walks (programOnTree).
+  std::map<std::uint32_t, std::uint32_t> parent;
+  std::map<std::uint32_t, std::uint8_t> attach;
+  build::Program section;
+  std::vector<int> newIndexOf(old.size(), -1);
+  std::uint32_t cursor = 0;
+  int pointer = 0;
+  const auto emit = [&](build::Instruction in, int from = -1) {
+    in.line = static_cast<int>(section.size()) + 1;
+    if (from >= 0) newIndexOf[static_cast<std::size_t>(from)] = static_cast<int>(section.size());
+    section.push_back(build::canonicalInstruction(in));
+  };
+  const auto turnTo = [&](int socket) {
+    const int n = walk.count(cursor);
+    int d = ((socket - pointer) % n + n) % n;
+    if (d > n / 2) d -= n;
+    if (d != 0) emit(build::ptr(d));
+    pointer = socket;
+  };
+  const auto pathUp = [&](std::uint32_t x) {
+    std::vector<std::uint32_t> up = {x};
+    while (up.back() != 0 && parent.count(up.back()) != 0) up.push_back(parent[up.back()]);
+    return up;  // x, its parent, ..., the placenta (0)
+  };
+  const auto goTo = [&](std::uint32_t target) {
+    const std::vector<std::uint32_t> down = pathUp(target);
+    while (std::find(down.begin(), down.end(), cursor) == down.end()) {
+      emit(build::back());
+      pointer = attach[cursor];
+      cursor = parent[cursor];
+    }
+    const auto at = std::find(down.begin(), down.end(), cursor);
+    for (auto it = std::make_reverse_iterator(at); it != down.rend(); ++it) {
+      turnTo(attach[*it]);
+      emit(build::to());
+      cursor = *it;
+      pointer = 0;
+    }
+  };
+  std::vector<SectionWalk::Step> wires;
+  for (const SectionWalk::Step& st : walk.steps) {
+    if (!st.grow) wires.push_back(st);
+  }
+  std::stable_sort(wires.begin(), wires.end(),
+                   [](const SectionWalk::Step& x, const SectionWalk::Step& y) {
+                     return x.in.a < y.in.a;  // axon-recipe order, ties in their old order
+                   });
+  std::vector<bool> done(wires.size(), false);
+  std::vector<std::uint32_t> built;
+  for (const SectionWalk::Step& st : walk.steps) {
+    if (!st.grow) continue;
+    goTo(st.at);
+    turnTo(st.socket);
+    emit(st.in, static_cast<int>(st.index));
+    parent[st.cell] = st.at;
+    attach[st.cell] = st.socket;
+    const auto before = [&](std::uint32_t x) {
+      return std::find(built.begin(), built.end(), x) != built.end();
+    };
+    for (int into = 0; into < 2; ++into) {  // out of it, then into it
+      for (std::size_t k = 0; k < wires.size(); ++k) {
+        const SectionWalk::Step& w = wires[k];
+        const bool pair = into == 0 ? w.cell == st.cell && before(w.at)
+                                    : w.at == st.cell && before(w.cell);
+        if (done[k] || !pair) continue;
+        goTo(w.cell);
+        turnTo(w.socket);
+        emit(w.in, static_cast<int>(w.index));
+        done[k] = true;
+      }
+    }
+    built.push_back(st.cell);
+  }
+  for (std::size_t k = 0; k < wires.size(); ++k) {
+    if (!done[k]) return fail("a WIRE joins no two cells the section grows");
+  }
+  goTo(root);
+  turnTo(endPointer);
+  result.newBuildLength = section.size();
+
+  Genome g = genome;
+  build::Program& p = g.program;
+  p = section;
+  for (std::size_t i = end; i < old.size(); ++i) {
+    newIndexOf[i] = static_cast<int>(p.size());
+    p.push_back(old[i]);
+    p.back().line = static_cast<int>(p.size());  // report lines in program order
+  }
+  // Checks: the same section walk (every GROW and WIRE, the same cells and sockets), the same
+  // tree, values and head at BIRTH in the program's own dry run.
+  SectionWalk again(g);
+  if (!again.walk(p, section.size(), why)) return fail("the reordered section: " + why);
+  const auto key = [](const SectionWalk::Step& s) {
+    return std::make_tuple(s.grow, s.cell, s.at, s.socket, s.in.a, s.in.b);
+  };
+  std::vector<decltype(key(walk.steps.front()))> was;
+  std::vector<decltype(key(walk.steps.front()))> now;
+  for (const auto& s : walk.steps) was.push_back(key(s));
+  for (const auto& s : again.steps) now.push_back(key(s));
+  std::sort(was.begin(), was.end());
+  std::sort(now.begin(), now.end());
+  if (was != now || again.cursor != root || again.pointer != endPointer) {
+    return fail("the reordered section builds another body");
+  }
+  const std::vector<ProgramGrowth> treeWas = programGrowths(genome);
+  const std::vector<ProgramGrowth> treeNow = programGrowths(g);
+  bool sameTree = treeWas.size() == treeNow.size();
+  for (std::size_t i = 0; sameTree && i < treeWas.size(); ++i) {
+    sameTree = treeWas[i].locusId == treeNow[i].locusId &&
+               treeWas[i].parentId == treeNow[i].parentId &&
+               treeWas[i].parentSocket == treeNow[i].parentSocket;
+  }
+  if (!sameTree) return fail("the reordered program grows another tree");
+  const std::vector<ProgramCellValues> valuesWas = programBirthValues(genome);
+  const std::vector<ProgramCellValues> valuesNow = programBirthValues(g);
+  bool sameValues = valuesWas.size() == valuesNow.size();
+  for (std::size_t i = 0; sameValues && i < valuesWas.size(); ++i) {
+    const ProgramCellValues& x = valuesWas[i];
+    const ProgramCellValues& y = valuesNow[i];
+    sameValues = x.locusId == y.locusId && x.types == y.types && x.drives == y.drives &&
+                 x.thresholds == y.thresholds && x.ceiling == y.ceiling;
+  }
+  if (!sameValues) return fail("the reordered program leaves other values at BIRTH");
+  const ProgramBirthHead headWas = programBirthHead(genome);
+  const ProgramBirthHead headNow = programBirthHead(g);
+  if (headWas.reached != headNow.reached ||
+      (headWas.reached &&
+       (headWas.cursorLocus != headNow.cursorLocus || headWas.pointer != headNow.pointer ||
+        static_cast<int>(headNow.pc) != newIndexOf[headWas.pc]))) {
+    return fail("the reordered program stands elsewhere at BIRTH");
+  }
+  result.newLength = p.size();
+  result.newIndexOf = std::move(newIndexOf);
+  genome.program = std::move(p);
+  result.reordered = true;
+  return result;
+}
+
+bool reorderGenomeFile(const std::string& inPath, const std::string& outPath, std::string* error,
+                       BuildReorder* report) {
+  std::ifstream file(inPath, std::ios::binary);
+  if (!file) {
+    if (error != nullptr) *error = "cannot open " + inPath;
+    return false;
+  }
+  std::ostringstream text;
+  text << file.rdbuf();
+  std::string oldNote;
+  try {
+    const Json doc = Parser(text.str()).document();
+    In top(doc, "genome");
+    if (top.has("note")) oldNote = top.s("note");
+  } catch (const std::exception& e) {
+    if (error != nullptr) *error = inPath + ": " + e.what();
+    return false;
+  }
+  Genome genome;
+  std::string why;
+  if (!genomeFromJson(text.str(), genome, &why, false)) {
+    if (error != nullptr) *error = inPath + ": " + why;
+    return false;
+  }
+  if (genome.program.empty()) {
+    if (error != nullptr) {
+      *error = inPath + ": no program (the general rule writes one on load, in D203 order)";
+    }
+    return false;
+  }
+  const BuildReorder r = reorderBuildSection(genome);
+  if (report != nullptr) *report = r;
+  if (!r.reordered) {
+    if (error != nullptr) *error = inPath + ": cannot reorder its build section: " + r.why;
+    return false;
+  }
+  std::string note = oldNote;
+  note += note.empty() ? "" : " ";
+  note += "D203 (Paul 2026-12-06, build each cell, then wire it): the program's build section "
+          "reordered by evo-lab --reorder-build, each GROW followed at once by the WIREs between "
+          "its cell and the cells grown before it (out of it, then into it, in axon-recipe "
+          "order); the same instructions and arguments, " +
+          std::to_string(r.oldBuildLength) + " -> " + std::to_string(r.newBuildLength) +
+          " instructions before the first LABEL; everything from it on verbatim.";
+  return saveGenomeFile(outPath, genome, note, error);
 }
 
 }  // namespace evolab

@@ -138,7 +138,7 @@ void CellRecorder::sample(const CellPopulation& population, std::uint64_t tick,
       row.outToSacs = row.axonOut > axonCarried ? row.axonOut - axonCarried : 0;
       row.winningTemplate = node.lastTemplate;
       row.match = node.lastMatch;
-      row.stateByte = node.lastEmittedByte;
+      row.stateByte = node.lastEmitted.onBits();  // D202: per sense, on (level > 0)
       row.activation = node.activation;
       row.x = node.worldX;
       row.z = node.worldZ;
@@ -501,16 +501,39 @@ void ReproRecorder::sample(const CellPopulation& population, std::uint64_t tick,
     row.childAlive = child != nullptr && child->alive;
     // A dead child keeps the age it reached.
     row.childAge = row.childAlive ? tick - childBornTick_ : running_.childAge;
+    // D198 (Paul 2026-12-06): is the child healthy? For this first generation, healthy = all four
+    // cell types persisting (alive); debt is not counted. Counted over its life, within the horizon.
+    bool healthy = false;
+    if (row.childAlive) {
+      bool kind[4] = {false, false, false, false};
+      for (const SkeletonNode& n : child->nodes) {
+        if (!n.alive) continue;
+        switch (n.neuron) {
+          case NeuronType::Mouth: kind[0] = true; break;
+          case NeuronType::Actuator: kind[1] = true; break;
+          case NeuronType::Perceptor: kind[2] = true; break;
+          case NeuronType::Computer: kind[3] = true; break;
+          default: break;
+        }
+      }
+      healthy = kind[0] && kind[1] && kind[2] && kind[3];
+    }
+    if (healthy && (childHorizon_ == 0 || row.childAge <= childHorizon_)) {
+      ++childHealthyTicks_;
+    }
+    row.childHealthy = healthy;
+    row.childHealthyTicks = childHealthyTicks_;
   }
   row.fraction = 0.0;
   if (childId_ != 0) {
-    row.stage = row.childAlive && childHorizon_ > 0 && row.childAge >= childHorizon_
+    row.stage = row.childHealthy && childHorizon_ > 0 && row.childAge >= childHorizon_
                     ? ReproStage::ChildSurvived
                     : ReproStage::Born;
-    // D197 (Paul 2026-12-05): a child that lives longer scores higher: within Born the fraction is
-    // the share of the horizon the child has lived (a dead child keeps the age it reached).
+    // D198 (Paul 2026-12-06; replaces D197's age): within Born the fraction is the share of the
+    // horizon the child has been HEALTHY (all four cell types alive), so a lone surviving cell
+    // does not score.
     if (row.stage == ReproStage::Born && childHorizon_ > 0) {
-      row.fraction = std::min(1.0, static_cast<double>(row.childAge) /
+      row.fraction = std::min(1.0, static_cast<double>(childHealthyTicks_) /
                                        static_cast<double>(childHorizon_));
     }
   } else if (row.placenta && row.atLaunch && row.cellsPlanned > 0 &&
@@ -636,7 +659,7 @@ std::string formatReproOutcome(const ReproOutcome& o) {
       o.birthTick == 0
           ? "none"
           : (std::string("born at tick ") + std::to_string(o.birthTick) + ", age reached " +
-             std::to_string(o.childAge) + (o.childSurvived ? ", SURVIVED the horizon" : ", died before the horizon") +
+             std::to_string(o.childAge) + ", healthy " + std::to_string(e.childHealthyTicks) + " ticks" + (o.childSurvived ? ", SURVIVED the horizon" : ", died before the horizon") +
              (o.childAliveAtEnd ? ", alive at the end" : ", dead at the end"))
               .c_str(),
       o.parentAliveAtEnd ? "yes" : "no");

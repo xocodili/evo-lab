@@ -13,13 +13,14 @@ namespace evolab {
 class Organism;
 struct SkeletonNode;
 
+// One delivery: the axon's 32-bit word (D202; read by the axon's layout), its validity and tick.
 struct SignalPacket {
-  std::uint8_t byte = 0;
+  SignalWord word = 0;
   bool valid = false;
   std::uint64_t tick = 0;
 };
 
-// Directed neural edge: one signal byte channel and one energon channel. Weights live in the
+// Directed neural edge: one signal word channel and one energon channel. Weights live in the
 // generic stem-cell core fields below (believe weight, feed weight).
 //
 // Two axons may join the same (src, dst) pair: a duplication in the genome copy makes twins, and
@@ -37,7 +38,12 @@ struct NeuralAxon {
   std::uint32_t dstNodeId = 0;
   SignalPacket pendingSend;
   SignalPacket lastReceived;
-  std::uint8_t lastSentByte = 0;
+  SignalWord lastSentWord = 0;
+  // Signal layout (D202, a gene: AxonGenes::layout): bits per sense on this axon's word, packed in
+  // sense order, Gray-coded; the sender packs by it and the receiver unpacks by it. Its total is
+  // the axon's capacity (its bore: build cost and rent scale with it). Default: the seed, width 1
+  // per sense.
+  SignalLayout layout = seedSignalLayout();
 
   // Partial topology (R0 HGT): the open end (the dead cell it was capped on); 0 = fully capped.
   std::uint32_t uncappedNodeId = 0;
@@ -83,14 +89,16 @@ struct NeuralAxon {
   float ruleC = 0.0f;
   float ruleD = 0.0f;
   float eligibility = 0.0f;  // runtime trace
-  float preMean = 0.0f;      // runtime: recent mean of the delivered byte (Hebbian pre baseline)
+  float preMean = 0.0f;      // runtime: recent mean of the delivered word (telemetry)
   bool preMeanPrimed = false;
-  // Bitwise activation (D165): per bit of the delivered 6-bit signal, a learned weight (starts at
-  // believeWeightGene, learned by the three-factor rule, D7), its eligibility trace and the bit's
-  // recent mean (primed with preMeanPrimed). believeWeight is kept as their mean (telemetry).
-  std::array<float, kSignalBits> bitWeight{};
-  std::array<float, kSignalBits> bitEligibility{};
-  std::array<float, kSignalBits> bitMean{};
+  // Per-sense activation (D202; D165's per-bit state at width 1): per sense of the delivered
+  // signal, a learned weight (starts at believeWeightGene, learned by the three-factor rule, D7),
+  // its eligibility trace and the recent mean of the sense's fraction (level / (2^w - 1); primed
+  // with preMeanPrimed). Six each whatever the layout. believeWeight is kept as their mean
+  // (telemetry).
+  std::array<float, kSignalBits> senseWeight{};
+  std::array<float, kSignalBits> senseEligibility{};
+  std::array<float, kSignalBits> senseMean{};
   // Feed weight (0..1): fraction of channel capacity this axon can carry.
   float feedWeight = 0.33f;
   float feedWeightGene = 0.33f;
@@ -116,8 +124,8 @@ bool axonIsDangling(const NeuralAxon& axon);
 bool axonEndpointLive(const Organism& organism, const NeuralAxon& axon, bool isSrc);
 std::uint32_t axonLiveEndNodeId(const Organism& organism, const NeuralAxon& axon);
 void axonUncappedWorldPos(const Organism& organism, const NeuralAxon& axon, float& wx, float& wz);
-// A dead cell's light goes out (D66): the axon carries 0 (lastSentByte 0, a valid delivered 0,
-// written through writeAxonConfidence). Called on every outbound axon of a cell as it dies.
+// A dead cell's light goes out (D66): the axon carries 0 (lastSentWord 0, a valid delivered 0,
+// written through writeAxonSignal). Called on every outbound axon of a cell as it dies.
 void silenceAxonFromDeadCell(NeuralAxon& axon);
 void transitionAxonsOnNeuronDeath(Organism& organism, const SkeletonNode& deadNode);
 

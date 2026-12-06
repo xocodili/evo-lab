@@ -211,18 +211,30 @@ TEST_CASE("genome io 3: the reader is strict: every deviation is refused with it
     const char* errorHas;
   };
   const std::vector<Bad> bads = {
-      // D195 (2026-12-05): the format is evolab.genome/6 (was /5 since D194, /4 since D173, /3
-      // since D165); the "wrong format" is now /7 (was /6).
-      {"wrong format", replaced(good, "evolab.genome/6", "evolab.genome/7"), "format"},
+      // D202 (2026-12-06): the format is evolab.genome/7 (was /6 since D195, /5 since D194, /4
+      // since D173, /3 since D165); the "wrong format" is now /8 (was /7).
+      {"wrong format", replaced(good, "evolab.genome/7", "evolab.genome/8"), "format"},
       // Format 1 wrote valves as drives in [0, 1]; since D116 they are levels (format 2).
-      {"format 1", replaced(good, "evolab.genome/6", "evolab.genome/1"), "format"},
+      {"format 1", replaced(good, "evolab.genome/7", "evolab.genome/1"), "format"},
+      // D202: an axon's layout is six widths, each at most 32 bits, at most 32 in all; a /7 axon
+      // must carry one.
+      {"a layout past 32 bits", replaced(good, "\"layout\": [1, 1, 1, 1, 1, 1]",
+                                         "\"layout\": [30, 1, 1, 1, 1, 1]"),
+       "at most 32"},
+      {"a layout of five widths", replaced(good, "\"layout\": [1, 1, 1, 1, 1, 1]",
+                                           "\"layout\": [1, 1, 1, 1, 1]"),
+       "expected 6 widths"},
+      {"no layout", replaced(good, "\"layout\"", "\"layoutX\""), "layout"},
       // D194: a store ceiling is a whole number of bytes, and a /5 cell must carry one.
       {"a fractional ceiling", replaced(good, "\"storeCeiling\": 15.000000", "\"storeCeiling\": 15.500000"),
        "whole number"},
       {"no ceiling", replaced(good, "\"storeCeiling\"", "\"storeCeilingX\""), "storeCeiling"},
       // D165: a pattern bit field past 6 bits is refused; a /3 file without the thresholds too.
-      {"a pattern past 63", replaced(good, "\"pattern\": [", "\"pattern\": [64, "),
-       "out of range"},
+      // D202 (format 7): an expected level past 63 is refused, and a slot of other than six.
+      {"an expected level past 63",
+       replaced(good, "\"expected\": [[", "\"expected\": [[64, 0, 0, 0, 0, 0], ["), "out of range"},
+      {"a slot of five levels",
+       replaced(good, "\"care\": [[", "\"care\": [[0, 0, 0, 0, 0], ["), "expected 6 levels"},
       {"no thresholds", replaced(good, "\"senseThresholds\"", "\"senseThresholdsX\""),
        "senseThresholds"},
       {"a valve as a fraction", replaced(good, "\"drive\": [0, ", "\"drive\": [0.5, "),

@@ -50,7 +50,7 @@ void axonUncappedWorldPos(const Organism& organism, const NeuralAxon& axon, floa
 void silenceAxonFromDeadCell(NeuralAxon& axon) {
   // Through the ordinary write path, at the tick of the axon's last transmission (the death tick
   // for a connected axon, which emitSignals wrote this tick).
-  writeAxonConfidence(axon, 0, axon.lastReceived.tick);
+  writeAxonSignal(axon, 0, axon.lastReceived.tick);
 }
 
 void transitionAxonsOnNeuronDeath(Organism& organism, const SkeletonNode& deadNode) {

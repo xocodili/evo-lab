@@ -93,13 +93,13 @@ std::vector<Stage1Evaluation> evaluateBatch(const std::vector<Genome>& genomes,
 }
 
 bool varyIndividual(const Genome& parent, const SearchSpace& space, std::vector<float>& genes,
-                    float bitRate, Rng& rng, const std::string& seedArchitecture, Genome& out,
-                    std::string* error) {
+                    const std::string& seedArchitecture, Genome& out, std::string* error) {
   out = parent;
+  // D202 step 5: every searched value is a number (no bit-flip operator is left); an axon layout
+  // the values push past 32 bits is repaired against the parent's (repairSignalLayout).
   if (!applyGenesOnto(out, space, genes, error)) {
     return false;
   }
-  mutateBits(out, space, bitRate, rng);
   genes = readGenes(out, space);
   // The guard: every individual of a search has the seed's architecture.
   std::string why;
@@ -438,8 +438,8 @@ struct Layout {
 
 struct Row {
   nsga2::Individual x;
-  // D165: the individual's own genome: the seed's architecture, its bit genes (patterns, care
-  // masks) as the bit-flip operator left them, the searchable float genes x.genes set onto it.
+  // D165: the individual's own genome: the seed's architecture (with its first parent's values
+  // where the search does not move them), the searchable genes x.genes set onto it.
   Genome genome;
   bool ranked = false;
   std::string breakdown;  // the CSV tail from the gene columns on (starts with ',')
@@ -658,14 +658,9 @@ bool runSeedSearch(const Genome& seed, const SearchSpace& space, const SearchOpt
     seedGenes.push_back(g.seed);
   }
   const std::size_t n = static_cast<std::size_t>(std::max(1, o.population));
-  // The bit-flip operator's rate (D165): the search's mutation probability per gene (NSGA-II's,
-  // 1 / the number of float genes when not given). There is no structural operator (Paul
-  // 2026-12-02): every individual has the seed's architecture (checked: varyIndividual).
+  // There is no structural operator (Paul 2026-12-02) and, since D202 step 5, no bit-flip
+  // operator: every individual has the seed's architecture (checked: varyIndividual).
   const std::string seedArchitecture = architectureText(seed);
-  const float mutationRate = static_cast<float>(
-      o.nsga.mutationProbability >= 0.0
-          ? o.nsga.mutationProbability
-          : 1.0 / static_cast<double>(std::max<std::size_t>(1, space.genes.size())));
 
   // Evaluate a batch of individuals in place (objectives and breakdown).
   const auto evaluate = [&](std::vector<Row>& rows) -> bool {
@@ -730,7 +725,8 @@ bool runSeedSearch(const Genome& seed, const SearchSpace& space, const SearchOpt
         return fail(e);
       }
     }
-    // D165: every population genome (its bit genes are not in the CSV), read back by a resume.
+    // D165: every population genome (its unsearched values are not in the CSV), read back by a
+    // resume.
     fs::create_directories(dir / "population", ec);
     for (const Row* r : pop) {
       std::string e;
@@ -862,9 +858,8 @@ bool runSeedSearch(const Genome& seed, const SearchSpace& space, const SearchOpt
     nsga2::Rng rng(nsga2::generationSeed(o.seed, 0));
     std::vector<nsga2::Individual> first =
         nsga2::firstPopulation(seedGenes, bounds, o.nsga, n, nextId, rng);
-    // D165: every individual but the seed itself (the first) also takes the bit-flip operator at
-    // the mutation rate, on a stream drawn from the generation's.
-    Rng bitRng(rng.engine());
+    // Every individual but the seed itself (the first) takes its genes onto the seed
+    // (varyIndividual; D202 step 5: no bit-flip operator any more).
     std::vector<Row> rows;
     for (std::size_t i = 0; i < first.size(); ++i) {
       Row r;
@@ -872,8 +867,7 @@ bool runSeedSearch(const Genome& seed, const SearchSpace& space, const SearchOpt
       r.genome = seed;
       if (i > 0) {
         std::string e;
-        if (!varyIndividual(seed, space, r.x.genes, mutationRate, bitRng, seedArchitecture,
-                            r.genome, &e)) {
+        if (!varyIndividual(seed, space, r.x.genes, seedArchitecture, r.genome, &e)) {
           return fail(e);
         }
       }
@@ -907,9 +901,8 @@ bool runSeedSearch(const Genome& seed, const SearchSpace& space, const SearchOpt
     }
     std::vector<nsga2::Individual> kids =
         nsga2::makeOffspring(parents, bounds, o.nsga, n, g, nextId, rng);
-    // D165: a child's bit genes are its first parent's, then the bit-flip operator at the
-    // mutation rate (on a stream drawn from the generation's); its architecture is the seed's.
-    Rng bitRng(rng.engine());
+    // D165: a child's unsearched values are its first parent's; its searched genes are set onto
+    // them (varyIndividual); its architecture is the seed's.
     std::map<std::uint64_t, const Genome*> parentGenome;
     for (const Row& r : population) {
       parentGenome[r.x.id] = &r.genome;
@@ -921,7 +914,7 @@ bool runSeedSearch(const Genome& seed, const SearchSpace& space, const SearchOpt
       const auto it = parentGenome.find(r.x.parentA);
       std::string e;
       if (!varyIndividual(it != parentGenome.end() ? *it->second : seed, space, r.x.genes,
-                          mutationRate, bitRng, seedArchitecture, r.genome, &e)) {
+                          seedArchitecture, r.genome, &e)) {
         return fail(e);
       }
       rows.push_back(std::move(r));

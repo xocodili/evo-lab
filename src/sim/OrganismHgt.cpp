@@ -56,11 +56,15 @@ bool compatibleDockTarget(const NeuralAxon& axon, const Organism& owner,
 // The insertion is building (D55; D145, Paul 2026-11-30: an attachment needs a bone). The bone is
 // built at the moment of contact at the full bone price (D143: stem::lengthBuildCost on its
 // length), in whole bytes by stochastic rounding on a stream forked from `rng` by `key`, so no
-// other draw moves. The receiving cell (the cell touched; for a re-dock, the cell docked into)
-// pays it up front from its store, and that is the bone's structural mass; what it cannot pay
-// becomes its debt by the usual rule (payOrOwe; D3, D134: the debt may kill it, and the graft
-// may fail). No affordability gate. Returns the bytes paid into the bone; the caller books them
-// on the axon as structural mass. (A debt paid later is paid as upkeep is, not into the bone.)
+// other draw moves. D145 as amended by Paul 2026-12-06 ("a bare computer with one axon hanging
+// off brushes against a live organism, and the computer pays the cost to dock"): the ARRIVING
+// cell pays, the cell that brings the axon, at the axon's live end (for a re-dock: the live end
+// of the open axon; for a graft: the grafted cell, the donor's cell that held the stub), never
+// the cell it lands on (until 2026-12-06 the receiving cell paid). `node` is that payer. It pays
+// up front from its store, and that is the bone's structural mass; what it cannot pay becomes its
+// debt by the usual rule (payOrOwe; D3, D134: the debt may kill it). No affordability gate.
+// Returns the bytes paid into the bone; the caller books them on the axon as structural mass. (A
+// debt paid later is paid as upkeep is, not into the bone.)
 std::uint32_t payInsertionCost(Organism& organism, SkeletonNode& node, float length,
                                const Rng& rng, std::uint64_t key) {
   Rng costRng = rng.fork(key);
@@ -120,7 +124,7 @@ enum class RedockOutcome { Docked, NoRoom };
 RedockOutcome redockOpenEnd(Organism& owner, NeuralAxon& axon, SkeletonNode& target,
                             float tipX, float tipZ, float cellSize, const Rng& rng) {
   const std::uint32_t liveEndId = axonLiveEndNodeId(owner, axon);
-  const SkeletonNode* live = owner.findNode(liveEndId);
+  SkeletonNode* live = owner.findNode(liveEndId);  // the arriving cell: it pays (D145 amended)
   const bool openAtSrc = axon.uncappedNodeId == axon.srcNodeId;
   if (live == nullptr || (!openAtSrc && axon.uncappedNodeId != axon.dstNodeId)) {
     return RedockOutcome::NoRoom;
@@ -143,9 +147,11 @@ RedockOutcome redockOpenEnd(Organism& owner, NeuralAxon& axon, SkeletonNode& tar
     seatAxonBone(owner, docked);
   }
   // The insertion is priced by the length the bond is seated with (D84 rule; its stream is a
-  // fork of the dock stream by the axon, so no draw of the stream moves).
+  // fork of the dock stream by the axon, so no draw of the stream moves). D145 amended (Paul
+  // 2026-12-06): the live end, the cell that brings the axon, pays; an autapse's is the same
+  // cell either way. (axonLiveEndNodeId names only a live cell, so the payer is alive.)
   const std::uint32_t insertionMass =
-      payInsertionCost(owner, target, stem::axonBoneLength(docked), rng, axon.id);  // D145
+      payInsertionCost(owner, *live, stem::axonBoneLength(docked), rng, axon.id);  // D145
   (openAtSrc ? axon.srcNodeId : axon.dstNodeId) = target.id;
   (openAtSrc ? axon.srcSocket : axon.dstSocket) = socket;
   axon.boneRestLength = docked.boneRestLength;
@@ -169,15 +175,16 @@ NeuralAxon cloneAxonMotif(const NeuralAxon& stub, std::uint32_t newSrc, std::uin
   edge.transitArrearsTicks = 0;
   edge.pendingSend = {};
   edge.lastReceived = {};
-  edge.lastSentByte = 0;
+  edge.lastSentWord = 0;
   becomeOrdinaryEnergyAxon(edge);
   return edge;
 }
 
 // A literal graft (horizontal transfer of a cell): the donor cell that holds the stub's live end
 // moves, whole, onto the recipient. It keeps its store, genes and debt; the stub becomes the axon
-// joining it to the recipient cell it touched. The recipient's touching cell pays the insertion,
-// and the move itself is a conversion, so the grafted store pays the world entropy rate as entropy.
+// joining it to the recipient cell it touched. The grafted cell, which brings the stub, pays the
+// insertion (D145 amended, Paul 2026-12-06; the recipient's touching cell paid until then), and
+// the move itself is a conversion, so the grafted store pays the world entropy rate as entropy.
 struct GraftRequest {
   std::size_t donorIndex = 0;
   std::size_t recipientIndex = 0;
@@ -241,8 +248,6 @@ bool applyGraft(std::vector<Organism>& population, EnergonField& field,
   // insertion's price is drawn on a fork of it, so its draws are unchanged.
   Rng rng = random.stream(engine::core::random::derive(
       (static_cast<std::uint64_t>(recipient.id) << 32) ^ newId, kChaosSaltHgtDock));
-  const std::uint32_t insertionMass =
-      payInsertionCost(recipient, *dockNode, restLength, rng, stub->id);  // D145
 
   const bool liveEndIsSrc = stub->srcNodeId == liveEndId;
   const NeuralAxon stubCopy = *stub;
@@ -315,6 +320,13 @@ bool applyGraft(std::vector<Organism>& population, EnergonField& field,
   // unused, so the move's entropy draw below is unchanged.
   (void)rng.signedUnit();
   recipient.nodes.push_back(grafted);
+  // D145 amended (Paul 2026-12-06): the arriving cell pays to dock. The grafted cell (it held the
+  // stub's live end) pays the insertion from the store it arrived with, in the recipient's body
+  // where the bone now is (so the recipient's ledger books both the build and the bone); what it
+  // cannot pay is its debt. Drawn on the same fork as before (keyed by the stub), so no other draw
+  // moves. Then the move's entropy is taken on what it still holds.
+  const std::uint32_t insertionMass =
+      payInsertionCost(recipient, recipient.nodes.back(), restLength, rng, stubCopy.id);  // D145
   // The stub joins the recipient under a fresh id of the recipient's body.
   NeuralAxon joined = liveEndIsSrc ? cloneAxonMotif(stubCopy, newId, request.dockNodeId)
                                    : cloneAxonMotif(stubCopy, request.dockNodeId, newId);

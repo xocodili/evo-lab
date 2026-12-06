@@ -1,0 +1,17 @@
+e18868507780c563eaf8d1a1a5f2944b5dac803c  src/harness/GeneCatalog.hpp
+e74f06c9ed45fad67d13816de6c0c2795d59e714  src/harness/SeedSearch.cpp
+172d86dd27d85ae59ac08da261163094c4d7d6b6  src/harness/SeedSearch.hpp
+2f4ca6c05e3063ed992952d03d7168ab7db8571b  src/harness/GeneCatalog.cpp
+e4646538572259e5a68b62466f3c72ad44c68999  src/sim/Genome.cpp
+fc81640da6e99ada8051977b28b104d2c371e818  src/sim/Genome.hpp
+b4ef595f124e8a46058afa11fc12fabb3925f5a0  tests/unit/test_signal_word.cpp
+cdcc7a22748e8a8fd4ff8fae9e13d8a62c5bfd5a  tests/unit/test_bitfield.cpp
+6e96f542fa213f99efd749cffe6e5d117e3e495f  tests/unit/test_program_world.cpp
+475146f82b7b9b95ed96b58f3b6c6fa121a4c5d6  tests/unit/test_stage3.cpp
+d1feb9855ba528657f22b8a58eba245b905d6454  tests/unit/test_stage1.cpp
+256eddf12f40ec180ca7ed3e43de3bda9354fb00  data/search/stage3-genes-three-state.json
+76f2684c4940d657e009adec22a469e7a5071edb  data/search/stage3-genes.json
+1eb22525d48f0c761d210324204cc8867fd2384b  data/search/stage3-genes-switch.json
+a6cb71137da8040b55c41ed5eaa10e40e1563d6f  data/search/stage1-genes.json
+295bb20ee4665318e1a7ae1a01866006402a954a  data/search/stage3-genes-pass10.json
+2812183e2dd0d647555cad99c19a1638a484a955  data/search/stage3-genes-firstbirth.json

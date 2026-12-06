@@ -51,11 +51,17 @@ float lengthBuildCost(float length) {
   return static_cast<float>(kParthenogenesisStepBasalCost) * frameVolumeShare(length);
 }
 
+float axonBuildCost(const NeuralAxon& axon, float length) {
+  // D202 (bore): the length price times capacity / kSignalBits (exactly 1 at the seed layout).
+  return lengthBuildCost(length) * axonBoreShare(axon.layout);
+}
+
 float axonRentPerTick(const NeuralAxon& axon, float entropyRate) {
   // D147: the structure rule, the entropy dial's share of a cell's basal per cell's worth of
   // volume (was D132's entropy rate x basal x length / 1.26); the world's rate (D138).
+  // D202 (bore): times capacity / kSignalBits, exactly 1 at the seed layout (an unused bit pays).
   return entropyRate * static_cast<float>(kStemCellBasalCostPerTick) *
-         frameVolumeShare(axonBoneLength(axon));
+         frameVolumeShare(axonBoneLength(axon)) * axonBoreShare(axon.layout);
 }
 
 float tankVolumeShare(std::uint64_t bytes) {
@@ -152,25 +158,26 @@ float jitterSigned(float value, float entropyRate, Rng& rng) {
 
 static_assert(kSignalBits == kSignalLevelBits, "a signal's bits are its level's bits (D165)");
 
-// D165: a bit of a 6-bit signal, 0 or 1.
-float signalBit(std::uint8_t level, std::size_t b) {
-  return static_cast<float>((level >> b) & 1u);
+// D202 (step 3): sense s of an axon's delivered word as the fraction of its field, level /
+// (2^w - 1) at the axon's width (0 for a sense the axon does not carry). At width 1, D165's bit.
+float axonSenseFraction(const NeuralAxon& axon, std::size_t s) {
+  return levelFraction(fieldLevel(axon.lastReceived.word, axon.layout, s), axon.layout[s]);
 }
 
-// D165: an axon's per-bit state is primed by its first delivered signal (each bit's recent mean
-// at that bit, so it reads 0 deviation; each bit's weight at the axon's believe weight, its gene
-// at build; traces at rest). Shared by activation and learning, whichever reads the axon first.
-void primeAxonBits(NeuralAxon& axon) {
+// D165, D202: an axon's per-sense state is primed by its first delivered signal (each sense's
+// recent mean at its fraction, so it reads 0 deviation; each sense's weight at the axon's believe
+// weight, its gene at build; traces at rest). Shared by activation and learning, whichever reads
+// the axon first.
+void primeAxonSenses(NeuralAxon& axon) {
   if (axon.preMeanPrimed) {
     return;
   }
-  const std::uint8_t level = axon.lastReceived.byte;
-  axon.preMean = static_cast<float>(level);
+  axon.preMean = static_cast<float>(axon.lastReceived.word);
   axon.preMeanPrimed = true;
   for (std::size_t b = 0; b < kSignalBits; ++b) {
-    axon.bitMean[b] = signalBit(level, b);
-    axon.bitWeight[b] = axon.believeWeight;
-    axon.bitEligibility[b] = 0.0f;
+    axon.senseMean[b] = axonSenseFraction(axon, b);
+    axon.senseWeight[b] = axon.believeWeight;
+    axon.senseEligibility[b] = 0.0f;
   }
 }
 
@@ -186,12 +193,12 @@ bool axonConnected(Organism& organism, const NeuralAxon& axon, SkeletonNode*& sr
 }
 
 // Fixed per-tick upkeep the cell must pay: its own basal (with its socket rent, D96) plus every
-// inbound connected axon's rent (length-scaled, D86; their means, the whole bytes are drawn in
-// payUpkeep).
+// outbound connected axon's rent (length-scaled, D86; D86 amended by Paul 2026-12-06: the sending
+// cell pays, until then the receiver did; their means, the whole bytes are drawn in payUpkeep).
 float fixedUpkeepPerTick(const Organism& organism, const SkeletonNode& node, float entropyRate) {
   float upkeep = cellBasalPerTick(node, entropyRate);
   for (const NeuralAxon& axon : organism.neuralAxons) {
-    if (axon.dstNodeId == node.id && axon.uncappedNodeId == 0) {
+    if (axon.srcNodeId == node.id && axon.uncappedNodeId == 0) {
       upkeep += axonRentPerTick(axon, entropyRate);
     }
   }
@@ -218,9 +225,9 @@ void resetAxonLearned(NeuralAxon& axon) {
   axon.eligibility = 0.0f;
   axon.preMean = 0.0f;
   axon.preMeanPrimed = false;
-  axon.bitWeight.fill(0.0f);
-  axon.bitEligibility.fill(0.0f);
-  axon.bitMean.fill(0.0f);
+  axon.senseWeight.fill(0.0f);
+  axon.senseEligibility.fill(0.0f);
+  axon.senseMean.fill(0.0f);
   axon.lastCarriedBytes = 0;
   axon.lastDeliveredBytes = 0;
   axon.lastBandwidthBytes = 0;
@@ -646,30 +653,32 @@ void computeActivations(Organism& organism, Rng& rng) {
       node.activation = 0.0f;
       continue;
     }
-    // D165, bitwise: activation = bias + sum over inputs i and bits b of
-    //   w[i][b] x (bit[i][b] - mean[i][b]) / kSignalBits,
-    // each bit a wire with its own weight (an axon's learned bit weights, D7; the cell's own signal
-    // through its heritable self weight on every bit, D148), read against that bit's own recent
-    // mean. The 1 / kSignalBits is the representation's bit count (an input's full swing moves the
-    // drive by at most |w|, as one level did before), not a tuned value.
+    // D202 (step 3; D165 at width 1): activation = bias + sum over inputs i and senses s of
+    //   w[i][s] x (x[i][s] - mean[i][s]) / kSignalBits,
+    // x the sense's field as a fraction of its width (level / (2^w - 1)), each sense a line with
+    // its own weight (an axon's learned sense weights, D7; the cell's own signal through its
+    // heritable self weight on every sense it hears, D148), read against that sense's own recent
+    // mean. The 1 / kSignalBits is the number of senses (an input's full swing moves the drive by
+    // at most |w|, as one level did before), not a tuned value.
     float drive = node.activationBias;
     const float perBit = 1.0f / static_cast<float>(kSignalBits);
     for (NeuralAxon& axon : organism.neuralAxons) {
-      if (axon.dstNodeId != node.id || axon.uncappedNodeId != 0 || !axon.lastReceived.valid ||
-          !isNeuronConfidenceByte(axon.lastReceived.byte)) {
+      if (axon.dstNodeId != node.id || axon.uncappedNodeId != 0 || !axon.lastReceived.valid) {
         continue;
       }
-      primeAxonBits(axon);
+      primeAxonSenses(axon);
       for (std::size_t b = 0; b < kSignalBits; ++b) {
-        drive += axon.bitWeight[b] * (signalBit(axon.lastReceived.byte, b) - axon.bitMean[b]) *
-                 perBit;
+        drive += axon.senseWeight[b] * (axonSenseFraction(axon, b) - axon.senseMean[b]) * perBit;
       }
     }
     // D148: the cell's own signal, through its heritable self weight (a weight of 0 adds
     // nothing, and is skipped so the drive stays bit for bit what it was, a -0 bias included).
     if (node.selfWeight != 0.0f && node.selfMeanPrimed) {
       for (std::size_t b = 0; b < kSignalBits; ++b) {
-        drive += node.selfWeight * (signalBit(node.lastEmittedByte, b) - node.selfBitMean[b]) *
+        if (!node.lastEmitted.heard(b)) {
+          continue;  // D202 (ruling 4): a sense it sends on no axon it does not hear
+        }
+        drive += node.selfWeight * (node.lastEmitted.fraction(b) - node.selfSenseMean[b]) *
                  perBit;
       }
     }
@@ -680,30 +689,87 @@ void computeActivations(Organism& organism, Rng& rng) {
   (void)rng;
 }
 
-std::uint8_t stemStateByte(const Organism& organism, const SkeletonNode& node) {
-  // D165: the cell's signal is 6 wires, one per sense (SenseBit order, bit 0 first): fill (own
-  // store / capacity), taste (its receptor: stem taste, the actuator's resistance, the
-  // perceptor's cone food), touch, acting (its activation this tick), solid (the cone's solid
-  // share) and light (0 on a cell without a cone or a light meter). Each reading is put on the
-  // level scale (lround(reading x 63)); its bit is set when that level is above 0 and at least the
-  // cell's own threshold for the sense. Touch is yes or no (Paul 2026-12-02): no threshold, its
-  // bit is set when its reading is 1 (in contact). Receivers make of it what they learn to.
+SenseReadings stemSenseReadings(const Organism& organism, const SkeletonNode& node) {
+  // D165: the cell's six senses (SenseBit order): fill (own store / capacity), taste (its
+  // receptor: stem taste, the actuator's resistance, the perceptor's cone food), touch, acting
+  // (its activation this tick), solid (the cone's solid share) and light (0 on a cell without a
+  // cone or a light meter).
   const float fill =
       static_cast<float>(node.store.size()) /
       static_cast<float>(std::max<std::size_t>(1, cellCapacity(organism, node)));
-  const std::array<float, kSignalBits> reading{
-      fill, capacity::senseDrive(organism, node), node.touchReading, node.activation,
-      capacity::coneSolidReading(node), capacity::lightReading(node)};
+  return SenseReadings{fill,
+                       capacity::senseDrive(organism, node),
+                       node.touchReading,
+                       node.activation,
+                       capacity::coneSolidReading(node),
+                       capacity::lightReading(node)};
+}
+
+namespace {
+// D165's rule for one sense: its reading on the level scale (lround(reading x 63)) is above 0 and
+// at least the cell's own threshold for the sense; touch is yes or no (Paul 2026-12-02): no
+// threshold, on when its reading is 1 (in contact).
+bool senseOn(const SkeletonNode& node, const SenseReadings& reading, std::size_t b) {
+  const long level = std::lround(clamp01f(reading[b]) * static_cast<float>(kSignalLevelMax));
+  const bool touch = b == static_cast<std::size_t>(SenseBit::Touch);
+  return level > 0 &&
+         (touch || level >= static_cast<long>(node.senseThresholds[senseThresholdSlot(b)]));
+}
+
+std::uint8_t senseThresholdOf(const SkeletonNode& node, std::size_t b) {
+  return b == static_cast<std::size_t>(SenseBit::Touch)
+             ? std::uint8_t{0}
+             : node.senseThresholds[senseThresholdSlot(b)];
+}
+}  // namespace
+
+std::uint8_t stemStateByte(const Organism& organism, const SkeletonNode& node) {
+  // The 6-bit D165 signal: bit b set when sense b is on. Receivers make of it what they learn to.
+  const SenseReadings reading = stemSenseReadings(organism, node);
   std::uint8_t bits = 0;
   for (std::size_t b = 0; b < kSignalBits; ++b) {
-    const long level = std::lround(clamp01f(reading[b]) * static_cast<float>(kSignalLevelMax));
-    const bool touch = b == static_cast<std::size_t>(SenseBit::Touch);
-    if (level > 0 &&
-        (touch || level >= static_cast<long>(node.senseThresholds[senseThresholdSlot(b)]))) {
+    if (senseOn(node, reading, b)) {
       bits = static_cast<std::uint8_t>(bits | (1u << b));
     }
   }
   return bits;
+}
+
+SignalLayout emissionWidths(const Organism& organism, const SkeletonNode& node) {
+  // D202 (ruling 4): per sense the finest width it has on any of the cell's outbound connected
+  // axons (a capped axon to a live cell, as emitSignals writes); 0 where none carries it (Paul's
+  // strict ruling 4, 2026-12-06: a sense it sends on no axon, and every sense of a cell with no
+  // outbound axon, it neither hears nor emits: no price, no faults). This moves the numbers of a
+  // body whose cells lack outbound axons for a while (a child under gestation; AGENT-NOTES).
+  SignalLayout widths{};
+  for (const NeuralAxon& axon : organism.neuralAxons) {
+    if (axon.srcNodeId != node.id || axon.uncappedNodeId != 0) {
+      continue;
+    }
+    const SkeletonNode* dst = organism.findNode(axon.dstNodeId);
+    if (dst == nullptr || !isCell(*dst) || !isCell(node)) {
+      continue;
+    }
+    for (std::size_t b = 0; b < kSignalBits; ++b) {
+      widths[b] = std::max(widths[b], axon.layout[b]);
+    }
+  }
+  return widths;
+}
+
+OwnSignal stemStateSignal(const Organism& organism, const SkeletonNode& node,
+                          const SignalLayout& widths) {
+  // D202: each sense encoded at its width (senseLevel: level 0 below D165's rule; above it, the
+  // reading spread over the levels, linear or logarithmic by sense), Gray-coded.
+  const SenseReadings reading = stemSenseReadings(organism, node);
+  OwnSignal signal;
+  signal.width = widths;
+  for (std::size_t b = 0; b < kSignalBits; ++b) {
+    const float reading63 = clamp01f(reading[b]) * static_cast<float>(kSignalLevelMax);
+    signal.code[b] = grayEncode(
+        senseLevel(reading63, senseOn(node, reading, b), senseThresholdOf(node, b), b, widths[b]));
+  }
+  return signal;
 }
 
 void emitSignals(Organism& organism, std::uint64_t simTick, float entropyRate, Rng& rng) {
@@ -718,33 +784,41 @@ void emitSignals(Organism& organism, std::uint64_t simTick, float entropyRate, R
     if (!isCell(node)) {
       continue;
     }
-    const std::uint8_t intended = stemStateByte(organism, node);
+    // D202: the cell's own signal at its emission widths (the finest each sense has on its
+    // outbound axons); its last signal read at those widths; the faults act on it, per flipping
+    // bit (sense order, low bit first: at width 1, D165's bit order).
+    const SignalLayout widths = emissionWidths(organism, node);
+    const OwnSignal intended = stemStateSignal(organism, node, widths);
+    const OwnSignal before = reexpressSignal(node.lastEmitted, widths);
     Rng faultRng = faultBase.fork(node.id);
-    const std::uint8_t byte = flipWithFaults(node.lastEmittedByte, intended, entropyRate, faultRng);
+    const OwnSignal emitted = flipWithFaults(before, intended, entropyRate, faultRng);
     for (NeuralAxon& axon : organism.neuralAxons) {
       SkeletonNode* src = nullptr;
       SkeletonNode* dst = nullptr;
       if (axon.srcNodeId == node.id && axonConnected(organism, axon, src, dst)) {
-        writeAxonConfidence(axon, byte, simTick);
+        writeAxonSignal(axon, packForAxon(emitted, axon.layout), simTick);
       }
     }
     // The price of change (D62/D69): every bit the cell tried to flip against its last signal,
     // a faulted one included (a failure is still paid: that is entropy). A cell born this tick
     // changes from dark, 0, as a dead cell's light goes out to 0 (D66). Paid in payUpkeep.
-    node.levelBitsFlipped = static_cast<std::uint8_t>(signalBitsFlipped(node.lastEmittedByte, intended));
-    node.lastEmittedByte = byte;
-    // D148, D165: the recent mean of each bit of the cell's own signal (primed by its first
+    node.levelBitsFlipped = static_cast<std::uint8_t>(signalBitsFlipped(before, intended));
+    node.lastEmitted = emitted;
+    // D148, D165: the recent mean of each sense of the cell's own signal (primed by its first
     // signal, then a running mean over the organism's eligibility window), so next tick's
-    // activation reads this signal against it bit by bit as a receiver reads an axon's.
+    // activation reads this signal against it sense by sense as a receiver reads an axon's. A
+    // sense it does not hear (D202) is left as it was.
     if (!node.selfMeanPrimed) {
       for (std::size_t b = 0; b < kSignalBits; ++b) {
-        node.selfBitMean[b] = signalBit(byte, b);
+        node.selfSenseMean[b] = emitted.fraction(b);
       }
       node.selfMeanPrimed = true;
     }
     const float selfWindow = std::max(1.0f, organism.eligibilityTicks);
     for (std::size_t b = 0; b < kSignalBits; ++b) {
-      node.selfBitMean[b] += (signalBit(byte, b) - node.selfBitMean[b]) / selfWindow;
+      if (emitted.heard(b)) {
+        node.selfSenseMean[b] += (emitted.fraction(b) - node.selfSenseMean[b]) / selfWindow;
+      }
     }
   }
 }
@@ -773,20 +847,42 @@ std::size_t outboundDrainCapacity(const Organism& organism, const SkeletonNode& 
 
 // --- Signal register and push rule v2 (D57) ---------------------------------------------------
 
+SlotReading::SlotReading(std::uint8_t bits) {
+  for (std::size_t b = 0; b < kSignalBits; ++b) {
+    x[b] = static_cast<float>((bits >> b) & 1u);
+  }
+  carried = kSignalBitMask;
+}
+
+std::optional<SlotReading> ownSlotReading(const OwnSignal& own) {
+  SlotReading r;
+  for (std::size_t b = 0; b < kSignalBits; ++b) {
+    if (own.heard(b)) {
+      r.x[b] = own.fraction(b);
+      r.carried = static_cast<std::uint8_t>(r.carried | (1u << b));
+    }
+  }
+  if (r.carried == 0) {
+    return std::nullopt;  // D202 (ruling 4): it hears nothing of itself
+  }
+  return r;
+}
+
 RegisterInputs registerInputs(const Organism& organism, const SkeletonNode& node) {
   const std::size_t sockets = socketCount(node);
   RegisterInputs inputs(1 + sockets);
-  inputs[kRegisterOwnSlot] = node.lastEmittedByte;
+  // D202 (ruling 4): the own slot reads what the cell emitted, each sense at its emission width
+  // (a sense it sends on no axon is left out; nothing heard: the slot is absent).
+  inputs[kRegisterOwnSlot] = ownSlotReading(node.lastEmitted);
   // Per socket: the latest deliveries on the axons into this cell that sit in it. With several
-  // (twins, or two neighbours sharing a socket) the reading is their bitwise OR (D165: each bit a
-  // wire; it was their rounded mean while a signal was a number), so no axon wins by its place in
-  // the list.
+  // (twins, or two neighbours sharing a socket) each sense reads the highest of their fractions
+  // (D202; at width 1 the bitwise OR of D165, which was their rounded mean while a signal was a
+  // number), so no axon wins by its place in the list. A sense none of them carries is left out.
   std::vector<std::uint64_t> latest(sockets, 0);
   std::vector<bool> any(sockets, false);
   const auto counts = [&](const NeuralAxon& axon) {
     if (axon.dstNodeId != node.id || axon.uncappedNodeId != 0 ||
-        axon.dstSocket >= sockets || !axon.lastReceived.valid ||
-        !isNeuronConfidenceByte(axon.lastReceived.byte)) {
+        axon.dstSocket >= sockets || !axon.lastReceived.valid) {
       return false;
     }
     const SkeletonNode* src = organism.findNode(axon.srcNodeId);
@@ -800,60 +896,85 @@ RegisterInputs registerInputs(const Organism& organism, const SkeletonNode& node
     latest[s] = any[s] ? std::max(latest[s], axon.lastReceived.tick) : axon.lastReceived.tick;
     any[s] = true;
   }
-  std::vector<unsigned> bits(sockets, 0);
-  std::vector<int> count(sockets, 0);
+  std::vector<SlotReading> reading(sockets);
   for (const NeuralAxon& axon : organism.neuralAxons) {
     if (counts(axon) && axon.lastReceived.tick == latest[axon.dstSocket]) {
-      bits[axon.dstSocket] |= axon.lastReceived.byte;
-      ++count[axon.dstSocket];
+      SlotReading& r = reading[axon.dstSocket];
+      for (std::size_t b = 0; b < kSignalBits; ++b) {
+        const unsigned width = axon.layout[b];
+        if (width == 0) {
+          continue;
+        }
+        const float x =
+            levelFraction(fieldLevel(axon.lastReceived.word, axon.layout, b), width);
+        const bool seen = ((r.carried >> b) & 1u) != 0;
+        r.x[b] = seen ? std::max(r.x[b], x) : x;
+        r.carried = static_cast<std::uint8_t>(r.carried | (1u << b));
+      }
     }
   }
   for (std::size_t s = 0; s < sockets; ++s) {
-    if (count[s] > 0) {
-      inputs[1 + s] = static_cast<std::uint8_t>(bits[s] & kSignalBitMask);
+    if (reading[s].carried != 0) {
+      inputs[1 + s] = reading[s];
     }
   }
   return inputs;
 }
 
 TemplateMatchCount templateMatchCount(const RegisterTemplate& t, const RegisterInputs& inputs) {
+  // D202 step 2: over the present slots and their carried senses, the care sum C = sum c and the
+  // disagreement D = sum c |x - e| (c the care weight in level units, careWeight; x the field's
+  // fraction of its width; e = expected / 63). At width 1 with converted levels (0, 63) every
+  // term is 63 x a whole number, exactly: C = 63 x the cared bits, D = 63 x the disagreeing ones.
   TemplateMatchCount m;
-  for (std::size_t i = 0; i < inputs.size() && i < t.pattern.size() && i < t.care.size(); ++i) {
+  const double levelMax = static_cast<double>(kSignalLevelMax);
+  for (std::size_t i = 0; i < inputs.size() && i < t.expected.size() && i < t.care.size(); ++i) {
     if (!inputs[i].has_value()) {
       continue;
     }
-    const unsigned care = t.care[i] & kSignalBitMask;
-    const unsigned agree = ~(static_cast<unsigned>(*inputs[i]) ^ t.pattern[i]) & care;
-    m.cared += std::popcount(care);
-    m.agreeing += std::popcount(agree);
+    const SlotReading& in = *inputs[i];
+    for (std::size_t b = 0; b < kSignalBits; ++b) {
+      const unsigned c = careWeight(t.care[i][b]);
+      if (((in.carried >> b) & 1u) == 0 || c == 0) {
+        continue;
+      }
+      const double e = static_cast<double>(t.expected[i][b]) / levelMax;
+      m.cared += static_cast<double>(c);
+      m.disagreeing += static_cast<double>(c) * std::abs(static_cast<double>(in.x[b]) - e);
+    }
   }
   return m;
 }
 
 float templateMatch(const RegisterTemplate& t, const RegisterInputs& inputs) {
-  const TemplateMatchCount m = templateMatchCount(t, inputs);
-  return m.cared > 0 ? static_cast<float>(m.agreeing) / static_cast<float>(m.cared) : 0.0f;
+  return templateMatchCount(t, inputs).match();
+}
+
+float TemplateMatchCount::match() const {
+  // (C - D) / C, the algebraic form of 1 - D / C that is exact at width 1 (where it is agreeing
+  // cared bits / cared bits, D165's float exactly: the double quotient of the same whole numbers,
+  // rounded once more to float, is the float quotient). No care: 0.
+  return cared > 0.0 ? static_cast<float>((cared - disagreeing) / cared) : 0.0f;
 }
 
 int bestTemplate(const EnergyRegister& reg, const RegisterInputs& inputs, float* match) {
-  // D165: the highest share of agreeing cared bits wins, compared exactly (as fractions, no float
-  // rounding); ties go to the earlier template (stack order). No cared bit present scores 0.
+  // D202 (D165 at width 1): the highest match wins, compared as fractions (A / C against A' / C',
+  // cross-multiplied; exact at width 1, where every term is a whole number); ties go to the
+  // earlier template (stack order). No care present scores 0.
   int best = -1;
   TemplateMatchCount bestCount;
   for (std::size_t i = 0; i < reg.templates.size(); ++i) {
     const TemplateMatchCount m = templateMatchCount(reg.templates[i], inputs);
     // m / m.cared > best / best.cared, with 0 / 0 read as 0.
-    const long lhs = static_cast<long>(m.agreeing) * std::max(1, bestCount.cared);
-    const long rhs = static_cast<long>(bestCount.agreeing) * std::max(1, m.cared);
+    const double lhs = m.agreeing() * std::max(1.0, bestCount.cared);
+    const double rhs = bestCount.agreeing() * std::max(1.0, m.cared);
     if (best < 0 || lhs > rhs) {
       best = static_cast<int>(i);
       bestCount = m;
     }
   }
   if (match != nullptr) {
-    *match = bestCount.cared > 0
-                 ? static_cast<float>(bestCount.agreeing) / static_cast<float>(bestCount.cared)
-                 : 0.0f;
+    *match = bestCount.match();
   }
   return best;
 }
@@ -889,14 +1010,14 @@ void switchOnAtSpawn(Organism& organism) {
     if (!isCell(node)) {
       continue;
     }
-    node.lastEmittedByte = stemStateByte(organism, node);
-    lit.nodes[i].lastEmittedByte = node.lastEmittedByte;
+    node.lastEmitted = stemStateSignal(organism, node, emissionWidths(organism, node));
+    lit.nodes[i].lastEmitted = node.lastEmitted;
   }
   for (NeuralAxon& axon : lit.neuralAxons) {
     SkeletonNode* src = nullptr;
     SkeletonNode* dst = nullptr;
     if (axonConnected(lit, axon, src, dst) && isCell(*src)) {
-      writeAxonConfidence(axon, src->lastEmittedByte, organism.createdAtTick);
+      writeAxonSignal(axon, packForAxon(src->lastEmitted, axon.layout), organism.createdAtTick);
     }
   }
   for (std::size_t i = 0; i < organism.nodes.size(); ++i) {
@@ -1579,12 +1700,18 @@ void updateFeedWeight(NeuralAxon& axon, std::uint32_t carried, int bandwidth, fl
 
 namespace {
 
-// Who pays an axon's rent (payUpkeep): a capped axon's receiver; an open one's live end. 0 with
-// `free` set: an open axon with no live end (dead tissue, costs nothing).
+// Who pays an axon's rent (payUpkeep): a capped axon's SENDER, its source cell (D86 amended by
+// Paul 2026-12-06: "I thought the rent was paid out of the energon that was being sent along the
+// axon, so technically it would be paid out of the sender"; until then its receiver paid). Rent is
+// independent of traffic (D202, bore): the source pays it from its store every tick, whatever it
+// sends; its arrears, grace and pruning (D133) are on the source's account. The cord (parent hub
+// -> placenta) is paid by the hub, the placenta's feed axon (placenta -> the child's first cell) by
+// the placenta. An open axon's live end pays (unchanged). 0 with `free` set: an open axon with no
+// live end (dead tissue, costs nothing).
 std::uint32_t axonRentPayerId(const Organism& organism, const NeuralAxon& axon, bool& free) {
   free = false;
   if (axon.uncappedNodeId == 0) {
-    return axon.dstNodeId;
+    return axon.srcNodeId;
   }
   const std::uint32_t liveEnd = axonLiveEndNodeId(organism, axon);
   free = liveEnd == 0 || organism.findNode(liveEnd) == nullptr;
@@ -1649,7 +1776,8 @@ void payUpkeep(Organism& organism, EnergonField& field, float entropyRate, Rng& 
   // Basal first (cell life; with its socket rent, D93/D96: every socket, wired or sealed, is
   // structural basal), then the register's upkeep (per template per wired socket) and the cell's
   // sensing upkeep (D42 taste; D94 the perceptor's cone, at the same price per area); then each
-  // inbound axon's rent, scaled by its length (D86; paid by the receiving cell). Fractional costs
+  // outbound axon's rent, scaled by its length (D86; paid by the sending cell since Paul's
+  // amendment of 2026-12-06, axonRentPayerId; the receiver paid until then). Fractional costs
   // are charged by stochastic rounding on the organism's tick stream.
   //
   // The price of change (D62/D69, strict CMOS): kEntropyRate per bit the cell's 6-bit level
@@ -1800,33 +1928,32 @@ void learn(Organism& organism, float entropyRate, Rng& rng) {
     if (!axonConnected(organism, axon, src, dst)) {
       continue;
     }
-    if (!axon.lastReceived.valid || !isNeuronConfidenceByte(axon.lastReceived.byte)) {
+    if (!axon.lastReceived.valid) {
       continue;
     }
-    // D165, bitwise: the three-factor rule (D7) on every bit of the delivered signal. Pre: the
-    // bit's deviation from its own recent mean (no fixed centre); one trace and one weight per
-    // bit, the axon's rule genes and learn rate shared by its bits. The cost is paid on the
-    // weight change as activation reads it (the bits' changes / kSignalBits), one roll for the
-    // axon; unaffordable, no bit learns this tick.
-    primeAxonBits(axon);
-    const std::uint8_t level = axon.lastReceived.byte;
-    axon.preMean += (static_cast<float>(level) - axon.preMean) / window;
+    // D202 (step 3; D165 at width 1): the three-factor rule (D7) on every sense of the delivered
+    // signal. Pre: the sense's fraction's deviation from its own recent mean (no fixed centre);
+    // one trace and one weight per sense, the axon's rule genes and learn rate shared by its
+    // senses. The cost is paid on the weight change as activation reads it (the senses' changes /
+    // kSignalBits), one roll for the axon; unaffordable, no sense learns this tick.
+    primeAxonSenses(axon);
+    axon.preMean += (static_cast<float>(axon.lastReceived.word) - axon.preMean) / window;
     const float post = dst->activation * 2.0f - 1.0f;
     const std::size_t dstIndex = static_cast<std::size_t>(dst - organism.nodes.data());
     std::array<float, kSignalBits> dw{};
     float dwSum = 0.0f;
     for (std::size_t b = 0; b < kSignalBits; ++b) {
-      const float bit = signalBit(level, b);
-      const float pre = bit - axon.bitMean[b];
-      axon.bitMean[b] += (bit - axon.bitMean[b]) / window;
+      const float x = axonSenseFraction(axon, b);
+      const float pre = x - axon.senseMean[b];
+      axon.senseMean[b] += (x - axon.senseMean[b]) / window;
       const float local =
           axon.ruleA * pre * post + axon.ruleB * pre + axon.ruleC * post + axon.ruleD;
-      axon.bitEligibility[b] = axon.bitEligibility[b] * traceDecay + local;
-      dw[b] = axon.believeLearnRate * modulator[dstIndex] * axon.bitEligibility[b] / window;
+      axon.senseEligibility[b] = axon.senseEligibility[b] * traceDecay + local;
+      dw[b] = axon.believeLearnRate * modulator[dstIndex] * axon.senseEligibility[b] / window;
       dwSum += std::abs(dw[b]);
     }
     axon.eligibility = 0.0f;
-    for (const float e : axon.bitEligibility) {
+    for (const float e : axon.senseEligibility) {
       axon.eligibility += e / static_cast<float>(kSignalBits);  // telemetry: the mean trace
     }
     if (dwSum != 0.0f) {
@@ -1838,13 +1965,13 @@ void learn(Organism& organism, float entropyRate, Rng& rng) {
     }
     float mean = 0.0f;
     for (std::size_t b = 0; b < kSignalBits; ++b) {
-      float& w = axon.bitWeight[b];
+      float& w = axon.senseWeight[b];
       w += dw[b];
       w += (axon.believeWeightGene - w) * forget;
       w = std::clamp(w, -1.0f, 1.0f);
       mean += w / static_cast<float>(kSignalBits);
     }
-    axon.believeWeight = mean;  // telemetry: the bits' mean weight
+    axon.believeWeight = mean;  // telemetry: the senses' mean weight
   }
 }
 
@@ -1878,7 +2005,7 @@ void killCells(Organism& organism, const std::vector<std::uint32_t>& nodeIds, En
     node->alive = false;
     node->neuron = NeuronType::None;
     node->ateThisTick = false;
-    node->lastEmittedByte = 0;
+    node->lastEmitted = OwnSignal{};
     node->debtBytes = 0;
   }
 

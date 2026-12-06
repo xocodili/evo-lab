@@ -316,7 +316,7 @@ TEST_CASE("stage3 2: the catalog lists each SET and ADD value of the program (D1
       y[j] = space.genes[j].lo + (space.genes[j].hi - space.genes[j].lo) * rng.range(0.0f, 1.0f);
     }
     evolab::Genome out;
-    REQUIRE(h::varyIndividual(g, space, y, 0.25f, rng, architecture, out, &why));
+    REQUIRE(h::varyIndividual(g, space, y, architecture, out, &why));
     REQUIRE(out.program.size() == g.program.size());
     for (std::size_t i = 0; i < g.program.size(); ++i) {
       b::Instruction a = out.program[i];

@@ -115,7 +115,7 @@ evolab::Organism bodyOf(const std::vector<evolab::SkeletonNode>& cells) {
 RegisterTemplate venting(std::initializer_list<std::pair<int, float>> drives,
                          std::array<float, evolab::kEmissionPatternBytes> pattern) {
   RegisterTemplate t;
-  t.care.fill(0);  // D165: cares about no bit (a lone template wins anyway)
+  t.care.fill(evolab::levelsFromBits(0));  // D165: cares about no bit (a lone template wins anyway)
   for (const auto& [s, d] : drives) {
     t.drive[static_cast<std::size_t>(s)] = evolab::valveLevel(d);  // its level (D116)
   }

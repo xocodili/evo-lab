@@ -50,7 +50,7 @@ float diurnalRadiusScale(float sunIntensity) {
 }
 
 void mirrorPerceptor(Organism& organism, const SkeletonNode& perceptor) {
-  organism.lastPerceptConfidence = perceptor.lastEmittedByte;
+  organism.lastPerceptConfidence = perceptor.lastEmitted.onBits();  // D202: its senses on
   organism.lastPerceptDiurnalConfidence = perceptor.perceptDiurnalConfidence;
   organism.lastPerceptSunIntensity = perceptor.perceptSunIntensity;
   organism.lastPerceptIntensity = perceptor.perceptIntensity;

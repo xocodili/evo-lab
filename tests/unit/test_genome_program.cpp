@@ -670,7 +670,7 @@ TEST_CASE("genome program 3: /4 round trip is bit-exact; the data files are the 
     REQUIRE(evolab::loadGenomeFile(dataPath("data/genomes/library/stage2-pass1-ind646.json"), v3));
     REQUIRE(evolab::setAdultMouthCeiling(v3, kInd646MouthSeed));
     CHECK(evolab::genomeToJson(v3) == evolab::genomeToJson(v4));
-    // The .v4 file (evolab.genome/6 since D195, 2026-12-05; the name kept) is what the migration
+    // The .v4 file (evolab.genome/7 since D202, 2026-12-06, was /6 since D195; the name kept) is what the migration
     // tool writes from the /3 file, note and all (regenerate with evo-lab --convert-genome
     // data/genomes/library/stage2-pass1-ind646.json data/genomes/library/stage2-pass1-ind646.v4.json
     // --mouth-ceiling 62). D196 (2026-12-05, no format bump): the tool upgrades a /6 file too
@@ -907,8 +907,11 @@ TEST_CASE("genome program 6: a mutated program still parses, its tree is found, 
   std::cout << "\n";
   CHECK(changed == 400);
   // D184: about 3% x (1 - 0.97^64, a breach with at least one error) + 3% x (1 - 0.97^6) = 3.1%
-  // changed (2.5% when the kite was one block of 63, 2.8% at 64 + 3; 3.4% drawn at 64 + 6).
-  CHECK(static_cast<double>(changed) / drawn < 0.04);
+  // changed (2.5% when the kite was one block of 63, 2.8% at 64 + 3; 3.4% drawn at 64 + 6; 3.97%
+  // drawn at 64 + 15, the 79 instructions before D203). D203 (2026-12-06): 86 instructions, 64 + 22
+  // (each GROW then its WIREs walks the head 7 more steps): 3% x 0.858 + 3% x (1 - 0.97^22) =
+  // 4.0%, 4.23% drawn. Was: < 0.04 (bound raised with the program's length, not loosened at it).
+  CHECK(static_cast<double>(changed) / drawn < 0.045);
   CHECK(sameBody > 0);
   CHECK(otherBody > 0);
 }
@@ -1023,8 +1026,9 @@ TEST_CASE("genome program 9: the program is copied in 64-instruction blocks (D18
   // hungry template's junctions, adult 63 against the gestation 21); D194: + 3 SET ceiling (A, P,
   // C: adult capacity against the gestation ceiling, the starting store); D195: + 1 SET ceiling (M)
   // and + 2 drive SETs (A's and P's adult 63 junctions against the gestation 8); D196: + 3 drive
-  // SETs (A's vents and flagellum, adult 4 against the gestation 0). Was 76, 73, 70, 67.
-  REQUIRE(kite.program.size() == 79);
+  // SETs (A's vents and flagellum, adult 4 against the gestation 0); D203 (2026-12-06): + 7
+  // cursor moves (each GROW then at once its WIREs). Was 79, 76, 73, 70, 67.
+  REQUIRE(kite.program.size() == 86);
   const evolab::Genome longer = longProgramGenome(kite);
   REQUIRE(longer.program.size() == 130);
   const float s = evolab::kEntropyRate;
@@ -1209,4 +1213,260 @@ TEST_CASE("genome program 10: the founder's copies under the block rule (D184): 
   CHECK(std::fabs(breached - kCopies * p) < 5.0 * std::sqrt(kCopies * p * (1.0 - p)));
   CHECK(changed <= breached);
   CHECK(kites > 0);
+}
+
+// --- D203 (Paul 2026-12-06): build each cell, then wire it ------------------------------------
+
+namespace {
+
+// The build section (before the first LABEL) as (op, a) of each GROW and WIRE.
+std::vector<std::pair<b::Op, int>> buildSteps(const b::Program& p) {
+  std::vector<std::pair<b::Op, int>> out;
+  for (const b::Instruction& in : p) {
+    if (in.op == b::Op::Label) break;
+    if (in.op == b::Op::Grow || in.op == b::Op::Wire) out.emplace_back(in.op, in.a);
+  }
+  return out;
+}
+
+std::size_t firstLabel(const b::Program& p) {
+  std::size_t i = 0;
+  while (i < p.size() && p[i].op != b::Op::Label) ++i;
+  return i;
+}
+
+// The pre-D203 rule's build section for a converted kite (every GROW off the first cell, then one
+// WIRE per other axon gene in gene order), walked as the general rule walks, ending on the first
+// cell with the pointer at `endPointer`; then `tail` (the program from its first LABEL) verbatim.
+// Sockets are read off the genome's genes (no literals).
+b::Program preD203Program(const evolab::Genome& g, int endPointer, const b::Program& tail) {
+  const evolab::BuildTree tree = evolab::genomeBuildTree(g);
+  std::map<std::uint32_t, std::uint32_t> parent;
+  std::map<std::uint32_t, std::uint8_t> attach;
+  std::map<std::uint32_t, int> count;
+  for (const evolab::LocusGenes& l : g.loci) count[l.locusId] = static_cast<int>(evolab::socketCount(l));
+  count[0] = static_cast<int>(evolab::socketCount(g.fruiting.placenta.cell));
+  const auto recipe = [&](std::uint32_t id) {
+    for (std::size_t i = 0; i < g.loci.size(); ++i) {
+      if (g.loci[i].locusId == id) return static_cast<int>(i);
+    }
+    return -1;
+  };
+  b::Program p;
+  std::uint32_t cursor = 0;
+  int pointer = 0;
+  const auto turnTo = [&](int s) {
+    const int n = count[cursor];
+    int d = ((s - pointer) % n + n) % n;
+    if (d > n / 2) d -= n;
+    if (d != 0) p.push_back(b::ptr(d));
+    pointer = s;
+  };
+  const auto goTo = [&](std::uint32_t target) {
+    std::vector<std::uint32_t> down = {target};
+    while (down.back() != 0) down.push_back(parent[down.back()]);
+    while (std::find(down.begin(), down.end(), cursor) == down.end()) {
+      p.push_back(b::back());
+      pointer = attach[cursor];
+      cursor = parent[cursor];
+    }
+    for (auto it = std::make_reverse_iterator(std::find(down.begin(), down.end(), cursor));
+         it != down.rend(); ++it) {
+      turnTo(attach[*it]);
+      p.push_back(b::to());
+      cursor = *it;
+      pointer = 0;
+    }
+  };
+  evolab::PlacentaSockets ps;
+  REQUIRE(evolab::plannedPlacentaSockets(g, ps));
+  std::vector<bool> joins(g.axons.size(), false);
+  for (const evolab::BuildTreeEdge& e : tree) {
+    goTo(e.parentId);
+    int gene = static_cast<int>(evolab::feedRecipeIndex(g));
+    std::uint8_t s = ps.feed;
+    if (e.parentId != 0) {
+      for (std::size_t j = 0; j < g.axons.size(); ++j) {
+        if (g.axons[j].srcLocusId == e.parentId && g.axons[j].dstLocusId == e.locusId) {
+          gene = static_cast<int>(j);
+          s = g.axons[j].srcSocket;
+          joins[j] = true;
+          break;
+        }
+      }
+    }
+    turnTo(s);
+    p.push_back(b::grow(recipe(e.locusId), gene));
+    parent[e.locusId] = e.parentId;
+    attach[e.locusId] = s;
+  }
+  for (std::size_t j = 0; j < g.axons.size(); ++j) {
+    if (joins[j]) continue;
+    goTo(g.axons[j].srcLocusId);
+    turnTo(g.axons[j].srcSocket);
+    p.push_back(b::wire(static_cast<int>(j)));
+  }
+  goTo(tree.front().locusId);
+  turnTo(endPointer);
+  for (const b::Instruction& in : tail) p.push_back(in);
+  for (std::size_t i = 0; i < p.size(); ++i) p[i].line = static_cast<int>(i) + 1;
+  return p;
+}
+
+}  // namespace
+
+TEST_CASE("genome program 11: the general rule builds each cell, then wires it (D203)",
+          "[genome-program][part][gate1]") {
+  evolab::Genome kite = evolab::gen0SpawnGenome(42, kCell, evolab::kEntropyRate);
+  REQUIRE(evolab::convertToProgramGenome(kite).converted);
+  const evolab::BuildTree tree = evolab::genomeBuildTree(kite);
+  REQUIRE(tree.size() == 4);
+  // The expected order, from the genes: each locus in build order, its GROW (its joining axon
+  // gene), then every other gene between it and the cells before it, out of it first, then into
+  // it, each in gene order.
+  const auto recipe = [&](std::uint32_t id) {
+    for (std::size_t i = 0; i < kite.loci.size(); ++i) {
+      if (kite.loci[i].locusId == id) return static_cast<int>(i);
+    }
+    return -1;
+  };
+  std::vector<std::pair<b::Op, int>> expected;
+  std::vector<std::uint32_t> built;
+  std::vector<bool> used(kite.axons.size(), false);
+  for (const evolab::BuildTreeEdge& e : tree) {
+    int join = static_cast<int>(evolab::feedRecipeIndex(kite));
+    for (std::size_t j = 0; j < kite.axons.size() && e.parentId != 0; ++j) {
+      if (kite.axons[j].srcLocusId == e.parentId && kite.axons[j].dstLocusId == e.locusId) {
+        join = static_cast<int>(j);
+        used[j] = true;
+        break;
+      }
+    }
+    expected.emplace_back(b::Op::Grow, recipe(e.locusId));
+    (void)join;
+    const auto before = [&](std::uint32_t x) {
+      return std::find(built.begin(), built.end(), x) != built.end();
+    };
+    for (int into = 0; into < 2; ++into) {
+      for (std::size_t j = 0; j < kite.axons.size(); ++j) {
+        const evolab::AxonGenes& ax = kite.axons[j];
+        const bool pair = into == 0 ? ax.srcLocusId == e.locusId && before(ax.dstLocusId)
+                                    : ax.dstLocusId == e.locusId && before(ax.srcLocusId);
+        if (pair && !used[j]) {
+          expected.emplace_back(b::Op::Wire, static_cast<int>(j));
+          used[j] = true;
+        }
+      }
+    }
+    built.push_back(e.locusId);
+  }
+  CHECK(buildSteps(kite.program) == expected);
+  // The kite in words (Paul's ruling): M; A, A->M; P, P->M, P->A, A->P; C, C->M, C->A, C->P,
+  // A->C, P->C: 4 GROWs and 9 WIREs, each WIRE's ends grown before it.
+  REQUIRE(expected.size() == 13);
+  const std::uint32_t m = tree[0].locusId, a = tree[1].locusId, p = tree[2].locusId,
+                      c = tree[3].locusId;
+  const auto ends = [&](int k) {
+    const evolab::AxonGenes& ax = kite.axons[static_cast<std::size_t>(expected[k].second)];
+    return std::make_pair(ax.srcLocusId, ax.dstLocusId);
+  };
+  using E = std::pair<std::uint32_t, std::uint32_t>;
+  CHECK(ends(2) == E{a, m});
+  CHECK(ends(4) == E{p, m});
+  CHECK(ends(5) == E{p, a});
+  CHECK(ends(6) == E{a, p});
+  CHECK(ends(8) == E{c, m});
+  CHECK(ends(9) == E{c, a});
+  CHECK(ends(10) == E{c, p});
+  CHECK(ends(11) == E{a, c});
+  CHECK(ends(12) == E{p, c});
+  // The head walks 7 more steps than before (79 -> 86 instructions).
+  CHECK(kite.program.size() == 86);
+  CHECK(firstLabel(kite.program) == 40);
+}
+
+TEST_CASE("genome program 12: the reorder tool rewrites a pre-D203 build section into the general "
+          "rule's program, keeps the rest verbatim, and refuses what does not fit",
+          "[genome-program][part][gate1]") {
+  evolab::Genome kite = evolab::gen0SpawnGenome(42, kCell, evolab::kEntropyRate);
+  REQUIRE(evolab::convertToProgramGenome(kite).converted);
+  const b::Program today = kite.program;
+  const std::size_t label = firstLabel(today);
+  REQUIRE(label < today.size());
+  const b::Program tail(today.begin() + static_cast<std::ptrdiff_t>(label), today.end());
+  const evolab::ProgramBirthHead head = evolab::programBirthHead(kite);
+  REQUIRE(head.reached);
+  // The pointer the D203 section leaves on the first cell (its last cursor move, read by a dry
+  // walk of the section: the root's pointer at the LABEL).
+  int endPointer = 0;
+  {
+    evolab::Genome probe = kite;
+    probe.program.assign(today.begin(), today.begin() + static_cast<std::ptrdiff_t>(label));
+    probe.program.push_back(b::birth());
+    const evolab::ProgramBirthHead h = evolab::programBirthHead(probe);
+    REQUIRE(h.reached);
+    REQUIRE(h.cursorLocus == evolab::genomeBuildTree(kite).front().locusId);
+    endPointer = h.pointer;
+  }
+  evolab::Genome old = kite;
+  old.program = preD203Program(kite, endPointer, tail);
+  // (Not the 79 instructions of the gen-0 file before D203: a spawn's axon genes are read off its
+  // body, so since D203 they come in the new creation order, and the old rule walks more.)
+  REQUIRE(firstLabel(old.program) != label);
+  REQUIRE(evolab::programBirthValues(old).size() == 4);
+
+  evolab::Genome reordered = old;
+  const evolab::BuildReorder r = evolab::reorderBuildSection(reordered);
+  INFO(r.why);
+  REQUIRE(r.reordered);
+  CHECK(r.oldLength == old.program.size());
+  CHECK(r.newLength == 86);
+  CHECK(r.oldBuildLength == firstLabel(old.program));
+  CHECK(r.newBuildLength == 40);
+  const int shift = static_cast<int>(r.newBuildLength) - static_cast<int>(r.oldBuildLength);
+  CHECK(b::sameProgram(reordered.program, today));  // exactly the general rule's program
+  // The index map: every GROW and WIRE to the same instruction; the rest shifted, verbatim.
+  REQUIRE(r.newIndexOf.size() == old.program.size());
+  for (std::size_t i = 0; i < old.program.size(); ++i) {
+    const b::Instruction& in = old.program[i];
+    const int k = r.newIndexOf[i];
+    if (i < r.oldBuildLength && in.op != b::Op::Grow && in.op != b::Op::Wire) {
+      CHECK(k == -1);
+      continue;
+    }
+    REQUIRE(k >= 0);
+    b::Instruction x = reordered.program[static_cast<std::size_t>(k)];
+    b::Instruction y = in;
+    x.line = y.line = 0;  // report lines are renumbered
+    CHECK(b::sameProgram({x}, {y}));
+    if (i >= r.oldBuildLength) CHECK(k == static_cast<int>(i) + shift);
+  }
+  // A program already in D203 order is its own reorder.
+  evolab::Genome again = kite;
+  const evolab::BuildReorder same = evolab::reorderBuildSection(again);
+  REQUIRE(same.reordered);
+  CHECK(b::sameProgram(again.program, today));
+
+  // Refusals: a SET inside the build section; a WIRE that lays a loose axon (no cell grown at
+  // its far end, here one from the first cell before any other cell grows). Neither is changed.
+  {
+    evolab::Genome g = kite;
+    b::GenePath gene;
+    gene.kind = b::GeneKind::Ceiling;
+    g.program.insert(g.program.begin() + 3, b::set(gene, 40.0f));
+    const b::Program before = g.program;
+    const evolab::BuildReorder refused = evolab::reorderBuildSection(g);
+    CHECK_FALSE(refused.reordered);
+    CHECK(refused.why.find("other than") != std::string::npos);
+    CHECK(b::sameProgram(g.program, before));
+  }
+  {
+    evolab::Genome g = kite;
+    g.program.insert(g.program.begin() + 3, b::wire(0));  // after "PTR, GROW first cell, TO"
+    const b::Program before = g.program;
+    const evolab::BuildReorder refused = evolab::reorderBuildSection(g);
+    CHECK_FALSE(refused.reordered);
+    CHECK(refused.why.find("loose") != std::string::npos);
+    CHECK(b::sameProgram(g.program, before));
+  }
 }

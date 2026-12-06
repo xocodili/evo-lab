@@ -79,7 +79,10 @@ struct SkeletonNode {
   // axons. Paid with upkeep (capacity::tasteCostPerTick of tasteRadiusFactor).
   float tasteSalience = 0.0f;
 
-  std::uint8_t lastEmittedByte = 0;
+  // The cell's own signal (D202): what it emitted last, per sense its Gray-coded level at its
+  // emission width (the finest that sense has on its outbound axons; 0: not heard). Empty (dark,
+  // nothing heard) until it first emits.
+  OwnSignal lastEmitted;
 
   // Perceptor (P) receptor (D94): energon intensity in its sense cone (0-1): within the cone's
   // range and half-angle of its direction, fixed in the body frame. Valid when neuron ==
@@ -130,7 +133,7 @@ struct SkeletonNode {
   // gene x its whole upkeep a tick (stem::cellUpkeepPerTick); past it the cell dies. Gen-0 seed 3.
   float cellGraceGene = 3.0f;
   // Heritable (D148; Genome.hpp: LocusGenes::selfWeight): the weight of the cell's own signal, as
-  // each bit's deviation from its recent mean (selfBitMean), in its activation
+  // each sense's deviation from its recent mean (selfSenseMean, D202), in its activation
   // (stem::computeActivations). Seed 0.
   float selfWeight = 0.0f;
   // Heritable: the type of each of the cell's sockets (D71, Genome.hpp: SocketType). It decides
@@ -182,11 +185,12 @@ struct SkeletonNode {
   // Runtime: recent mean of this cell's own per-tick energy change (modulator baseline).
   float energyMean = 0.0f;
   bool energyMeanPrimed = false;
-  // Runtime (D148, D165): the recent mean of each bit of the cell's own signal (primed by its
-  // first signal, then a running mean over the organism's eligibility window), read by
-  // activation bit by bit; updated where the signal is emitted (stem::emitSignals).
+  // Runtime (D148, D165, D202): the recent mean of each sense of the cell's own signal, as the
+  // fraction of its emission width (primed by its first signal, then a running mean over the
+  // organism's eligibility window), read by activation sense by sense; updated where the signal
+  // is emitted (stem::emitSignals).
   bool selfMeanPrimed = false;
-  std::array<float, kSignalBits> selfBitMean{};
+  std::array<float, kSignalBits> selfSenseMean{};
   // Runtime (D73 ticker tape): where the cell's emission cycle stands, the index into its winning
   // template's 3-byte pattern of the next byte it lays (each tick's tape continues the cycle where
   // the last left off, over every socket and open axon the cell emits from, in its own count).
@@ -487,7 +491,8 @@ public:
   // Heritable stem assembly: locus inventory + hub bind records (see docs/WORLD-BINDING-GRAMMAR.md).
   StemAssemblyPlan stemAssembly;
 
-  // Mirror of the primary perceptor's receptor (inspector / debug).
+  // Mirror of the primary perceptor's receptor (inspector / debug). D202: its signal's senses on
+  // (bit s: sense s above threshold).
   std::uint8_t lastPerceptConfidence = 0;
   std::uint8_t lastPerceptDiurnalConfidence = 0;
   float lastPerceptSunIntensity = 0.0f;

@@ -452,16 +452,11 @@ TEST_CASE("stage1 4: the gene catalog walks every value of the gen-0 genome once
     }
     searchable += e.searchable ? 1 : 0;
     if (e.searchable) {
-      // D165: a searchable entry is a float gene on a range or a bit field the bit-flip operator
-      // moves; never a structural entry (Paul 2026-12-02: the search keeps the seed's
-      // architecture; was: a template stack the structural operator acted on).
-      CHECK(e.kind != h::GeneKind::Structure);
-      if (e.kind == h::GeneKind::Bits) {
-        CHECK(e.bits != nullptr);
-      } else {
-        CHECK(e.kind == h::GeneKind::Float);
-        CHECK(e.lo < e.hi);
-      }
+      // A searchable entry is a float gene on a range (D202 step 5: no bit field is left);
+      // never a structural entry (Paul 2026-12-02: the search keeps the seed's architecture;
+      // was: a template stack the structural operator acted on).
+      CHECK(e.kind == h::GeneKind::Float);
+      CHECK(e.lo < e.hi);
     }
   }
   CHECK(evolab::genomeToJson(g) == before);
@@ -507,11 +502,24 @@ TEST_CASE("stage1 4: the gene catalog walks every value of the gen-0 genome once
   evolab::Genome moved;
   REQUIRE(h::applyGenes(gen0, space, values, moved, &error));
   // As applied: a real gene held to 6 decimals (D121), a valve level rounded to its level (D116).
+  // D202 step 5: an axon layout width at mid-range (16 per sense, 96 bits) is cut back by the
+  // repair until the axon's total fits 32 bits, never below the seed's width.
   const std::vector<float> applied = h::readGenes(moved, space);
   REQUIRE(applied.size() == values.size());
+  int repairedWidths = 0;
   for (std::size_t i = 0; i < values.size(); ++i) {
+    if (space.genes[i].path.find(".layout[") != std::string::npos) {
+      CHECK(applied[i] >= space.genes[i].seed);
+      CHECK(applied[i] <= std::round(values[i]));
+      repairedWidths += applied[i] < std::round(values[i]) ? 1 : 0;
+      continue;
+    }
     CHECK((applied[i] == evolab::geneDecimal(values[i]) ||
            std::abs(applied[i] - values[i]) <= 0.5f));
+  }
+  CHECK(repairedWidths > 0);
+  for (const evolab::AxonGenes& a : moved.axons) {
+    CHECK(evolab::signalLayoutBits(a.layout) == evolab::kSignalWordBits);  // 96 cut to exactly 32
   }
   // Only the searchable genes moved: the same structure, and a round trip through the file.
   CHECK(moved.loci.size() == gen0.loci.size());

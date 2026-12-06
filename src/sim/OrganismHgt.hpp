@@ -59,11 +59,15 @@ struct HgtDockPassReport {
 //     growth-room rule, GrowthPlacement.hpp; no cell is placed). With no such socket nothing
 //     happens and nothing is paid. The new bond's bone is seated where its cells are now
 //     (seatAxonBone: the rest length is their current distance, the direction measured; a twin
-//     takes its pair's bone; passive). The cell docked onto pays the bone price on that
-//     seated length (D55; stem::lengthBuildCost, D143; whole bytes by stochastic rounding) up
-//     front at contact (D145, 2026-11-30): what its store holds goes into the bone, held by the
-//     axon as structural mass; the rest is its debt (no affordability gate). A graft's touched
-//     cell pays the same way. An autapse joins no pair, so it adds no bone to the body
+//     takes its pair's bone; passive). The ARRIVING cell, the open axon's live end (the cell
+//     that brings the axon), pays the bone price on that seated length (D55;
+//     stem::lengthBuildCost, D143; whole bytes by stochastic rounding) up front at contact (D145,
+//     2026-11-30; amended by Paul 2026-12-06: until then the cell docked onto paid): what its
+//     store holds goes into the bone, held by the axon as structural mass; the rest is its debt
+//     (no affordability gate). A graft's arriving cell (the grafted cell, which held the stub)
+//     pays the same way, from the store it arrives with, before the move's entropy. A dock needs
+//     a live arriving cell: an open axon with no live end is no candidate, and a graft whose
+//     donor cell is dead does not happen. An autapse joins no pair, so it adds no bone to the body
 //     (the bone graph skips self-loops) and keeps its bone genes.
 // `entropyRate`: the world's (D138); every rate above is it (graft: axonDockRate of it).
 HgtDockPassReport tickHgtDockPass(std::vector<Organism>& population, EnergonField& field,

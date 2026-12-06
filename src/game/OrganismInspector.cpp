@@ -15,6 +15,34 @@ namespace evolab::game {
 
 namespace {
 
+// D202: a signal as its six senses' levels over their tops ("l/top", "-" for a sense not carried).
+std::string senseLevelsText(const std::array<std::uint32_t, kSignalBits>& level,
+                            const SignalLayout& width) {
+  std::string text;
+  for (std::size_t s = 0; s < kSignalBits; ++s) {
+    text += s == 0 ? "" : ",";
+    text += width[s] == 0 ? std::string("-")
+                          : std::to_string(level[s]) + "/" + std::to_string(fieldLevelMax(width[s]));
+  }
+  return text;
+}
+
+std::string ownSignalText(const OwnSignal& own) {
+  std::array<std::uint32_t, kSignalBits> level{};
+  for (std::size_t s = 0; s < kSignalBits; ++s) {
+    level[s] = own.level(s);
+  }
+  return senseLevelsText(level, own.width);
+}
+
+std::string axonSignalText(const NeuralAxon& axon) {
+  std::array<std::uint32_t, kSignalBits> level{};
+  for (std::size_t s = 0; s < kSignalBits; ++s) {
+    level[s] = fieldLevel(axon.lastReceived.word, axon.layout, s);
+  }
+  return senseLevelsText(level, axon.layout);
+}
+
 const char* cellTypeLabel(NeuronType type) {
   switch (type) {
     case NeuronType::Perceptor:
@@ -81,21 +109,20 @@ std::string formatOrganismArchitectureLabel(const Organism& organism, std::uint6
     const float size =
         capacity::specialtySize(node, stem::registerSlotCount(organism, node), entropyRate).total();
     std::snprintf(line, sizeof(line),
-                  "  %u u%llu %s %zu/%u/%zu  a=%.2f  debt=%u  level=%u/%u  change=%llu  S=%.2f%s\n",
+                  "  %u u%llu %s %zu/%u/%zu  a=%.2f  debt=%u  signal=%s  change=%llu  S=%.2f%s\n",
                   node.id, static_cast<unsigned long long>(node.uid), cellTypeLabel(node.neuron),
                   node.store.size(), static_cast<unsigned>(node.tankBytes),  // D157
                   capacity::storeCapacity(organism, node), node.activation, node.debtBytes,
-                  static_cast<unsigned>(node.lastEmittedByte),
-                  static_cast<unsigned>(kSignalLevelMax),
+                  ownSignalText(node.lastEmitted).c_str(),
                   static_cast<unsigned long long>(node.changeCostPaidTotal), size,
                   node.alive ? "" : " (dead)");
     out << line;
   }
-  out << "Axons: uid src>dst  believe  feed  carried  last level\n";
+  out << "Axons: uid src>dst  believe  feed  carried  last signal (per sense)\n";
   for (const NeuralAxon& axon : organism.neuralAxons) {
-    std::snprintf(line, sizeof(line), "  u%llu %u>%u  w=%+.2f  f=%.2f  %u  %u%s\n",
+    std::snprintf(line, sizeof(line), "  u%llu %u>%u  w=%+.2f  f=%.2f  %u  %s%s\n",
                   static_cast<unsigned long long>(axon.uid), axon.srcNodeId, axon.dstNodeId, axon.believeWeight, axon.feedWeight, axon.lastCarriedBytes,
-                  static_cast<unsigned>(axon.lastReceived.byte),
+                  axonSignalText(axon).c_str(),
                   axon.uncappedNodeId != 0 ? " (open)" : "");
     out << line;
   }

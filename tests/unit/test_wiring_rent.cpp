@@ -57,7 +57,8 @@ float side() { return evolab::nominalBoneLength(kCell); }
 float diagonal() { return side() * std::sqrt(2.0f); }
 
 // An undifferentiated cell that neither tastes nor holds a register: it pays basal, its socket
-// rent and its inbound axons' rent, nothing else.
+// rent and its outbound axons' rent (the sender pays, D86 amended 2026-12-06; was inbound),
+// nothing else.
 evolab::SkeletonNode plainCell(std::uint32_t id, float x, float z, std::size_t store) {
   evolab::SkeletonNode node;
   node.id = id;
@@ -446,10 +447,11 @@ TEST_CASE("rent 2: a build step pays 8 for its cell and 8 x length / 1.26 for ea
 
 TEST_CASE("rent 3: an axon's rent is 0.03 x length / 1.26 a tick in the mean (0.042 on the "
           "diagonal; D132), "
-          "paid by its receiver, the ledger balanced",
+          "paid by its sender (D86 amended 2026-12-06; was its receiver), the ledger balanced",
           "[rent][upkeep][part][gate1]") {
-  // Cell 2 receives one axon from cell 1; cell 1 receives none. Both pay basal and socket rent
-  // alike, so what cell 2 pays more is the axon's rent.
+  // Cell 1 sends one axon to cell 2; cell 2 sends none. Both pay basal and socket rent alike, so
+  // what cell 1 pays more is the axon's rent (D86 amended by Paul 2026-12-06: the sender pays;
+  // until then cell 2, the receiver, did).
   const auto measure = [](float dx, float dz, int ticks, std::uint64_t seed) {
     evolab::Organism o = body({plainCell(1, 0, 0, 200000), plainCell(2, dx, dz, 200000)}, {{1, 2}});
     REQUIRE(o.neuralAxons.size() == 1);
@@ -470,8 +472,8 @@ TEST_CASE("rent 3: an axon's rent is 0.03 x length / 1.26 a tick in the mean (0.
     CHECK(o.findNode(1)->debtBytes == 0u);
     CHECK(o.neuralAxons.front().upkeepDebtBytes == 0u);
     const double rent =
-        (static_cast<double>(o.findNode(2)->ledgerSpent - spent2) -
-         static_cast<double>(o.findNode(1)->ledgerSpent - spent1)) /
+        (static_cast<double>(o.findNode(1)->ledgerSpent - spent1) -
+         static_cast<double>(o.findNode(2)->ledgerSpent - spent2)) /
         static_cast<double>(ticks);
     return std::pair<double, float>{rent, evolab::stem::axonBoneLength(o.neuralAxons.front())};
   };
@@ -601,7 +603,7 @@ TEST_CASE("rent 6: the gen-0 kite's rent by cell, and the world ledger drift 0 e
     int inbound = 0;
     double axonRent = 0.0;
     for (const evolab::NeuralAxon& a : kite.neuralAxons) {
-      if (a.dstNodeId == n.id && a.uncappedNodeId == 0) {
+      if (a.srcNodeId == n.id && a.uncappedNodeId == 0) {  // D86 amended: the sender pays
         ++inbound;
         axonRent += evolab::stem::axonRentPerTick(a, evolab::kEntropyRate);
       }
@@ -625,8 +627,9 @@ TEST_CASE("rent 6: the gen-0 kite's rent by cell, and the world ledger drift 0 e
               << " -> " << axonRent << " sockets "
               << evolab::stem::socketRentPerTick(n, evolab::kEntropyRate) << " | before " << before
               << " after " << after << '\n';
-    // Every kite cell receives two sides and one diagonal, each at the structure rule (D147; one
-    // gen-0 jitter).
+    // Every kite cell sends (since D86's amendment of 2026-12-06 it pays for what it sends; it
+    // paid for what it received before: the kite mirrors them) two sides and one diagonal, each at
+    // the structure rule (D147; one gen-0 jitter).
     CHECK(inbound == 3);
     const double side1 = evolab::stem::frameVolumeShare(side());
     const double diag1 = evolab::stem::frameVolumeShare(diagonal());
@@ -663,7 +666,8 @@ TEST_CASE("rent 7: an axon's grace is one tick of its paying cell's upkeep, scal
           "[rent][upkeep][genome][part][gate1]") {
   using namespace evolab;
   // D133: the debt an axon tolerates is its grace gene x its payer's whole upkeep a tick
-  // (stem::cellUpkeepPerTick) x length / 1.26. Cell 2 (a plain cell: basal 1, 8 sockets 0.24, no
+  // (stem::cellUpkeepPerTick) x length / 1.26. Cell 1, the axon's SENDER (D86 amended by Paul
+  // 2026-12-06; cell 2, the receiver, paid until then; a plain cell: basal 1, 8 sockets 0.24, no
   // register or sense) pays the axon's rent too: 1.24 + its structure rent (D147). Since D162
   // every live cell also rents touch, a cheap specialty (the entropy rate of a cell): 1.27.
   const auto touchRent = [](const SkeletonNode& n) {
@@ -680,25 +684,25 @@ TEST_CASE("rent 7: an axon's grace is one tick of its paying cell's upkeep, scal
     const NeuralAxon& a = o.neuralAxons.front();
     CHECK(a.upkeepGraceGene == 1.0f);
     CHECK(stem::axonBoneLength(a) == Catch::Approx(side()).epsilon(1e-6));
-    const double upkeep = stem::cellUpkeepPerTick(o, *o.findNode(2), evolab::kEntropyRate);
+    const double upkeep = stem::cellUpkeepPerTick(o, *o.findNode(1), evolab::kEntropyRate);
     CHECK(upkeep == Catch::Approx(kStemCellBasalCostPerTick +
-                                  stem::socketRentPerTick(*o.findNode(2), evolab::kEntropyRate) +
+                                  stem::socketRentPerTick(*o.findNode(1), evolab::kEntropyRate) +
                                   stem::axonRentPerTick(a, evolab::kEntropyRate) +
-                                  touchRent(*o.findNode(2)))
+                                  touchRent(*o.findNode(1)))
                         .epsilon(1e-6));
-    CHECK(upkeep == Catch::Approx(1.24 + touchRent(*o.findNode(2)) +
+    CHECK(upkeep == Catch::Approx(1.24 + touchRent(*o.findNode(1)) +
                                   stem::axonRentPerTick(a, evolab::kEntropyRate))
                         .epsilon(1e-5));
-    CHECK(stem::cellUpkeepPerTick(o, *o.findNode(1), evolab::kEntropyRate) ==
-          Catch::Approx(1.24 + touchRent(*o.findNode(1))).epsilon(1e-5));
+    CHECK(stem::cellUpkeepPerTick(o, *o.findNode(2), evolab::kEntropyRate) ==
+          Catch::Approx(1.24 + touchRent(*o.findNode(2))).epsilon(1e-5));
     CHECK(stem::axonGraceBytes(o, a, evolab::kEntropyRate) == Catch::Approx(upkeep).epsilon(1e-6));
   }
   {
     const Organism o = pair(side(), side(), 1.0f);
     const NeuralAxon& a = o.neuralAxons.front();
     CHECK(stem::axonBoneLength(a) == Catch::Approx(diagonal()).epsilon(1e-5));
-    const double upkeep = stem::cellUpkeepPerTick(o, *o.findNode(2), evolab::kEntropyRate);
-    CHECK(upkeep == Catch::Approx(1.24 + touchRent(*o.findNode(2)) +
+    const double upkeep = stem::cellUpkeepPerTick(o, *o.findNode(1), evolab::kEntropyRate);
+    CHECK(upkeep == Catch::Approx(1.24 + touchRent(*o.findNode(1)) +
                                   stem::axonRentPerTick(a, evolab::kEntropyRate))
                         .epsilon(1e-5));
     CHECK(stem::axonGraceBytes(o, a, evolab::kEntropyRate) ==
@@ -707,13 +711,13 @@ TEST_CASE("rent 7: an axon's grace is one tick of its paying cell's upkeep, scal
   {
     const Organism o = pair(0.0f, side(), 2.0f);
     CHECK(stem::axonGraceBytes(o, o.neuralAxons.front(), evolab::kEntropyRate) ==
-          Catch::Approx(2.0 * stem::cellUpkeepPerTick(o, *o.findNode(2), evolab::kEntropyRate))
+          Catch::Approx(2.0 * stem::cellUpkeepPerTick(o, *o.findNode(1), evolab::kEntropyRate))
               .epsilon(1e-5));
   }
   {
     // No live payer, no grace.
     Organism o = pair(0.0f, side(), 1.0f);
-    o.findNode(2)->alive = false;
+    o.findNode(1)->alive = false;
     CHECK(stem::axonGraceBytes(o, o.neuralAxons.front(), evolab::kEntropyRate) == 0.0f);
   }
   {
@@ -730,12 +734,13 @@ TEST_CASE("rent 7: an axon's grace is one tick of its paying cell's upkeep, scal
     for (const NeuralAxon& a : kite.neuralAxons) {
       std::cout << "[rent 7] kite axon " << a.srcNodeId << ">" << a.dstNodeId << " length "
                 << stem::axonBoneLength(a) << " payer upkeep "
-                << stem::cellUpkeepPerTick(kite, *kite.findNode(a.dstNodeId), evolab::kEntropyRate)
+                << stem::cellUpkeepPerTick(kite, *kite.findNode(a.srcNodeId), evolab::kEntropyRate)
                 << " grace " << stem::axonGraceBytes(kite, a, evolab::kEntropyRate) << '\n';
     }
   }
 
-  // Behaviour: the receiver holds nothing, so the rent becomes the axon's debt (0 or 1 byte more
+  // Behaviour: the sender (the payer since 2026-12-06) holds nothing, so the rent becomes the
+  // axon's debt (0 or 1 byte more
   // a tick); it is marked for pruning on the tick its debt passes its grace.
   const auto marked = [&](float dz, float dx, float gene, std::uint32_t debtBefore,
                           std::uint64_t seed) {
@@ -745,7 +750,7 @@ TEST_CASE("rent 7: an axon's grace is one tick of its paying cell's upkeep, scal
     evolab::EnergonField field(42);
     evolab::Rng rng(seed);
     evolab::stem::payUpkeep(o, field, evolab::kEntropyRate, rng);
-    REQUIRE(o.findNode(2)->alive);  // the payer itself is still within its own grace
+    REQUIRE(o.findNode(1)->alive);  // the payer itself is still within its own grace
     return std::pair<bool, std::uint32_t>{evolab::axonMarkedForPruning(o.neuralAxons.front()),
                                           o.neuralAxons.front().upkeepDebtBytes};
   };
@@ -879,7 +884,8 @@ TEST_CASE("rent 9: socket rent is basal (D96): debt, death (D134) and the one-ti
     }
   }
   // The push's one-tick reserve is the cell's whole upkeep a tick (D150, cellUpkeepPerTick, socket
-  // rent included): a sender holding 10 with no inbound axon can spend 10 less that.
+  // rent included; since D86's amendment of 2026-12-06 its two outbound axons' rent too): a sender
+  // holding 10 can spend 10 less that.
   Organism o = body({plainCell(1, 0, 0, 10), plainCell(2, 0, side(), 0), plainCell(3, side(), 0, 0)},
                     {{1, 2}, {1, 3}});
   RegisterTemplate t;
