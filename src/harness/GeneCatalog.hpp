@@ -157,6 +157,33 @@ bool applyGenesOnto(Genome& genome, const SearchSpace& space, const std::vector<
 // genome never is: GenomeIO refuses such a layout).
 int repairSignalLayout(SignalLayout& layout, const SignalLayout& before);
 
+// D214 (2026-12-08): a seed-pool genome enters a search as the seed's architecture carrying its
+// own values. `out` = `seed` with, for every searchable gene of `space` (the list's searched genes,
+// by path): the donor's value if the donor has that path, clamped to the list's range (and applied
+// as the search applies any value: levels and integer genes rounded, axon layouts repaired to
+// <= 32 bits against the seed's, held to 6 decimals); else the seed's value. A program value
+// (program[<i>].SET|ADD.<gene>) is taken only if the donor's program has the seed's structure
+// (programArchitectureText equal: the same instructions in the same order, every argument but the
+// SET and ADD values), else the seed's value is kept. `out` always has the seed's architecture.
+// False (and `error`) only if the seed lacks a gene of the space.
+struct TransplantReport {
+  int taken = 0;     // the donor's value, inside the list's range
+  int clamped = 0;   // the donor's value, outside the list's range: clamped to it
+  int kept = 0;      // the seed's value: the donor has no such path, or a program value whose
+                     // program structure differs from the seed's
+  int keptProgram = 0;  // of kept: program values kept because the program structure differs
+  int repaired = 0;  // of taken and clamped: changed again by the layout repair (<= 32 bits)
+  bool programMatches = false;  // the donor's program has the seed's structure
+  std::vector<std::string> keptPaths;  // the paths kept from the seed (in list order)
+};
+bool transplantGenes(const Genome& seed, const SearchSpace& space, const Genome& donor,
+                     Genome& out, TransplantReport* report = nullptr,
+                     std::string* error = nullptr);
+
+// The build program's part of architectureText: every field of every instruction except the value
+// argument of a SET or ADD (D178, D190), one line per instruction.
+std::string programArchitectureText(const Genome& genome);
+
 // A genome's architecture as text: every catalog path (so every cell, socket, template, input
 // slot, drive and axon, in order) and the value of every entry that is not a searched value (not
 // a Float gene): locus ids, socket types, template counts, slot sizes, axon ends and

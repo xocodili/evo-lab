@@ -51,6 +51,9 @@ float lengthBuildCost(float length);
 // built (a GROW's joining axon, a WIRE, the cord, a spawned body's endowment); its bone is
 // priced on its own (lengthBuildCost).
 float axonBuildCost(const NeuralAxon& axon, float length);
+// D206 (growth over ticks): the inverse of axonBuildCost, the length whose price is `units`
+// (negative below the price of length 0, the capsule's end caps).
+float axonLengthAtPrice(const NeuralAxon& axon, double units);
 // D143, D147: a frame's volume against a cell's (2D: area): a capsule of radius
 // kBoneColliderRadius around `length` over a cell's disc (radius cellColliderRadius(
 // kWorldCellSize)); 0.144 at 1.26. The one share for a bone's, an axon's and the gape's build
@@ -359,22 +362,30 @@ struct DisposalReport {
 DisposalReport disposeDeadCells(Organism& organism, EnergonField& field, float entropyRate,
                                 Rng& rng);
 
-// --- Shearing (D124, 2026-11-29, Paul) ------------------------------------------------------
-// Bones under tension break. Every axon is a bone (D56); after the body's motion of the tick (its
-// bone solve, the shore's re-solve and the cross-body shove, which is rigid and moves no bone's
-// length), each axon whose bone is longer than its own rest length breaks with chance
-// kEntropyRate x strain. A broken bone is a broken axon: nothing reconnects, it is detached from
-// both cells and removed, and everything it holds goes into the water as energon (below). A body
-// left in pieces is split at the end of the tick by the existing rule (disposeDeadTissuePass,
-// D55's split). No new constant, threshold or special case: the cord, a twin, a graft's bond and
-// a muscle are bones like any other.
+// --- Shearing (D124, 2026-11-29, Paul; on the bundle, D204, 2026-12-06) ----------------------
+// Bones under tension break. Every axon is a bone (D56), and the axons between one pair of cells
+// are one bundle (D52: the fibre bundle is averaged; the body's bone graph holds the pair at its
+// bundle's mean rest length, AxonBones.hpp). After the body's motion of the tick (its bone solve,
+// the shore's re-solve and the cross-body shove, which is rigid and moves no bone's length), each
+// bundle under tension draws once: it breaks with chance kEntropyRate x its strain, and a break
+// takes ONE fibre of the bundle, chosen uniformly (D204, Paul 2026-12-06: shear, as in shearing a
+// sheep; one draw per bundle, so a thick bundle is not more fragile than a thin one). A broken
+// fibre is a broken axon: nothing reconnects, it is detached from both cells and removed, and
+// everything it holds goes into the water as energon (below). A bundle of several fibres loses one
+// at a time; the rest still hold the pair. A body left in pieces is split at the end of the tick
+// by the existing rule (disposeDeadTissuePass, D55's split). No new constant, threshold or special
+// case: the cord, a twin, a graft's bond and a muscle are bones like any other, and a lone axon is
+// a bundle of one (D124's rule exactly).
 //
-// The bone's strain: max(0, length - rest) / rest, `length` the distance between its two cells in
-// the body's plane (XZ, the solver's geometry; D47), `rest` the axon's own rest-length gene (not
-// its bundle's mean, and not its contracted target: a contracting fibre shorter than its rest is
-// under no tension). An axon with no cell at one end (a free stick, AxonBones.hpp: its tip is
-// held rigid at one rest length from its live cell, so its length is its rest by construction) or
-// not yet seated (no rest length) has strain 0.
+// The strain is the bundle's: max(0, length - rest) / rest, `length` the distance between its two
+// cells in the body's plane (XZ, the solver's geometry; D47), `rest` the mean rest length of the
+// pair's seated bones (SkeletonLink::restLength, the mean buildBoneGraph takes; not the fibre's own
+// rest, and not the contracted target: a contracting bundle shorter than its rest is under no
+// tension). Until D204 each fibre was judged against its own rest, so the shorter twin of a pair
+// with unequal rests was under tension while the pair sat at its mean. axonBoneStrain(axon) is the
+// strain of the axon's bundle. An axon with no cell at one end (a free stick, AxonBones.hpp: its
+// tip is held rigid at one rest length from its live cell, so its length is its rest by
+// construction) or not yet seated (no rest length) has strain 0.
 float axonBoneStrain(const Organism& organism, const NeuralAxon& axon);
 // Release a broken axon's holdings into the water, nothing to its cells: its content (an axon holds
 // none between phases: the push moves bytes store to store within the phase, D11, and what an open
@@ -392,11 +403,13 @@ struct ShearReport {
   int bonesBroken = 0;
   std::uint64_t structureReleased = 0;  // units, all into the water
 };
-// The shear pass for one body: every axon draws on its own stream, `base.fork(axon id)` (D11,
-// D105: order-independent; no other draw moves): one chance draw if its strain is above 0, then
-// its release's draws if it breaks. Every strain is read from the same pose before anything is
-// removed. Broken axons are released (releaseBrokenAxon) and erased; the body's kinematic state is
-// then taken from where its cells are at the next body step (its bone graph changed).
+// The shear pass for one body: every bundle draws on its own stream, `base.fork(derive(lo, hi))`
+// keyed by its pair of cell ids (lo < hi; D11, D105: order-independent; no other draw moves): one
+// chance draw if its strain is above 0; if it breaks, one draw choosing the fibre among its seated
+// axons in id order (none for a bundle of one), then that fibre's release draws. Every strain is
+// read from the same pose before anything is removed. Broken axons are released
+// (releaseBrokenAxon, in axon-id order) and erased; the body's kinematic state is then taken from
+// where its cells are at the next body step (its bone graph changed).
 ShearReport shearBones(Organism& organism, EnergonField& field, float entropyRate,
                        const Rng& base);
 

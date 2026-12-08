@@ -257,13 +257,14 @@ void holdLocus(LocusGenes& l) {
 void holdAxon(AxonGenes& a) {
   auto& [src, dst, believeWeightGene, believeLearnRate, ruleA, ruleB, ruleC, ruleD,
          feedWeightGene, feedLearnRate, upkeepGraceGene, boneRestLength, boneMuscle, srcSocket,
-         dstSocket, layout] = a;  // exact field count
+         dstSocket, layout, growthShare] = a;  // exact field count
   (void)src;
   (void)dst;
   (void)boneMuscle;
   (void)srcSocket;
   (void)dstSocket;
-  (void)layout;  // widths: integer genes (D202)
+  (void)layout;       // widths: integer genes (D202)
+  (void)growthShare;  // a level: an integer gene (D207)
   for (float* x : {&believeWeightGene, &believeLearnRate, &ruleA, &ruleB, &ruleC, &ruleD,
                    &feedWeightGene, &feedLearnRate, &upkeepGraceGene, &boneRestLength}) {
     hold(*x);
@@ -350,7 +351,7 @@ void holdBodyGeneDecimals(Organism& organism) {
   for (NeuralAxon& a : organism.neuralAxons) {
     for (float* x : {&a.believeWeightGene, &a.believeLearnRate, &a.ruleA, &a.ruleB, &a.ruleC,
                      &a.ruleD, &a.feedWeightGene, &a.feedLearnRate, &a.upkeepGraceGene,
-                     &a.boneRestLength}) {
+                     &a.boneRestLength, &a.boneReach}) {
       hold(*x);  // its bone's direction is no gene (D185): its socket's, not held
     }
     // A spawned axon's learned weights start at its genes, as a built axon's do (buildAxon).
@@ -1734,12 +1735,16 @@ Genome extractGenome(const Organism& organism, const std::vector<std::uint32_t>&
     genes.feedWeightGene = axon.feedWeightGene;
     genes.feedLearnRate = axon.feedLearnRate;
     genes.upkeepGraceGene = axon.upkeepGraceGene;
-    genes.boneRestLength =
-        axon.boneRestLength >= 0.0f ? axon.boneRestLength : nominalBoneLength(kWorldCellSize);
+    // A bond grown by ray cast holds its reach apart from the distance it spans (D205): the reach
+    // is the gene.
+    genes.boneRestLength = axon.boneReach >= 0.0f       ? axon.boneReach
+                           : axon.boneRestLength >= 0.0f ? axon.boneRestLength
+                                                         : nominalBoneLength(kWorldCellSize);
     genes.boneMuscle = axon.boneMuscle;  // its direction is no gene (D185): its socket's
     genes.srcSocket = axon.srcSocket;
     genes.dstSocket = unended ? kNoSocket : axon.dstSocket;
     genes.layout = axon.layout;  // D202
+    genes.growthShare = axon.growthShare;  // D207
     genome.axons.push_back(genes);
   }
 
@@ -1975,8 +1980,8 @@ Genome copyGenomeWithEntropy(const Genome& source, Rng& rng, const GenomeCopyRat
         copyStoreCeiling(copy.fruiting.placenta.cell.storeCeiling, r, ceilingRng);
   }
   // Axon layouts (D202 step 4): every axon gene's widths (genome order, then the cord's, then the
-  // placenta's feed axon), on their own stream forked from the copy's (no earlier draw moved).
-  // None at rate 0.
+  // placenta's feed axon), on their own stream forked from the copy's (no earlier draw moved);
+  // then the growth shares (D207) on the same stream. None at rate 0.
   if (r > 0.0f) {
     Rng layoutRng = rng.fork(kSaltSignalLayout);
     for (AxonGenes& a : copy.axons) {
@@ -1984,6 +1989,16 @@ Genome copyGenomeWithEntropy(const Genome& source, Rng& rng, const GenomeCopyRat
     }
     copySignalLayout(copy.fruiting.cord.axon.layout, r, layoutRng);
     copySignalLayout(copy.fruiting.placenta.feedAxon.layout, r, layoutRng);
+    // Growth shares (D207): levels, copied like a valve (jitterLevel at the rate, one draw per
+    // axon gene: genome order, then the cord's, then the placenta's feed axon), on the layouts'
+    // stream after every layout draw (no earlier draw moved).
+    for (AxonGenes& a : copy.axons) {
+      a.growthShare = jitterLevel(a.growthShare, r, layoutRng);
+    }
+    copy.fruiting.cord.axon.growthShare =
+        jitterLevel(copy.fruiting.cord.axon.growthShare, r, layoutRng);
+    copy.fruiting.placenta.feedAxon.growthShare =
+        jitterLevel(copy.fruiting.placenta.feedAxon.growthShare, r, layoutRng);
   }
   holdGeneDecimals(copy);  // D121: the copy's real genes held to 6 decimals
   return copy;
@@ -2180,6 +2195,7 @@ NeuralAxon buildAxon(const AxonGenes& genes, std::uint32_t srcNodeId, std::uint3
   axon.srcSocket = genes.srcSocket;
   axon.dstSocket = genes.dstSocket;
   axon.layout = genes.layout;  // D202
+  axon.growthShare = genes.growthShare;  // D207
   // Learned state starts at the genes.
   axon.believeWeight = genes.believeWeightGene;
   axon.feedWeight = genes.feedWeightGene;

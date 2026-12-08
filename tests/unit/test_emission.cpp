@@ -706,6 +706,10 @@ TEST_CASE("emission 6: an open axon bleeds at its tip: its length's hop loss and
   axon.uncappedNodeId = axon.dstNodeId;
   axon.dstSocket = evolab::kNoSocket;
   axon.boneRestLength = grown.grownLength;
+  // D220: only an end left open by its far cell's death bleeds; one never joined is sealed. This
+  // stick stands for the end a dead receiver left (as disposeDeadCells leaves it: open at an id
+  // no cell has, a free tip).
+  axon.everJoined = true;
   axon.feedWeight = axon.feedWeightGene = 1.0f;  // 64 a tick at drive 1
   axon.feedLearnRate = 0.0f;                      // and kept there
   o.addNeuralAxon(axon);

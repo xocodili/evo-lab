@@ -219,7 +219,7 @@ void writeAxon(std::string& out, int indent, const AxonGenes& genes,
                const std::string* name = nullptr) {
   const auto& [src, dst, believeWeightGene, believeLearnRate, ruleA, ruleB, ruleC, ruleD,
                feedWeightGene, feedLearnRate, upkeepGraceGene, boneRestLength, boneMuscle,
-               srcSocket, dstSocket, layout] = genes;  // exact field count (law 3)
+               srcSocket, dstSocket, layout, growthShare] = genes;  // exact field count (law 3)
   Obj o(out, indent);
   if (name != nullptr) {
     o.raw("name", quoted(*name));  // its recipe name (D173, format 4)
@@ -233,6 +233,7 @@ void writeAxon(std::string& out, int indent, const AxonGenes& genes,
     a.raw("dstSocket", socketText(dstSocket));
     a.f("boneRestLength", boneRestLength);  // no "boneAngle" since D185 (2026-12-04)
     a.raw("boneMuscle", boolText(boneMuscle));
+    a.raw("growthShare", std::to_string(static_cast<unsigned>(growthShare)));  // D207: a level
     a.close();
   }
   o.key("component");
@@ -1023,7 +1024,7 @@ AxonGenes readAxon(const Json& v, const std::string& path, std::string* name = n
   AxonGenes genes;
   auto& [src, dst, believeWeightGene, believeLearnRate, ruleA, ruleB, ruleC, ruleD,
          feedWeightGene, feedLearnRate, upkeepGraceGene, boneRestLength, boneMuscle, srcSocket,
-         dstSocket, layout] = genes;  // exact field count (law 3)
+         dstSocket, layout, growthShare] = genes;  // exact field count (law 3)
   src = in.id("src");
   dst = in.id("dst");
   {
@@ -1037,6 +1038,11 @@ AxonGenes readAxon(const Json& v, const std::string& path, std::string* name = n
       (void)a.f("boneAngle");
     }
     boneMuscle = a.b("boneMuscle");
+    // D207: the growth share, a level 0..63; a file written before it (any format) loads with
+    // the seed (kGrowthShareSeed, 32).
+    growthShare = a.has("growthShare")
+                      ? static_cast<std::uint8_t>(a.u("growthShare", kSignalLevelMax))
+                      : kGrowthShareSeed;
     a.done();
   }
   {

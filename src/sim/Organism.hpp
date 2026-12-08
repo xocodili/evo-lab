@@ -297,8 +297,23 @@ struct MachineState {
   int executed = 0;  // instructions executed (the serial the cost draws fork by)
   int fizzled = 0;
   int waits = 0;
+  int roomWaits = 0;  // D208: a GROW waited for room
+  // D213: the axon the last WIRE started, holding the head on that WIRE until it is fully grown
+  // (0: none), and the ticks the head has waited so (growth waits).
+  std::uint32_t wireHoldAxon = 0;
+  int growthWaits = 0;
   bool halted = false;
   bool birth = false;
+  // A reading for reports only (D211: the birth score's launch checks; the machine never reads
+  // them): the index of the last executed instruction (-1: none yet) and, when it was a test, its
+  // own reading with its NOT applied, before the flag combines it by IF, AND or OR.
+  int lastPc = -1;
+  bool lastTestRead = false;
+  // And what it built (D211 rev, Paul 2026-12-07: plan progress counts what is built): a GROW's
+  // new cell and its joining axon, a WIRE's axon (ids in this body; 0: none, or not a GROW/WIRE,
+  // or it fizzled).
+  std::uint32_t lastCell = 0;
+  std::uint32_t lastAxon = 0;
 };
 
 }  // namespace build

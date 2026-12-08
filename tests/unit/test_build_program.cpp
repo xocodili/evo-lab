@@ -25,6 +25,7 @@
 
 #include "sim/AxonBones.hpp"
 #include "sim/AxonGrowth.hpp"
+#include "sim/CollisionRules.hpp"
 #include "sim/BarrenWorld.hpp"
 #include "sim/Capacities.hpp"
 #include "sim/CellConstants.hpp"
@@ -243,6 +244,9 @@ struct Built {
     machine = std::make_unique<b::BuildMachine>(body, library, fromLine(program, 4), 1u,
                                                 mouthRecipe, 0);
     machine->setWireRoom(room);
+    // D206 (axons grow over ticks): this body never ticks, so it is built with growth complete
+    // (each cell at its planned length, each WIRE grown at once), as gen-0 is built as if born.
+    machine->setGrowthComplete(true);
     if (endow) {
       machine->endowAsIfBorn(evolab::kEntropyRate);
     }
@@ -885,16 +889,71 @@ TEST_CASE("build 6: each operation on its own", "[build-program][part][gate1]") 
     CHECK(run({b::grow(lib.cellRecipe("placenta"), 0)}, M, mouthR, 1)->fizzled() == 1);
     CHECK(body.nodes.size() == cells);
   }
-  SECTION("WIRE into open water leaves a loose axon of the recipe's reach") {
+  SECTION("D206: WIRE starts a growth cone: a loose axon of length 0 at its socket, its reach the "
+          "recipe's") {
+    // Was (D99, until D206): a loose axon of the recipe's full reach, grown at once. Now it grows
+    // in the push, paid by this cell (AxonGrowth.hpp; grow 10 to grow 12 in test_axon_growth.cpp).
     const std::size_t axons = body.neuralAxons.size();
     auto w = run({b::wire(0)}, M, mouthR, 0);
     CHECK(w->fizzled() == 0);
+    REQUIRE(body.neuralAxons.size() == axons + 1);
+    const evolab::NeuralAxon& cone = body.neuralAxons.back();
+    CHECK(cone.uncappedNodeId != 0u);
+    CHECK(cone.srcSocket == 0);
+    CHECK(cone.boneRestLength == 0.0f);
+    CHECK(cone.boneReach == lib.axons[0].genes.boneRestLength);
+    CHECK(cone.boneMuscle == lib.axons[0].genes.boneMuscle);  // kept for the bond it may make
+    CHECK(cone.structuralMass == 0u);
+    CHECK(evolab::axonGrowing(cone));
+    CHECK(evolab::axonHasFreeTip(body, cone));
+  }
+  SECTION("WIRE built with growth complete into open water leaves a loose axon of the recipe's "
+          "reach") {
+    const std::size_t axons = body.neuralAxons.size();
+    b::BuildMachine w(body, lib, {b::wire(0)}, M, mouthR, 0);
+    w.setGrowthComplete(true);
+    w.run(1000);
+    CHECK(w.fizzled() == 0);
     REQUIRE(body.neuralAxons.size() == axons + 1);
     const evolab::NeuralAxon& loose = body.neuralAxons.back();
     CHECK(loose.uncappedNodeId != 0u);
     CHECK(loose.srcSocket == 0);
     CHECK(loose.boneRestLength == Catch::Approx(lib.axons[0].genes.boneRestLength));
     CHECK_FALSE(loose.boneMuscle);
+  }
+  SECTION("D206: built with growth complete, a WIRE that touches a cell bonds at its full reach; "
+          "its reach stays its gene") {
+    // Recipe 0 ("kite", the M->A diagonal's gene) reaches further than M's side to C: grown out of
+    // M's socket toward C it touches C's edge first and bonds into the junction the M-C pair holds
+    // (D174). Grown to completion (D206 ruling 6) its rest length is its reach. (Was, D205: the
+    // span M to C; a bond grown in the world takes the span at contact and grows on, grow 12.)
+    const float reach = lib.axons[0].genes.boneRestLength;
+    const evolab::SkeletonNode* mc = body.findNode(M);
+    const evolab::SkeletonNode* ccell = body.findNode(C);
+    const float span = std::hypot(ccell->worldX - mc->worldX, ccell->worldZ - mc->worldZ);
+    REQUIRE(reach > span);
+    const std::size_t axons = body.neuralAxons.size();
+    b::BuildMachine w(body, lib, {b::wire(0)}, M, mouthR, static_cast<std::uint8_t>(mToC));
+    w.setWireRoom(b::WireRoom::SharePair);
+    w.setGrowthComplete(true);
+    w.run(1000);
+    CHECK(w.fizzled() == 0);
+    REQUIRE(body.neuralAxons.size() == axons + 1);
+    const evolab::NeuralAxon& bond = body.neuralAxons.back();
+    CHECK(bond.dstNodeId == C);
+    CHECK(bond.uncappedNodeId == 0u);
+    CHECK(bond.boneRestLength == reach);
+    CHECK(bond.boneReach == reach);
+    CHECK_FALSE(evolab::axonGrowing(bond));
+    // Read back, the axon's gene is its reach (the body still reads back as its plan).
+    const evolab::Genome read = evolab::extractGenome(body);
+    bool found = false;
+    for (const evolab::AxonGenes& g : read.axons) {
+      if (g.srcLocusId == M && g.dstLocusId == C && g.boneRestLength == reach) {
+        found = true;
+      }
+    }
+    CHECK(found);
   }
   SECTION("BIRTH stops the head") {
     auto bth = run({b::birth(), b::ptr(1)}, M, mouthR, 0);
@@ -949,9 +1008,18 @@ TEST_CASE("build 7: the placenta path: lines 1-3 grow M off the placenta's feed 
   REQUIRE(placentaR >= 0);
   const std::size_t axonsBefore = parent.neuralAxons.size();
   b::BuildMachine machine(parent, lib, g4.program, placentaId, placentaR, 0);
-  for (int i = 0; i < 3; ++i) {
+  for (int i = 0; i < 2; ++i) {
     REQUIRE(machine.step() == b::StepOutcome::Executed);
   }
+  // D211 (a reading for reports): the GROW just executed names the cell and the axon it built.
+  CHECK(machine.lastPc() == 1);
+  CHECK(machine.lastCell() == parent.nodes.back().id);
+  CHECK(machine.lastAxon() == parent.neuralAxons.back().id);
+  CHECK(machine.state().lastCell == machine.lastCell());
+  CHECK(machine.state().lastAxon == machine.lastAxon());
+  REQUIRE(machine.step() == b::StepOutcome::Executed);
+  CHECK(machine.lastCell() == 0u);  // a TO builds nothing
+  CHECK(machine.lastAxon() == 0u);
   CHECK(machine.fizzled() == 0);
   CHECK(machine.nextLine() == 4);
   const evolab::SkeletonNode* mouth = parent.findNode(machine.head().cursor);
@@ -966,11 +1034,17 @@ TEST_CASE("build 7: the placenta path: lines 1-3 grow M off the placenta's feed 
   CHECK(feed.srcSocket == 4);
   CHECK(feed.dstSocket == 0);
   CHECK(bud.placentaFeedSocket == 4);
-  // M sits one feed length out along the placenta's socket 4, and its socket 0 faces the placenta.
+  // M sits touching the placenta (D206: centre distance two cell collider radii; was one feed
+  // length) along the placenta's socket 4, its feed bone that short and growing to the feed
+  // length (its reach), unpaid; its socket 0 faces the placenta.
   const evolab::SkeletonNode* placenta = parent.findNode(placentaId);
   const float out = evolab::frameTurnToWorldDirection(
       parent, placentaId, evolab::socketLinkTurn(evolab::cellSocketFrame(*placenta), 4));
-  const float length = evolab::placentaFeedLength(bud.genome);
+  const float length = 2.0f * evolab::cellColliderRadius(kCell);
+  CHECK(feed.boneRestLength == length);
+  CHECK(feed.boneReach == evolab::placentaFeedLength(bud.genome));
+  CHECK(feed.structuralMass == 0u);
+  CHECK(evolab::axonGrowing(feed));
   CHECK(mouth->worldX == Catch::Approx(placenta->worldX + std::sin(out) * length).margin(kPosTol));
   CHECK(mouth->worldZ == Catch::Approx(placenta->worldZ + std::cos(out) * length).margin(kPosTol));
   const float back = evolab::frameTurnToWorldDirection(
@@ -1049,6 +1123,43 @@ TEST_CASE("build 8: RX reads the signal arriving at the pointer socket",
                     {b::bit(TestMode::If, SenseBit::Fill),
                      b::rx(TestMode::And, SenseBit::Fill, true)},
                     M, toC));
+    // D211 (a reading for reports): the machine keeps the last executed instruction's index and,
+    // for a test, its own reading with its NOT applied, whatever IF / AND / OR made of the flag;
+    // its state carries both.
+    const auto after = [&](b::Program p, int& lastPc, bool& read) {
+      b::BuildMachine m(body, built.library, std::move(p), M, -1, static_cast<std::uint8_t>(toC));
+      m.run(100);
+      b::BuildMachine again(body, built.library, {}, M, -1, 0);
+      again.resume(m.state());
+      CHECK(again.lastPc() == m.lastPc());
+      CHECK(again.lastTestRead() == m.lastTestRead());
+      lastPc = m.lastPc();
+      read = m.lastTestRead();
+      return m.head().flag;
+    };
+    int lastPc = -2;
+    bool read = false;
+    {
+      b::BuildMachine idle(body, built.library, {b::ptr(1)}, M, -1, 0);
+      CHECK(idle.lastPc() == -1);  // nothing executed yet
+    }
+    // IF RX (C) false, then AND BIT fill: the flag stays false, the BIT read true.
+    CHECK_FALSE(after({b::rx(TestMode::If, SenseBit::Fill), b::bit(TestMode::And, SenseBit::Fill)},
+                      lastPc, read));
+    CHECK(lastPc == 1);
+    CHECK(read);
+    // AND NOT RX (C): it reads true (NOT applied).
+    CHECK(after({b::bit(TestMode::If, SenseBit::Fill), b::rx(TestMode::And, SenseBit::Fill, true)},
+                lastPc, read));
+    CHECK(read);
+    // IF BIT fill true, OR RX (C) false: the flag stays true, the RX read false.
+    CHECK(after({b::bit(TestMode::If, SenseBit::Fill), b::rx(TestMode::Or, SenseBit::Fill)}, lastPc,
+                read));
+    CHECK_FALSE(read);
+    // A test, then a PTR: the last executed is the PTR (not a test: false).
+    after({b::bit(TestMode::If, SenseBit::Fill), b::ptr(1)}, lastPc, read);
+    CHECK(lastPc == 1);
+    CHECK_FALSE(read);
   }
 }
 
@@ -1112,6 +1223,8 @@ struct Gestating {
     machine = std::make_unique<b::BuildMachine>(parent, library, program, placentaId,
                                                 library.cellRecipe("placenta"), 0);
     machine->setWireRoom(b::WireRoom::SharePair);
+    // D206: this bud never ticks, so it is built with growth complete (as before D206).
+    machine->setGrowthComplete(true);
     b::Gestation g;
     g.budIndex = 0;
     g.newborns = &newborns;
@@ -1684,7 +1797,11 @@ std::vector<std::string> intrinsicDiff(const evolab::Organism& a, const evolab::
       continue;
     }
     if (x.srcSocket != y.srcSocket || x.dstSocket != y.dstSocket) diff.push_back(id + " sockets");
-    if (x.boneRestLength != y.boneRestLength) diff.push_back(id + " bone length");
+    // D205: a WIRE keeps its reach (its gene, boneReach) and the distance it spans (its rest
+    // length, measured between its cells as they lie in the world): the gene exactly, the rest to
+    // the cell-distance tolerance above.
+    if (x.boneReach != y.boneReach) diff.push_back(id + " bone reach");
+    if (std::fabs(x.boneRestLength - y.boneRestLength) > 1.0e-4f) diff.push_back(id + " bone length");
     if (x.boneAngle != y.boneAngle) diff.push_back(id + " bone turn");
     if (x.boneMuscle != y.boneMuscle) diff.push_back(id + " muscle");
     if (x.uncappedNodeId != y.uncappedNodeId) diff.push_back(id + " open end");
@@ -2602,5 +2719,61 @@ TEST_CASE("build 21: D196: a program genome of the seed before (its bud-site, ve
     }
     std::cout << "[build 21] seed " << seed << ": " << shutWithAdult << " valves shut; program "
               << old.program.size() << " -> " << up.program.size() << " instructions\n";
+  }
+}
+
+TEST_CASE("build 22: D212: a head building a bud stays on its own bud: a move onto any other cell "
+          "fizzles and the cursor stays; a head with no bud is not confined",
+          "[build-program][part][gate1]") {
+  // build 7's bud: a gen-0 kite with a bud started at its computer's bud site; its placenta's
+  // socket 0 holds the cord to the parent's hub.
+  const evolab::Organism ref = spawnGen0(42, 0.0f, 0.0f);
+  evolab::Organism parent = ref;
+  evolab::Rng rng(3);
+  evolab::ParthenogenesisPassOptions options;
+  options.forceBudStart = true;
+  options.copyRates = evolab::GenomeCopyRates{0.0f, 0.0f};
+  REQUIRE(evolab::initiateBud(parent, parent.computerNodeId, kCell, 0, evolab::kEntropyRate, rng,
+                              options));
+  const std::uint32_t placentaId = parent.buds.front().placentaNodeId;
+  const std::uint32_t hubId = parent.buds.front().hubNodeId;
+  REQUIRE(parent.findNode(hubId) != nullptr);
+  const evolab::Genome g4 = converted(parent.buds.front().genome);
+  const b::PartsLibrary lib = b::partsLibraryFromGenome(g4);
+  const int placentaR = lib.cellRecipe("placenta");
+  // Lines 1-3 (PTR, GROW the mouth, TO it), then BACK twice: to the placenta (its own), then
+  // across the cord to the parent's hub (not its own: fizzles).
+  const b::Program p = {g4.program[0], g4.program[1], g4.program[2], b::back(), b::back()};
+  {
+    evolab::Organism body = parent;
+    b::BuildMachine m(body, lib, p, placentaId, placentaR, 0);
+    b::Gestation g;
+    g.budIndex = 0;
+    m.bindGestation(g);
+    for (int i = 0; i < 3; ++i) {
+      REQUIRE(m.step() == b::StepOutcome::Executed);
+    }
+    const std::uint32_t mouth = m.head().cursor;
+    CHECK(mouth != placentaId);
+    CHECK(b::budOwnsCell(body.buds.front(), mouth));  // the bud's GROW built it
+    CHECK(b::budOwnsCell(body.buds.front(), placentaId));
+    CHECK_FALSE(b::budOwnsCell(body.buds.front(), hubId));
+    CHECK_FALSE(b::budOwnsCell(body.buds.front(), 0));
+    REQUIRE(m.step() == b::StepOutcome::Executed);
+    CHECK(m.head().cursor == placentaId);  // BACK onto its own placenta
+    CHECK(m.fizzled() == 0);
+    const std::uint8_t pointer = m.head().pointer;
+    REQUIRE(m.step() == b::StepOutcome::Executed);
+    CHECK(m.fizzled() == 1);  // BACK onto the parent's hub fizzles
+    CHECK(m.head().cursor == placentaId);
+    CHECK(m.head().pointer == pointer);
+  }
+  {
+    // The same program on a head bound to no bud: the last BACK walks onto the hub.
+    evolab::Organism body = parent;
+    b::BuildMachine m(body, lib, p, placentaId, placentaR, 0);
+    m.run(5);
+    CHECK(m.head().cursor == hubId);
+    CHECK(m.fizzled() == 0);
   }
 }

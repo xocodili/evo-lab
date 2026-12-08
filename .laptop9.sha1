@@ -1,0 +1,9 @@
+6651385324e7740631da3ba2ed8c22502fecb835  src/harness/LifeObjectives.cpp
+d37e02a55415bc9258a4fca7ef3cf63d0bf88ad8  src/harness/LifeObjectives.hpp
+ac3de9f14a66a746a828ec396ecbf67b1627e65c  src/sim/OrganismParthenogenesis.cpp
+b38875015e6fa4a49ddad090d6354d7c2722255e  src/sim/OrganismParthenogenesis.hpp
+8b1593c49ad4fd03667c7171bee94852e49bbbc9  src/sim/BuildProgram.hpp
+8b175d0c1e1ca174c2a7908bd005f987d1ba0164  src/sim/BuildProgram.cpp
+edfd4c5c1868ba23f788a251b6e6314550240783  src/sim/Organism.hpp
+3d4aa553932c7c544cfe80f7ba5ec25d1fd43a1e  tests/unit/test_axon_growth.cpp
+c500867f47845ebbfeebc119be76f68f9accf344  tests/unit/test_growth_placement.cpp

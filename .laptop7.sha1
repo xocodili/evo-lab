@@ -1,0 +1,10 @@
+636517c59a6af5fe74a876220fc0939c5c78bf81  src/harness/Stage3.hpp
+7f706197e0e9606a79ef67e6d5daefc322a980d8  src/harness/LifeObjectives.cpp
+8f08a5f4f65b52450d64ce750fe6bbd5e618e472  src/harness/LifeObjectives.hpp
+b9397e67cb0ed73de576275cd4d20c5a6e8f11f0  src/app/SearchMain.cpp
+8fe3236804b8fd59ab1a7541bb827b915e359fa8  src/sim/BuildProgram.hpp
+c74c81ca3b805cd65ee58eb0072e44b0d02d707e  src/sim/BuildProgram.cpp
+1ef6a18f877947986a0fc34a2ecf1139efec4f85  src/sim/Organism.hpp
+cbc2c350074e81c64fb3435c6124d836454223d3  tests/unit/test_build_program.cpp
+606071683d62375e1bb0ea6e584f5b6d9ebe203c  tests/unit/test_stage3.cpp
+4cff8d213dc85848f4373dcdd7b91f33791d1e0d  data/genomes/library/stage3-pass12-ind1166.json

@@ -10,6 +10,7 @@
 #include <cmath>
 #include <random>
 #include <span>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -422,5 +423,82 @@ TEST_CASE("collision 10: two bodies driven through each other in one step, rigid
   for (int i = 1; i < 4; ++i) {
     CHECK(points[i].worldX == Approx(points[0].worldX));
     CHECK(points[4 + i].worldX == Approx(points[4].worldX));
+  }
+}
+
+TEST_CASE("collision 11: a capsule contact never moves a point by more than the overlap (D217)",
+          "[collision][engine][part][gate1]") {
+  // A bone capsule 0 -> 2 along X, a cell pressed into it from +Z at x = 2t (contact parameter t)
+  // by 0.2. Held = weight 0. Before D217 the free end moved correction / t when both the near end
+  // and the cell were held (the shore fling).
+  const float overlap = 0.2f;
+  for (const float t : {0.1f, 0.01f, 0.002f, 0.0f}) {
+    SECTION("held near end, held cell, t = " + std::to_string(t)) {
+      Point end0{0.0f, 0.0f};
+      Point end1{2.0f, 0.0f};
+      Point cell{2.0f * t, 0.66f - overlap};
+      col::ContactSide<Point> bone = col::ContactSide<Point>::capsule(end0, end1, t, 0.0f, 1.0f);
+      col::ContactSide<Point> circle = col::ContactSide<Point>::circle(cell, 0.0f);
+      col::projectContactSides(bone, circle, {0.0f, 1.0f}, 0.66f);
+      CHECK(end0.worldX == 0.0f);
+      CHECK(end0.worldZ == 0.0f);
+      CHECK(cell.worldX == Approx(2.0f * t));
+      CHECK(cell.worldZ == Approx(0.66f - overlap));
+      // The free end moves at most the overlap (it turns the bone about the held end); what that
+      // cannot resolve is left.
+      CHECK(std::abs(end1.worldZ) <= overlap * (1.0f + 1.0e-6f));
+      CHECK(end1.worldX == 2.0f);
+      const float gap = circle.materialPoint().z - bone.materialPoint().z;
+      CHECK(gap == Approx(0.66f - overlap + t * overlap).margin(1.0e-5f));
+    }
+    SECTION("held near end, free cell, t = " + std::to_string(t)) {
+      Point end0{0.0f, 0.0f};
+      Point end1{2.0f, 0.0f};
+      Point cell{2.0f * t, 0.66f - overlap};
+      col::ContactSide<Point> bone = col::ContactSide<Point>::capsule(end0, end1, t, 0.0f, 1.0f);
+      col::ContactSide<Point> circle = col::ContactSide<Point>::circle(cell, 1.0f);
+      REQUIRE(col::projectContactSides(bone, circle, {0.0f, 1.0f}, 0.66f));
+      CHECK(end0.worldZ == 0.0f);
+      // The cell takes what the lever cannot: resolved, nothing moved by more than the overlap.
+      CHECK(circle.materialPoint().z - bone.materialPoint().z == Approx(0.66f));
+      CHECK(std::abs(end1.worldZ) <= overlap * (1.0f + 1.0e-6f));
+      CHECK(std::abs(cell.worldZ - (0.66f - overlap)) <= overlap * (1.0f + 1.0e-6f));
+    }
+  }
+  SECTION("held near end, a light cell: the cell takes what the free end cannot") {
+    // Free end weight 4, cell 0.25: the unbounded share would move the free end 0.4 / 0.2.
+    Point end0{0.0f, 0.0f};
+    Point end1{2.0f, 0.0f};
+    Point cell{0.5f, 0.66f - overlap};
+    col::ContactSide<Point> bone = col::ContactSide<Point>::capsule(end0, end1, 0.25f, 0.0f, 4.0f);
+    col::ContactSide<Point> circle = col::ContactSide<Point>::circle(cell, 0.25f);
+    REQUIRE(col::projectContactSides(bone, circle, {0.0f, 1.0f}, 0.66f));
+    CHECK(end1.worldZ == Approx(-overlap));
+    CHECK(cell.worldZ == Approx(0.66f - overlap + 0.75f * overlap));
+    CHECK(circle.materialPoint().z - bone.materialPoint().z == Approx(0.66f));
+  }
+  SECTION("two free ends against a held cell: the bone translates, no end past the overlap") {
+    // Unbounded: the near end would move 0.7 / 0.58 = 1.21 x the overlap.
+    Point end0{0.0f, 0.0f};
+    Point end1{2.0f, 0.0f};
+    Point cell{0.6f, 0.66f - overlap};
+    col::ContactSide<Point> bone = col::ContactSide<Point>::capsule(end0, end1, 0.3f, 1.0f, 1.0f);
+    col::ContactSide<Point> circle = col::ContactSide<Point>::circle(cell, 0.0f);
+    REQUIRE(col::projectContactSides(bone, circle, {0.0f, 1.0f}, 0.66f));
+    CHECK(end0.worldZ == Approx(-overlap));
+    CHECK(end1.worldZ == Approx(-overlap));
+    CHECK(circle.materialPoint().z - bone.materialPoint().z == Approx(0.66f));
+  }
+  SECTION("no cap binds: the unbounded projection, unchanged") {
+    Point end0{0.0f, 0.0f};
+    Point end1{2.0f, 0.0f};
+    Point cell{0.5f, 0.66f - overlap};
+    col::ContactSide<Point> bone = col::ContactSide<Point>::capsule(end0, end1, 0.25f, 1.0f, 1.0f);
+    col::ContactSide<Point> circle = col::ContactSide<Point>::circle(cell, 1.0f);
+    REQUIRE(col::projectContactSides(bone, circle, {0.0f, 1.0f}, 0.66f));
+    const float lambda = overlap / (0.75f * 0.75f + 0.25f * 0.25f + 1.0f);
+    CHECK(end0.worldZ == Approx(-lambda * 0.75f));
+    CHECK(end1.worldZ == Approx(-lambda * 0.25f));
+    CHECK(cell.worldZ == Approx(0.66f - overlap + lambda));
   }
 }

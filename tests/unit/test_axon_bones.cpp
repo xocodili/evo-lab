@@ -324,7 +324,9 @@ TEST_CASE("axon bones 2: the genome carries every axon's bone genes", "[axon-bon
     const evolab::AxonGenes& g = genome.axons[i];
     const evolab::NeuralAxon& a = camper.neuralAxons[i];
     INFO("axon " << a.srcNodeId << " -> " << a.dstNodeId);
-    CHECK(g.boneRestLength == a.boneRestLength);
+    // D205: a bond grown by ray cast keeps its reach as its gene (boneReach) and the distance it
+    // spans as its rest length; every other bone's rest length is its gene.
+    CHECK(g.boneRestLength == (a.boneReach >= 0.0f ? a.boneReach : a.boneRestLength));
     CHECK(std::abs(kin::normalizeAngle(
               evolab::localToLinkTurn(evolab::locusSocketFrame(genome, frames, g.srcLocusId),
                                       evolab::testsupport::geneBoneTurn(genome, g)) -
@@ -346,7 +348,9 @@ TEST_CASE("axon bones 2: the genome carries every axon's bone genes", "[axon-bon
   for (const evolab::SkeletonLink& link : camper.skeletonLinks()) {
     const evolab::SkeletonLink* built = edge(body, link.parentNodeId, link.childNodeId);
     REQUIRE(built != nullptr);
-    CHECK(built->restLength == link.restLength);
+    // D205: a WIRE's rest length is the distance it spans, measured between its cells as they lie
+    // in the world, so two builds of one genome agree to float precision, not to the bit.
+    CHECK(std::abs(built->restLength - link.restLength) <= 1.0e-5f);
     CHECK(std::abs(kin::normalizeAngle((built->jointAngle - body.linkFrameYaw) -
                                        (link.jointAngle - camper.linkFrameYaw))) <= 1.0e-5f);
   }

@@ -5,6 +5,10 @@
 // placenta running the bud's program, one instruction a tick (build::stepBud). These run that
 // head without a world pass, paying from the placenta as the pass does. The instruction caps are
 // the tests' own guards against a test that would hang (not physics).
+// D206 (axons grow over ticks, 2026-12-06): growth happens in the push, which these drivers never
+// run, so by default they build with growth complete (build::stepBud's growthComplete: each cell
+// at its planned length, each WIRE grown at once and paid by its instruction, as before D206).
+// Pass growthComplete = false to step the world's rule (cells born touching, WIREs as cones).
 
 #include "sim/BuildProgram.hpp"
 #include "sim/Organism.hpp"
@@ -18,7 +22,8 @@ namespace evolab::testsupport {
 // `blocked` set: no room, a held socket, a locus already grown), or an instruction waits (false:
 // the placenta cannot pay), or the head reaches its launch or halts (false). Costs drawn on `rng`.
 inline bool growNextBudCell(Organism& organism, std::size_t budIndex, float entropyRate,
-                            const Rng& rng, bool* blocked = nullptr, int maxInstructions = 10000) {
+                            const Rng& rng, bool* blocked = nullptr, int maxInstructions = 10000,
+                            bool growthComplete = true) {
   if (blocked != nullptr) {
     *blocked = false;
   }
@@ -26,7 +31,8 @@ inline bool growNextBudCell(Organism& organism, std::size_t budIndex, float entr
     if (budIndex >= organism.buds.size() || build::budAtLaunch(organism, budIndex)) {
       return false;
     }
-    const build::BudStep s = build::stepBud(organism, budIndex, entropyRate, rng);
+    const build::BudStep s =
+        build::stepBud(organism, budIndex, entropyRate, rng, nullptr, growthComplete);
     if (s.outcome != build::StepOutcome::Executed) {
       return false;
     }
@@ -48,7 +54,7 @@ inline bool growNextBudCell(Organism& organism, std::size_t budIndex, float entr
 // pay) or the cap was hit. The number of instructions executed in `executed`, if given.
 inline bool buildBudToLaunch(Organism& organism, std::size_t budIndex, float entropyRate,
                              const Rng& rng, int* executed = nullptr,
-                             int maxInstructions = 100000) {
+                             int maxInstructions = 100000, bool growthComplete = true) {
   int n = 0;
   bool ok = false;
   for (int i = 0; i < maxInstructions; ++i) {
@@ -56,7 +62,7 @@ inline bool buildBudToLaunch(Organism& organism, std::size_t budIndex, float ent
       ok = budIndex < organism.buds.size();
       break;
     }
-    if (build::stepBud(organism, budIndex, entropyRate, rng).outcome !=
+    if (build::stepBud(organism, budIndex, entropyRate, rng, nullptr, growthComplete).outcome !=
         build::StepOutcome::Executed) {
       break;
     }

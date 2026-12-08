@@ -97,6 +97,9 @@ inline constexpr const char* kGenomeFormatLegacy = "evolab.genome/2";
 // "care" masks. A /6 file (and older) is read with every axon at the seed layout (width 1 per
 // sense: D165 exactly) and every mask bit b as level 63 b (Paul's conversion rule). Writing is /7
 // only.
+// D207 (2026-12-07, no format bump): every axon's "assembly" also carries "growthShare", a level
+// 0..63 (AxonGenes::growthShare). Written always; a file without it (any format) loads with the
+// seed, kGrowthShareSeed (32).
 // --- The store ceilings (D194, Paul 2026-12-05; format evolab.genome/5, agent "ceil") ----------
 // A /5 file is a /4 file whose every cell recipe component (the loci's and the placenta's cell)
 // also carries "storeCeiling" (bytes, a whole number written with 6 decimals, 0: none): the

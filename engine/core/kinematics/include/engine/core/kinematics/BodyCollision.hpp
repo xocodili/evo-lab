@@ -40,6 +40,11 @@ struct BodyCollisionParams {
   float cellRadius = 0.0f;
   std::uint32_t pinnedNodeId = 0;
   bool hasPinnedNode = false;
+  // Each node's inverse-mass share, indexed like the nodes span (as
+  // BoneDistanceConstraintParams::nodeWeights; pass the same span to both): its colliders take
+  // it, so a node of weight 0 is held fixed by the exclusion too. Empty = every node 1; the
+  // pinned node is 0 whatever this says.
+  std::span<const float> nodeWeights;
   // Continuous: contacts over the motion from the captured start pose. Discrete: the pose only
   // (point exclusion alone), and the start pose is ignored.
   engine::core::collision::Detection detection = engine::core::collision::Detection::Continuous;
@@ -153,7 +158,8 @@ std::size_t prepareBodyCollision(const KinematicSkeleton& skeleton,
         col::Collider::circle(start, end, params.cellRadius, params.body, id, params.layer));
     scratch.colliderNode.push_back(index);
     scratch.colliderWeight.push_back(params.hasPinnedNode && id == params.pinnedNodeId ? 0.0f
-                                                                                       : 1.0f);
+                                     : index < params.nodeWeights.size() ? params.nodeWeights[index]
+                                                                         : 1.0f);
     scratch.colliderNode2.push_back(kNoSecondNode);
     scratch.colliderWeight2.push_back(0.0f);
     scratch.colliderOffset.push_back({});
@@ -364,13 +370,18 @@ int projectPreparedBodyCollision(std::span<NodeLike, Extent> nodes,
 // two nodes' contact. The root stays; each child is set that length from its parent's new
 // position along the parent -> child direction measured before the pass, so every bone's
 // direction is kept and every subtree moves with its edge. This is the pose the next FK builds
-// from the joint state the body step measures (the same directions at those lengths), so a body
-// whose pose ends here does not snap next tick.
+// from the joint state the body step measures (the same directions at those lengths: the caller's
+// FK floors each edge at its own nodes' contact too, D216, 2026-12-08; before that FK built a
+// contracted edge inside contact and the next solve pushed it back out every tick), so a body
+// whose pose ends here does not snap next tick. A node held fixed (weight 0 in nodeWeights,
+// indexed like `nodes`; empty = none) stays where it is: its own edge is left at whatever length
+// its parent's place gives it, and its subtree is laid from it.
 template <typename NodeLike, std::size_t Extent>
 void restoreRestLengthsAlongTree(const KinematicSkeleton& skeleton,
                                  std::span<NodeLike, Extent> nodes,
                                  const NodeSpanIndex<NodeLike>& nodeIndex,
-                                 std::span<const float> contactLength = {}) {
+                                 std::span<const float> contactLength = {},
+                                 std::span<const float> nodeWeights = {}) {
   const std::size_t count = skeleton.jointCount();
   std::vector<float> dirX(count, 0.0f);
   std::vector<float> dirZ(count, 0.0f);
@@ -404,7 +415,8 @@ void restoreRestLengthsAlongTree(const KinematicSkeleton& skeleton,
     const std::size_t ip = span[static_cast<std::size_t>(joint.parentIndex)];
     const std::size_t ic = span[j];
     if (ip == kInvalidNodeSpanIndex || ic == kInvalidNodeSpanIndex ||
-        (dirX[j] == 0.0f && dirZ[j] == 0.0f)) {
+        (dirX[j] == 0.0f && dirZ[j] == 0.0f) ||
+        (ic < nodeWeights.size() && nodeWeights[ic] <= 0.0f)) {
       continue;
     }
     const float length =
@@ -489,7 +501,10 @@ void removeNetTurn(const KinematicSkeleton& skeleton, std::span<NodeLike, Extent
 
 // Rest lengths and excluded volume as one position-level solve over prepared colliders: each
 // iteration sweeps the bones, then the contacts and pairs, so neither undoes the other.
-// boneParams supplies the iteration count (and the pin, which the collision params should share).
+// boneParams supplies the iteration count (and the pin and the node weights, which the collision
+// params should share: a node of weight 0 is held fixed by the bones, the exclusion and the tree
+// restore alike). holdTurn turns every node but the pinned one; it is for a solve anchored by its
+// pin, not by several fixed nodes.
 //
 // Excluded volume wins over a bone on the bone's own two nodes (D109, 2026-11-29): when they
 // respond to each other (a circle pair of the prepared colliders), every bone sweep holds that
@@ -506,12 +521,26 @@ void removeNetTurn(const KinematicSkeleton& skeleton, std::span<NodeLike, Extent
 // iteration's exclusion still moved something, it runs up to the same number of further
 // bone + exclusion iterations (until the exclusion rests), and then every tree edge is put back at
 // its length along its direction (restoreRestLengthsAlongTree; never shorter than its own nodes'
-// contact), which is the pose the next FK builds. Whatever overlap of other pairs a jam cannot
+// contact), which is the pose the next FK builds (the caller's FK applies the same contact floor,
+// D216). Whatever overlap of other pairs a jam cannot
 // resolve stays visible as overlap. (Ending on the exclusion instead, with no restore, was built
 // and measured on 2026-11-29: an over-held kite's end pose then differs from the pose the next FK
 // builds, and the body cycles between shapes every 4-5 ticks, turning on that cycle; see the
 // 2026-11-29 notes.) A body whose exclusion never has the last word (e.g. a free gen-0 torpedo,
 // whose exclusion never fires) is solved exactly as before.
+//
+// A bridge carries its far side (D215, 2026-12-08): a tree edge that no loop bone joins across
+// (prepareBridgeCarry) moves every node below its far node with the far node's correction, as FK
+// does. Until then the sweep moved only each bone's two end nodes, so a part hanging off a loop by
+// an untriangulated chain (a gestating bud on its cord, placenta and feed) was towed back through
+// the chain every tick the loop's bones contracted, and the tow ratcheted the part's free hinges
+// one way (~1.9 deg a tick, held at ~27 deg only by the D156 hold). The carry is a translation of
+// a part no other bone touches: it changes no bone inside the part and none outside it but the
+// bridge, so the part's shape no longer depends on where in the sweep its bridge is projected.
+// Only a part hanging off a loop is carried: a body with no loop bone (a plain chain) has every
+// tree edge at its length after FK and nothing to tow (carrying there was built and measured on
+// 2026-12-08: a pinned chain pressed against its own root slid round it, steric 7). A body with
+// no bridge above a node (a fully wired kite) is solved bit for bit as before.
 template <typename NodeLike, std::size_t Extent>
 bool solveBonesWithPreparedCollision(const KinematicSkeleton& skeleton,
                                      std::span<NodeLike, Extent> nodes,
@@ -565,6 +594,13 @@ bool solveBonesWithPreparedCollision(const KinematicSkeleton& skeleton,
     params.jointContactLength = jointContact;
     params.loopContactLength = loopContact;
   }
+  // The bridges of the bone graph, once per solve (D215): a part hanging off the body by a bridge
+  // is carried by the body's corrections, as FK carries it, never towed node by node.
+  BridgeCarry carry;
+  if (solveBones) {
+    prepareBridgeCarry(skeleton, nodeIndex, params, carry);
+    params.bridges = &carry;
+  }
   int corrected = 0;
   std::vector<float> givenX;
   std::vector<float> givenZ;
@@ -596,7 +632,8 @@ bool solveBonesWithPreparedCollision(const KinematicSkeleton& skeleton,
     // One Gauss-Seidel bone sweep after an exclusion move leaves some error even when the
     // exclusion then rests: the tree's edges are put back at their lengths, each no shorter than
     // its own nodes' contact.
-    restoreRestLengthsAlongTree(skeleton, nodes, nodeIndex, std::span<const float>(jointContact));
+    restoreRestLengthsAlongTree(skeleton, nodes, nodeIndex, std::span<const float>(jointContact),
+                                boneParams.nodeWeights);
   }
   if (boneParams.holdTurn) {
     removeNetTurn(skeleton, nodes, nodeIndex, givenX, givenZ, boneParams.hasPinnedNode,

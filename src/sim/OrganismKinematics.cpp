@@ -80,6 +80,18 @@ std::uint32_t findAuthoredSkeletonTailRoot(const Organism& organism) {
   return organism.rootNodeId;
 }
 
+// A tree edge's length in FK this tick (D216): its target (rest length less its bundle's
+// contraction, D77), floored at its two cells' contact (twice the cell collider radius; within
+// one body every cell pair responds, bonded neighbours included). Every bone sweep, the tree
+// restore and the shore solve already hold the edge there (D109), so the pose FK builds is the
+// pose the solve leaves. Without the floor FK built a contracted edge inside contact, the first
+// sweep pushed it back out, and the in-tick stroke (carried by FK, towed by the sweep) turned
+// whatever hung off the edge's far end one way every tick.
+float fkBoneLength(const Organism& organism, std::uint32_t a, std::uint32_t b, float restLength,
+                   float cellSize) {
+  return std::max(bondTargetLength(organism, a, b, restLength), 2.0f * cellColliderRadius(cellSize));
+}
+
 // The authored links as directed bones in the order KinematicSkeleton::buildFromBones attaches
 // them from fkRootId, every node present (alive or dead) included. Links are walked parent to
 // child first, exactly as buildFromBones would; only when that walk is stuck is one link walked
@@ -87,7 +99,8 @@ std::uint32_t findAuthoredSkeletonTailRoot(const Organism& organism) {
 // So a tree walked from its tail is unchanged, and a root inside the chain (a camper whose mouth
 // died, rooted on a later cell) still reaches the cells upstream of it.
 std::vector<engine::core::kinematics::KinematicBone> buildAuthoredBones(const Organism& organism,
-                                                                        std::uint32_t fkRootId) {
+                                                                        std::uint32_t fkRootId,
+                                                                        float cellSize) {
   const std::vector<SkeletonLink>& links = organism.skeletonLinks();
   std::vector<engine::core::kinematics::KinematicBone> bones;
   bones.reserve(links.size());
@@ -101,8 +114,10 @@ std::vector<engine::core::kinematics::KinematicBone> buildAuthoredBones(const Or
     engine::core::kinematics::KinematicBone bone;
     bone.parentNodeId = parentId;
     bone.childNodeId = childId;
-    // The bone's length this tick: its rest length less its bundle's contraction (D77).
-    bone.restLength = bondTargetLength(organism, parentId, childId, link.restLength);
+    // The bone's length this tick: its rest length less its bundle's contraction (D77), never
+    // shorter than its two cells touching (D109's floor in FK, D216): the length the solve holds
+    // it to, so FK and the solve agree and no phantom stroke tows a part hanging off the body.
+    bone.restLength = fkBoneLength(organism, parentId, childId, link.restLength, cellSize);
     bone.jointAngle = jointAngle;
     bones.push_back(bone);
     placed.push_back(childId);
@@ -139,9 +154,10 @@ std::vector<engine::core::kinematics::KinematicBone> buildAuthoredBones(const Or
 // Turn the authored directions into those turns: a bone off the FK root turns from the frame,
 // every other bone from its parent's bone. Without this every joint bent by the spawn heading.
 engine::core::kinematics::KinematicSkeleton buildAuthoredSkeleton(const Organism& organism,
-                                                                  std::uint32_t fkRootId) {
+                                                                  std::uint32_t fkRootId,
+                                                                  float cellSize) {
   const std::vector<engine::core::kinematics::KinematicBone> authored =
-      buildAuthoredBones(organism, fkRootId);
+      buildAuthoredBones(organism, fkRootId, cellSize);
   engine::core::kinematics::KinematicSkeleton skeleton =
       engine::core::kinematics::KinematicSkeleton::buildFromBones(authored, fkRootId);
   const std::size_t jointCount = skeleton.jointCount();
@@ -176,7 +192,7 @@ std::vector<engine::core::kinematics::KinematicNodePose> computeRestNodePosesAnc
 
   const std::uint32_t tailRoot = findAuthoredSkeletonTailRoot(organism);
   engine::core::kinematics::KinematicSkeleton refSkeleton =
-      buildAuthoredSkeleton(organism, tailRoot);
+      buildAuthoredSkeleton(organism, tailRoot, cellSize);
   if (!refSkeleton.valid()) {
     return poses;
   }
@@ -223,7 +239,7 @@ const engine::core::kinematics::KinematicNodePose* findRestPose(
 
 std::vector<engine::core::kinematics::KinematicBone> buildKinematicBonesFromRoot(
     const Organism& organism, std::uint32_t rootId, float rootWorldYaw,
-    const std::vector<engine::core::kinematics::KinematicNodePose>& restPoses) {
+    const std::vector<engine::core::kinematics::KinematicNodePose>& restPoses, float cellSize) {
   std::vector<engine::core::kinematics::KinematicBone> bones;
   if (organism.findNode(rootId) == nullptr) {
     return bones;
@@ -276,8 +292,9 @@ std::vector<engine::core::kinematics::KinematicBone> buildKinematicBonesFromRoot
       engine::core::kinematics::KinematicBone bone;
       bone.parentNodeId = current;
       bone.childNodeId = neighbor;
-      // The bone's length this tick: its rest length less its bundle's contraction (D77).
-      bone.restLength = bondTargetLength(organism, current, neighbor, link.restLength);
+      // The bone's length this tick: its rest length less its bundle's contraction (D77), never
+      // shorter than its two cells touching (D216, as buildAuthoredBones).
+      bone.restLength = fkBoneLength(organism, current, neighbor, link.restLength, cellSize);
       bone.jointAngle = bindLocalYaw;
       bones.push_back(bone);
 
@@ -302,13 +319,13 @@ engine::core::kinematics::KinematicSkeleton buildEngineSkeleton(Organism& organi
 
     const std::vector<engine::core::kinematics::KinematicBone> bones =
         buildKinematicBonesFromRoot(organism, organism.rootNodeId, kinematicRootWorldYaw(organism),
-                                    restPoses);
+                                    restPoses, cellSize);
     // Joints are free (the default constraint): the joint-bending muscle and its flex limits
     // retired with D60/D77. The shape is held by the bones alone, every bone held (D79).
     return engine::core::kinematics::KinematicSkeleton::buildFromBones(bones, organism.rootNodeId);
   }
 
-  return buildAuthoredSkeleton(organism, organism.rootNodeId);
+  return buildAuthoredSkeleton(organism, organism.rootNodeId, cellSize);
 }
 
 engine::core::kinematics::KinematicSkeleton takeKinematicsSkeleton(Organism& organism,
@@ -1197,9 +1214,12 @@ PopulationStericReport resolvePopulationStericExclusion(std::vector<Organism>& p
 namespace {
 
 // One pass of the shore over a body's nodes: each swept from its start to where it is now and
-// stopped at the waterline (sliding). Adds the stopped nodes' boundary normals.
+// stopped at the waterline (sliding). Adds the stopped nodes' boundary normals. With `held`
+// (indexed like the nodes): a node already held (weight 0) is not swept again, and each node the
+// shore stops is set to 0 (held where it stopped).
 int stopNodesAtShore(Organism& organism, const ShoreBoundary& shore, const NodeStartPose& start,
-                     float cellSize, float& normalX, float& normalZ) {
+                     float cellSize, float& normalX, float& normalZ,
+                     std::vector<float>* held = nullptr) {
   int stopped = 0;
   // Each cell's sweep is its own; the normals are summed in cell-id order, so the sum's float
   // bits do not depend on the order of the body's cell list (D105).
@@ -1210,6 +1230,9 @@ int stopNodesAtShore(Organism& organism, const ShoreBoundary& shore, const NodeS
   });
   for (const std::size_t i : byId) {
     SkeletonNode& node = organism.nodes[i];
+    if (held != nullptr && (*held)[i] <= 0.0f) {
+      continue;
+    }
     const col::Vec2 from{start.x[i], start.z[i]};
     const col::Vec2 to{node.worldX, node.worldZ};
     if (from.x == to.x && from.z == to.z) {
@@ -1223,6 +1246,9 @@ int stopNodesAtShore(Organism& organism, const ShoreBoundary& shore, const NodeS
     node.worldZ = sweep.end.z;
     normalX += sweep.normal.x;
     normalZ += sweep.normal.z;
+    if (held != nullptr) {
+      (*held)[i] = 0.0f;
+    }
     ++stopped;
   }
   return stopped;
@@ -1274,11 +1300,15 @@ void finishShoreMove(Organism& organism, const BarrenWorld& world, float cellSiz
   updateFreeBoneTips(organism);
 }
 
-// Whether the pose now has two cells of the body closer than one diameter (D47) and closer than
-// they were in `before`: the shore's stops made the body's own excluded volume worse.
+// Whether the pose now has two cells of the body overlapping and closer than they were in
+// `before`: the shore's stops made the body's own excluded volume worse. Overlap is the codebase's
+// one definition (GrowthPlacement): closer than one diameter (D47) by more than
+// kContactTouchTolerance. Until 2026-12-07 (D209) the test was exact, so a pair the step held at
+// contact and the shore's re-solve left at contact give or take float rounding (1.19993 against
+// 1.20005) counted as deepened.
 bool shoreDeepenedOwnOverlap(const Organism& organism, const NodeStartPose& before,
                              float cellSize) {
-  const float minDistance = 2.0f * cellColliderRadius(cellSize);
+  const float minDistance = 2.0f * cellColliderRadius(cellSize) - kContactTouchTolerance;
   const float minSq = minDistance * minDistance;
   const std::size_t n = organism.nodes.size();
   for (std::size_t i = 0; i < n; ++i) {
@@ -1304,35 +1334,53 @@ bool shoreDeepenedOwnOverlap(const Organism& organism, const NodeStartPose& befo
 namespace {
 
 // The shore's stop of a body's change of shape, cell by cell (D97 (4)): every node swept from
-// `start` to where it is now and stopped at the waterline (sliding); the bones then carry the
-// stop to its other cells and its own excluded volume holds against it (bone projections, the
-// body's own exclusion and shore stops in turn, the shore having the last word). If the stops
-// still press two of its cells closer than the step left them and closer than a diameter, the
-// body is jammed: it keeps its start shape. `shapeOnly`: the move being stopped is the change of
-// shape alone (the overdamped step's internal part, D159; its rigid move is stopped after), so a
-// jammed body keeps its start pose: its own forces never move it. Otherwise (a whole move, cell
-// by cell) it moves by its root's travel clipped rigidly. Returns how many nodes the shore
-// stopped; adds their normals.
+// `start` to where it is now and stopped at the waterline (sliding). Every cell the shore stops
+// is then held where it stopped (weight 0), and the body step's own solve
+// (solveBonesWithPreparedCollision: its bones with D109's own-pair contact bound and its own
+// excluded volume, iterated until the exclusion rests, then the tree restore) carries the stops
+// to its free cells; the shore then stops the free cells again, and any cell it stops is held
+// too, until it stops none (D210, 2026-12-07; at most one round per cell, within the step's own
+// iteration bound). If the stops still press two of its cells closer than the step left them and
+// into overlap (closer than a diameter by more than kContactTouchTolerance, D209), the body is
+// jammed: it keeps its start shape. `shapeOnly`: the move being stopped is the change of shape
+// alone (the overdamped step's internal part, D159; its rigid move is stopped after), so a jammed
+// body keeps its start pose: its own forces never move it. Otherwise (a whole move, cell by cell)
+// it moves by its root's travel clipped rigidly. Returns how many nodes the shore stopped; adds
+// their normals.
 int stopShapeAtShore(Organism& organism, const ShoreBoundary& shore, const NodeStartPose& start,
                      const engine::core::kinematics::KinematicSkeleton* skeleton, float cellSize,
-                     bool shapeOnly, float& normalX, float& normalZ) {
+                     bool shapeOnly, float& normalX, float& normalZ,
+                     const std::vector<double>* drag = nullptr) {
   namespace kin = engine::core::kinematics;
   // The pose the body's own step left (its excluded volume solved): the shore may not make it
   // worse.
   NodeStartPose moved;
   moved.capture(organism);
-  const int stopped = stopNodesAtShore(organism, shore, start, cellSize, normalX, normalZ);
+  // Each cell's weight in the solve, indexed like the nodes: 0 once the shore has stopped it.
+  std::vector<float> held(organism.nodes.size(), 1.0f);
+  const int stopped = stopNodesAtShore(organism, shore, start, cellSize, normalX, normalZ, &held);
   if (stopped == 0 || skeleton == nullptr || !skeleton->valid() || skeleton->jointCount() < 2) {
     return stopped;
   }
   // Until 2026-11-28 the exclusion was not in this solve: each cell was stopped on its own, so a
   // stopped cell and one that went on (a body turning into the waterline, a cell folding past its
   // stopped neighbour) could end on one spot, and a concave shore corner put two cells of one body
-  // exactly on each other (seed 42).
+  // exactly on each other (seed 42). Until 2026-12-07 (D210) the solve here was one plain bone
+  // sweep and one exclusion pass per round, with no D109 bound and every cell free: from the
+  // step's compromise pose (an over-held frame) that alone pressed the body's contracted pairs
+  // 1-3% into overlap, so a body touching the shore jammed on nearly every tick (its shape frozen).
   const std::vector<kin::LoopBone> loops = heldLoopBones(organism);
   kin::BoneDistanceConstraintParams boneParams;
-  boneParams.iterationCount = 1;
+  boneParams.iterationCount = kBoneDistanceConstraintIterations;  // the body step's own
   boneParams.loops = loops;
+  boneParams.nodeWeights = held;
+  // A bridge's correction splits by each side's drag (D215 amended): the body step's own weights
+  // (D160, D161) when this stops an overdamped step's shape; else 1 a cell.
+  std::vector<float> resistance;
+  if (drag != nullptr && drag->size() == organism.nodes.size()) {
+    resistance.assign(drag->begin(), drag->end());
+    boneParams.nodeResistance = resistance;
+  }
   const std::vector<kin::BodyStick> sticks = freeTipSticks(organism);
   kin::BodyCollisionParams collisionParams;
   collisionParams.cellRadius = cellColliderRadius(cellSize);
@@ -1342,14 +1390,18 @@ int stopShapeAtShore(Organism& organism, const ShoreBoundary& shore, const NodeS
   collisionParams.boneLayer = kBoneLayer;
   collisionParams.sticks = sticks;
   collisionParams.loopBones = loops;
+  collisionParams.nodeWeights = held;
   const kin::NodeSpanIndex<SkeletonNode> nodeIndex(std::span(organism.nodes));
   kin::BodyCollisionScratch collision;
-  kin::prepareBodyCollision(*skeleton, std::span(organism.nodes), nodeIndex, collisionParams,
-                            collision);
-  for (int iteration = 0; iteration < kBoneDistanceConstraintIterations; ++iteration) {
-    kin::solveBoneDistanceConstraints(*skeleton, std::span(organism.nodes), boneParams);
-    kin::projectPreparedBodyCollision(std::span(organism.nodes), collision);
-    if (stopNodesAtShore(organism, shore, start, cellSize, normalX, normalZ) == 0) {
+  // Each round holds one more cell at least (or ends), so it ends within the body's cell count;
+  // the step's own iteration bound caps it as before.
+  for (int round = 0; round < kBoneDistanceConstraintIterations; ++round) {
+    // Prepared each round: the colliders take the held cells' weights.
+    kin::prepareBodyCollision(*skeleton, std::span(organism.nodes), nodeIndex, collisionParams,
+                              collision);
+    kin::solveBonesWithPreparedCollision(*skeleton, std::span(organism.nodes), nodeIndex,
+                                         boneParams, collision, true);
+    if (stopNodesAtShore(organism, shore, start, cellSize, normalX, normalZ, &held) == 0) {
       break;
     }
   }
@@ -1742,7 +1794,7 @@ int resolveShoreContacts(Organism& organism, const ShoreBoundary& shore, const N
       organism.nodes[i].worldZ = shape.z[i];
     }
     stopped += stopShapeAtShore(organism, shore, start, skeletonOf(), cellSize, true, normalX,
-                                normalZ);
+                                normalZ, &external.weight);
     const std::vector<double> weight = external.weight;
     stopped += stopRigidMoveAtShore(organism, shore, weight, external.turn, vx, vz, cellSize,
                                     normalX, normalZ);

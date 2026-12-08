@@ -23,6 +23,7 @@
 #include "sim/CollisionRules.hpp"
 #include "sim/Energon.hpp"
 #include "sim/Genome.hpp"
+#include "sim/GenomeIO.hpp"
 #include "sim/GrowthPlacement.hpp"
 #include "sim/LocalFrames.hpp"
 #include "sim/NeuralAxon.hpp"
@@ -260,7 +261,7 @@ TEST_CASE("grow 1: a ray that reaches its target bonds as planned; the gen-0 kit
     CHECK(r.hitNodeId == 3u);
     CHECK(axon.dstNodeId == 3u);
     CHECK(axon.uncappedNodeId == 0u);
-    CHECK(axon.boneRestLength == before.boneRestLength);  // as planned: its genes
+    CHECK(axon.boneRestLength == before.boneRestLength);  // its target one reach away: it spans it
     CHECK(axon.boneAngle == before.boneAngle);
     // A target off the planned line by less than the two radii is still reached.
     evolab::Organism off = bodyOf({cellAt(1, 0.0f, 0.0f), cellAt(3, 0.5f, side() * 1.02f)});
@@ -282,6 +283,48 @@ TEST_CASE("grow 1: a ray that reaches its target bonds as planned; the gen-0 kit
       }
     }
   }
+}
+
+TEST_CASE("grow 8: grow until touch (D205): a bond's rest length is the distance it spans, its "
+          "reach stays its gene; a reach that runs out first is a loose axon",
+          "[growth][axon-growth][part][gate1]") {
+  // The target 1.4 sides away, the reach one side: the ray's tip touches the target's edge (a
+  // cell radius short of its centre) before the reach runs out.
+  const float gap = 1.4f * side();
+  REQUIRE(gap - evolab::cellColliderRadius(kCell) < side());
+  evolab::Organism o = bodyOf({cellAt(1, 0.0f, 0.0f), cellAt(3, 0.0f, gap)});
+  evolab::NeuralAxon axon = rayAxon(1, 3, 0.0f, side(), 0);
+  const evolab::AxonGrowthResult r = evolab::growAxon(o, axon, kCell);
+  CHECK(r.outcome == AxonGrowthOutcome::Target);
+  CHECK(axon.dstNodeId == 3u);
+  CHECK(axon.boneRestLength == evolab::spannedRestLength(o, 1, 3, -1.0f));
+  CHECK(axon.boneRestLength == Catch::Approx(gap).margin(1.0e-6));
+  CHECK(axon.boneReach == side());
+  o.addNeuralAxon(axon);
+  CHECK(evolab::stem::axonBoneStrain(o, o.neuralAxons.back()) == 0.0f);  // born at rest
+  // Read back: the gene is the reach.
+  const evolab::Genome read = evolab::extractGenome(o);
+  REQUIRE(read.axons.size() == 1);
+  CHECK(read.axons.front().boneRestLength == side());
+  // Priced on the length it spans (D84, D143): the price of its rest length.
+  CHECK(evolab::stem::axonBoneLength(axon) == axon.boneRestLength);
+
+  // The same target beyond the reach plus a cell radius: the reach runs out first, a loose axon of
+  // its reach (D99, D102), its gene untouched (no reach recorded apart).
+  const float far = side() + evolab::cellColliderRadius(kCell) + 0.2f;
+  evolab::Organism f = bodyOf({cellAt(1, 0.0f, 0.0f), cellAt(3, 0.0f, far)});
+  evolab::NeuralAxon shortAxon = rayAxon(1, 3, 0.0f, side(), 0);
+  CHECK(evolab::growAxon(f, shortAxon, kCell).outcome == AxonGrowthOutcome::Nothing);
+  CHECK(shortAxon.uncappedNodeId != 0u);
+  CHECK(shortAxon.boneRestLength == side());
+  CHECK(shortAxon.boneReach < 0.0f);
+
+  // Another cell with a facing junction: a bond there, at the distance it spans.
+  Line l;
+  l.body.findNode(2)->socketTypes[facingSocket()] = SocketType::Junction;
+  REQUIRE(evolab::growAxon(l.body, l.axon, kCell).outcome == AxonGrowthOutcome::OtherCell);
+  CHECK(l.axon.boneRestLength == evolab::spannedRestLength(l.body, 1, 2, -1.0f));
+  CHECK(l.axon.boneReach == 2.0f * side());
 }
 
 TEST_CASE("grow 2: a ray blocked by another cell bonds into it when a junction faces it, else "
@@ -396,12 +439,13 @@ TEST_CASE("grow 3: a ray that meets nothing leaves a loose axon of its full reac
   }
 }
 
-TEST_CASE("grow 4: a build step pays the D84 price on the length each axon actually grew",
+TEST_CASE("grow 4: a WIRE pays only its instruction price and starts a growth cone (D206)",
           "[growth][axon-growth][rent][cost][budding][part][gate1]") {
   // The kite's bud (exact copy, forced start at the computer's bud site, as rent 2); its first
-  // cell M is given an unended axon gene (D102) out of its most open socket (away from the
-  // placenta and the planned kite), of reach 1.7 sides: at step 1 nothing else is built round M,
-  // so it grows its full reach. (The surface case's length is checked in grow 2.)
+  // cell M is given an unended axon gene (D102) out of its most open socket. Under D206 the WIRE
+  // places a loose axon of length 0 (its reach the gene) and pays nothing beyond the instruction
+  // price; its growth is paid in the push by M (grow 10, grow 11). Was (D99, D84): the WIRE grew it
+  // at once to its reach and paid the length price, exact in the mean over 2000 streams.
   Room room;
   evolab::Organism mother = *room.camper();
   evolab::Rng rng(3);
@@ -410,54 +454,691 @@ TEST_CASE("grow 4: a build step pays the D84 price on the length each axon actua
   options.copyRates = evolab::GenomeCopyRates{0.0f, 0.0f};
   REQUIRE(evolab::initiateBud(mother, C, kCell, 0, evolab::kEntropyRate, rng, options));
   evolab::Genome& genome = mother.buds.front().genome;
-  // 1.7 sides: a price of 13.6 bytes, so the stochastic rounding's fraction is tested too.
   const float reach = 1.7f * side();
   const std::uint8_t socket = openSocket(genome, M);
   REQUIRE(socket < evolab::kWorldHubSocketCount);
   addWiredUnendedGene(genome, unendedGene(M, socket, reach), socket);  // D177: and its WIRE
   endowPlacenta(mother, 2000000);
   const std::int64_t driftBefore = evolab::stem::organismLedgerDrift(mother);
-  constexpr int kRuns = 2000;
-  double massSum = 0.0;
-  for (int run = 0; run < kRuns; ++run) {
-    evolab::Organism o = mother;
-    evolab::Rng r(static_cast<std::uint64_t>(run) + 101);
-    const std::size_t before = o.neuralAxons.size();
-    REQUIRE(evolab::testsupport::growNextBudCell(o, 0, evolab::kEntropyRate, r));
-    REQUIRE(o.nodes.back().neuron == NeuronType::Mouth);
-    // D177: the program's TO, PTR, WIRE (the unended axon, grown by ray cast) and PTR back; the
-    // old builder grew it with its cell in one step.
-    for (int k = 0; k < 4; ++k) {
-      REQUIRE(evolab::build::stepBud(o, 0, evolab::kEntropyRate, r).outcome ==
-              evolab::build::StepOutcome::Executed);
-    }
-    REQUIRE(o.neuralAxons.size() == before + 2);  // the feed axon and the unended axon
-    const evolab::NeuralAxon* loose = nullptr;
-    for (std::size_t k = before; k < o.neuralAxons.size(); ++k) {
-      if (o.neuralAxons[k].uncappedNodeId != 0) {
-        loose = &o.neuralAxons[k];
-      }
-    }
-    REQUIRE(loose != nullptr);
-    CHECK(loose->srcNodeId == o.nodes.back().id);
-    CHECK(loose->srcSocket == socket);
-    CHECK(loose->boneRestLength == Catch::Approx(reach));
-    CHECK(evolab::axonHasFreeTip(o, *loose));
-    const double cost = evolab::stem::lengthBuildCost(loose->boneRestLength);
-    CHECK(static_cast<double>(loose->structuralMass) >= std::floor(cost));
-    CHECK(static_cast<double>(loose->structuralMass) <= std::ceil(cost));
-    massSum += loose->structuralMass;
-    if (run == 0) {
-      CHECK(evolab::stem::ledgerImbalancedNodes(o) == 0);
-      CHECK(evolab::stem::organismLedgerDrift(o) == driftBefore);
+  evolab::Organism o = mother;
+  evolab::Rng r(101);
+  const std::size_t before = o.neuralAxons.size();
+  // The world's rule (growthComplete false): M is grown touching the placenta (grow 12).
+  REQUIRE(evolab::testsupport::growNextBudCell(o, 0, evolab::kEntropyRate, r, nullptr, 10000,
+                                               false));
+  REQUIRE(o.nodes.back().neuron == NeuronType::Mouth);
+  const evolab::SkeletonNode* placenta = o.findNode(o.buds.front().placentaNodeId);
+  REQUIRE(placenta != nullptr);
+  const std::uint64_t builtBefore = placenta->ledgerBuiltOut;
+  const std::uint64_t spentBefore = placenta->ledgerSpent;
+  // The program's TO, PTR, WIRE (the cone). D213: the head then stays on the WIRE until the cone
+  // is fully grown: the next step is a growth wait (nothing paid, the head kept). Was (D206): the
+  // fourth step executed the PTR back.
+  for (int k = 0; k < 3; ++k) {
+    REQUIRE(evolab::build::stepBud(o, 0, evolab::kEntropyRate, r).outcome ==
+            evolab::build::StepOutcome::Executed);
+  }
+  const int wirePc = o.buds.front().builder.head.pc;
+  const std::uint32_t held = o.buds.front().builder.wireHoldAxon;
+  REQUIRE(held != 0u);
+  REQUIRE(o.buds.front().genome.program[static_cast<std::size_t>(wirePc)].op ==
+          evolab::build::Op::Wire);
+  const evolab::build::BudStep waited = evolab::build::stepBud(o, 0, evolab::kEntropyRate, r);
+  CHECK(waited.outcome == evolab::build::StepOutcome::Waited);
+  CHECK(waited.growthWait);
+  CHECK_FALSE(waited.noRoom);
+  CHECK(waited.op == evolab::build::Op::Wire);
+  CHECK(o.buds.front().builder.head.pc == wirePc);
+  CHECK(o.buds.front().builder.growthWaits == 1);
+  CHECK(o.buds.front().builder.waits == 0);
+  CHECK(o.buds.front().builder.wireHoldAxon == held);
+  placenta = o.findNode(o.buds.front().placentaNodeId);
+  CHECK(placenta->ledgerBuiltOut == builtBefore);  // no structure paid: only instruction prices
+  CHECK(placenta->ledgerSpent - spentBefore <= 3u);  // three instruction prices of 0.03, rounded
+  REQUIRE(o.neuralAxons.size() == before + 2);  // the feed axon and the cone
+  const evolab::NeuralAxon* cone = nullptr;
+  for (std::size_t k = before; k < o.neuralAxons.size(); ++k) {
+    if (o.neuralAxons[k].uncappedNodeId != 0) {
+      cone = &o.neuralAxons[k];
     }
   }
-  const double mean = massSum / kRuns;
-  const double cost = evolab::stem::lengthBuildCost(reach);
-  std::cout << "[grow 4] loose axon of " << reach << ": mean mass " << mean << " (price " << cost
-            << ")\n";
-  // The stochastic rounding's fraction: sd of the mean <= 0.5 / sqrt(N).
-  CHECK(std::fabs(mean - cost) < 5.0 * 0.5 / std::sqrt(static_cast<double>(kRuns)));
+  REQUIRE(cone != nullptr);
+  CHECK(cone->id == held);  // D213: the cone holds the head
+  CHECK(cone->srcNodeId == o.nodes.back().id);
+  CHECK(cone->srcSocket == socket);
+  CHECK(cone->boneRestLength == 0.0f);
+  CHECK(cone->boneReach == Catch::Approx(reach));
+  CHECK(cone->structuralMass == 0u);
+  CHECK(evolab::axonGrowing(*cone));
+  CHECK(evolab::axonHasFreeTip(o, *cone));
+  // Read back, its gene is its reach, as an unended gene (D102).
+  const evolab::Genome read = evolab::extractGenome(o);
+  bool found = false;
+  for (const evolab::AxonGenes& g : read.axons) {
+    found = found || (g.dstLocusId == 0 && g.boneRestLength == Catch::Approx(reach));
+  }
+  CHECK(found);
+  CHECK(evolab::stem::ledgerImbalancedNodes(o) == 0);
+  CHECK(evolab::stem::organismLedgerDrift(o) == driftBefore);
+}
+
+TEST_CASE("grow 15: a WIRE holds the read head until its axon is fully grown: bonded, at its reach "
+          "and paid (D213)",
+          "[growth][axon-growth][budding][part][gate1]") {
+  // grow 4's bud: M grown in the world, then the program's TO, PTR and WIRE (M's cone). The head
+  // stays on the WIRE; each step re-checks the cone (growth waits, nothing paid). The cone is set by
+  // hand to each state the rule names (the push that grows it is grow 10, grow 11).
+  Room room;
+  evolab::Organism mother = *room.camper();
+  evolab::Rng rng(3);
+  evolab::ParthenogenesisPassOptions options;
+  options.forceBudStart = true;
+  options.copyRates = evolab::GenomeCopyRates{0.0f, 0.0f};
+  REQUIRE(evolab::initiateBud(mother, C, kCell, 0, evolab::kEntropyRate, rng, options));
+  evolab::Genome& genome = mother.buds.front().genome;
+  const float reach = 1.7f * side();
+  const std::uint8_t socket = openSocket(genome, M);
+  REQUIRE(socket < evolab::kWorldHubSocketCount);
+  addWiredUnendedGene(genome, unendedGene(M, socket, reach), socket);
+  endowPlacenta(mother, 2000000);
+  evolab::Rng r(101);
+  REQUIRE(evolab::testsupport::growNextBudCell(mother, 0, evolab::kEntropyRate, r, nullptr, 10000,
+                                               false));
+  const evolab::Organism grown = mother;
+  const evolab::Rng rAfterGrow = r;
+
+  const auto toWire = [&](evolab::Organism& o, evolab::Rng& rr) {
+    for (int k = 0; k < 3; ++k) {
+      REQUIRE(evolab::build::stepBud(o, 0, evolab::kEntropyRate, rr).outcome ==
+              evolab::build::StepOutcome::Executed);
+    }
+    REQUIRE(o.buds.front().builder.wireHoldAxon != 0u);
+    return o.buds.front().builder.head.pc;
+  };
+  const auto coneOf = [](evolab::Organism& o) -> evolab::NeuralAxon& {
+    for (evolab::NeuralAxon& a : o.neuralAxons) {
+      if (a.id == o.buds.front().builder.wireHoldAxon) {
+        return a;
+      }
+    }
+    FAIL("no held cone");
+    return o.neuralAxons.front();
+  };
+  const auto expectWait = [&](evolab::Organism& o, evolab::Rng& rr, int pc, int n) {
+    const evolab::SkeletonNode* placenta = o.findNode(o.buds.front().placentaNodeId);
+    const std::size_t store = placenta->store.size();
+    const int before = o.buds.front().builder.growthWaits;
+    for (int k = 0; k < n; ++k) {
+      const evolab::build::BudStep step = evolab::build::stepBud(o, 0, evolab::kEntropyRate, rr);
+      CHECK(step.outcome == evolab::build::StepOutcome::Waited);
+      CHECK(step.growthWait);
+      CHECK(step.op == evolab::build::Op::Wire);
+    }
+    CHECK(o.buds.front().builder.head.pc == pc);
+    CHECK(o.buds.front().builder.growthWaits == before + n);
+    CHECK(o.buds.front().builder.waits == 0);
+    CHECK(o.findNode(o.buds.front().placentaNodeId)->store.size() == store);  // nothing paid
+  };
+
+  SECTION("growing, or loose though no longer growing, or pruned: it waits") {
+    evolab::Organism o = grown;
+    evolab::Rng rr = rAfterGrow;
+    const int pc = toWire(o, rr);
+    expectWait(o, rr, pc, 3);  // a fresh cone: growing
+    evolab::NeuralAxon& cone = coneOf(o);
+    // Its reach ran out loose (complete as a loose axon, D207: growing cleared): never connected.
+    cone.boneRestLength = cone.boneReach;
+    cone.growing = false;
+    expectWait(o, rr, pc, 2);
+    // Bonded and at its reach but still owing (growing): waits.
+    cone.dstNodeId = o.buds.front().placentaNodeId;
+    cone.uncappedNodeId = 0;
+    cone.growing = true;
+    expectWait(o, rr, pc, 2);
+    // Bonded and complete, but its target cell dead: waits.
+    cone.growing = false;
+    o.findNode(cone.dstNodeId)->alive = false;
+    expectWait(o, rr, pc, 1);
+    o.findNode(cone.dstNodeId)->alive = true;
+    // Pruned: gone, it can never complete; the head keeps waiting (no timeout).
+    const std::uint32_t id = cone.id;
+    o.neuralAxons.erase(std::remove_if(o.neuralAxons.begin(), o.neuralAxons.end(),
+                                       [&](const evolab::NeuralAxon& a) { return a.id == id; }),
+                        o.neuralAxons.end());
+    expectWait(o, rr, pc, 5);
+    CHECK(o.buds.front().builder.wireHoldAxon == id);
+  }
+
+  SECTION("bonded to a live cell, at its reach, growing cleared: the head moves on, this step") {
+    evolab::Organism o = grown;
+    evolab::Rng rr = rAfterGrow;
+    const int pc = toWire(o, rr);
+    expectWait(o, rr, pc, 2);
+    evolab::NeuralAxon& cone = coneOf(o);
+    cone.dstNodeId = o.buds.front().placentaNodeId;
+    cone.uncappedNodeId = 0;
+    cone.boneRestLength = cone.boneReach;
+    cone.growing = false;
+    const int executed = o.buds.front().builder.executed;
+    const evolab::build::Op next = o.buds.front().genome.program[static_cast<std::size_t>(pc) + 1].op;
+    const evolab::build::BudStep step = evolab::build::stepBud(o, 0, evolab::kEntropyRate, rr);
+    CHECK(step.outcome == evolab::build::StepOutcome::Executed);
+    CHECK_FALSE(step.growthWait);
+    CHECK(step.op == next);  // the instruction executed
+    CHECK(o.buds.front().builder.wireHoldAxon == 0u);
+    CHECK(o.buds.front().builder.executed == executed + 1);
+    CHECK(o.buds.front().builder.lastPc == pc + 1);  // the instruction after the WIRE ran
+    CHECK(o.buds.front().genome.program[static_cast<std::size_t>(o.buds.front().builder.lastPc)].op ==
+          next);
+    CHECK(o.buds.front().builder.growthWaits == 2);
+  }
+
+  SECTION("built with growth complete (as a build as if born): no WIRE holds") {
+    evolab::Organism o = grown;
+    evolab::Rng rr = rAfterGrow;
+    for (int k = 0; k < 4; ++k) {
+      REQUIRE(evolab::build::stepBud(o, 0, evolab::kEntropyRate, rr, nullptr, true).outcome ==
+              evolab::build::StepOutcome::Executed);
+      CHECK(o.buds.front().builder.wireHoldAxon == 0u);
+    }
+    CHECK(o.buds.front().builder.growthWaits == 0);
+  }
+}
+
+namespace {
+
+// Two cells for D206: S (1) at the origin and T (2) touching it to the north; S's one template
+// drives its socket 0 (north) at `level`. T's socket 4 (south, facing S) a junction, unless `vent`.
+struct Pair206 {
+  evolab::Organism body;
+  explicit Pair206(std::uint8_t level, bool vent = false) {
+    evolab::SkeletonNode s = cellAt(1, 0.0f, 0.0f, 5000);
+    evolab::SkeletonNode t = cellAt(2, 0.0f, 2.0f * evolab::cellColliderRadius(kCell), 0);
+    evolab::RegisterTemplate drive;
+    drive.drive[0] = level;
+    s.energyRegister.templates = {drive};
+    t.energyRegister.templates = {evolab::RegisterTemplate{}};
+    if (!vent) {
+      t.socketTypes[4] = SocketType::Junction;
+    }
+    body = bodyOf({s, t});
+  }
+  // S's axon out of socket 0 (north): bonded to T (rest `rest`) or, with `loose`, a cone of
+  // length 0; its reach `reach`; full bandwidth; being built (D207), its growth share `share`
+  // (a level; the seed 32 by default), nothing paid yet.
+  evolab::NeuralAxon& add(float rest, float reach, bool loose,
+                          std::uint8_t share = evolab::kGrowthShareSeed) {
+    evolab::NeuralAxon axon = rayAxon(1, 2, 0.0f, rest, 0);
+    axon.feedWeight = 1.0f;
+    axon.feedWeightGene = 1.0f;
+    axon.boneReach = reach;
+    axon.growing = true;
+    axon.growthShare = share;
+    if (loose) {
+      const std::uint32_t open = body.freshNodeId();
+      axon.dstNodeId = open;
+      axon.uncappedNodeId = open;
+      axon.dstSocket = evolab::kNoSocket;
+      axon.boneRestLength = 0.0f;
+    } else {
+      axon.dstSocket = 4;
+    }
+    body.addNeuralAxon(axon);
+    evolab::updateFreeBoneTips(body);
+    return body.neuralAxons.back();
+  }
+};
+
+}  // namespace
+
+TEST_CASE("grow 10: a growing bond: its growth share of the push builds it, what it already is "
+          "first, then length; the rest flows on; complete at its reach, paid in full (D207)",
+          "[growth][axon-growth][cost][part][gate1]") {
+  const float touching = 2.0f * evolab::cellColliderRadius(kCell);
+  const float reach = 1.5f;
+  const double share = static_cast<double>(evolab::kGrowthShareSeed) / 63.0;
+  SECTION("one run, tick by tick") {
+    Pair206 p(63);
+    p.add(touching, reach, false);
+    const std::int64_t drift = evolab::stem::organismLedgerDrift(p.body);
+    evolab::Rng rng(5);
+    const evolab::NeuralAxon& a0 = p.body.neuralAxons[0];
+    const double priceRest = evolab::stem::axonBuildCost(a0, touching);
+    const double priceReach = evolab::stem::axonBuildCost(a0, reach);
+    // It is born owing the bone it is (D207): the build price of its 1.2.
+    CHECK(evolab::axonStructureOwed(a0) == Catch::Approx(priceRest));
+    REQUIRE(priceReach > 10.0 * 64.0 * share);  // many pushes
+    std::uint64_t paid = 0;
+    int ticks = 0;
+    bool lengthened = false;
+    for (; ticks < 80 && evolab::axonGrowing(p.body.neuralAxons[0]); ++ticks) {
+      const evolab::NeuralAxon before = p.body.neuralAxons[0];
+      const std::size_t storeS = p.body.findNode(1)->store.size();
+      const std::size_t storeT = p.body.findNode(2)->store.size();
+      const std::uint64_t builtS = p.body.findNode(1)->ledgerBuiltOut;
+      evolab::stem::push(p.body, static_cast<std::uint64_t>(ticks), evolab::kEntropyRate, rng);
+      const evolab::NeuralAxon& a = p.body.neuralAxons[0];
+      const std::uint32_t g = a.lastGrowthBytes;
+      const std::uint32_t flow = a.lastCarriedBytes - g;
+      const double due = priceReach - static_cast<double>(before.structuralMass);
+      CHECK(g > 0u);
+      CHECK(static_cast<double>(g) <= std::ceil(std::min(64.0 * share, due)));
+      CHECK(a.structuralMass == before.structuralMass + g);  // booked as its structure
+      CHECK(p.body.findNode(1)->ledgerBuiltOut == builtS + g);
+      CHECK(storeS - p.body.findNode(1)->store.size() == a.lastCarriedBytes);
+      if (storeT == 0) {
+        // The rest of the push flows on (T empty: its room does not limit it): (1 - share) x 64.
+        CHECK(std::fabs(static_cast<double>(flow) - 64.0 * (1.0 - share)) <= 1.0);
+      }
+      paid += g;
+      if (static_cast<double>(a.structuralMass) < priceRest) {
+        CHECK(a.boneRestLength == before.boneRestLength);  // what it is first: no length yet
+      } else if (evolab::axonGrowing(a)) {
+        lengthened = lengthened || a.boneRestLength > before.boneRestLength;
+        CHECK(a.boneRestLength ==
+              Catch::Approx(evolab::stem::axonLengthAtPrice(a, a.structuralMass)).epsilon(1e-5));
+      } else {
+        CHECK(a.boneRestLength == reach);  // the last tick: exactly its reach, and complete
+      }
+      CHECK(evolab::stem::ledgerImbalancedNodes(p.body) == 0);
+      CHECK(evolab::stem::organismLedgerDrift(p.body) == drift);
+    }
+    CHECK(lengthened);
+    CHECK_FALSE(evolab::axonGrowing(p.body.neuralAxons[0]));
+    // Its whole length paid, the bone it was born with included (within the last rounding).
+    CHECK(std::fabs(static_cast<double>(paid) - priceReach) < 1.0);
+    CHECK(std::abs(ticks - static_cast<int>(std::ceil(priceReach / (64.0 * share)))) <= 1);
+    // Complete: no share any more, the whole push flows on.
+    evolab::stem::push(p.body, 99, evolab::kEntropyRate, rng);
+    CHECK(p.body.neuralAxons[0].lastGrowthBytes == 0u);
+    CHECK(p.body.neuralAxons[0].boneRestLength == reach);
+    CHECK(p.body.neuralAxons[0].structuralMass == paid);
+  }
+  SECTION("what it pays is exact in the mean (stochastic rounding): its whole build price") {
+    constexpr int kRuns = 2000;
+    double sum = 0.0;
+    double price = 0.0;
+    for (int run = 0; run < kRuns; ++run) {
+      Pair206 p(63);
+      p.add(touching, reach, false);
+      price = evolab::stem::axonBuildCost(p.body.neuralAxons[0], reach);
+      evolab::Rng rng(static_cast<std::uint64_t>(run) + 1);
+      for (int t = 0; t < 80 && evolab::axonGrowing(p.body.neuralAxons[0]); ++t) {
+        evolab::stem::push(p.body, static_cast<std::uint64_t>(t), evolab::kEntropyRate, rng);
+      }
+      REQUIRE_FALSE(evolab::axonGrowing(p.body.neuralAxons[0]));
+      sum += p.body.neuralAxons[0].structuralMass;
+    }
+    std::cout << "[grow 10] bond 1.2 -> 1.5, share 32: mean paid " << sum / kRuns << " (price "
+              << price << ")\n";
+    CHECK(std::fabs(sum / kRuns - price) < 5.0 * 0.5 / std::sqrt(static_cast<double>(kRuns)));
+  }
+  SECTION("an undriven socket builds nothing") {
+    Pair206 p(0);
+    p.add(touching, reach, false);
+    evolab::Rng rng(5);
+    for (int t = 0; t < 5; ++t) {
+      evolab::stem::push(p.body, static_cast<std::uint64_t>(t), evolab::kEntropyRate, rng);
+    }
+    CHECK(p.body.neuralAxons[0].boneRestLength == touching);
+    CHECK(p.body.neuralAxons[0].structuralMass == 0u);
+    CHECK(evolab::axonGrowing(p.body.neuralAxons[0]));
+  }
+}
+
+TEST_CASE("grow 13: the growth share's ends and its unused part: share 0 builds nothing and "
+          "everything flows; share 63 sends nothing on while it grows; a share its growth does "
+          "not need stays with the sender (D207)",
+          "[growth][axon-growth][cost][part][gate1]") {
+  const float touching = 2.0f * evolab::cellColliderRadius(kCell);
+  const float reach = 1.5f;
+  SECTION("share 0") {
+    Pair206 p(63);
+    p.add(touching, reach, false, 0);
+    evolab::Rng rng(5);
+    evolab::stem::push(p.body, 0, evolab::kEntropyRate, rng);
+    const evolab::NeuralAxon& a = p.body.neuralAxons[0];
+    CHECK(a.lastGrowthBytes == 0u);
+    CHECK(a.lastCarriedBytes == 64u);  // the whole push flowed on
+    CHECK(a.structuralMass == 0u);
+    CHECK(a.boneRestLength == touching);
+    CHECK(evolab::axonGrowing(a));  // never complete: nothing builds it
+  }
+  SECTION("share 63") {
+    Pair206 p(63);
+    p.add(touching, reach, false, 63);
+    evolab::Rng rng(5);
+    for (int t = 0; t < 40 && evolab::axonGrowing(p.body.neuralAxons[0]); ++t) {
+      evolab::stem::push(p.body, static_cast<std::uint64_t>(t), evolab::kEntropyRate, rng);
+      const evolab::NeuralAxon& a = p.body.neuralAxons[0];
+      if (evolab::axonGrowing(a)) {
+        CHECK(a.lastGrowthBytes == 64u);  // every byte of the push builds it
+        CHECK(a.lastCarriedBytes == 64u);
+      } else {
+        CHECK(a.lastCarriedBytes == a.lastGrowthBytes);  // the last tick's spare share stays
+      }
+    }
+    CHECK_FALSE(evolab::axonGrowing(p.body.neuralAxons[0]));
+    CHECK(p.body.neuralAxons[0].boneRestLength == reach);
+  }
+  SECTION("a bond at its reach that still owes: the share pays it, the unused share stays") {
+    Pair206 p(63);
+    evolab::NeuralAxon& a = p.add(reach, reach, false);
+    const double price = evolab::stem::axonBuildCost(a, reach);
+    a.structuralMass = static_cast<std::uint32_t>(std::floor(price)) - 5u;  // owes 5 and a bit
+    p.body.findNode(1)->ledgerBuiltOut += a.structuralMass;  // as if its sender had paid it
+    p.body.findNode(1)->store.resize(p.body.findNode(1)->store.size() - a.structuralMass);
+    const std::int64_t drift = evolab::stem::organismLedgerDrift(p.body);
+    const std::size_t storeS = p.body.findNode(1)->store.size();
+    evolab::Rng rng(5);
+    evolab::stem::push(p.body, 0, evolab::kEntropyRate, rng);
+    const evolab::NeuralAxon& b = p.body.neuralAxons[0];
+    CHECK(b.lastGrowthBytes >= 5u);
+    CHECK(b.lastGrowthBytes <= 7u);
+    CHECK_FALSE(evolab::axonGrowing(b));  // paid for what it is, at its reach: complete
+    CHECK(b.boneRestLength == reach);
+    const std::uint32_t flow = b.lastCarriedBytes - b.lastGrowthBytes;
+    CHECK(std::fabs(static_cast<double>(flow) - 64.0 * (1.0 - 32.0 / 63.0)) <= 1.0);
+    // The sender gave the growth and the flow; the rest of the share (about 26) stayed.
+    CHECK(storeS - p.body.findNode(1)->store.size() == b.lastCarriedBytes);
+    CHECK(b.lastCarriedBytes < 50u);
+    CHECK(evolab::stem::organismLedgerDrift(p.body) == drift);
+  }
+}
+
+TEST_CASE("grow 11: a growth cone pays its start, extends by what its share pays, connects where "
+          "its tip touches a cell whose junction allows a bond (rest = the span, D205), pays the "
+          "jump and grows on to its reach (D206, D207)",
+          "[growth][axon-growth][part][gate1]") {
+  const float touching = 2.0f * evolab::cellColliderRadius(kCell);
+  const float reach = 1.5f;
+  SECTION("a junction faces it: it bonds and grows on") {
+    Pair206 p(63);
+    p.add(0.0f, reach, true);
+    // Its start is owed: the price of length 0 (its end caps).
+    CHECK(evolab::axonStructureOwed(p.body.neuralAxons[0]) ==
+          Catch::Approx(evolab::stem::axonBuildCost(p.body.neuralAxons[0], 0.0f)));
+    evolab::Rng rng(7);
+    int contact = -1;
+    float lastLoose = 0.0f;
+    for (int t = 0; t < 80 && evolab::axonGrowing(p.body.neuralAxons[0]); ++t) {
+      evolab::stem::push(p.body, static_cast<std::uint64_t>(t), evolab::kEntropyRate, rng);
+      const evolab::NeuralAxon& a = p.body.neuralAxons[0];
+      if (a.uncappedNodeId != 0) {
+        CHECK(a.boneRestLength >= lastLoose);
+        if (static_cast<double>(a.structuralMass) < evolab::stem::axonBuildCost(a, 0.0f)) {
+          CHECK(a.boneRestLength == 0.0f);  // its start first
+        }
+        lastLoose = a.boneRestLength;
+        float x = 0.0f;
+        float z = 0.0f;
+        REQUIRE(evolab::freeBoneTipPose(p.body, a, x, z));
+        CHECK(z == Catch::Approx(a.boneRestLength).margin(1e-5));  // its tip, north of S
+      } else if (contact < 0) {
+        contact = t;
+        CHECK(a.dstNodeId == 2u);
+        CHECK(a.dstSocket == 4);
+        // Its tip touched T's edge (T's centre less its radius and the bone's) and its rest
+        // length is the span, centre to centre (D205): the jump is owed (D207).
+        CHECK(lastLoose < touching - evolab::cellColliderRadius(kCell));
+        CHECK(a.boneRestLength == Catch::Approx(touching).margin(1e-6));
+        CHECK(a.boneReach == reach);
+        CHECK(evolab::axonStructureOwed(a) > 0.0);
+      }
+    }
+    CHECK(contact > 0);
+    const evolab::NeuralAxon& a = p.body.neuralAxons[0];
+    CHECK(a.uncappedNodeId == 0u);
+    CHECK(a.boneRestLength == reach);  // grown on to its reach, as a strut
+    CHECK_FALSE(evolab::axonGrowing(a));
+    // It holds the build price of its whole length: its start and the jump were paid too.
+    CHECK(std::fabs(static_cast<double>(a.structuralMass) -
+                    evolab::stem::axonBuildCost(a, reach)) < 1.0);
+    CHECK(evolab::stem::ledgerImbalancedNodes(p.body) == 0);
+  }
+  SECTION("no junction faces it: its tip stops at the surface; its share then stays with S") {
+    Pair206 p(63, true);
+    p.add(0.0f, reach, true);
+    evolab::Rng rng(7);
+    for (int t = 0; t < 40; ++t) {
+      evolab::stem::push(p.body, static_cast<std::uint64_t>(t), evolab::kEntropyRate, rng);
+    }
+    const evolab::NeuralAxon& a = p.body.neuralAxons[0];
+    CHECK(a.uncappedNodeId != 0u);
+    CHECK(a.boneRestLength ==
+          Catch::Approx(touching - evolab::cellColliderRadius(kCell) - evolab::kBoneColliderRadius)
+              .margin(1e-4));
+    CHECK(evolab::axonGrowing(a));  // still below its reach, waiting at the surface
+    const std::uint32_t held = a.structuralMass;
+    const std::size_t storeS = p.body.findNode(1)->store.size();
+    evolab::stem::push(p.body, 50, evolab::kEntropyRate, rng);
+    const evolab::NeuralAxon& b = p.body.neuralAxons[0];
+    CHECK(b.structuralMass == held);
+    CHECK(b.lastGrowthBytes == 0u);
+    // A loose cone is a sealed end (D219): nothing bleeds from its tip, and its growth needs
+    // nothing more, so nothing at all left S; the whole push stayed with it.
+    CHECK(b.lastCarriedBytes == 0u);
+    CHECK(b.lastDeliveredBytes == 0u);
+    CHECK(p.body.findNode(1)->store.size() == storeS);
+  }
+}
+
+namespace {
+
+std::size_t bleedParcels(const evolab::Organism& o) {
+  std::size_t n = 0;
+  for (const evolab::EmissionParcel& parcel : o.emissions) {
+    n += parcel.kind == evolab::EmissionKind::Bleed ? 1u : 0u;
+  }
+  return n;
+}
+
+}  // namespace
+
+TEST_CASE("grow 16: a loose cone is a sealed end that does not learn: nothing leaks into the "
+          "water, its sender keeps what the share does not take, its bandwidth stays as it "
+          "started; once connected it learns (D218, D219)",
+          "[growth][axon-growth][part][gate1]") {
+  const float reach = 1.5f;
+  const float gene = 0.6f;  // below full, so learning would move it either way
+  SECTION("a junction faces it: sealed and fixed while loose, learning from its first joined push") {
+    Pair206 p(63);
+    evolab::NeuralAxon& added = p.add(0.0f, reach, true);
+    added.feedWeight = gene;
+    added.feedWeightGene = gene;
+    REQUIRE(added.feedLearnRate > 0.0f);
+    const std::int64_t drift = evolab::stem::organismLedgerDrift(p.body);
+    evolab::Rng rng(7);
+    int looseTicks = 0;
+    int joinedTicks = 0;
+    for (int t = 0; t < 120 && evolab::axonGrowing(p.body.neuralAxons[0]); ++t) {
+      const evolab::NeuralAxon before = p.body.neuralAxons[0];
+      const std::size_t storeS = p.body.findNode(1)->store.size();
+      const std::size_t bleeds = bleedParcels(p.body);
+      evolab::stem::push(p.body, static_cast<std::uint64_t>(t), evolab::kEntropyRate, rng);
+      const evolab::NeuralAxon& a = p.body.neuralAxons[0];
+      if (before.uncappedNodeId != 0) {
+        // Loose for this push (connecting or not by its end): only its growth left S.
+        ++looseTicks;
+        CHECK(a.lastCarriedBytes == a.lastGrowthBytes);
+        CHECK(a.lastDeliveredBytes == 0u);
+        CHECK(storeS - p.body.findNode(1)->store.size() == a.lastGrowthBytes);
+        CHECK(bleedParcels(p.body) == bleeds);  // nothing into the water
+        // Its push was about 0.6 x 64 = 38; the share took at most 32/63 of it.
+        CHECK(static_cast<double>(a.lastGrowthBytes) <=
+              std::ceil(static_cast<double>(a.lastBandwidthBytes) * 32.0 / 63.0));
+        CHECK(a.feedWeight == gene);  // no feedback, no learning (D218)
+      } else {
+        // Joined for this push: one learning step from where it stood, as any joined axon.
+        ++joinedTicks;
+        evolab::NeuralAxon expected = before;
+        evolab::stem::updateFeedWeight(expected, a.lastCarriedBytes,
+                                       static_cast<int>(a.lastBandwidthBytes),
+                                       p.body.forgetTicks);
+        CHECK(a.feedWeight == expected.feedWeight);
+        if (joinedTicks == 1) {
+          CHECK(before.feedWeight == gene);  // it starts learning from the weight it started with
+          CHECK(a.feedWeight != gene);
+        }
+      }
+      CHECK(evolab::stem::ledgerImbalancedNodes(p.body) == 0);
+      CHECK(evolab::stem::organismLedgerDrift(p.body) == drift);
+    }
+    CHECK(looseTicks > 3);
+    CHECK(joinedTicks > 0);
+    CHECK(p.body.neuralAxons[0].uncappedNodeId == 0u);
+  }
+  SECTION("no junction faces it: waiting at the surface it keeps the whole push and its weight") {
+    Pair206 p(63, true);
+    evolab::NeuralAxon& added = p.add(0.0f, reach, true);
+    added.feedWeight = gene;
+    added.feedWeightGene = gene;
+    const std::int64_t drift = evolab::stem::organismLedgerDrift(p.body);
+    const std::size_t store0 = p.body.findNode(1)->store.size();
+    evolab::Rng rng(7);
+    std::uint64_t grown = 0;
+    for (int t = 0; t < 300; ++t) {
+      evolab::stem::push(p.body, static_cast<std::uint64_t>(t), evolab::kEntropyRate, rng);
+      grown += p.body.neuralAxons[0].lastGrowthBytes;
+      CHECK(p.body.neuralAxons[0].feedWeight == gene);
+    }
+    const evolab::NeuralAxon& a = p.body.neuralAxons[0];
+    CHECK(a.uncappedNodeId != 0u);
+    CHECK(evolab::axonGrowing(a));
+    CHECK(bleedParcels(p.body) == 0u);
+    // S gave exactly what built the cone, nothing else (no upkeep is charged by the push).
+    CHECK(store0 - p.body.findNode(1)->store.size() == grown);
+    CHECK(a.structuralMass == grown);
+    CHECK(evolab::stem::organismLedgerDrift(p.body) == drift);
+  }
+}
+
+TEST_CASE("grow 17: an axon that never connected stays sealed at its full reach (a tumour, no "
+          "leak); one whose receiver dies bleeds at its open end (D220, D101, D102)",
+          "[growth][axon-growth][emission][part][gate1]") {
+  SECTION("a cone grown to its full reach touching nothing leaks nothing for 300 ticks") {
+    evolab::SkeletonNode s = cellAt(1, 0.0f, 0.0f, 5000);
+    evolab::RegisterTemplate drive;
+    drive.drive[0] = 63;
+    s.energyRegister.templates = {drive};
+    evolab::Organism body = bodyOf({s});
+    evolab::NeuralAxon cone = rayAxon(1, 2, 0.0f, 0.0f, 0);
+    cone.feedWeight = cone.feedWeightGene = 1.0f;  // a push of 64 a tick
+    cone.boneReach = 1.5f;
+    cone.growing = true;
+    const std::uint32_t open = body.freshNodeId();
+    cone.dstNodeId = open;
+    cone.uncappedNodeId = open;
+    cone.dstSocket = evolab::kNoSocket;
+    body.addNeuralAxon(cone);
+    evolab::updateFreeBoneTips(body);
+    evolab::Rng rng(17);
+    int t = 0;
+    for (; t < 400 && evolab::axonGrowing(body.neuralAxons[0]); ++t) {
+      evolab::stem::push(body, static_cast<std::uint64_t>(t), evolab::kEntropyRate, rng);
+    }
+    const evolab::NeuralAxon& done = body.neuralAxons[0];
+    REQUIRE_FALSE(evolab::axonGrowing(done));  // complete
+    REQUIRE(done.uncappedNodeId != 0u);         // touching nothing: loose
+    REQUIRE(done.boneRestLength >= done.boneReach);
+    REQUIRE_FALSE(done.everJoined);
+    REQUIRE(evolab::axonHasFreeTip(body, done));
+    REQUIRE(bleedParcels(body) == 0u);
+    const std::int64_t drift = evolab::stem::organismLedgerDrift(body);
+    const std::size_t store0 = body.findNode(1)->store.size();
+    const float weight = done.feedWeight;
+    for (int k = 0; k < 300; ++k, ++t) {
+      const std::size_t storeS = body.findNode(1)->store.size();
+      evolab::stem::push(body, static_cast<std::uint64_t>(t), evolab::kEntropyRate, rng);
+      const evolab::NeuralAxon& a = body.neuralAxons[0];
+      CHECK(a.lastCarriedBytes == 0u);
+      CHECK(a.lastDeliveredBytes == 0u);
+      CHECK(a.lastGrowthBytes == 0u);
+      CHECK(body.findNode(1)->store.size() == storeS);  // the whole push stays with the sender
+      CHECK(a.feedWeight == weight);                    // unjoined: no learning (D218)
+    }
+    CHECK(bleedParcels(body) == 0u);  // nothing into the water
+    CHECK(body.findNode(1)->store.size() == store0);
+    CHECK(evolab::stem::organismLedgerDrift(body) == drift);
+    CHECK(evolab::stem::ledgerImbalancedNodes(body) == 0);
+  }
+  SECTION("a joined axon whose receiver dies bleeds at the end it left open, as before") {
+    const float touching = 2.0f * evolab::cellColliderRadius(kCell);
+    Pair206 p(63);
+    evolab::NeuralAxon& bond = p.add(touching, touching, false);
+    bond.growing = false;  // a complete bond
+    bond.feedLearnRate = 0.0f;  // its bandwidth kept, so its push is the same throughout
+    evolab::Rng rng(17);
+    for (int t = 0; t < 5; ++t) {
+      evolab::stem::push(p.body, static_cast<std::uint64_t>(t), evolab::kEntropyRate, rng);
+      CHECK(p.body.neuralAxons[0].lastDeliveredBytes > 0u);
+    }
+    REQUIRE(p.body.neuralAxons[0].everJoined);
+    REQUIRE(bleedParcels(p.body) == 0u);
+    evolab::EnergonField field(5, noSunfall());
+    evolab::stem::killCell(p.body, *p.body.findNode(2), field, evolab::kEntropyRate, rng);
+    REQUIRE(p.body.neuralAxons[0].uncappedNodeId == 2u);  // open at the dead cell
+    const auto bleedsFor = [&](int ticks, std::uint64_t from) {
+      for (int k = 0; k < ticks; ++k) {
+        const std::size_t storeS = p.body.findNode(1)->store.size();
+        const std::size_t bleeds = bleedParcels(p.body);
+        evolab::stem::push(p.body, from + static_cast<std::uint64_t>(k), evolab::kEntropyRate,
+                           rng);
+        const evolab::NeuralAxon& a = p.body.neuralAxons[0];
+        CHECK(a.lastCarriedBytes > 0u);
+        CHECK(a.lastDeliveredBytes <= a.lastCarriedBytes);  // what reached the tip (less hop loss)
+        CHECK(storeS - p.body.findNode(1)->store.size() == a.lastCarriedBytes);
+        CHECK(bleedParcels(p.body) == bleeds + 1u);  // it leaves at the open end
+      }
+    };
+    bleedsFor(1, 10);  // the dead cell still in the body: its end is that cell
+    evolab::stem::disposeDeadCells(p.body, field, evolab::kEntropyRate, rng);
+    REQUIRE(p.body.findNode(2) == nullptr);
+    REQUIRE(evolab::axonHasFreeTip(p.body, p.body.neuralAxons[0]));  // a free stick now
+    REQUIRE(p.body.neuralAxons[0].everJoined);
+    bleedsFor(20, 20);
+    CHECK(evolab::stem::ledgerImbalancedNodes(p.body) == 0);
+  }
+}
+
+TEST_CASE("grow 12: GROW places its cell touching its parent, joined by a short bonded bone that "
+          "grows to the planned length; the bone is not paid by the GROW but owed (D206, D207)",
+          "[growth][axon-growth][cost][budding][part][gate1]") {
+  Room room;
+  evolab::Organism mother = *room.camper();
+  evolab::Rng rng(3);
+  evolab::ParthenogenesisPassOptions options;
+  options.forceBudStart = true;
+  options.copyRates = evolab::GenomeCopyRates{0.0f, 0.0f};
+  REQUIRE(evolab::initiateBud(mother, C, kCell, 0, evolab::kEntropyRate, rng, options));
+  endowPlacenta(mother, 2000000);
+  const std::int64_t drift = evolab::stem::organismLedgerDrift(mother);
+  const std::uint32_t placentaId = mother.buds.front().placentaNodeId;
+  const std::uint64_t builtBefore = mother.findNode(placentaId)->ledgerBuiltOut;
+  const std::size_t axonsBefore = mother.neuralAxons.size();
+  REQUIRE(evolab::testsupport::growNextBudCell(mother, 0, evolab::kEntropyRate, rng, nullptr,
+                                               10000, false));
+  const evolab::SkeletonNode& m = mother.nodes.back();
+  const evolab::SkeletonNode* placenta = mother.findNode(placentaId);
+  REQUIRE(mother.neuralAxons.size() == axonsBefore + 1);
+  const evolab::NeuralAxon& feed = mother.neuralAxons.back();
+  const float touching = 2.0f * evolab::cellColliderRadius(kCell);
+  CHECK(std::hypot(m.worldX - placenta->worldX, m.worldZ - placenta->worldZ) ==
+        Catch::Approx(touching).margin(1e-5));
+  CHECK(feed.uncappedNodeId == 0u);
+  CHECK(feed.boneRestLength == touching);
+  CHECK(feed.boneReach == evolab::placentaFeedLength(mother.buds.front().genome));
+  CHECK(feed.structuralMass == 0u);
+  CHECK(evolab::axonGrowing(feed));
+  CHECK(feed.growing);
+  // D207: it owes the bone it is born with (the build price of its 1.2), paid by its sender's
+  // growth share before it lengthens.
+  CHECK(evolab::axonStructureOwed(feed) ==
+        Catch::Approx(evolab::stem::axonBuildCost(feed, touching)));
+  // The placenta paid the cell (its step cost, capacities and tank) and nothing for the bone.
+  CHECK(placenta->ledgerBuiltOut - builtBefore == m.structuralMass);
+  CHECK(evolab::stem::ledgerImbalancedNodes(mother) == 0);
+  CHECK(evolab::stem::organismLedgerDrift(mother) == drift);
 }
 
 TEST_CASE("grow 5: a loose axon past its grace is pruned: it held no content, so its cell's store "
@@ -648,3 +1329,86 @@ TEST_CASE("grow 7: an unended gene regrows through gestation and the child is bo
 
 // "grow 9:..." retired 2026-12-04 (D180: the copy no longer makes that structural
 // change); its text is in tests/retired/test_d180_structural_copy.cpp.
+
+TEST_CASE("grow 14: the growth share is a gene: seed 32, built into the axon and read back, copied "
+          "exactly or moved one level at the rate, written and read; a file without it loads 32 "
+          "(D207)",
+          "[growth][axon-growth][genome][part][gate1]") {
+  CHECK(evolab::axonGenesAtSeed().growthShare == 32);
+  CHECK(evolab::NeuralAxon{}.growthShare == 32);
+  Room room;
+  evolab::Genome g = evolab::extractGenome(*room.camper());
+  REQUIRE(g.axons.size() >= 3u);
+  for (const evolab::AxonGenes& a : g.axons) {
+    CHECK(a.growthShare == evolab::kGrowthShareSeed);  // gen-0: the seed, no spawn jitter
+  }
+  // Built into the body and read back.
+  g.axons[0].growthShare = 0;
+  g.axons[1].growthShare = 63;
+  g.axons[2].growthShare = 17;
+  CHECK(evolab::buildAxon(g.axons[2], g.axons[2].srcLocusId, g.axons[2].dstLocusId).growthShare ==
+        17);
+  // Copied: exactly at rate 0; at rate 1, one level each copy, reflecting at 0 and 63.
+  {
+    evolab::Rng rng(9);
+    const evolab::Genome c = evolab::copyGenomeWithEntropy(g, rng, evolab::GenomeCopyRates(0.0f, 0.0f));
+    for (std::size_t i = 0; i < g.axons.size(); ++i) {
+      CHECK(c.axons[i].growthShare == g.axons[i].growthShare);
+    }
+  }
+  int moved = 0;
+  int copies = 0;
+  for (std::uint64_t k = 0; k < 200; ++k) {
+    evolab::Rng rng(300 + k);
+    const evolab::Genome c = evolab::copyGenomeWithEntropy(g, rng, evolab::GenomeCopyRates(1.0f, 0.0f));
+    CHECK(c.axons[0].growthShare == 1);   // reflect at 0
+    CHECK(c.axons[1].growthShare == 62);  // reflect at 63
+    CHECK(std::abs(static_cast<int>(c.axons[2].growthShare) - 17) == 1);
+    CHECK(std::abs(static_cast<int>(c.fruiting.placenta.feedAxon.growthShare) - 32) == 1);
+    CHECK(std::abs(static_cast<int>(c.fruiting.cord.axon.growthShare) - 32) == 1);
+  }
+  for (std::uint64_t k = 0; k < 400; ++k) {
+    evolab::Rng rng(900 + k);
+    const evolab::Genome c =
+        evolab::copyGenomeWithEntropy(g, rng, evolab::GenomeCopyRates(evolab::kEntropyRate, 0.0f));
+    for (std::size_t i = 3; i < c.axons.size(); ++i) {
+      const int step = static_cast<int>(c.axons[i].growthShare) - 32;
+      CHECK(std::abs(step) <= 1);
+      moved += step != 0 ? 1 : 0;
+      ++copies;
+    }
+  }
+  const double expected = static_cast<double>(copies) * static_cast<double>(evolab::kEntropyRate);
+  std::cout << "[grow 14] growth shares moved " << moved << " of " << copies << " (expected "
+            << expected << ")\n";
+  CHECK(std::fabs(moved - expected) < 5.0 * std::sqrt(expected));
+  // Written and read back; a file without the key loads the seed.
+  const std::string text = evolab::genomeToJson(g);
+  CHECK(text.find("\"growthShare\": 17") != std::string::npos);
+  evolab::Genome back;
+  std::string error;
+  REQUIRE(evolab::genomeFromJson(text, back, &error));
+  for (std::size_t i = 0; i < g.axons.size(); ++i) {
+    CHECK(back.axons[i].growthShare == g.axons[i].growthShare);
+  }
+  std::string old = text;
+  for (std::size_t at = old.find(",\n"); at != std::string::npos;) {
+    const std::size_t key = old.find("\"growthShare\"", at);
+    if (key == std::string::npos) {
+      break;
+    }
+    // Drop ", <newline + indent>"growthShare": N" (the key is the last of its object).
+    const std::size_t comma = old.rfind(',', key);
+    const std::size_t end = old.find_first_of("\n}", key);
+    old.erase(comma, end - comma);
+    at = comma;
+  }
+  REQUIRE(old.find("growthShare") == std::string::npos);
+  evolab::Genome seeded;
+  REQUIRE(evolab::genomeFromJson(old, seeded, &error));
+  for (const evolab::AxonGenes& a : seeded.axons) {
+    CHECK(a.growthShare == evolab::kGrowthShareSeed);
+  }
+  CHECK(seeded.fruiting.cord.axon.growthShare == evolab::kGrowthShareSeed);
+  CHECK(seeded.fruiting.placenta.feedAxon.growthShare == evolab::kGrowthShareSeed);
+}

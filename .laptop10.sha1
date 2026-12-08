@@ -1,0 +1,12 @@
+64bef8401c3f686b6a0d1ebfe75252cecec95727  src/harness/GeneCatalog.hpp
+cd3bea523d6a646cc532ccc37487c4ce02805a6e  src/harness/SeedSearch.cpp
+18f118ef6978967b79e6399b6714b8da9e91f1f3  src/harness/SeedSearch.hpp
+e57ee765df575cf1e45d3d2982b22a8ae20fff4c  src/harness/GeneCatalog.cpp
+ce847f80074d1e023632bdc1e56beeaba790f002  src/app/SearchMain.cpp
+101940417183e7d3268ff10f0576fb60fc0f8dc1  tests/unit/test_stage3.cpp
+95be953134a0a26b03ef7fcc4a1f074e5c65ceb4  data/search/stage3-genes-noah-bud48.json
+7e3256fe7ec078b1ac514da08c5954f34a9aae8c  data/search/stage3-genes-noah.json
+6ed00d51e2a502fbb2102044ec3ffee747121096  data/genomes/library/stage3-noah-ind646.json
+1e873f596e38ef1f2000fe64bd7c239757d1078c  data/genomes/library/stage3-noah-bud48.json
+9d813755f372b0b3b98daff65210e0cca56b2d6c  data/genomes/library/stage3-noah-bud32.json
+a944d47c73258769a20c8d706ac6386e2cf6be13  data/genomes/library/stage3-noah-bud63.json

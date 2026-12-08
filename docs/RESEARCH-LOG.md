@@ -3251,3 +3251,37 @@ Test state (merged tree, 2026-11-30 afternoon): gate1 301 cases, 2 failing (spaw
 - With a starting store of 90,000, the child computer reaches the launch at 83,787 (level 15.18, needs 85,573). It drains about 15.5 a tick, half the earlier rate, while A and P run down.
 - Energy flow: the placenta receives about 61 a tick from the parent's computer, passes 19-27 a tick to the child's mouth, spends about 2.4 and banks 35-39 a tick (72,155 by the end). The parent's computer drains about 35 a tick (118k to 16k).
 - The bottleneck is the route from the placenta through the mouth to the computer, against the computer's large ceiling.
+
+### 2026-12-05 (c) to 2026-12-06 — First births (D193-D201)
+
+**Built:** stage 3 runs as a values-only search seeded from ind646 (D193); the store ceiling is a recipe gene with an adult `SET ceiling` at the launch (D194); only the mouth pushes during gestation, every other cell's junctions at 8 of 63 (D195); no budding, venting or swimming in the womb (D196); births scored as the mean over rooms and longer-lived children (D197), then by healthy ticks, all four cells alive (D198); the DEB maternal-effect seed (D199); the computer's not-full template copies the full one except its bud valve (D200); a three-state computer seed (D201).
+
+**Result:** a parent carries a bud to term. Stage-3 pass 4's ind643 gives birth in all three test worlds at 3% with its own homeostasis at 0.998 or better. No child survives: newborns die 48-192 ticks after birth (one budded at once; one was born with almost no reserve and its computer hoarded while its other cells starved).
+
+### 2026-12-06 (b) to 2026-12-07 — Graded signals, struts and an honest shore (D202-D212, D145a, D86a)
+
+**Built:**
+- Graded signals on a 32-bit Gray-coded axon word with a heritable per-axon layout and bore-priced build and rent; a cell hears what it sends (D202). Every existing genome converted exactly; searchable since agent sig5.
+- Build each cell, then wire it (D203); the arriving cell pays to dock (D145a); the sending cell pays axon rent (D86a).
+- Shear acts on the bundle (D204); an axon grows until it touches, its bone the span at contact (D205); axons grow over ticks as struts with a heritable growth share (D206, D207); GROW waits for room (D208).
+- The shore: the jam test uses the touch tolerance (D209) and the re-solve uses the body step's own solve (D210). Bodies at a wall had been frozen on 86-97% of ticks (ind646 87% in stage 1); now 0-37%, and the world runs faster (8.6 -> 5.9 ms a tick).
+- The birth score is plan progress plus child health (D211); the read head is confined to its own bud (D212).
+
+**Finding:** every earlier birth came from a bud frozen by the shore bug; after D210 the laptop's births went from 11 of 17 to 0 of 17. The dry-dock stall (reciprocal axons as two bones with jittered rest lengths) was traced and removed by D204/D205.
+
+### 2026-12-08 — Healthy children (D213-D223)
+
+**Built:**
+- A WIRE holds the read head until its axon is fully grown (D213). Noah: a fresh stage-3 starter from ind646, the old stage-3 genomes kept as a seed pool for diversity (D214).
+- The bud keeps its shape: a bridge correction moves both sides by drag (D215), forward kinematics builds no bone shorter than contact (D216), the shore capsule fling is bounded (D217). Child bend 0-4 degrees (was 10-42), no NaNs.
+- The growth law: an axon learns only once both ends are joined (D218); a loose cone is sealed (D219); an end never opened stays sealed, an end whose far cell died bleeds (D220). Adult stage-1 results bit-identical.
+
+**The clock (5,400-tick lives):** Noah 3 was flat at 0.1019 for 16 generations. Traced: the nine WIREs needed 7,623 ticks of growth against a 5,400-tick run, and the child computer's GROW cost 179,742, mostly its gestation tank (172,738, read off a living adult when Noah was made).
+
+**The tank probe (20,000 ticks):** bud48 as evolved births healthy children in 3 of 3 worlds (born at 12,984-15,217); with smaller computer tanks births come at about 7,600-10,400 but the newborn's life scales with the tank (2k about 150 ticks, 8k about 300, 32k about 1,080). The gestation tank is the birth price and the newborn's reserve.
+
+**Breeder (D221; 24,000-tick lives, 80 x 8 generations, 3%, worlds 42, 59, 38):** the count of individuals with a healthy child in every world rose from 1 to 12 of 80. Generation 3's ind254 births healthy children in all three worlds with its own homeostasis at 0.9992 (its seed's parent: 0.74). On fresh worlds 7, 15, 77, 101: ind631 births healthy children in 3 of 4 with homeostasis 0.998 or better; ind254 2 of 4; the seed 2 of 4; ind651 (a perfect search score) 1 of 4, so the search overfits its own worlds somewhat.
+
+**Copying errors (D222):** 4 of the 5 early stalls on fresh worlds are copy errors. The commonest: the mouth's copy gains a socket, the axon genes follow the renumbering but the program's relative pointer does not, so a GROW fizzles and the next WIRE waits for a cell that does not exist. The mouth's socket count changes in 13-16% of copies at 3%. A stopped bud stays attached and its parent buds no more (parents that gave birth budded 2-4 times). Accepted as the price paid; selection is left to find copy-robust lineages.
+
+**Running:** Breeder 2 (D223) on 7 worlds (42 plus 85, 16, 186, 162, 60, 229, drawn once), seeded from ind631 and generation 8's best.

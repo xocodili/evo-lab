@@ -4,6 +4,7 @@
 #include "sim/AxonGrowth.hpp"
 #include "sim/Capacities.hpp"
 #include "sim/CellConstants.hpp"
+#include "sim/CollisionRules.hpp"
 #include "sim/EnergonInformation.hpp"
 #include "sim/GrowthPlacement.hpp"
 #include "sim/LocalFrames.hpp"
@@ -260,8 +261,9 @@ struct BuildMachine::GrowPlan {
   bool bud = false;
   std::vector<float> lengths;  // the new cell's planned lengths (its recipe's)
   float specialties = 0.0f;    // its capacities' price (D125, D126, D128)
-  float axonPrice = 0.0f;      // the joining axon and its bone (D143)
+  float axonPrice = 0.0f;      // the joining axon and its bone (D143); 0 while it grows (D206)
   std::uint32_t share = 0;     // its starting store (D33)
+  bool noRoom = false;         // no room for its cell (newCellClear): waits (D208)
 };
 
 struct BuildMachine::WirePlan {
@@ -408,9 +410,39 @@ int BuildMachine::run(int maxSteps) {
   return steps;
 }
 
+bool BuildMachine::wireAxonComplete(std::uint32_t axonId) const {
+  for (const NeuralAxon& a : body_.neuralAxons) {
+    if (a.id != axonId) {
+      continue;
+    }
+    const SkeletonNode* src = body_.findNode(a.srcNodeId);
+    const SkeletonNode* dst = a.uncappedNodeId == 0 ? body_.findNode(a.dstNodeId) : nullptr;
+    return src != nullptr && src->alive && dst != nullptr && dst->alive && !a.growing &&
+           a.boneRestLength >= axonReach(a);
+  }
+  return false;  // pruned or broken: it can never complete
+}
+
 StepOutcome BuildMachine::step() {
+  lastGrowthWait_ = false;
   if (halted_) {
     return StepOutcome::Halted;
+  }
+  if (wireHold_ != 0) {
+    // D213 (Paul 2026-12-08): the head stays on the WIRE until the axon it started is fully grown.
+    // Re-checked each step; nothing is paid while it waits (it grows meanwhile in the push, D206,
+    // D207). An axon that can never complete keeps it waiting: entropy halts it (D173).
+    if (!wireAxonComplete(wireHold_)) {
+      bill_ = InstructionBill{};
+      bill_.op = Op::Wire;
+      bill_.waited = true;
+      lastGrowNoRoom_ = false;
+      lastGrowthWait_ = true;
+      ++totals_.growthWaits;
+      return StepOutcome::Waited;
+    }
+    wireHold_ = 0;
+    ++head_.pc;  // the WIRE is done: on to the next instruction, this step
   }
   if (head_.pc < 0 || head_.pc >= static_cast<int>(program_.size())) {
     halted_ = true;  // ran off the end: the head stops (no birth)
@@ -441,6 +473,17 @@ StepOutcome BuildMachine::step() {
     default:
       break;
   }
+  lastGrowNoRoom_ = in.op == Op::Grow && grow.noRoom;
+  if (lastGrowNoRoom_ && !growthComplete()) {
+    // D208 (Paul 2026-12-07, replaces D186's no-room fizzle): a GROW whose cell has no room waits
+    // until it fits, exactly as an instruction its payer cannot afford: nothing paid, the head
+    // stays, retried next tick; entropy is the halting condition (D173). Counted apart from the
+    // payment waits. A build with growth complete (as if born) has no ticks in which room could
+    // open (its cells sit at their planned lengths): there a GROW with no room still fizzles.
+    bill_.waited = true;
+    ++totals_.roomWaits;
+    return StepOutcome::Waited;
+  }
 
   // Pay: the ceiling must be in the payer's store, or the instruction waits (nothing paid).
   Rng draw = costRng_.fork(static_cast<std::uint64_t>(executed_));
@@ -464,6 +507,10 @@ StepOutcome BuildMachine::step() {
   }
 
   ++executed_;
+  lastPc_ = pc;
+  lastTestRead_ = false;
+  lastCell_ = 0;
+  lastAxon_ = 0;
   int next = pc + 1;
   bool done = true;
   switch (in.op) {
@@ -474,6 +521,7 @@ StepOutcome BuildMachine::step() {
     case Op::Ge:
     case Op::Rx: {
       const bool t = test(in) != in.invert;
+      lastTestRead_ = t;
       head_.flag = in.mode == TestMode::If    ? t
                    : in.mode == TestMode::And ? (head_.flag && t)
                                               : (head_.flag || t);
@@ -531,6 +579,11 @@ StepOutcome BuildMachine::step() {
     case Op::Wire:
       if (acts) {
         commitWire(wire, mode_ == CostMode::Pay ? &draw : nullptr, bill_);
+        if (!growthComplete()) {
+          // D213: its cone holds the head on this WIRE until it is fully grown.
+          wireHold_ = lastAxon_;
+          next = pc;
+        }
       }
       done = acts;
       break;
@@ -594,7 +647,7 @@ std::uint64_t BuildMachine::ceilingOf(const Instruction& in, bool acts, const Gr
 }
 
 std::uint64_t BuildMachine::nextCeiling() const {
-  if (halted_ || mode_ != CostMode::Pay || head_.pc < 0 ||
+  if (halted_ || mode_ != CostMode::Pay || wireHold_ != 0 || head_.pc < 0 ||
       head_.pc >= static_cast<int>(program_.size())) {
     return 0;
   }
@@ -632,8 +685,15 @@ void BuildMachine::resume(const MachineState& state) {
   executed_ = state.executed;
   fizzled_ = state.fizzled;
   totals_.waits = state.waits;
+  totals_.roomWaits = state.roomWaits;
+  totals_.growthWaits = state.growthWaits;
+  wireHold_ = state.wireHoldAxon;
   halted_ = state.halted;
   birth_ = state.birth;
+  lastPc_ = state.lastPc;
+  lastTestRead_ = state.lastTestRead;
+  lastCell_ = state.lastCell;
+  lastAxon_ = state.lastAxon;
 }
 
 MachineState BuildMachine::state() const {
@@ -644,8 +704,15 @@ MachineState BuildMachine::state() const {
   s.executed = executed_;
   s.fizzled = fizzled_;
   s.waits = totals_.waits;
+  s.roomWaits = totals_.roomWaits;
+  s.growthWaits = totals_.growthWaits;
+  s.wireHoldAxon = wireHold_;
   s.halted = halted_;
   s.birth = birth_;
+  s.lastPc = lastPc_;
+  s.lastTestRead = lastTestRead_;
+  s.lastCell = lastCell_;
+  s.lastAxon = lastAxon_;
   return s;
 }
 
@@ -854,11 +921,33 @@ bool BuildMachine::execMove(std::uint8_t socket) {
     if (to == nullptr || !to->alive || arrive >= socketCount(*to)) {
       continue;
     }
+    // D212 (Paul 2026-12-07): a head building a bud stays on its own bud. The cell this move
+    // would land on (as before: the first live cell across the socket) is not the bud's: the move
+    // fizzles and the cursor stays.
+    if (gestating_ && gestation_.budIndex < body_.buds.size() &&
+        !budOwnsCell(body_.buds[gestation_.budIndex], other)) {
+      return false;
+    }
     head_.cursor = other;
     head_.pointer = arrive;
     return true;
   }
   return false;
+}
+
+bool budOwnsCell(const BudState& bud, std::uint32_t cellId) {
+  if (cellId == 0) {
+    return false;
+  }
+  if (cellId == bud.placentaNodeId) {
+    return true;
+  }
+  return std::find(bud.builtNodeIds.begin(), bud.builtNodeIds.end(), cellId) !=
+         bud.builtNodeIds.end();
+}
+
+bool BuildMachine::growthComplete() const {
+  return asIfBorn_ || mode_ == CostMode::Endow || growthCompleteForced_;
 }
 
 // GROW r, a (Appendix A): a cell from recipe r at the pointer socket, one planned length out
@@ -867,8 +956,9 @@ bool BuildMachine::execMove(std::uint8_t socket) {
 // build step's (tryBuildStep, OrganismParthenogenesis.cpp; D59, D63): the spot measured at the
 // cursor cell as it lies (frameTurnToWorldDirection), the cell and its seat bone tested for room
 // (newCellClear) on a trial body. Fizzles (nothing changes) on: no such recipe, a recipe that
-// is not a locus (the placenta), a pointer socket already holding an axon end, no length planned
-// there, or no room. Prices it (the cost rules at the top of BuildProgram.hpp).
+// is not a locus (the placenta), a pointer socket already holding an axon end, or no length
+// planned there. No room: plan.noRoom (the step waits, D208; with growth complete it fizzles).
+// Prices it (the cost rules at the top of BuildProgram.hpp).
 bool BuildMachine::prepareGrow(const Instruction& in, GrowPlan& plan) const {
   const SkeletonNode* cursor = body_.findNode(head_.cursor);
   if (cursor == nullptr || in.a < 0 || in.a >= static_cast<int>(library_.cells.size()) ||
@@ -891,6 +981,11 @@ bool BuildMachine::prepareGrow(const Instruction& in, GrowPlan& plan) const {
     return false;
   }
   const float length = (*lengths)[at];
+  // D206 (axons grow over ticks): the new cell is placed touching the cursor cell (centre distance
+  // two cell collider radii), its joining bone that short, growing to the planned length (its
+  // reach). Built as if born (D187, D117): growth complete, the cell at the planned length.
+  const bool complete = growthComplete();
+  const float placed = complete ? length : 2.0f * cellColliderRadius(cellSize_);
   const float turn = socketLinkTurn(cellSocketFrame(*cursor), at);
   const float direction = frameTurnToWorldDirection(body_, cursor->id, turn);
   // Cells taking their locus ids (setCellIdsFromLoci): one cell per locus.
@@ -902,8 +997,8 @@ bool BuildMachine::prepareGrow(const Instruction& in, GrowPlan& plan) const {
   SkeletonNode cell = buildCell(genome, *locus, cellId);
   setCellSocketFrame(cell, SocketFrame{normalizeAngle(turn + kPi), genome.organism.handedness,
                                        socketCount(cell)});
-  cell.worldX = cursor->worldX + std::sin(direction) * length;
-  cell.worldZ = cursor->worldZ + std::cos(direction) * length;
+  cell.worldX = cursor->worldX + std::sin(direction) * placed;
+  cell.worldZ = cursor->worldZ + std::cos(direction) * placed;
   cell.worldY = cursor->worldY;
   cell.plan = library_.genome;
   // Building a bud: the cell is the bud's (its plan, its locus's slot), as tryBuildStep records it.
@@ -935,7 +1030,13 @@ bool BuildMachine::prepareGrow(const Instruction& in, GrowPlan& plan) const {
   NeuralAxon axon = buildAxon(axonRecipe.genes, cursor->id, cellId);
   axon.srcSocket = at;
   axon.dstSocket = 0;  // the new cell's socket 0 faces the cell it grew from (D98)
-  axon.boneRestLength = length;
+  axon.boneRestLength = placed;
+  if (!complete) {
+    // D206: its gene; it grows there over ticks, paid by its sender's growth share (D207), and it
+    // owes the bone it is born with first.
+    axon.boneReach = length;
+    axon.growing = true;
+  }
   // Normalised, as every bone turn is held (2026-12-04: socket 5 of 8 was laid at 5/8 of a turn,
   // read back off the body as such, where a gene holds -3/8).
   axon.boneAngle = radialBoneTurn(at, count);  // D185: radially out of its socket
@@ -946,17 +1047,21 @@ bool BuildMachine::prepareGrow(const Instruction& in, GrowPlan& plan) const {
   trial.addNeuralAxon(axon);
   trial.kinematicsSkeletonScratchValid_ = false;
   if (!newCellClear(trial, cellId, cellSize_)) {
+    plan.noRoom = true;
     return false;
   }
-  plan.length = length;
+  plan.length = placed;
   plan.locusId = recipe.locusId;
   plan.lengths = recipe.plannedLengths;
   // Its price, as tryBuildStep prices the cell it places (D143, D125, D126, D33, D157): the
   // joining axon on the length it is placed with, and its bone (the step's bone carrier) on the
   // planned length.
   plan.specialties = specialtyPrice(genome, recipe.locusId, cell, rate_);
-  plan.axonPrice =
-      stem::axonBuildCost(axon, stem::axonBoneLength(axon)) + stem::lengthBuildCost(length);
+  // D206, D207: the joining axon's structure is not paid up front: its sender's growth share pays
+  // it as it grows (stem::push), the bone it is born with first.
+  plan.axonPrice = complete ? stem::axonBuildCost(axon, stem::axonBoneLength(axon)) +
+                                  stem::lengthBuildCost(length)
+                            : 0.0f;
   plan.share = startingShare(genome, recipe.locusId);
   plan.cell = std::move(cell);
   plan.axon = std::move(axon);
@@ -1012,16 +1117,20 @@ void BuildMachine::commitGrow(GrowPlan& plan, Rng* draw, InstructionBill& bill) 
     bud.builtNodeIds[plan.locusSlot] = cellId;
   }
   body_.nodes.push_back(std::move(cell));
-  body_.addNeuralAxon(std::move(axon));
+  lastCell_ = cellId;
+  lastAxon_ = body_.addNeuralAxon(std::move(axon)).id;
   body_.kinematicsSkeletonScratchValid_ = false;
 }
 
-// WIRE a: an axon of recipe a grown from the pointer socket by the D99 ray cast (growAxon), its
-// reach the recipe's rest length. A bond keeps the recipe's muscle gene (growAxon seats it passive,
-// as a re-dock). Under WireRoom::SharePair a facing junction held only by axons between the same
-// two cells counts as having room (D174). Fizzles on a pointer socket that is not on the cell or
-// no such recipe; a loose axon is not a fizzle (it is built). Priced on the length it is placed
-// with (D143).
+// WIRE a (D206, axons grow over ticks): a growth cone of recipe a at the pointer socket, a loose
+// axon of length 0, its reach the recipe's rest length; it grows in the push, paid by this cell,
+// and connects where its tip touches a cell whose junction allows a bond (AxonGrowth.hpp). The
+// instruction pays its price only. Built with growth complete (as if born): grown at once from the
+// pointer socket by the D99 ray cast (growAxon), its reach the recipe's rest length; a bond at its
+// full reach keeps the recipe's muscle gene; under WireRoom::SharePair a facing junction held only
+// by axons between the same two cells counts as having room (D174); priced on the length it is
+// placed with (D143). Fizzles on a pointer socket that is not on the cell or no such recipe; a
+// loose axon is not a fizzle (it is built).
 bool BuildMachine::prepareWire(const Instruction& in, WirePlan& plan) const {
   const SkeletonNode* cursor = body_.findNode(head_.cursor);
   if (cursor == nullptr || in.a < 0 || in.a >= static_cast<int>(library_.axons.size())) {
@@ -1038,6 +1147,27 @@ bool BuildMachine::prepareWire(const Instruction& in, WirePlan& plan) const {
   axon.dstSocket = kNoSocket;
   axon.boneAngle = radialBoneTurn(at, count);  // D185: radially out of its socket, as GROW's
   axon.boneRestLength = recipe.genes.boneRestLength;
+
+  if (!growthComplete()) {
+    // D206 (axons grow over ticks): a growth cone, a loose axon of length 0 at its socket, its
+    // reach its gene and its recipe's muscle gene kept for the bond it may make. It grows in the
+    // push, paid by this cell (AxonGrowth.hpp). Nothing is paid here. The head stays on this WIRE
+    // until the cone is fully grown (D213, step()).
+    const std::uint32_t openId = body_.freshNodeId();
+    axon.dstNodeId = openId;
+    axon.uncappedNodeId = openId;
+    axon.uncappedNeuronTypeRaw = 0;
+    axon.boneReach = recipe.genes.boneRestLength;
+    axon.boneRestLength = 0.0f;
+    axon.growing = true;  // D207: it owes its start (length 0: its end caps), then grows
+    axon.boneMuscle = recipe.genes.boneMuscle;
+    axon.uncappedWorldX = cursor->worldX;
+    axon.uncappedWorldZ = cursor->worldZ;
+    plan.bonded = false;
+    plan.price = 0.0f;
+    plan.axon = std::move(axon);
+    return true;
+  }
 
   bool bonded = false;
   if (wireRoom_ == WireRoom::SharePair) {
@@ -1078,10 +1208,15 @@ bool BuildMachine::prepareWire(const Instruction& in, WirePlan& plan) const {
   }
   if (bonded) {
     // A bonded wire's bone (D185, Paul 2026-12-04: a bone grows radially outward from its socket):
-    // along its socket's direction, at its recipe's planned length, its recipe's muscle gene; a
-    // twin is its own bone (the bundle is averaged, D52). Until D185 it took its pair's bone or the
-    // line between its cells as they lay (seatAxonBone).
+    // along its socket's direction, its recipe's muscle gene; a twin is its own bone (the bundle is
+    // averaged, D52). Built with growth complete (D206) its rest length is its reach. (D205, grow
+    // until touch, took the distance it spanned at contact; D206 grows it on from there to its
+    // reach, which a build with growth complete has done. Until D185 it took its pair's bone or the
+    // line between its cells, seatAxonBone.)
     axon.boneAngle = radialBoneTurn(at, count);
+    axon.boneReach = recipe.genes.boneRestLength;  // its gene, read back by extractGenome
+    // Growth complete (D206 ruling 6, as if born): every axon at its full reach. (A bond grown
+    // in the world takes the span at contact, D205, and grows on to its reach, AxonGrowth.hpp.)
     axon.boneRestLength = recipe.genes.boneRestLength;
     axon.boneMuscle = recipe.genes.boneMuscle;
   }
@@ -1104,7 +1239,7 @@ void BuildMachine::commitWire(WirePlan& plan, Rng* draw, InstructionBill& bill) 
     plan.axon.structuralMass += units;
     bill.endowed += units;
   }
-  body_.addNeuralAxon(std::move(plan.axon));
+  lastAxon_ = body_.addNeuralAxon(std::move(plan.axon)).id;
   body_.kinematicsSkeletonScratchValid_ = false;
   updateFreeBoneTips(body_);
 }
@@ -1185,7 +1320,7 @@ bool BuildMachine::writeGene(const GenePath& g, float value) {
 // --- The world's paths ------------------------------------------------------------------------
 
 BudStep stepBud(Organism& organism, std::size_t budIndex, float entropyRate, const Rng& costRng,
-                const Gestation* gestation) {
+                const Gestation* gestation, bool growthComplete) {
   BudStep out;
   if (budIndex >= organism.buds.size()) {
     return out;
@@ -1205,6 +1340,7 @@ BudStep stepBud(Organism& organism, std::size_t budIndex, float entropyRate, con
                        0);
   machine.resume(bud.builder);
   machine.payFrom(bud.placentaNodeId, entropyRate, costRng);
+  machine.setGrowthComplete(growthComplete);
   if (gestation != nullptr) {
     Gestation g = *gestation;
     g.budIndex = budIndex;
@@ -1219,7 +1355,15 @@ BudStep stepBud(Organism& organism, std::size_t budIndex, float entropyRate, con
   out.op = pc >= 0 && pc < static_cast<int>(bud.genome.program.size()) ? bud.genome.program[pc].op
                                                                         : Op::Label;
   out.outcome = machine.step();
+  if (out.outcome == StepOutcome::Executed && machine.lastPc() >= 0 &&
+      machine.lastPc() < static_cast<int>(machine.program().size())) {
+    // The instruction executed (D213: a step that ends a WIRE's hold executes the next one). Read
+    // from the machine's own program: BIRTH's release may have erased the bud.
+    out.op = machine.program()[static_cast<std::size_t>(machine.lastPc())].op;
+  }
   out.fizzled = machine.fizzled() > fizzledBefore;
+  out.noRoom = machine.lastGrowNoRoom();
+  out.growthWait = machine.lastGrowthWait();
   if (machine.birthReached() && out.outcome == StepOutcome::Executed) {
     out.birth = gestation != nullptr;
     out.release = machine.release();

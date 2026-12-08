@@ -7,9 +7,12 @@
 //       how far its trend is from its death threshold (D134) and how much of its rent its income
 //       covers (D130); no reward for low stores. The stage-1 score of the seed search (D106) is
 //       built on it (harness/Stage1.hpp);
-//   rung 4 (D104; the stage-3 search, D182): reproductive progress graded from sac fill through
-//       placenta, the cells its program grows, the launch and BIRTH to a viable child alive at a
-//       horizon (D151), so the landscape has a slope while births are zero.
+//   rung 4 (D104; the stage-3 search, D182; D211): the birth score, per run: 0.5 x plan progress
+//       (how close the child as it stands is to the launchable child its plan describes, in the
+//       plan's steps: the placenta, each cell and axon built, each launch check's closeness, each
+//       adult setter, BIRTH) + 0.5 x child health (the share of the horizon the child is healthy,
+//       D198), so the landscape has a slope while births are zero and inside the launch loop. The ordinal stages (sac, placenta, launch, BIRTH, born,
+//       survived) are kept for the reports.
 //
 // Recorders sample a run tick by tick (raw series, written to CSV: data first, aggregate later);
 // the objective functions read those series. They are measurement, outside the simulation: they
@@ -25,6 +28,8 @@
 namespace evolab {
 class CellPopulation;
 class Organism;
+struct NeuralAxon;
+struct SkeletonNode;
 }  // namespace evolab
 
 namespace evolab::harness {
@@ -197,10 +202,194 @@ std::string formatRegulation(const RegulationScore& score);
 
 // --- Rung 4: graded reproductive progress ----------------------------------------------------
 // (2026-12-04, D182: rebuilt for the program builder, D173/D177: a bud is built by its placenta's
-// builder head one instruction a tick, birth only at BIRTH, resorption when the placenta runs dry.)
+// builder head one instruction a tick, birth only at BIRTH, resorption when the placenta runs dry.
+// 2026-12-07, D211: the score is plan progress plus child health; the stages are for reports.)
 
-// The ordinal stages; value = stage + fraction, in [0, 6] (kReproStageMax); the stage-3 objective
-// is value / 6, in [0, 1] (reproductiveProgressScore).
+// D211 (Paul 2026-12-07; revised the same day: count what is built, not what is run): the birth
+// plan, read from a program by a general rule. No cell kind and no gene is named; only the
+// instruction kinds GROW, WIRE, LABEL, JMP / JMP?, the tests, SET / ADD and BIRTH:
+//   the plan ends at the program's first BIRTH (the head halts there; nothing after it runs). No
+//     BIRTH: the plan runs to the program's end and its BIRTH step can never be reached;
+//   structure: every GROW and every WIRE of the plan (anywhere before BIRTH). A GROW is two items,
+//     its cell and its joining axon (the axon it is born on, D206); a WIRE one, its axon. Every
+//     other instruction outside the loop (TO, PTR, BACK, LABEL, DO, the jumps) counts nothing;
+//   the launch loop: from the plan's first LABEL to the last jump before BIRTH that lands on it
+//     backward (findLabel: JMP or JMP? whose landing LABEL is that one; the head of a go-to loop,
+//     as BuildMachine::atLaunch reads it). Its checks: every test instruction (BIT, IS, HAS, KIND,
+//     GE, RX) inside it, one step each. A first LABEL that no later jump lands on backward is no
+//     loop: 0 checks, and the setters are counted from it;
+//   the adult setters: every SET and ADD after the loop and before BIRTH, one step each;
+//   BIRTH: one step.
+// Total steps = 1 (the placenta forming) + GROWs (cells) + GROWs + WIREs (axons) + checks +
+// setters + 1 (BIRTH).
+struct BirthPlan {
+  int birth = -1;      // the plan's BIRTH (the program's first; -1: none)
+  int buildEnd = 0;    // before the first LABEL (no LABEL: BIRTH or the end); for reports
+  int loopFirst = -1;  // the launch loop is [loopFirst, loopLast] (-1: none)
+  int loopLast = -1;
+  std::vector<int> grows;    // the plan's GROWs (indices)
+  std::vector<int> wires;    // the plan's WIREs (indices)
+  std::vector<int> checks;   // the loop's tests (indices)
+  std::vector<int> setters;  // the adult setters (indices)
+  // The plan's axons: each GROW's joining axon (in GROW order), then each WIRE's.
+  int axons() const { return static_cast<int>(grows.size() + wires.size()); }
+  int steps() const {
+    return 1 + static_cast<int>(grows.size()) + axons() + static_cast<int>(checks.size()) +
+           static_cast<int>(setters.size()) + 1;
+  }
+};
+BirthPlan birthPlan(const build::Program& program);
+
+// An axon's grown fraction (D211 rev): its rest length / its reach, at most 1 (a growing cone or
+// strut, D205-D207); an axon with no reach recorded (its rest length is its gene) counts 1.
+double axonGrownFraction(const NeuralAxon& axon);
+// A sense's closeness on a cell (D211 rev): min(1, its level / its threshold), the level as the
+// sense's bit reads it (D165: lround(reading x 63); D191: the cell's own threshold); a threshold
+// of 0 reads 1. Touch (no threshold): 1 in contact, else 0. A dead cell: 0.
+double senseCloseness(const Organism& body, const SkeletonNode& cell, std::size_t sense);
+// The plan axon an RX on `cell`'s `socket` listens to (D211 rev), by the junction rule (D174:
+// a reciprocal pair shares a socket): the inbound axon bonded there (the one RX reads: from
+// another cell of the body, the first in body order); else, if an axon of `cell` is bonded out of
+// that socket to a neighbour, a loose axon (a growth cone) the neighbour grows from the socket
+// that bond seats in on it (the socket facing `cell`); else none.
+const NeuralAxon* rxPlanAxon(const Organism& body, std::uint32_t cell, std::uint8_t socket);
+// A launch check's closeness (D211 rev), read with the head on `cursor`, its pointer on
+// `pointer`: BIT b: senseCloseness of the cursor cell; RX b: the plan axon's grown fraction x
+// senseCloseness of its sender (0 with no plan axon); any other test, or one with NOT: its own
+// reading (1 or 0, `read`).
+double checkCloseness(const Organism& body, const build::Instruction& in, std::uint32_t cursor,
+                      std::uint8_t pointer, bool read);
+
+// What of a plan's structure stands now: the cells its GROWs built still alive, of its GROWs; the
+// grown fractions of the axons its GROWs and WIREs built, summed (0 for one absent: never built,
+// pruned or broken), of its axons.
+struct PlanStructure {
+  int cells = 0;
+  int cellsPlanned = 0;
+  double axonGrowth = 0.0;
+  int axonsPlanned = 0;
+};
+
+// D211 amended again (Paul 2026-12-08: measure INTENTION): plan progress is measured against the
+// plan of the genome under test (the parent's: the plan its budding cell carries, D123), never the
+// bud's copy, so a copy error that drops instructions cannot shorten the plan. The bud's built
+// things are matched to the parent's items by what they are, not by position:
+//   a cell is (its locus, its parent locus): the locus its GROW's cell recipe builds
+//     (Genome::morphology.loci[r].nodeId), and the locus of the cell the head stood on when it was
+//     grown (0: the placenta). A parent GROW item's parent locus is the plan's own build tree
+//     (programGrowths, the dry run); one the dry run never grows keeps no parent and matches its
+//     locus alone;
+//   an axon is its axon gene, by the gene's ends (AxonGenes::srcLocusId, dstLocusId), or the
+//     placenta's feed gene (the feed recipe);
+//   each built thing matches at most one parent item and each item at most one built thing, in
+//     plan order. What the copy built that the parent's plan does not describe matches nothing.
+struct PlanCellKey {
+  std::uint32_t locus = 0;
+  std::uint32_t parentLocus = 0;
+  bool anyParent = false;  // a parent item whose place the dry run does not give
+  bool valid = false;      // false: no locus (the placenta's recipe, out of range)
+};
+struct PlanAxonKey {
+  std::uint32_t src = 0;
+  std::uint32_t dst = 0;
+  bool feed = false;
+  bool valid = false;
+};
+inline constexpr std::uint32_t kNoLocus = 0xFFFFFFFFu;
+PlanCellKey planCellKey(const Genome& genome, int cellRecipe, std::uint32_t parentLocus);
+PlanAxonKey planAxonKey(const Genome& genome, int axonRecipe);
+bool sameCell(const PlanCellKey& item, const PlanCellKey& built);
+bool sameAxon(const PlanAxonKey& item, const PlanAxonKey& built);
+
+// The parent's plan as items to reach: its BirthPlan, each GROW's cell key, and each plan axon's
+// key (each GROW's joining axon, in GROW order, then each WIRE's).
+struct PlanItems {
+  BirthPlan plan;
+  std::vector<PlanCellKey> cells;
+  std::vector<PlanAxonKey> axons;
+};
+PlanItems planItems(const Genome& genome);
+
+// How far one bud has come towards the launchable child the PARENT's plan describes (D211 rev,
+// amended 2026-12-08), fed the bud head's executed instructions one by one (BuildMachine::lastPc,
+// lastTestRead, lastCell, lastAxon; on a bud the MachineState fields; with the locus of the cell
+// the head stood on) and the structure as it stands (setStructure):
+//   the bud's own plan (its copy) says which of its instructions are GROWs, WIREs, checks and
+//     setters, and what each GROW and WIRE built (its cell key, its axon key);
+//   structure: the parent's GROW items whose matched bud cell is alive, and the parent's axon
+//     items' matched bud axons' grown fractions (planStructure); a fizzled GROW or WIRE built
+//     nothing and counts nothing; moves count nothing;
+//   the launch readiness: the highest sum of check closeness on any one pass of the bud's loop (a
+//     pass: the run of executed instructions inside the loop between entering it and moving
+//     backward or leaving it; each check's closeness as the head executed it, 0 for a check read
+//     with the cursor off the bud's own cells (the recorder's: budOwnsCell, D212); 0 before the
+//     head reaches the loop), at most the parent's number of checks;
+//   D211 amended (2026-12-07): what lies past the build counts only once a viable child is
+//     released (D151; birthExecuted(true)): then the loop counts all the parent's checks if the
+//     head left the bud's loop forward, plus each bud setter executed (at most the parent's
+//     setters), plus BIRTH. Until then, and for good when BIRTH releases no viable child or the
+//     bud is resorbed, the readiness is the best pass alone and setters and BIRTH count nothing.
+// achieved() = 1 (the placenta: a bud has one) + cells + axon growth + readiness, + setters +
+// BIRTH after a viable birth; steps() = the parent's plan's steps.
+class BirthPlanTracker {
+public:
+  BirthPlanTracker() = default;
+  BirthPlanTracker(const Genome& parent, const Genome& bud);
+  // `cursorLocus`: the locus of the cell the head stands on (0 the placenta; kNoLocus none).
+  void executed(int pc, bool testRead, std::uint32_t builtCell, std::uint32_t builtAxon,
+                double closeness, std::uint32_t cursorLocus);
+  // BIRTH executed; `viable`: it released a viable child (D151).
+  void birthExecuted(bool viable) {
+    birth_ = true;
+    viable_ = viable;
+  }
+  bool viableBirth() const { return viable_; }
+  void setStructure(const PlanStructure& structure) { structure_ = structure; }
+  const PlanStructure& structure() const { return structure_; }
+  const BirthPlan& plan() const { return parent_.plan; }  // the parent's
+  const PlanItems& items() const { return parent_; }
+  const BirthPlan& budPlan() const { return bud_; }
+  // What the bud built, with what it is.
+  struct BuiltCell {
+    std::uint32_t id = 0;
+    PlanCellKey key;
+  };
+  struct BuiltAxon {
+    std::uint32_t id = 0;
+    PlanAxonKey key;
+  };
+  const std::vector<BuiltCell>& builtCells() const { return cells_; }
+  const std::vector<BuiltAxon>& builtAxons() const { return axons_; }
+  double readiness() const;
+  bool loopLeft() const { return loopLeft_; }
+  int settersExecuted() const { return static_cast<int>(setters_.size()); }
+  double bestPass() const { return bestPass_; }
+  double achieved() const;
+  int steps() const { return parent_.plan.steps(); }
+
+private:
+  PlanItems parent_;
+  BirthPlan bud_;
+  std::vector<PlanCellKey> budGrowKey_;  // per bud GROW (index into bud_.grows): locus, no parent
+  std::vector<PlanAxonKey> budGrowAxon_;
+  std::vector<PlanAxonKey> budWireAxon_;
+  std::vector<BuiltCell> cells_;
+  std::vector<BuiltAxon> axons_;
+  std::vector<int> built_;  // bud pcs that built something (each builds once)
+  PlanStructure structure_;
+  int previous_ = -1;
+  std::vector<std::pair<int, double>> pass_;  // checks executed on the current pass, closeness
+  double bestPass_ = 0.0;
+  bool loopLeft_ = false;
+  std::vector<int> setters_;  // setters executed
+  bool birth_ = false;
+  bool viable_ = false;
+};
+// The structure of `tracker`'s parent plan as the bud's built things stand on `body`.
+PlanStructure planStructure(const BirthPlanTracker& tracker, const Organism& body);
+
+// The ordinal stages (for reports since D211); value = stage + fraction, in [0, 6]
+// (kReproStageMax). Until D211 the stage-3 objective was value / 6.
 enum class ReproStage : int {
   None = 0,          // no sac
   Sac = 1,           // a sac filling; fraction = fullest sac (loose bytes and tissue, D146) / the
@@ -221,9 +410,9 @@ enum class ReproStage : int {
 };
 inline constexpr int kReproStageMax = static_cast<int>(ReproStage::ChildSurvived);
 const char* reproStageName(ReproStage stage);
-// A progress value (stage + fraction) as the stage-3 objective, in [0, 1].
-inline double reproductiveProgressScore(double value) {
-  return value <= 0.0 ? 0.0 : value >= kReproStageMax ? 1.0 : value / kReproStageMax;
+// D211: the birth score of a run's tick, in [0, 1]: 0.5 x plan progress + 0.5 x child health.
+inline double birthScore(double planProgress, double childHealth) {
+  return 0.5 * planProgress + 0.5 * childHealth;
 }
 
 struct ReproTick {
@@ -243,6 +432,8 @@ struct ReproTick {
   int stepsBlocked = 0;  // GROWs fizzled
   int instructions = 0;
   int instructionWaits = 0;
+  int instructionRoomWaits = 0;  // D208: GROWs waiting for room (apart from payment waits)
+  int instructionGrowthWaits = 0;  // D213: WIREs waiting for their axon to grow (apart again)
   int births = 0;
   int colonies = 0;
   int budsReleased = 0;    // buds that ended without a birth (resorbed, or BIRTH on an unviable bud)
@@ -257,6 +448,22 @@ struct ReproTick {
   ReproStage stage = ReproStage::None;
   double fraction = 0.0;
   double value() const { return static_cast<double>(static_cast<int>(stage)) + fraction; }
+  // D211: the plan this tick (the bud's; with no bud the fullest sac's cell's plan, which the bud
+  // will copy): steps achieved (the sac's fill share of the placenta's price before it forms, as a
+  // fraction of that step) of its steps; its parts: cells standing of the plan's, axon growth
+  // summed of its axons, the launch readiness (best pass) of its checks; BIRTH counts on the tick
+  // it is executed (the bud is then gone; the structure as last seen).
+  double planAchieved = 0.0;
+  int planSteps = 0;
+  int planCells = 0;
+  int planCellsPlanned = 0;
+  double planAxonGrowth = 0.0;
+  int planAxons = 0;
+  double readiness = 0.0;
+  int launchChecks = 0;
+  double planProgress = 0.0;  // the furthest share of a plan reached so far in the run
+  double childHealth = 0.0;   // childHealthyTicks / the horizon, at most 1 (D198); 0 with no child
+  double score() const { return birthScore(planProgress, childHealth); }
 };
 
 class ReproRecorder {
@@ -283,18 +490,38 @@ private:
   // unviable, else resorbed).
   std::uint32_t lastPlacenta_ = 0;
   bool lastAtBirth_ = false;
+  // D211: the last bud's plan as its head got through it, and the head's executed count when
+  // last seen (an increase: one more instruction executed, MachineState::lastPc).
+  BirthPlanTracker plan_;
+  int lastExecuted_ = 0;
   ReproTick running_{};
   std::vector<ReproTick> ticks_;
 };
 
 struct ReproductiveProgress {
+  // The furthest stage (reports).
   ReproStage stage = ReproStage::None;
   double fraction = 0.0;
   double value = 0.0;   // stage + fraction, in [0, kReproStageMax]
-  double score = 0.0;   // value / kReproStageMax (reproductiveProgressScore)
-  std::uint64_t tick = 0;  // when the furthest point was first reached
+  std::uint64_t tick = 0;  // when the furthest stage was first reached
+  // D211: the birth score (the stage-3 objective's per-room term), the best of the run's ticks.
+  double score = 0.0;
+  std::uint64_t scoreTick = 0;  // when it was first reached
+  double planProgress = 0.0;    // the furthest share of the plan
+  double childHealth = 0.0;
+  // At the tick the furthest share of the plan was first reached: steps achieved of the plan's
+  // steps; cells standing of the plan's; axon growth summed of its axons; readiness of its checks.
+  double planAchieved = 0.0;
+  int planSteps = 0;
+  int planCells = 0;
+  int planCellsPlanned = 0;
+  double planAxonGrowth = 0.0;
+  int planAxons = 0;
+  double readiness = 0.0;
+  int launchChecks = 0;
 };
-// The furthest point of a recorded run (the maximum of stage + fraction over its ticks).
+// The furthest point of a recorded run: the furthest stage (the maximum of stage + fraction over
+// its ticks), and the best birth score (D211).
 ReproductiveProgress rung4Progress(const std::vector<ReproTick>& ticks);
 
 // A recorded reproduction run, summed up (the stage-3 search's per-room breakdown, D182).

@@ -1,0 +1,5 @@
+0e15e80d82937ab2b84f46c0b3386cd1a81ee73f  src/harness/LifeObjectives.cpp
+4b57ab34da35b75bf1c905874e31f7ba054e824c  src/harness/LifeObjectives.hpp
+457441669acdfa91954b5329ce6b2a2c3358ed32  tests/unit/test_stage3.cpp
+fa927a380dd26f26e7b7676b10fb7b6537e07866  data/genomes/library/stage3-noah1-ind1246.json
+3ddde70f22c49011ca54f10a425334627be4171f  data/genomes/library/stage3-noah1-ind1358.json

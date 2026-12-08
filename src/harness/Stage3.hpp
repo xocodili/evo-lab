@@ -10,19 +10,20 @@
 // instruction a tick, birth only at BIRTH, resorption when the placenta runs dry (D146). The child
 // is not fed (D151: it must be provisioned to live).
 //
-// Objectives (NSGA-II, both maximised), each the worst over rooms x entropy rates (D130, D135,
-// D152, D153), as stages 1-2:
-//   1. reproductive progress (rung 4, LifeObjectives.hpp: ReproRecorder, rung4Progress), graded so
-//      there is a slope while births are 0: 0 no sac; the sac's fill toward the placenta's price;
-//      the placenta formed; the share of the plan's cells grown (one GROW per locus) with the
-//      placenta's provision of the next GROW; the launch with every cell; BIRTH reached;
-//      a viable child born (D30); 1 = that child alive at the horizon after its birth (D151). A
-//      child that dies before the horizon scores as a birth without survival (5/6, below 1); a
-//      resorbed bud scores what its placenta reached (below BIRTH);
-//   2. the parent's homeostasis on the same run: the regulation score of its own cells (the bud's
-//      placenta and cells excluded; rung1Regulation, D137) over life 1's window (the second half
-//      of the run length), so the parent cannot win by budding itself to death. Its alive share
-//      is over the whole run length.
+// Objectives (NSGA-II, both maximised) over rooms x entropy rates (D130, D135, D152, D153):
+//   1. reproductive progress, the MEAN over rooms x rates (D197) of the birth score (D211, Paul
+//      2026-12-07; rung 4, LifeObjectives.hpp: ReproRecorder, BirthPlan, rung4Progress): 0.5 x
+//      plan progress (how far through the birth plan, in steps: the placenta forming, with the
+//      sac's fill as its slope; each build instruction reached; each launch check, the most read
+//      true together on one pass; each adult setter executed; BIRTH) + 0.5 x child health (the
+//      share of the child horizon the child spends healthy, D198; 0 until a child exists). So
+//      there is a slope while births are 0 and inside the launch loop; 1 = the whole plan and a
+//      child healthy for the whole horizon (D151). A resorbed bud keeps what its head reached.
+//      (Until D211: the stage + fraction / 6; the stages are kept for the reports);
+//   2. the parent's homeostasis on the same run, the worst over rooms x rates: the regulation
+//      score of its own cells (the bud's placenta and cells excluded; rung1Regulation, D137) over
+//      life 1's window (the second half of the run length), so the parent cannot win by budding
+//      itself to death. Its alive share is over the whole run length.
 //
 // Test parameters (not world constants; recorded in state.txt with every search):
 //   run length 3 days (5,400 ticks; --ticks-repro); a child born within it is followed for the

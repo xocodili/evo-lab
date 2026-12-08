@@ -73,6 +73,7 @@ void transitionAxonsOnNeuronDeath(Organism& organism, const SkeletonNode& deadNo
       continue;
     }
     axon.uncappedNodeId = deadNode.id;
+    axon.everJoined = true;  // D220: it was joined (capped, both ends live); its end is left open
     axon.uncappedWorldX = deadNode.worldX;
     axon.uncappedWorldZ = deadNode.worldZ;
     axon.transitArrearsTicks = 0;

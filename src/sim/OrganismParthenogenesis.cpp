@@ -1291,12 +1291,17 @@ ReproductionPassReport tickParthenogenesisPass(std::vector<Organism>& population
       const Rng costRng = rng.fork(engine::core::random::derive(bud.placentaNodeId, kSaltBuildCost));
       const build::BudStep stepped =
           build::stepBud(organism, b, entropyRate, costRng, &gestation);
+      report.buildStepsNoRoom += stepped.noRoom ? 1 : 0;
       if (stepped.outcome == build::StepOutcome::Executed) {
         ++report.instructions;
         report.buildSteps += stepped.op == build::Op::Grow && !stepped.fizzled ? 1 : 0;
         report.buildStepsBlocked += stepped.op == build::Op::Grow && stepped.fizzled ? 1 : 0;
       } else if (stepped.outcome == build::StepOutcome::Waited) {
-        ++report.instructionWaits;
+        // D208: a GROW waiting for room, and D213: a WIRE waiting for its axon to grow, are
+        // counted apart from a payment wait.
+        ++(stepped.growthWait ? report.instructionGrowthWaits
+           : stepped.noRoom   ? report.instructionRoomWaits
+                              : report.instructionWaits);
       }
       if (stepped.birth) {
         const BudReleaseResult& released = stepped.release;

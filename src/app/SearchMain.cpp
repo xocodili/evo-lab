@@ -6,6 +6,7 @@
 //                  [--seeds N] [--rooms S1,S2,...] [--entropy-rates X1,X2,... | --entropy-rate X]
 //                  [--stage 1|2|3] [--behaviour A|B] [--patch-distance X] [--patch-radius X]
 //                  [--ticks-behaviour N] [--ticks-repro N] [--child-horizon N]
+//                  [--seed-pool PATH[,PATH...]]
 //   evo-lab-search --write-gene-list PATH [--genome PATH] [--stage N]   the draft gene list, then exit
 //   evo-lab-search --measure [--genome PATH] [--csv PREFIX] [--seed S] [--seeds N] [--rooms ...]
 //                                                  one evaluation, single thread
@@ -27,6 +28,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -83,6 +85,13 @@ void printUsage() {
          "                      a child born within it is followed for the child horizon\n"
          "  --child-horizon N   stage 3: ticks a child must live after its birth (default 1800\n"
          "                      = 1 day, D151)\n"
+         "  --seed-pool P1,P2,...  genomes for the first population's diversity (D214): the first\n"
+         "                      population is the seed, then one member per pool genome (the\n"
+         "                      seed's architecture carrying the pool genome's value of every\n"
+         "                      searched gene it has, clamped to the list's range; program values\n"
+         "                      only if its program has the seed's structure), then the usual\n"
+         "                      variations. Every pool genome must load. Recorded in state.txt\n"
+         "                      (a resume must give the same pool)\n"
          "  --eta-c X, --eta-m X, --p-cross X, --p-mut X   NSGA-II operator parameters\n"
          "  --write-gene-list PATH   write the draft gene list of the seed genome and exit\n"
          "  --measure           evaluate the seed genome once (every room at every rate) and\n"
@@ -105,6 +114,7 @@ int main(int argc, char** argv) {
   bool measure = false;
   bool entropyRateGiven = false;   // --entropy-rate and --entropy-rates exclude each other
   bool entropyRatesGiven = false;
+  std::vector<std::string> seedPoolPaths;  // D214
   try {
     for (int i = 1; i < argc; ++i) {
       const std::string arg = argv[i];
@@ -256,6 +266,18 @@ int main(int argc, char** argv) {
         options.nsga.crossoverProbability = std::stod(value());
       } else if (arg == "--p-mut") {
         options.nsga.mutationProbability = std::stod(value());
+      } else if (arg == "--seed-pool") {
+        const std::string list = value();
+        std::size_t at = 0;
+        while (at <= list.size()) {
+          const std::size_t comma = std::min(list.find(',', at), list.size());
+          const std::string path = list.substr(at, comma - at);
+          if (path.empty()) {
+            throw std::runtime_error("--seed-pool: an empty path");
+          }
+          seedPoolPaths.push_back(path);
+          at = comma + 1;
+        }
       } else if (arg == "--write-gene-list") {
         writeGeneList = value();
       } else if (arg == "--measure") {
@@ -281,6 +303,23 @@ int main(int argc, char** argv) {
     std::cerr << "evo-lab-search: cannot load the seed genome " << genomePath << ": " << error
               << '\n';
     return 1;
+  }
+
+  // D214: every pool genome must load (an error, never skipped).
+  for (const std::string& path : seedPoolPaths) {
+    h::SeedPoolGenome member;
+    member.path = path;
+    if (!evolab::loadGenomeFile(path, member.genome, &error)) {
+      std::cerr << "evo-lab-search: cannot load the seed-pool genome " << path << ": " << error
+                << '\n';
+      return 1;
+    }
+    options.seedPool.push_back(std::move(member));
+  }
+  if (!options.seedPool.empty() && (measure || !writeGeneList.empty())) {
+    std::cerr << "evo-lab-search: --seed-pool is for a search (not --measure or "
+                 "--write-gene-list)\n";
+    return 2;
   }
 
   if (!writeGeneList.empty()) {
@@ -368,7 +407,7 @@ int main(int argc, char** argv) {
     if (options.stage1.stage == 3) {
       // D182: a per-room breakdown table, then the objectives.
       std::cout << "breakdown (room, rate: furthest stage, first at tick, child survival; "
-                   "progress, homeostasis):\n";
+                   "progress (the birth score, D211), homeostasis):\n";
       for (const h::Stage1Room& r : e.rooms) {
         std::cout << "  room " << r.roomSeed << " at " << h::entropyRateLabel(r.entropyRate)
                   << ": stage " << static_cast<int>(r.repro.progress.stage) << " ("
@@ -380,8 +419,14 @@ int main(int argc, char** argv) {
                           : "born tick " + std::to_string(r.repro.birthTick) + ", " +
                                 (r.repro.childSurvived ? "survived" : "died at age " +
                                                                           std::to_string(r.repro.childAge)))
-                  << "; progress " << r.repro.progress.score << ", homeostasis "
-                  << r.parent.score << "\n";
+                  << "; progress " << r.repro.progress.score << " (plan "
+                  << r.repro.progress.planAchieved << " of " << r.repro.progress.planSteps
+                  << " steps: cells " << r.repro.progress.planCells << " of "
+                  << r.repro.progress.planCellsPlanned << ", axon growth "
+                  << r.repro.progress.planAxonGrowth << " of " << r.repro.progress.planAxons
+                  << ", readiness " << r.repro.progress.readiness << " of "
+                  << r.repro.progress.launchChecks << ", child health "
+                  << r.repro.progress.childHealth << "), homeostasis " << r.parent.score << "\n";
       }
       std::cout << "objectives: repro progress " << e.progress
                 << " (mean over rooms x rates, D197; lowest in room " << e.rooms[e.progressWorstRoom].roomSeed << " at "
@@ -462,8 +507,14 @@ int main(int argc, char** argv) {
   for (const float r : options.stage1.entropyRates) {
     std::cout << ' ' << h::entropyRateLabel(r);
   }
-  std::cout << ", out " << options.outDir
-            << std::endl;
+  std::cout << ", out " << options.outDir;
+  if (!options.seedPool.empty()) {
+    std::cout << ", seed pool";
+    for (const h::SeedPoolGenome& p : options.seedPool) {
+      std::cout << ' ' << p.path;
+    }
+  }
+  std::cout << std::endl;
   options.log = &std::cout;
   try {
     if (!h::runSeedSearch(seed, space, options, &error)) {

@@ -373,7 +373,7 @@ struct Walker {
   // searched (stage 3: bone geometry, as a plan axon's).
   void walk(const std::string& p, AxonGenes& a, bool planAxon) {
     auto& [src, dst, believe, believeRate, ruleA, ruleB, ruleC, ruleD, feed, feedRate, grace,
-           boneLength, boneMuscle, srcSocket, dstSocket, layout] = a;
+           boneLength, boneMuscle, srcSocket, dstSocket, layout, growthShare] = a;
     const std::string fixed = planAxon || budding() ? "" : kWhyBudding;
     const char* const boneFixed = planAxon || budding() ? kWhyBone : kWhyBudding;
     add(p + ".srcLocusId", GeneKind::Index, CopyRule::Exact, std::to_string(src), false,
@@ -418,6 +418,13 @@ struct Walker {
                            CopyRule::Drive, static_cast<std::uint8_t>(kSignalWordBits));
       e.layout = &layout;
     }
+    // D207: the growth share, a level 0..63 like a valve (D116; the world's copy moves it +-1,
+    // jitterLevel), searched by the numeric operators and applied rounded. Searchable by the same
+    // rule as the axon's other values.
+    level(p + ".growthShare", growthShare, fixed,
+          "the share (level / 63) of what its sender pushes into it that builds it while it grows "
+          "(D207); the rest flows on",
+          CopyRule::Drive, kSignalLevelMax);
   }
 
   void walk(OrganismGenes& o) {
@@ -933,20 +940,12 @@ int repairSignalLayout(SignalLayout& layout, const SignalLayout& before) {
   return taken;
 }
 
-std::string architectureText(const Genome& genome) {
-  Genome copy = genome;
-  std::string out;
-  for (const GeneEntry& g : catalogGenes(copy)) {
-    out += g.path;
-    if (g.kind != GeneKind::Float) {
-      out += " = " + g.seedText;
-    }
-    out += '\n';
-  }
+std::string programArchitectureText(const Genome& genome) {
   // D178 (Paul 2026-12-04): the whole build program is architecture (it is the plan of the
   // architecture), every argument included: the search never changes it, so it is part of the
   // text the guard compares (every field of every instruction, reals by their bits; the report
   // line is not a gene and is left out).
+  std::string out;
   for (std::size_t i = 0; i < genome.program.size(); ++i) {
     const build::Instruction& in = genome.program[i];
     std::uint32_t valueBits = 0;
@@ -964,6 +963,19 @@ std::string architectureText(const Genome& genome) {
            std::to_string(static_cast<int>(in.mode)) + " " + (in.invert ? "1" : "0") + "\n";
   }
   return out;
+}
+
+std::string architectureText(const Genome& genome) {
+  Genome copy = genome;
+  std::string out;
+  for (const GeneEntry& g : catalogGenes(copy)) {
+    out += g.path;
+    if (g.kind != GeneKind::Float) {
+      out += " = " + g.seedText;
+    }
+    out += '\n';
+  }
+  return out + programArchitectureText(genome);
 }
 
 bool sameArchitecture(const std::string& seedText, const Genome& genome, std::string* why) {
@@ -1009,6 +1021,68 @@ std::vector<float> readGenes(const Genome& genome, const SearchSpace& space) {
     values.push_back(it->second);
   }
   return values;
+}
+
+bool transplantGenes(const Genome& seed, const SearchSpace& space, const Genome& donor,
+                     Genome& out, TransplantReport* report, std::string* error) {
+  TransplantReport r;
+  r.programMatches = programArchitectureText(donor) == programArchitectureText(seed);
+  // The donor's values by path (every value or level gene it has).
+  Genome donorCopy = donor;
+  std::map<std::string, float> donorByPath;
+  for (const GeneEntry& g : catalogGenes(donorCopy)) {
+    if (g.value != nullptr) {
+      donorByPath[g.path] = *g.value;
+    } else if (g.level != nullptr) {
+      donorByPath[g.path] = static_cast<float>(*g.level);
+    }
+  }
+  std::vector<float> values;
+  try {
+    values = readGenes(seed, space);
+  } catch (const std::invalid_argument& e) {
+    if (error != nullptr) {
+      *error = e.what();
+    }
+    return false;
+  }
+  std::vector<bool> fromDonor(values.size(), false);
+  for (std::size_t i = 0; i < space.genes.size(); ++i) {
+    const SearchGene& g = space.genes[i];
+    const bool programValue = g.path.rfind("program[", 0) == 0;
+    const auto it = donorByPath.find(g.path);
+    if (it == donorByPath.end() || (programValue && !r.programMatches)) {
+      ++r.kept;
+      r.keptProgram += programValue && !r.programMatches ? 1 : 0;
+      r.keptPaths.push_back(g.path);
+      continue;
+    }
+    const float v = it->second;
+    if (v < g.lo || v > g.hi) {
+      ++r.clamped;
+    } else {
+      ++r.taken;
+    }
+    values[i] = std::clamp(v, g.lo, g.hi);
+    fromDonor[i] = true;
+  }
+  out = seed;
+  if (!applyGenesOnto(out, space, values, error)) {
+    return false;
+  }
+  // A donor value read back as something other than what was set (a real held to 6 decimals, a
+  // level or integer gene rounded) was taken off by the layout repair (<= 32 bits).
+  const std::vector<float> applied = readGenes(out, space);
+  for (std::size_t i = 0; i < values.size(); ++i) {
+    if (fromDonor[i] && applied[i] != geneDecimal(values[i]) &&
+        applied[i] != std::round(values[i])) {
+      ++r.repaired;
+    }
+  }
+  if (report != nullptr) {
+    *report = std::move(r);
+  }
+  return true;
 }
 
 }  // namespace evolab::harness

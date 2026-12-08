@@ -1,5 +1,6 @@
 #include "engine/core/kinematics/ForwardKinematics.hpp"
 #include "engine/core/kinematics/ArticulatedDynamics.hpp"
+#include "engine/core/kinematics/BodyCollision.hpp"
 #include "engine/core/kinematics/BoneDistanceConstraint.hpp"
 #include "engine/core/kinematics/JointConstraint.hpp"
 #include "engine/core/kinematics/KinematicLocalPose.hpp"
@@ -17,6 +18,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <span>
@@ -540,4 +542,315 @@ TEST_CASE("bone distance constraints work on minimal two-link chain",
           Catch::Approx(0.0f).margin(0.02f));
   REQUIRE(edgeLength(nodes[0], nodes[1]) == Catch::Approx(1.25f).margin(0.02f));
   REQUIRE(nodes[1].worldZ == Catch::Approx(0.2f + 1.25f).margin(0.05f));
+}
+
+// Per-node weights in the bone solve (D210, 2026-12-07): a node of weight 0 is held fixed by the
+// bone sweep, the exclusion and the tree restore alike, so several nodes can anchor one solve
+// (the shore holds every cell it stopped). Empty weights are the solve as before, bit for bit.
+TEST_CASE("bone solve holds every node of weight 0 fixed",
+          "[engine][kinematics][bone-constraint][part][gate1]") {
+  namespace kin = engine::core::kinematics;
+  const KinematicSkeleton skeleton = buildColinearChain(3, 1.2f);  // 1-2-3-4, root 1
+  const std::array<KinematicNodePose, 4> given = {{
+      {1, 0.0f, 0.0f, 0.0f},
+      {2, 0.1f, 0.0f, 0.5f},  // on top of 1
+      {3, 0.0f, 0.0f, 2.0f},
+      {4, 0.0f, 0.0f, 3.0f},  // the chain cannot reach its rest: 3 bones of 1.2 over 3.0
+  }};
+
+  SECTION("empty weights are all ones, bit for bit; the pin is 0 whatever the weights say") {
+    const std::vector<float> ones(4, 1.0f);
+    std::array<KinematicNodePose, 4> a = given;
+    std::array<KinematicNodePose, 4> b = given;
+    kin::BoneDistanceConstraintParams params;
+    params.iterationCount = 16;
+    params.pinnedNodeId = 1;
+    params.hasPinnedNode = true;
+    REQUIRE(kin::solveBoneDistanceConstraints(skeleton, std::span(a), params));
+    params.nodeWeights = ones;
+    REQUIRE(kin::solveBoneDistanceConstraints(skeleton, std::span(b), params));
+    for (std::size_t i = 0; i < a.size(); ++i) {
+      CHECK(a[i].worldX == b[i].worldX);
+      CHECK(a[i].worldZ == b[i].worldZ);
+    }
+    CHECK(b[0].worldX == given[0].worldX);
+    CHECK(b[0].worldZ == given[0].worldZ);
+  }
+
+  SECTION("bones alone: both ends held, the free cells take every correction") {
+    const std::vector<float> weights = {0.0f, 1.0f, 1.0f, 0.0f};
+    std::array<KinematicNodePose, 4> nodes = given;
+    nodes[3].worldZ = 3.4f;  // reachable: the free cells can hold every bone at its rest
+    const float endZ = nodes[3].worldZ;
+    kin::BoneDistanceConstraintParams params;
+    params.iterationCount = 64;
+    params.nodeWeights = weights;
+    REQUIRE(kin::solveBoneDistanceConstraints(skeleton, std::span(nodes), params));
+    CHECK(nodes[0].worldX == given[0].worldX);
+    CHECK(nodes[0].worldZ == given[0].worldZ);
+    CHECK(nodes[3].worldX == given[3].worldX);
+    CHECK(nodes[3].worldZ == endZ);
+    CHECK(kin::maxBoneLengthError(skeleton, std::span(nodes)) < 1.0e-3f);
+  }
+
+  SECTION("bones, exclusion and the tree restore: the held cells never move") {
+    const std::vector<float> weights = {0.0f, 1.0f, 1.0f, 0.0f};
+    std::array<KinematicNodePose, 4> nodes = given;
+    kin::BoneDistanceConstraintParams boneParams;
+    boneParams.iterationCount = 16;
+    boneParams.nodeWeights = weights;
+    kin::BodyCollisionParams collisionParams;
+    collisionParams.cellRadius = 0.6f;  // contact 1.2: every pair responds (no filter)
+    collisionParams.detection = engine::core::collision::Detection::Discrete;
+    collisionParams.nodeWeights = weights;
+    kin::BodyCollisionScratch scratch;
+    const kin::NodeSpanIndex<KinematicNodePose> index{std::span(nodes)};
+    kin::prepareBodyCollision(skeleton, std::span(nodes), index, collisionParams, scratch);
+    REQUIRE(scratch.colliderWeight.size() == 4);
+    CHECK(scratch.colliderWeight[0] == 0.0f);
+    CHECK(scratch.colliderWeight[1] == 1.0f);
+    CHECK(scratch.colliderWeight[3] == 0.0f);
+    REQUIRE(kin::solveBonesWithPreparedCollision(skeleton, std::span(nodes), index, boneParams,
+                                                 scratch, true));
+    CHECK(nodes[0].worldX == given[0].worldX);
+    CHECK(nodes[0].worldZ == given[0].worldZ);
+    CHECK(nodes[3].worldX == given[3].worldX);
+    CHECK(nodes[3].worldZ == given[3].worldZ);
+    // The free cells are out of every overlap (the held pair 1-4 is 3.0 apart).
+    for (std::size_t i = 0; i < nodes.size(); ++i) {
+      for (std::size_t k = i + 1; k < nodes.size(); ++k) {
+        CHECK(edgeLength(nodes[i], nodes[k]) > 1.2f - 1.0e-3f);
+      }
+    }
+  }
+
+  SECTION("the tree restore lays a held node's subtree from where it is") {
+    std::array<KinematicNodePose, 4> nodes = {{
+        {1, 0.0f, 0.0f, 0.0f},
+        {2, 0.0f, 0.0f, 1.5f},
+        {3, 0.0f, 0.0f, 3.0f},
+        {4, 0.0f, 0.0f, 4.0f},
+    }};
+    const kin::NodeSpanIndex<KinematicNodePose> index{std::span(nodes)};
+    std::array<KinematicNodePose, 4> free = nodes;
+    kin::restoreRestLengthsAlongTree(skeleton, std::span(free), index);
+    CHECK(free[1].worldZ == Catch::Approx(1.2f));  // without weights: every edge at its rest
+    CHECK(free[3].worldZ == Catch::Approx(3.6f));
+    const std::vector<float> weights = {1.0f, 1.0f, 0.0f, 1.0f};
+    kin::restoreRestLengthsAlongTree(skeleton, std::span(nodes), index, {}, weights);
+    CHECK(nodes[1].worldZ == Catch::Approx(1.2f));
+    CHECK(nodes[2].worldZ == 3.0f);                    // held: stays
+    CHECK(nodes[3].worldZ == Catch::Approx(4.2f));     // laid from the held node at its rest
+  }
+}
+
+// A correction along a bridge moves both sides, each as a rigid piece (D215 amended, Paul
+// 2026-12-08): a tree edge that no loop bone joins across splits its correction between the part
+// hanging off it and the rest of the body inversely to each side's total resistance (drag), as an
+// internal force moves two loosely joined bodies in an overdamped world; a side holding a fixed
+// node takes none. Until then the sweep moved only each bone's two end nodes, so a part hanging
+// off a loop was towed through its own free hinges (a gestating bud's mouth bent ~27 deg on its
+// feed). A chain joined back to the body, or a body with no loop bone, is solved as before.
+TEST_CASE("bone solve moves both sides of a bridge rigidly, shares by resistance",
+          "[engine][kinematics][bone-constraint][part][gate1]") {
+  namespace kin = engine::core::kinematics;
+  // Root 1 with the loop 1-2-3 (tree edges 1-2, 1-3; loop bone 2-3), and the bent chain 3-4-5-6
+  // hanging off node 3.
+  const std::array<KinematicNodePose, 6> given = {{
+      {1, 0.0f, 0.0f, 0.0f},
+      {2, 1.2f, 0.0f, 0.0f},
+      {3, 0.6f, 0.0f, 1.0392305f},
+      {4, 0.6f, 0.0f, 2.2392305f},
+      {5, 1.4f, 0.0f, 3.1f},
+      {6, 2.4f, 0.0f, 3.4f},
+  }};
+  const std::vector<KinematicBone> bones = {
+      {1, 2, 1.2f, 0.0f},
+      {1, 3, 1.2f, 0.0f},
+      {3, 4, edgeLength(given[2], given[3]), 0.0f},
+      {4, 5, edgeLength(given[3], given[4]), 0.0f},
+      {5, 6, edgeLength(given[4], given[5]), 0.0f},
+  };
+  const KinematicSkeleton skeleton = KinematicSkeleton::buildFromBones(bones, 1);
+  REQUIRE(skeleton.jointCount() == 6);
+  const auto turnOf = [](const KinematicNodePose& a, const KinematicNodePose& b) {
+    return std::atan2(b.worldZ - a.worldZ, b.worldX - a.worldX);
+  };
+  const auto angleAt = [](const KinematicNodePose& a, const KinematicNodePose& m,
+                          const KinematicNodePose& b) {
+    const float t = std::atan2(b.worldZ - m.worldZ, b.worldX - m.worldX) -
+                    std::atan2(a.worldZ - m.worldZ, a.worldX - m.worldX);
+    return std::atan2(std::sin(t), std::cos(t));
+  };
+  const kin::BodyCollisionScratch noCollision;  // bones alone
+  const std::vector<kin::LoopBone> loops = {{2, 3, 1.2f}};  // at its length
+
+  SECTION("the bridges, their two sides and the sides' shares") {
+    kin::BoneDistanceConstraintParams params;
+    params.loops = loops;
+    std::array<KinematicNodePose, 6> nodes = given;
+    const kin::NodeSpanIndex<KinematicNodePose> index{std::span(nodes)};
+    kin::BridgeCarry carry;
+    const auto far = [&](std::uint32_t id) {
+      const std::size_t j = skeleton.jointIndex(id);
+      std::vector<std::size_t> v(carry.farNodes.begin() + carry.begin[j],
+                                 carry.farNodes.begin() + carry.begin[j + 1]);
+      std::sort(v.begin(), v.end());
+      return v;
+    };
+    const auto nearCount = [&](std::uint32_t id) {
+      const std::size_t j = skeleton.jointIndex(id);
+      return carry.nearBegin[j + 1] - carry.nearBegin[j];
+    };
+    const auto shares = [&](std::uint32_t id) {
+      const std::size_t j = skeleton.jointIndex(id);
+      return std::pair<float, float>{carry.shareNear[j], carry.shareFar[j]};
+    };
+    kin::prepareBridgeCarry(skeleton, index, params, carry);
+    CHECK(far(2).empty());  // 1-2 and 1-3: crossed by the loop bone 2-3
+    CHECK(far(3).empty());
+    CHECK(far(4) == std::vector<std::size_t>{3, 4, 5});  // 3-4: far side 4, 5, 6
+    CHECK(nearCount(4) == 3u);
+    CHECK(far(5) == std::vector<std::size_t>{4, 5});
+    CHECK(far(6) == std::vector<std::size_t>{5});  // a leaf: its far side is its node
+    CHECK(nearCount(6) == 5u);
+    // Equal resistance: each side moves by the other's share of the total.
+    CHECK(shares(4).first == Catch::Approx(0.5f));
+    CHECK(shares(4).second == Catch::Approx(0.5f));
+    CHECK(shares(6).first == Catch::Approx(1.0f / 6.0f));
+    CHECK(shares(6).second == Catch::Approx(5.0f / 6.0f));
+    // A heavier far side moves less.
+    const std::vector<float> resistance = {1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 4.0f};
+    params.nodeResistance = resistance;
+    kin::prepareBridgeCarry(skeleton, index, params, carry);
+    CHECK(shares(6).first == Catch::Approx(4.0f / 9.0f));
+    CHECK(shares(6).second == Catch::Approx(5.0f / 9.0f));
+    CHECK(shares(4).first == Catch::Approx(6.0f / 9.0f));
+    // A held side takes none: the pin (near), a held far cell, both.
+    params.pinnedNodeId = 1;
+    params.hasPinnedNode = true;
+    kin::prepareBridgeCarry(skeleton, index, params, carry);
+    CHECK(shares(4) == std::pair<float, float>{0.0f, 1.0f});
+    params.hasPinnedNode = false;
+    const std::vector<float> weights = {1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.0f};  // 6 held
+    params.nodeWeights = weights;
+    kin::prepareBridgeCarry(skeleton, index, params, carry);
+    CHECK(shares(4) == std::pair<float, float>{1.0f, 0.0f});
+    params.hasPinnedNode = true;
+    kin::prepareBridgeCarry(skeleton, index, params, carry);
+    CHECK(shares(4) == std::pair<float, float>{0.0f, 0.0f});
+    // The same with the loop listed twice in another order (the graph alone decides).
+    params.hasPinnedNode = false;
+    params.nodeWeights = {};
+    params.nodeResistance = {};
+    kin::prepareBridgeCarry(skeleton, index, params, carry);
+    const std::vector<std::size_t> farBefore = carry.farNodes;
+    const std::vector<float> nearShares = carry.shareNear;
+    const std::vector<kin::LoopBone> twice = {{3, 2, 1.2f}, {2, 3, 1.2f}};
+    params.loops = twice;
+    kin::prepareBridgeCarry(skeleton, index, params, carry);
+    CHECK(carry.farNodes == farBefore);
+    CHECK(carry.shareNear == nearShares);
+  }
+
+  SECTION("a stretched bridge moves both sides rigidly; the resistance-weighted centre stays") {
+    // 3-4 stretched by 0.3 along its own line: the chain 4-5-6 moved out as one piece.
+    std::array<KinematicNodePose, 6> start = given;
+    const float ux = (given[3].worldX - given[2].worldX) / edgeLength(given[2], given[3]);
+    const float uz = (given[3].worldZ - given[2].worldZ) / edgeLength(given[2], given[3]);
+    for (std::size_t i = 3; i < 6; ++i) {
+      start[i].worldX += 0.3f * ux;
+      start[i].worldZ += 0.3f * uz;
+    }
+    const std::vector<float> resistance = {1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 3.0f};  // near 3, far 5
+    kin::BoneDistanceConstraintParams params;
+    params.iterationCount = 16;
+    params.loops = loops;
+    params.nodeResistance = resistance;
+    std::array<KinematicNodePose, 6> nodes = start;
+    const kin::NodeSpanIndex<KinematicNodePose> index{std::span(nodes)};
+    REQUIRE(kin::solveBonesWithPreparedCollision(skeleton, std::span(nodes), index, params,
+                                                 noCollision, true));
+    CHECK(kin::maxBoneLengthError(skeleton, std::span(nodes)) < 1.0e-4f);
+    for (std::size_t i = 0; i < 3; ++i) {  // the near side: 0.3 x 5/8 toward the far side
+      CHECK(nodes[i].worldX - start[i].worldX == Catch::Approx(0.1875f * ux).margin(1.0e-4));
+      CHECK(nodes[i].worldZ - start[i].worldZ == Catch::Approx(0.1875f * uz).margin(1.0e-4));
+    }
+    for (std::size_t i = 3; i < 6; ++i) {  // the far side: 0.3 x 3/8 back
+      CHECK(nodes[i].worldX - start[i].worldX == Catch::Approx(-0.1125f * ux).margin(1.0e-4));
+      CHECK(nodes[i].worldZ - start[i].worldZ == Catch::Approx(-0.1125f * uz).margin(1.0e-4));
+    }
+    double cx = 0.0;
+    double cz = 0.0;
+    for (std::size_t i = 0; i < 6; ++i) {
+      cx += resistance[i] * (nodes[i].worldX - start[i].worldX);
+      cz += resistance[i] * (nodes[i].worldZ - start[i].worldZ);
+    }
+    CHECK(std::abs(cx) < 1.0e-4);
+    CHECK(std::abs(cz) < 1.0e-4);
+    // A far side holding a fixed node stays; the near side takes the whole correction.
+    const std::vector<float> weights = {1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 0.0f};
+    params.nodeWeights = weights;
+    std::array<KinematicNodePose, 6> held = start;
+    REQUIRE(kin::solveBonesWithPreparedCollision(skeleton, std::span(held), index, params,
+                                                 noCollision, true));
+    for (std::size_t i = 3; i < 6; ++i) {
+      CHECK(held[i].worldX == start[i].worldX);
+      CHECK(held[i].worldZ == start[i].worldZ);
+    }
+    CHECK(held[0].worldX - start[0].worldX == Catch::Approx(0.3f * ux).margin(1.0e-4));
+    CHECK(edgeLength(held[2], held[3]) == Catch::Approx(edgeLength(given[2], given[3])).margin(1.0e-4));
+  }
+
+  SECTION("the loop's correction carries the chain: its bones keep their turns, it is not bent") {
+    const std::vector<kin::LoopBone> contracted = {{2, 3, 0.9f}};
+    kin::BoneDistanceConstraintParams params;
+    params.iterationCount = 16;
+    params.loops = contracted;
+    params.pinnedNodeId = 1;
+    params.hasPinnedNode = true;
+    std::array<KinematicNodePose, 6> carried = given;
+    const kin::NodeSpanIndex<KinematicNodePose> index{std::span(carried)};
+    REQUIRE(kin::solveBonesWithPreparedCollision(skeleton, std::span(carried), index, params,
+                                                 noCollision, true));
+    CHECK(edgeLength(carried[1], carried[2]) == Catch::Approx(0.9f).margin(0.02f));
+    CHECK(carried[2].worldX != given[2].worldX);  // the loop moved the chain's anchor
+    CHECK(kin::maxBoneLengthError(skeleton, std::span(carried)) < 0.02f);
+    CHECK(turnOf(carried[3], carried[4]) == Catch::Approx(turnOf(given[3], given[4])).margin(1.0e-4));
+    CHECK(turnOf(carried[4], carried[5]) == Catch::Approx(turnOf(given[4], given[5])).margin(1.0e-4));
+    CHECK(angleAt(carried[3], carried[4], carried[5]) ==
+          Catch::Approx(angleAt(given[3], given[4], given[5])).margin(1.0e-4));
+    // The same solve towing node by node (the plain sweep, as before D215) bends the chain.
+    std::array<KinematicNodePose, 6> towed = given;
+    REQUIRE(kin::solveBoneDistanceConstraints(skeleton, std::span(towed), params));
+    CHECK(std::abs(angleAt(towed[3], towed[4], towed[5]) - angleAt(given[3], given[4], given[5])) >
+          0.01f);  // 1.9 deg on this build
+    CHECK(std::abs(turnOf(towed[4], towed[5]) - turnOf(given[4], given[5])) > 0.01f);  // 1.3 deg
+  }
+
+  SECTION("a chain joined back to the body, or a body with no loop, is solved as before") {
+    const std::vector<kin::LoopBone> closed = {{2, 3, 0.9f}, {6, 2, 3.0f}};
+    for (int which = 0; which < 2; ++which) {
+      kin::BoneDistanceConstraintParams params;
+      params.iterationCount = 16;
+      params.pinnedNodeId = 1;
+      params.hasPinnedNode = true;
+      if (which == 0) {
+        params.loops = closed;  // no tree edge is a bridge
+      }  // which == 1: no loop bone at all (a plain tree; 1-3 stretched to move something)
+      std::array<KinematicNodePose, 6> a = given;
+      if (which == 1) {
+        a[2].worldX += 0.3f;
+      }
+      std::array<KinematicNodePose, 6> b = a;
+      const kin::NodeSpanIndex<KinematicNodePose> index{std::span(a)};
+      REQUIRE(kin::solveBonesWithPreparedCollision(skeleton, std::span(a), index, params,
+                                                   noCollision, true));
+      REQUIRE(kin::solveBoneDistanceConstraints(skeleton, std::span(b), params));
+      for (std::size_t i = 0; i < a.size(); ++i) {
+        CHECK(a[i].worldX == b[i].worldX);
+        CHECK(a[i].worldZ == b[i].worldZ);
+      }
+    }
+  }
 }

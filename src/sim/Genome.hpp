@@ -379,6 +379,9 @@ inline constexpr float kBiteBytesMax = static_cast<float>(kEnergonMaxBytesPerBlo
 // reach (its rest length) by ray cast (D99, AxonGrowth.hpp); if it meets nothing it stays an open
 // pipe. Copied, jittered and mutated like every axon gene (a reversal has no other end and is
 // lost); it holds no bond, so it makes no junction and never migrates.
+// D207 (Paul 2026-12-07): the growth share's gen-0 seed, half (level 32 of 63; Paul approved
+// "half"). A genome written before the gene loads with it.
+inline constexpr std::uint8_t kGrowthShareSeed = 32;
 struct AxonGenes {
   std::uint32_t srcLocusId = 0;
   std::uint32_t dstLocusId = 0;
@@ -413,6 +416,12 @@ struct AxonGenes {
   // Signal layout (D202): bits per sense on this axon's 32-bit word (see SignalLayout). Seed and
   // conversion: width 1 per sense. Copied with the axon's other genes.
   SignalLayout layout = seedSignalLayout();
+  // Growth share (D207, Paul 2026-12-07): of what its sending cell pushes into it while it grows
+  // (drive x bandwidth), the share (level / 63) that builds it; the rest flows on to its target,
+  // and the part of the share its growth does not need stays with the sender (AxonGrowth.hpp,
+  // stem::push). An integer register 0..63 like a valve (D116): copied exactly, moved +-1 level at
+  // the copy's jitter rate (jitterLevel). Seed kGrowthShareSeed (32).
+  std::uint8_t growthShare = kGrowthShareSeed;
 };
 
 // Handedness (D67, 2026-11-27, Paul): an organism-wide, heritable sense of turn for the body's

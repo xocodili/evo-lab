@@ -18,6 +18,7 @@
 #include "harness/FeedbagHarness.hpp"
 #include "sim/AxonBones.hpp"
 #include "sim/BarrenWorld.hpp"
+#include "sim/BuildProgram.hpp"
 #include "sim/CampTopology.hpp"
 #include "sim/CellConstants.hpp"
 #include "sim/CellPopulation.hpp"
@@ -665,15 +666,29 @@ TEST_CASE("growth 4: a change of the bone graph re-measures the joint state; the
         worstJump = std::max(worstJump, shapeJump(core, *room.camper()));
       }
     }
+    // D213 (Paul 2026-12-08): a WIRE holds the head until its axon is fully grown. The kite's
+    // program runs GROW M, GROW A, then the actuator's first WIRE: the actuator (a small gestation
+    // tank) never paid its cone while the cone's open end bled (1 - share) of its push, so the head
+    // waited there and only two GROWs were built in the 4000 ticks (was 4 of 4 before D213).
+    // D219 (Paul 2026-12-08, a loose cone is a sealed end): the unshared push stays with the
+    // actuator, the cone completes, GROW P is built and the head waits on the next WIRE (pc 11):
+    // three GROWs.
+    const evolab::Organism& after = *room.camper();
+    const bool held = !after.buds.empty() && after.buds.front().builder.wireHoldAxon != 0;
+    const int heldPc = held ? after.buds.front().builder.head.pc : -1;
     std::cout << "[growth 4 build] stepTicks=" << stepTicks << " worstTickShapeJump=" << worstJump
-              << '\n';
-    REQUIRE(stepTicks == 4);
+              << " held on WIRE " << held << " (pc " << heldPc << ")\n";
+    REQUIRE(stepTicks == 3);
+    REQUIRE(held);
+    CHECK(after.buds.front().genome.program[static_cast<std::size_t>(heldPc)].op ==
+          evolab::build::Op::Wire);
     CHECK(worstJump < kShapeJumpBound);
   }
 }
 
-TEST_CASE("growth 5: a GROW whose spot is blocked fizzles: nothing is built, only the instruction "
-          "price is paid, and the head moves on (D173, 2026-12-04; was: the step waits)",
+TEST_CASE("growth 5: built with growth complete, a GROW whose spot is blocked fizzles: nothing is "
+          "built, only the instruction price is paid, and the head moves on (D173, 2026-12-04; a "
+          "world build waits for room since D208, growth 5b)",
           "[growth][fruiting][part][gate1]") {
   Room room;
   evolab::Organism mother = *room.camper();
@@ -702,10 +717,10 @@ TEST_CASE("growth 5: a GROW whose spot is blocked fizzles: nothing is built, onl
   obstacle.worldZ = spotZ;
   mother.nodes.push_back(obstacle);
   mother.kinematicsSkeletonScratchValid_ = false;
-  // D177 (2026-12-04): the bud is built by its program. A GROW with no room at its spot fizzles
+  // D177 (2026-12-04): the bud is built by its program. Built with growth complete (as if born:
+  // growNextBudCell's default, no ticks pass), a GROW with no room at its spot fizzles
   // (BuildMachine::prepareGrow: nothing changes; it pays the instruction price only) and the head
-  // goes on, where the old builder's step waited until the spot cleared (this test's premise until
-  // then). Whether a GROW should wait for room as it waits for energy is open (AGENT-NOTES.md).
+  // goes on. In the world's build it waits for room (D208, 2026-12-07: growth 5b).
   const std::size_t storeBefore = mother.findNode(placenta.id)->store.size();
   const std::size_t nodesBefore = mother.nodes.size();
   const std::uint64_t entropyBefore = mother.ledgerEntropy;
@@ -728,4 +743,71 @@ TEST_CASE("growth 5: a GROW whose spot is blocked fizzles: nothing is built, onl
   CHECK(mother.nodes.size() == nodesBefore);
   CHECK(mother.buds.front().nextStep == 0u);
   CHECK(evolab::stem::ledgerImbalancedNodes(mother) == 0);
+}
+
+TEST_CASE("growth 5b: in the world's build a GROW whose spot is blocked waits until it fits: "
+          "nothing paid, the head stays, counted as a room wait; once the spot clears it grows "
+          "(D208)",
+          "[growth][fruiting][part][gate1]") {
+  Room room;
+  evolab::Organism mother = *room.camper();
+  evolab::Rng rng(3);
+  evolab::ParthenogenesisPassOptions options;
+  options.forceBudStart = true;
+  options.copyRates = evolab::GenomeCopyRates{0.0f, 0.0f};
+  REQUIRE(evolab::initiateBud(mother, C, kCell, 0, evolab::kEntropyRate, rng, options));
+  evolab::SkeletonNode& placenta = *mother.findNode(mother.buds.front().placentaNodeId);
+  placenta.store.assign(evolab::kParthenogenesisChildEndowmentBytes +
+      evolab::testsupport::provisionForBuild(mother),
+      evolab::kNeuronConfidenceNeutral);
+  placenta.ledgerBirthIn += placenta.store.size();
+  const evolab::NeuralAxon& cord = *mother.findNeuralAxonById(mother.buds.front().cordAxonId);
+  const float along = evolab::frameTurnToWorldDirection(
+      mother, placenta.id, evolab::axonBoneLinkTurn(mother, cord, cord.srcNodeId));
+  const float spotX = placenta.worldX + std::sin(along) * evolab::nominalBoneLength(kCell);
+  const float spotZ = placenta.worldZ + std::cos(along) * evolab::nominalBoneLength(kCell);
+  evolab::SkeletonNode obstacle;
+  obstacle.id = 900;
+  obstacle.neuron = NeuronType::None;
+  obstacle.alive = true;
+  obstacle.worldX = spotX + 0.3f;
+  obstacle.worldZ = spotZ;
+  mother.nodes.push_back(obstacle);
+  mother.kinematicsSkeletonScratchValid_ = false;
+  const std::uint32_t placentaId = placenta.id;
+  const std::int64_t drift = evolab::stem::organismLedgerDrift(mother);
+  // The program's first instruction (PTR) runs; then the GROW of the first cell finds no room.
+  namespace b = evolab::build;
+  REQUIRE(b::stepBud(mother, 0, evolab::kEntropyRate, rng, nullptr, false).outcome ==
+          b::StepOutcome::Executed);
+  const int pc = mother.buds.front().builder.head.pc;
+  const std::size_t nodesBefore = mother.nodes.size();
+  const std::size_t storeBefore = mother.findNode(placentaId)->store.size();
+  for (int k = 0; k < 3; ++k) {
+    const b::BudStep step = b::stepBud(mother, 0, evolab::kEntropyRate, rng, nullptr, false);
+    CHECK(step.outcome == b::StepOutcome::Waited);
+    CHECK(step.op == b::Op::Grow);
+    CHECK(step.noRoom);
+    CHECK_FALSE(step.fizzled);
+  }
+  CHECK(mother.buds.front().builder.head.pc == pc);  // the head stays on the GROW
+  CHECK(mother.buds.front().builder.roomWaits == 3);
+  CHECK(mother.buds.front().builder.waits == 0);  // not payment waits
+  CHECK(mother.buds.front().builder.executed == 1);
+  CHECK(mother.buds.front().builder.fizzled == 0);
+  CHECK(mother.nodes.size() == nodesBefore);
+  CHECK(mother.findNode(placentaId)->store.size() == storeBefore);  // nothing paid
+  // The spot clears: the GROW runs, its cell placed touching the placenta (D206).
+  mother.findNode(900)->worldX = spotX + 5.0f;
+  const b::BudStep grown = b::stepBud(mother, 0, evolab::kEntropyRate, rng, nullptr, false);
+  CHECK(grown.outcome == b::StepOutcome::Executed);
+  CHECK_FALSE(grown.noRoom);
+  REQUIRE(mother.nodes.size() == nodesBefore + 1);
+  const evolab::SkeletonNode& m = mother.nodes.back();
+  const evolab::SkeletonNode* p = mother.findNode(placentaId);
+  CHECK(std::fabs(std::hypot(m.worldX - p->worldX, m.worldZ - p->worldZ) -
+                  2.0f * evolab::cellColliderRadius(kCell)) < 1e-4f);
+  CHECK(mother.buds.front().builder.roomWaits == 3);
+  CHECK(evolab::stem::ledgerImbalancedNodes(mother) == 0);
+  CHECK(evolab::stem::organismLedgerDrift(mother) == drift);
 }

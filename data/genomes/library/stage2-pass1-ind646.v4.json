@@ -110,7 +110,8 @@
           "srcSocket": 4,
           "dstSocket": 0,
           "boneRestLength": 1.738897,
-          "boneMuscle": true
+          "boneMuscle": true,
+          "growthShare": 32
         },
         "component": {
           "believeWeightGene": -0.057373,
@@ -133,7 +134,8 @@
           "srcSocket": 5,
           "dstSocket": 0,
           "boneRestLength": 1.237704,
-          "boneMuscle": true
+          "boneMuscle": true,
+          "growthShare": 32
         },
         "component": {
           "believeWeightGene": -0.090200,
@@ -156,7 +158,8 @@
           "srcSocket": 3,
           "dstSocket": 0,
           "boneRestLength": 1.271100,
-          "boneMuscle": true
+          "boneMuscle": true,
+          "growthShare": 32
         },
         "component": {
           "believeWeightGene": -0.032097,
@@ -179,7 +182,8 @@
           "srcSocket": 0,
           "dstSocket": 4,
           "boneRestLength": 1.738897,
-          "boneMuscle": true
+          "boneMuscle": true,
+          "growthShare": 32
         },
         "component": {
           "believeWeightGene": -0.398269,
@@ -202,7 +206,8 @@
           "srcSocket": 7,
           "dstSocket": 2,
           "boneRestLength": 1.229612,
-          "boneMuscle": true
+          "boneMuscle": true,
+          "growthShare": 32
         },
         "component": {
           "believeWeightGene": 0.108983,
@@ -225,7 +230,8 @@
           "srcSocket": 1,
           "dstSocket": 6,
           "boneRestLength": 1.230285,
-          "boneMuscle": true
+          "boneMuscle": true,
+          "growthShare": 32
         },
         "component": {
           "believeWeightGene": 0.012288,
@@ -248,7 +254,8 @@
           "srcSocket": 0,
           "dstSocket": 5,
           "boneRestLength": 1.237704,
-          "boneMuscle": true
+          "boneMuscle": true,
+          "growthShare": 32
         },
         "component": {
           "believeWeightGene": -0.007254,
@@ -271,7 +278,8 @@
           "srcSocket": 2,
           "dstSocket": 7,
           "boneRestLength": 1.229612,
-          "boneMuscle": true
+          "boneMuscle": true,
+          "growthShare": 32
         },
         "component": {
           "believeWeightGene": 0.180853,
@@ -294,7 +302,8 @@
           "srcSocket": 1,
           "dstSocket": 7,
           "boneRestLength": 1.774149,
-          "boneMuscle": true
+          "boneMuscle": true,
+          "growthShare": 32
         },
         "component": {
           "believeWeightGene": 0.081000,
@@ -317,7 +326,8 @@
           "srcSocket": 0,
           "dstSocket": 3,
           "boneRestLength": 1.271100,
-          "boneMuscle": true
+          "boneMuscle": true,
+          "growthShare": 32
         },
         "component": {
           "believeWeightGene": -0.012073,
@@ -340,7 +350,8 @@
           "srcSocket": 6,
           "dstSocket": 1,
           "boneRestLength": 1.230285,
-          "boneMuscle": true
+          "boneMuscle": true,
+          "growthShare": 32
         },
         "component": {
           "believeWeightGene": 0.085065,
@@ -363,7 +374,8 @@
           "srcSocket": 7,
           "dstSocket": 1,
           "boneRestLength": 1.774149,
-          "boneMuscle": true
+          "boneMuscle": true,
+          "growthShare": 32
         },
         "component": {
           "believeWeightGene": -0.078711,
@@ -495,7 +507,8 @@
           "srcSocket": null,
           "dstSocket": null,
           "boneRestLength": 1.260000,
-          "boneMuscle": false
+          "boneMuscle": false,
+          "growthShare": 32
         },
         "component": {
           "believeWeightGene": 0.000000,
@@ -543,7 +556,8 @@
           "srcSocket": 4,
           "dstSocket": null,
           "boneRestLength": 1.260000,
-          "boneMuscle": false
+          "boneMuscle": false,
+          "growthShare": 32
         },
         "component": {
           "believeWeightGene": 0.000000,

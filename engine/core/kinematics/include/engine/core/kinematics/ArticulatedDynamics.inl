@@ -169,6 +169,9 @@ bool stepOverdamped(const KinematicSkeleton& skeleton, ArticulatedBodyState& sta
     boneParams.hasPinnedNode = true;
     collisionParams.pinnedNodeId = skeleton.rootNodeId();
     collisionParams.hasPinnedNode = true;
+    // A bridge's correction splits by each side's drag (D215 amended): the step's own weights.
+    const std::vector<float> resistance(w.begin(), w.end());
+    boneParams.nodeResistance = resistance;
     solveBonesWithCollision(skeleton, nodes, nodeIndex, boneParams, collisionParams,
                             state.collisionScratch, solveBones);
   }
@@ -560,6 +563,10 @@ bool stepArticulatedBody(const KinematicSkeleton& skeleton, ArticulatedBodyState
       boneParams.hasPinnedNode = true;
       collisionParams.pinnedNodeId = skeleton.rootNodeId();
       collisionParams.hasPinnedNode = true;
+    }
+    // A bridge's correction splits by each side's drag (D215 amended), as the step counts it.
+    if (params.nodeDragFactors.size() == nodes.size()) {
+      boneParams.nodeResistance = params.nodeDragFactors;
     }
     solveBonesWithCollision(skeleton, nodes, nodeIndex, boneParams, collisionParams,
                             state.collisionScratch, solveBones);

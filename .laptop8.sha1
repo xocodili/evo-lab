@@ -1,0 +1,6 @@
+2fea2e8576ea3e1937fba79beda501130f40b2b6  src/harness/LifeObjectives.cpp
+898c7d1d07b6fc71858d4a17709cfd7a1ff58899  src/harness/LifeObjectives.hpp
+e64d840d90aaceeeeca55675cf27c4db8f274bb7  src/sim/BuildProgram.hpp
+4dd0311aa5df605a85550fbb2f02b215b00d10c2  src/sim/BuildProgram.cpp
+1f994549ff488b18493bb224e694d29852fbd085  tests/unit/test_build_program.cpp
+cf85d245c20eccd5f99c7bbe45af8c883ed28e1f  tests/unit/test_stage3.cpp

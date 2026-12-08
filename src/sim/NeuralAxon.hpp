@@ -62,6 +62,31 @@ struct NeuralAxon {
   // fields are genes (AxonGenes), copied with the axon's other genes.
   // Rest length in world units. Negative = not seated yet (Organism::addNeuralAxon seats it).
   float boneRestLength = -1.0f;
+  // Grow until touch (D205, 2026-12-06): a bond grown by ray cast (WIRE; growAxon's target or
+  // another cell) keeps as its rest length the distance it spans, and its bone gene, the reach it
+  // grew with, here, so the body still reads back as its plan (extractGenome reads this when set).
+  // Negative: the rest length is the gene (every other axon).
+  // Axons grow over ticks (D206, 2026-12-06; D207): an axon still being built (`growing`: a
+  // growth cone from a WIRE, a GROW's joining bone born at the touching distance) lengthens
+  // towards its reach as its sending cell pays (AxonGrowth.hpp, stem::push).
+  float boneReach = -1.0f;
+  // D207 (2026-12-07): still being built. Set when a GROW lays its joining bone or a WIRE starts a
+  // cone in a world build (not as if born); cleared when the axon is complete: bonded, at (or
+  // past) its reach and paid for the length it is (its structure at the build price of its rest
+  // length). While set its sender's push pays its growth share (AxonGrowth.hpp, stem::push).
+  // Gen-0 and file spawns, and builds as if born, are complete (false). Not a gene.
+  bool growing = false;
+  // D220 (Paul 2026-12-08): this axon has been joined at both ends at some time (connected, then
+  // perhaps opened when its far cell died). An open axon that was never joined (a growing cone, a
+  // loose axon complete at its reach, one whose dock failed, an unended gene) is sealed: nothing
+  // leaks from its tip. Only one left open by its far cell's death bleeds (D101, D102). Set by the
+  // push for every joined axon and when a cell's death opens a joined axon
+  // (transitionAxonsOnNeuronDeath, stem::disposeDeadCells); kept when the axon moves with its cell
+  // (a birth, a split). Not a gene: a body built from a genome starts with it false.
+  bool everJoined = false;
+  // Growth share (D207, a gene: AxonGenes::growthShare): the level (0..63, share = level / 63) of
+  // its sender's push that builds it while it grows.
+  std::uint8_t growthShare = kGrowthShareSeed;
   // Direction src -> dst at the source cell, in the source cell's local frame (D98,
   // LocalFrames.hpp): a turn from its socket 0, counted in its hand. As a turn from the body's
   // link frame it is axonBoneLinkTurn (AxonBones.hpp), the one conversion.
@@ -107,6 +132,9 @@ struct NeuralAxon {
   // Telemetry: of those, the bytes that arrived at the far end after the hop loss (D86) in the
   // last push (life-test recording, tests/TEST_PLAN.md: bytes in per socket).
   std::uint32_t lastDeliveredBytes = 0;
+  // Telemetry (D206, D207): of lastCarriedBytes, the bytes that paid this axon's growth in the last
+  // push (booked as its structure); the rest flowed on.
+  std::uint32_t lastGrowthBytes = 0;
   // The bandwidth (axonFeedBandwidth) this axon had in the last push, before feed-weight learning
   // moved it. With lastCarriedBytes it is the fibre's drive (sim/Contraction.hpp, D77). Not a gene.
   std::uint32_t lastBandwidthBytes = 0;

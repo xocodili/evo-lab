@@ -142,6 +142,8 @@ struct ProgramBuild {
     body.rootNodeId = 1;
     b::Program program(g.program.begin() + 3, g.program.end());
     machine = std::make_unique<b::BuildMachine>(body, library, program, 1u, rootRecipe, 0);
+    // D206: this body never ticks, so it is built with growth complete (as before D206).
+    machine->setGrowthComplete(true);
     const b::Program& p = machine->program();
     while (steps < maxSteps && !machine->halted() && machine->head().pc >= 0 &&
            machine->head().pc < static_cast<int>(p.size()) &&

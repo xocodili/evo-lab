@@ -170,6 +170,9 @@ inline void hashAxon(StateHasher& h, const NeuralAxon& a) {
   for (std::uint8_t w : a.layout) {  // D202: the layout gene
     h.value(w);
   }
+  h.value(a.growthShare);  // D207: the growth share gene
+  h.value(a.growing);      // D207: still being built
+  h.f(a.boneReach);        // D205, D206: its reach
   h.value(a.upkeepDebtBytes);
   h.f(a.upkeepGraceGene);
 }

@@ -182,6 +182,18 @@ std::vector<std::pair<std::string, std::string>> searchSettings(const Genome& se
       {"p_mut", exactText(o.nsga.mutationProbability)},
       {"genes", std::to_string(space.genes.size()) + " " + hashText(genes)},
       {"seed_genome", hashText(genomeToJson(seed))},
+      // D214: the seed pool, in order (its paths as given and each genome's hash); "none" without
+      // one (a state written before D214 had none, readPopulation).
+      {"seed_pool", [&] {
+         if (o.seedPool.empty()) {
+           return std::string("none");
+         }
+         std::string pool = std::to_string(o.seedPool.size());
+         for (const SeedPoolGenome& p : o.seedPool) {
+           pool += " " + p.path + " " + hashText(genomeToJson(p.genome));
+         }
+         return pool;
+       }()},
   };
   if (o.stage1.stage == 2) {
     // D158: the behaviour test and its parameters (FoodPatch.hpp, Stage2.hpp).
@@ -539,6 +551,9 @@ bool readPopulation(const std::string& dir, const Layout& layout,
       if (it == recorded.end() && key == "stage" && value == "1") {
         continue;  // D158: a state written before stages were recorded is a stage-1 search
       }
+      if (it == recorded.end() && key == "seed_pool" && value == "none") {
+        continue;  // D214: a state written before seed pools had none
+      }
       if (it == recorded.end()) {
         mismatches += "\n  " + key + ": not recorded (flags: " + value + ")";
       } else if (it->second != value) {
@@ -855,17 +870,50 @@ bool runSeedSearch(const Genome& seed, const SearchSpace& space, const SearchOpt
         }
       }
     }
+    // D214: the seed, then the pool, then the variations: the population must hold them.
+    if (!o.seedPool.empty() && n < 1 + o.seedPool.size()) {
+      return fail("the population (" + std::to_string(n) + ") cannot hold the seed and the " +
+                  std::to_string(o.seedPool.size()) + " seed-pool genomes");
+    }
     nsga2::Rng rng(nsga2::generationSeed(o.seed, 0));
     std::vector<nsga2::Individual> first =
         nsga2::firstPopulation(seedGenes, bounds, o.nsga, n, nextId, rng);
     // Every individual but the seed itself (the first) takes its genes onto the seed
-    // (varyIndividual; D202 step 5: no bit-flip operator any more).
+    // (varyIndividual; D202 step 5: no bit-flip operator any more). D214: individuals 1..k are the
+    // seed pool's members instead (their ids kept; the variations after them are those a search
+    // with no pool makes).
     std::vector<Row> rows;
     for (std::size_t i = 0; i < first.size(); ++i) {
       Row r;
       r.x = std::move(first[i]);
       r.genome = seed;
-      if (i > 0) {
+      if (i > 0 && i <= o.seedPool.size()) {
+        const SeedPoolGenome& member = o.seedPool[i - 1];
+        TransplantReport report;
+        std::string e;
+        if (!transplantGenes(seed, space, member.genome, r.genome, &report, &e)) {
+          return fail("seed pool " + member.path + ": " + e);
+        }
+        std::string why;
+        if (!sameArchitecture(seedArchitecture, r.genome, &why)) {
+          return fail("seed pool " + member.path +
+                      ": the transplant changed the seed's architecture (refused): " + why);
+        }
+        r.x.genes = readGenes(r.genome, space);
+        if (log != nullptr) {
+          *log << "seed pool: individual " << r.x.id << " = " << member.path << ": "
+               << report.taken << " genes taken, " << report.clamped << " clamped to the list's "
+               << "range, " << report.kept << " kept from the seed"
+               << (report.programMatches
+                       ? std::string(" (its program has the seed's structure)")
+                       : " (" + std::to_string(report.keptProgram) +
+                             " of them program values: its program's structure differs)")
+               << (report.repaired > 0
+                       ? "; " + std::to_string(report.repaired) + " changed by the layout repair"
+                       : std::string())
+               << '\n';
+        }
+      } else if (i > 0) {
         std::string e;
         if (!varyIndividual(seed, space, r.x.genes, seedArchitecture, r.genome, &e)) {
           return fail(e);

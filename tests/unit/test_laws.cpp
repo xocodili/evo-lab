@@ -557,9 +557,11 @@ void walk(Census& c, const std::string& p, const evolab::LocusGenes& a,
 void walk(Census& c, const std::string& p, const evolab::AxonGenes& a, const evolab::AxonGenes& b,
           bool bone) {
   const auto& [aSrc, aDst, aBelieve, aBelieveRate, aRuleA, aRuleB, aRuleC, aRuleD, aFeed,
-               aFeedRate, aGrace, aBoneLength, aBoneMuscle, aSrcSocket, aDstSocket, aLayout] = a;
+               aFeedRate, aGrace, aBoneLength, aBoneMuscle, aSrcSocket, aDstSocket, aLayout,
+               aGrowthShare] = a;
   const auto& [bSrc, bDst, bBelieve, bBelieveRate, bRuleA, bRuleB, bRuleC, bRuleD, bFeed,
-               bFeedRate, bGrace, bBoneLength, bBoneMuscle, bSrcSocket, bDstSocket, bLayout] = b;
+               bFeedRate, bGrace, bBoneLength, bBoneMuscle, bSrcSocket, bDstSocket, bLayout,
+               bGrowthShare] = b;
   c.exact(p + ".srcLocusId", aSrc == bSrc);
   c.exact(p + ".dstLocusId", aDst == bDst);
   c.field(p + ".believeWeightGene", Rule::Signed, aBelieve, bBelieve, -1.0f, 1.0f);
@@ -581,6 +583,8 @@ void walk(Census& c, const std::string& p, const evolab::AxonGenes& a, const evo
   for (std::size_t s = 0; s < evolab::kSignalBits; ++s) {
     c.field(p + ".layout", Rule::Drive, aLayout[s], bLayout[s]);
   }
+  // D207: the growth share, a level copied like a valve (one level on a rare event).
+  c.field(p + ".growthShare", Rule::Drive, aGrowthShare, bGrowthShare);
 }
 
 void walk(Census& c, const evolab::OrganismGenes& a, const evolab::OrganismGenes& b) {
@@ -936,7 +940,7 @@ struct Scrambler {
   }
   void axon(evolab::AxonGenes& a) {
     auto& [src, dst, believe, believeRate, ruleA, ruleB, ruleC, ruleD, feed, feedRate, grace,
-           boneLength, boneMuscle, srcSocket, dstSocket, layout] = a;
+           boneLength, boneMuscle, srcSocket, dstSocket, layout, growthShare] = a;
     src = id();
     dst = id();  // 0: an unended axon gene (D102)
     believe = f();
@@ -955,6 +959,7 @@ struct Scrambler {
     for (std::uint8_t& w : layout) {
       w = static_cast<std::uint8_t>(below(6));  // D202: widths 0..5, total at most 30 (valid)
     }
+    growthShare = static_cast<std::uint8_t>(below(evolab::kSignalLevelMax + 1u));  // D207
   }
   evolab::Genome genome() {
     evolab::Genome g;

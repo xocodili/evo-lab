@@ -45,15 +45,21 @@
 // one paying cell's store (the placenta on the bud path):
 //   GROW  what a placenta's build step pays for that cell today (tryBuildStep): the flat step cost
 //         (kParthenogenesisStepBasalCost, D143) and its specialties (D125, D126, D128:
-//         capacity::specialtyBuildCost on the register its plan wires) held by the cell; its
-//         joining axon's length price and its bone's (stem::lengthBuildCost, D143: the build
-//         step's bone carrier) held by the axon; the new cell's starting store (its recipe's D33
+//         capacity::specialtyBuildCost on the register its plan wires) held by the cell; NOT its
+//         joining axon (D206, axons grow over ticks: the new cell is placed touching the cursor
+//         cell, its joining bone that short and growing to the planned length, paid as it grows by
+//         its sender out of its push, AxonGrowth.hpp; built with growth complete, as if born, the
+//         cell sits at the planned length and the axon's length price and its bone's,
+//         stem::lengthBuildCost, the build step's bone carrier, are held by the axon, as before
+//         D206); the new cell's starting store (its recipe's D33
 //         gene) moved into it as today's birth transfer moves it (one hop: the joining wire's
 //         length when the payer is the cell it grows from, the nominal bone otherwise, as
 //         tryBuildStep; the hop loss is entropy); the tank that holds what arrived (D157) held by
 //         the cell. Nothing is born empty (D176).
-//   WIRE  the axon's length price on the length it is placed with (D143; a bond its seated bone, a
-//         loose axon the length it grew), held by the axon (the axon is its bone, D56).
+//   WIRE  nothing beyond the instruction price (D206): it starts a growth cone, a loose axon of
+//         length 0, whose growth its cell pays in the push (AxonGrowth.hpp). Built with growth
+//         complete (as if born): the axon's length price on the length it is placed with (D143; a
+//         bond its reach, a loose axon the length it grew), held by the axon (its bone, D56).
 //   SET, ADD  the price of change (D69, D116): the entropy rate per bit the gene's value flips
 //         (popcount(old XOR new), plain binary) on the integer genes (type, drive, threshold,
 //         ceiling: D194);
@@ -66,7 +72,18 @@
 // (every fraction rounded up, the whole starting store and its whole tank) is in the payer's
 // store, so whether it runs never depends on a draw; one it cannot afford WAITS: not executed,
 // nothing paid, the head stays on it and retries next step (the tissue's rent runs elsewhere,
-// D146). No instruction creates or destroys energon (D175): every unit that leaves the payer is
+// D146). A GROW whose cell has no room (newCellClear) waits the same way (D208, a room wait,
+// counted apart; in a build with growth complete, as if born, it fizzles, D186). A WIRE holds
+// the head until the axon it started is fully grown (D213, Paul 2026-12-08): after it executes
+// (its cone laid, the instruction price paid) the head stays on it, and each later step re-checks
+// the axon: until it is bonded to a live cell (its source alive too), at its reach and fully paid
+// (NeuralAxon::growing cleared), the step WAITS (a growth wait, counted apart: nothing paid); the
+// first step that finds it complete moves the head on and executes the next instruction. An axon
+// that can never complete (pruned, broken, a cell dead, its reach run out loose) keeps the head
+// waiting: entropy halts it (D173), as a GROW with no room. No timeout. Every WIRE; a GROW's
+// joining axon holds nothing. A build with growth complete (as if born, endowed) lays every axon
+// complete, so no WIRE holds there. No instruction
+// creates or destroys energon (D175): every unit that leaves the payer is
 // structure, store in the new cell or entropy, booked in the existing ledgers.
 // With no payer (CostMode::Free, the default) nothing is paid or booked. The gen-0 path (as if
 // born, D117; BuildMachine::endowAsIfBorn) books what a build holds as structure (the start cell,
@@ -120,7 +137,8 @@ struct CellRecipe {
 };
 
 // An axon recipe: today's axon genes (ends unset). Its bone rest length is its reach (D99): how
-// far WIRE grows it and HAS looks. GROW lays it at the cursor's planned length instead.
+// far a WIRE's cone grows and HAS looks; a cone that bonds takes the distance it spans (D205) and
+// grows on to its reach (D206). GROW's joining axon reaches the cursor's planned length instead.
 struct AxonRecipe {
   std::string name;
   AxonGenes genes;
@@ -261,7 +279,9 @@ struct BuildTotals {
   std::uint64_t structure = 0;
   std::uint64_t moved = 0;
   std::uint64_t endowed = 0;
-  int waits = 0;
+  int waits = 0;      // the payer could not pay (nothing paid, the head stayed)
+  int roomWaits = 0;  // D208: a GROW had no room for its cell (nothing paid, the head stayed)
+  int growthWaits = 0;  // D213: a WIRE's axon not yet fully grown (nothing paid, the head stayed)
 };
 
 class BuildMachine {
@@ -345,6 +365,25 @@ class BuildMachine {
   // Returns the steps taken.
   int runAsIfBorn(std::uint64_t maxSteps);
 
+  // The last step was a GROW with no room for its cell (newCellClear): it waited (D208), or it
+  // fizzled in a build with growth complete (D186).
+  bool lastGrowNoRoom() const { return lastGrowNoRoom_; }
+  // D213: the last step was a growth wait (the head held on a WIRE whose axon is not yet fully
+  // grown), and the axon holding it now (0: none).
+  bool lastGrowthWait() const { return lastGrowthWait_; }
+  std::uint32_t wireHoldAxon() const { return wireHold_; }
+  // D213: the axon `axonId` is fully grown: in the body, bonded (not loose) between two live
+  // cells, at (or past) its reach, and no longer growing (paid for the length it is).
+  bool wireAxonComplete(std::uint32_t axonId) const;
+  // D206: builds as if born (setAsIfBorn) or endowed as if born (D117) are built with growth
+  // complete (every new cell at its planned length, its joining axon at it and paid by GROW; every
+  // WIRE grown by the ray cast at once to its reach and paid by WIRE, as before D206); every other
+  // run places each new cell touching its parent and each WIRE as a growth cone, grown in the push.
+  bool growthComplete() const;
+  // Tests only (a head stepped on a body that never ticks has no time to grow): build with growth
+  // complete, as a build as if born does, without its other as-if-born readings.
+  void setGrowthComplete(bool on) { growthCompleteForced_ = on; }
+
   const BuildHead& head() const { return head_; }
   BuildHead& head() { return head_; }
   const Program& program() const { return program_; }
@@ -354,6 +393,13 @@ class BuildMachine {
   const BudReleaseResult& release() const { return release_; }
   int executed() const { return executed_; }
   int fizzled() const { return fizzled_; }
+  // For reports (D211, MachineState::lastPc, lastTestRead): the last executed instruction's index
+  // (-1: none) and, if it was a test, its own reading with its NOT applied, before IF / AND / OR.
+  int lastPc() const { return lastPc_; }
+  bool lastTestRead() const { return lastTestRead_; }
+  // And what it built: a GROW's cell and joining axon, a WIRE's axon (0: none; MachineState).
+  std::uint32_t lastCell() const { return lastCell_; }
+  std::uint32_t lastAxon() const { return lastAxon_; }
   // The design line of the instruction the head will execute next (0 if none).
   int nextLine() const;
   // A cell's planned bone lengths as built (its phenotype: setters change these, never the plan).
@@ -412,8 +458,16 @@ class BuildMachine {
   BudReleaseResult release_;
   bool halted_ = false;
   bool birth_ = false;
+  bool lastGrowNoRoom_ = false;
+  bool lastGrowthWait_ = false;
+  std::uint32_t wireHold_ = 0;  // D213: the axon holding the head on its WIRE (0: none)
+  bool growthCompleteForced_ = false;
   int executed_ = 0;
   int fizzled_ = 0;
+  int lastPc_ = -1;
+  bool lastTestRead_ = false;
+  std::uint32_t lastCell_ = 0;
+  std::uint32_t lastAxon_ = 0;
 };
 
 // --- The world's paths (D177, Paul 2026-12-04: the program replaces the old builder) ---------
@@ -421,8 +475,15 @@ class BuildMachine {
 // What one tick of a bud's head did.
 struct BudStep {
   StepOutcome outcome = StepOutcome::Halted;
-  Op op = Op::Label;  // the instruction executed or waited on
+  Op op = Op::Label;  // the instruction executed or waited on (D213: on the step that ends a
+                      // WIRE's hold, the instruction after it, which that step executes)
   bool fizzled = false;
+  // A GROW that found no room for its cell: it waited (D208; outcome Waited, a room wait), or, in
+  // a build with growth complete, it fizzled (D186).
+  bool noRoom = false;
+  // D213: the head waited on a WIRE whose axon is not yet fully grown (outcome Waited, a growth
+  // wait).
+  bool growthWait = false;
   bool birth = false;        // BIRTH executed: the bud is gone (born, a colony, or died unviable)
   BudReleaseResult release;  // what BIRTH's release did
 };
@@ -439,12 +500,21 @@ struct BudStep {
 // budIndex is set here); with none it only stops the head. A halted head (off the program's end,
 // or BIRTH without a release) does nothing: its placenta keeps paying its rent until it runs dry
 // and is resorbed (D146): entropy is the halting condition.
+// `growthComplete` (tests only: a bud stepped without ticks): BuildMachine::setGrowthComplete.
 BudStep stepBud(Organism& organism, std::size_t budIndex, float entropyRate, const Rng& costRng,
-                const Gestation* gestation = nullptr);
+                const Gestation* gestation = nullptr, bool growthComplete = false);
 // True when the bud's head stands at its launch (BuildMachine::atLaunch: the program's building is
 // done and it waits at the launch loop, or BIRTH is next, or the head has halted). For tests and
 // reports.
 bool budAtLaunch(const Organism& organism, std::size_t budIndex);
+// D212 (Paul 2026-12-07): the cells a bud's head may stand on, its own bud: the bud's placenta
+// (BudState::placentaNodeId) and every cell this bud's program built (a non-zero entry of
+// BudState::builtNodeIds, recorded by its GROWs). Decided by id, alive or not: a cell of the
+// parent, of another bud or of another body is never the bud's. A head bound to a bud
+// (BuildMachine::bindGestation) has every cursor move (TO, BACK) that would land on another cell
+// fizzle, the cursor staying where it was; a head on a body with no bud (tests, a hand-built
+// body) is not confined. Where an axon's ray may bond is not touched (D189).
+bool budOwnsCell(const BudState& bud, std::uint32_t cellId);
 // What the bud's next instruction needs in its placenta's store (BuildMachine::nextCeiling); 0
 // when its head has halted or it has no program. For reports (LifeObjectives).
 std::uint64_t budNextNeed(const Organism& organism, std::size_t budIndex, float entropyRate);

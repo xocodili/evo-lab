@@ -28,7 +28,7 @@
 //   front.csv       its first front (rank 0);
 //   front/ind-<id>.json  each front genome (GenomeIO);
 //   state.txt       the generation, the next individual id and the search's settings (for
-//                   --resume).
+//                   --resume), the seed pool among them (D214).
 
 #include "harness/GeneCatalog.hpp"
 #include "harness/Nsga2.hpp"
@@ -43,6 +43,12 @@
 
 namespace evolab::harness {
 
+// D214 (2026-12-08): a seed-pool genome (--seed-pool): its path as given and the genome loaded.
+struct SeedPoolGenome {
+  std::string path;
+  Genome genome;
+};
+
 struct SearchOptions {
   int population = 32;
   int generations = 10;  // offspring generations after the first population (gen 0)
@@ -50,6 +56,11 @@ struct SearchOptions {
   std::uint64_t seed = 1;  // the search's own random stream
   std::string outDir = "search-out";
   std::string resumeDir;   // a gen-<gggg> directory to continue from (empty: start fresh)
+  // D214: the seed pool. A fresh search's first population is the seed, then one member per pool
+  // genome (transplantGenes: the seed's architecture carrying the pool genome's values of the
+  // searched genes), then the usual variations of the seed. Recorded in state.txt (seed_pool:
+  // each path and its genome's hash), so a resume must give the same pool.
+  std::vector<SeedPoolGenome> seedPool;
   Stage1Params stage1{};
   nsga2::Params nsga{};
   std::ostream* log = nullptr;

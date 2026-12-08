@@ -483,7 +483,9 @@ TEST_CASE("tank 5: gen-0 and a newborn arrive with the tank that holds their sto
   const std::uint64_t builtBefore =
       mother.findNode(mother.buds.front().placentaNodeId)->ledgerBuiltOut;
   const std::size_t axonsBefore = mother.neuralAxons.size();
-  REQUIRE(evolab::testsupport::growNextBudCell(mother, 0, evolab::kEntropyRate, rng));
+  // D206: the world's rule (its joining axon is not paid by the GROW; budNextNeed prices it so).
+  REQUIRE(evolab::testsupport::growNextBudCell(mother, 0, evolab::kEntropyRate, rng, nullptr,
+                                               10000, false));
   const evolab::SkeletonNode& cell = mother.nodes.back();
   // It launches with only the tank that holds what arrived (Paul 2026-11-30: nothing is built for
   // the empty part): its starting store less the feed's hop loss, never more than the gene.

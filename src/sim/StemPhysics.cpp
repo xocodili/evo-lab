@@ -11,6 +11,7 @@
 #include "sim/OrganismParthenogenesis.hpp"
 #include "sim/StemPhysicsConstants.hpp"
 #include "sim/AxonBones.hpp"
+#include "sim/AxonGrowth.hpp"
 #include "sim/GrowthPlacement.hpp"
 #include "sim/BarrenWorld.hpp"
 #include "sim/CollisionRules.hpp"
@@ -54,6 +55,20 @@ float lengthBuildCost(float length) {
 float axonBuildCost(const NeuralAxon& axon, float length) {
   // D202 (bore): the length price times capacity / kSignalBits (exactly 1 at the seed layout).
   return lengthBuildCost(length) * axonBoreShare(axon.layout);
+}
+
+float axonLengthAtPrice(const NeuralAxon& axon, double units) {
+  // axonBuildCost(L) = step cost x bore x (2 r L + pi r^2) / (pi R^2), solved for L.
+  const double r = kBoneColliderRadius;
+  const double cellRadius = cellColliderRadius(kWorldCellSize);
+  const double pi = std::numbers::pi;
+  const double perShare = static_cast<double>(kParthenogenesisStepBasalCost) *
+                          static_cast<double>(axonBoreShare(axon.layout));
+  if (!(perShare > 0.0)) {
+    return 0.0f;
+  }
+  const double share = units / perShare;
+  return static_cast<float>((share * pi * cellRadius * cellRadius - pi * r * r) / (2.0 * r));
 }
 
 float axonRentPerTick(const NeuralAxon& axon, float entropyRate) {
@@ -1218,10 +1233,28 @@ void push(Organism& organism, std::uint64_t simTick, float entropyRate, Rng& rng
     // flagellum's cell and socket), so no draw depends on where the flow sits in a list (D11).
     std::uint64_t key = 0;
     FlowKind kind = FlowKind::Axon;
+    // D206, D207: of the push into a growing axon, what its growth share pays for its growth
+    // (want, then whole bytes), and whether that covers this tick's whole due (its plan's limit).
+    double growWant = 0.0;
+    std::uint32_t grow = 0;
+    bool completes = false;
   };
   std::vector<Flow> flows;
   const std::size_t axonCount = organism.neuralAxons.size();
+  // D206, D207 (axons grow over ticks): what each growing axon owes and may grow this tick,
+  // judged on the body as it lies at the start of the push (planAxonGrowth).
+  std::vector<AxonGrowthPlan> growth(axonCount);
+  bool anyGrowing = false;
+  for (std::size_t k = 0; k < axonCount; ++k) {
+    if (axonGrowing(organism.neuralAxons[k])) {
+      growth[k] = planAxonGrowth(organism, organism.neuralAxons[k], kWorldCellSize);
+      anyGrowing = anyGrowing || growth[k].growing;
+    }
+  }
   std::vector<int> bandwidthOf(axonCount, 1);
+  // D218 (Paul 2026-12-08): which axons are joined at both ends for this push (axonConnected);
+  // only those learn their feed weight (step 8).
+  std::vector<bool> joined(axonCount, false);
   // Which sockets of each cell hold an outbound axon (capped or open), in the cell's own count
   // (D92, D98): a vent or a flagellum acts only with none there (an axon in a socket carries the
   // drive whatever the type, D71).
@@ -1233,6 +1266,7 @@ void push(Organism& organism, std::uint64_t simTick, float entropyRate, Rng& rng
     NeuralAxon& axon = organism.neuralAxons[k];
     axon.lastCarriedBytes = 0;
     axon.lastDeliveredBytes = 0;
+    axon.lastGrowthBytes = 0;
     axon.lastDrive = 0.0f;
     bandwidthOf[k] = axonFeedBandwidth(axon);
     axon.lastBandwidthBytes = static_cast<std::uint32_t>(bandwidthOf[k]);
@@ -1243,6 +1277,8 @@ void push(Organism& organism, std::uint64_t simTick, float entropyRate, Rng& rng
     SkeletonNode* src = nullptr;
     SkeletonNode* dst = nullptr;
     if (axonConnected(organism, axon, src, dst)) {
+      joined[k] = true;
+      axon.everJoined = true;  // D220
       if (axon.srcSocket >= routing[indexOf(src)].size()) {
         continue;
       }
@@ -1264,6 +1300,12 @@ void push(Organism& organism, std::uint64_t simTick, float entropyRate, Rng& rng
     }
     const float drive = routing[indexOf(src)][axon.srcSocket];
     axon.lastDrive = drive;
+    // D220 (Paul 2026-12-08): an open axon that was never joined is sealed. With nothing to build
+    // (complete at its reach, or not growing) it takes no flow at all: its push stays with the
+    // sender. A growing one keeps its flow so its growth share can build it (D219, below).
+    if (!axon.everJoined && !(growth[k].growing && !growth[k].complete)) {
+      continue;
+    }
     if (drive > 0.0f) {
       flows.push_back({src, nullptr, k, axon.srcSocket, bandwidthOf[k],
                        static_cast<double>(drive) * static_cast<double>(bandwidthOf[k]), 0,
@@ -1368,6 +1410,32 @@ void push(Organism& organism, std::uint64_t simTick, float entropyRate, Rng& rng
           const double held = static_cast<double>(f.from->store.size());
           return held - reserve;
         });
+  // D207 (a heritable growth share): of a growing axon's push, its share (level / 63) builds it,
+  // up to what it owes and this tick's lengthening cost; the rest flows on, limited only by the
+  // receiver's room; the part of the share its growth does not need stays with the sender (it is
+  // neither built nor sent). A complete axon takes no share.
+  // D219 (Paul 2026-12-08, a loose cone is a sealed end): a growing axon not yet connected (its
+  // flow is the open end's, Bleed) sends nothing on: the part of its push the share does not take
+  // stays with the sender, as the share's unused part does. Only its growth leaves the sender.
+  // (The push is judged against the sender's store, step 3 above, before the share is applied, as
+  // for every growing axon; no byte of it is taken until step 5, which takes only what is built
+  // and what flows.)
+  // D220 (Paul 2026-12-08): sealed means never joined (NeuralAxon::everJoined), growing or not; a
+  // complete never-joined axon has no flow (above). An axon left open by its far cell's death
+  // bleeds (D101, D102) even while it grows again: its share builds it and the rest bleeds.
+  const auto growingFlow = [&](const Flow& f) {
+    return (f.kind == FlowKind::Axon || f.kind == FlowKind::Bleed) && f.axon < axonCount &&
+           growth[f.axon].growing && !growth[f.axon].complete;
+  };
+  for (Flow& f : flows) {
+    if (growingFlow(f)) {
+      const double offered = axonGrowthShare(organism.neuralAxons[f.axon]) * f.want;
+      f.growWant = std::min(offered, growth[f.axon].due);
+      f.want = f.kind == FlowKind::Bleed && !organism.neuralAxons[f.axon].everJoined
+                   ? 0.0
+                   : f.want - offered;
+    }
+  }
   scale([](const Flow& a, const Flow& b) {
           return a.kind == b.kind && a.to == b.to &&
                  (a.to != nullptr || (a.from == b.from && a.socket == b.socket && a.key == b.key));
@@ -1395,10 +1463,21 @@ void push(Organism& organism, std::uint64_t simTick, float entropyRate, Rng& rng
   }
   for (std::size_t i = 0; i < flows.size(); ++i) {
     Flow& f = flows[i];
+    if (growingFlow(f)) {
+      // D206, D207: the growth in whole bytes, first. Enough to cover this tick's whole due: the
+      // due, stochastically rounded (exact mean); else every byte the share offers it.
+      const double due = growth[f.axon].due;
+      f.completes = f.growWant >= due;
+      const double owed = f.completes ? due : f.growWant;
+      const double wholeGrow = std::floor(owed);
+      f.grow = static_cast<std::uint32_t>(wholeGrow) +
+               flowRng[i].roundStochastic(static_cast<float>(owed - wholeGrow));
+      f.grow = std::min<std::uint32_t>(f.grow, static_cast<std::uint32_t>(f.bandwidth));
+    }
     const double whole = std::floor(f.want);
     f.carried = static_cast<std::uint32_t>(whole) +
                 flowRng[i].roundStochastic(static_cast<float>(f.want - whole));
-    f.carried = std::min<std::uint32_t>(f.carried, static_cast<std::uint32_t>(f.bandwidth));
+    f.carried = std::min<std::uint32_t>(f.carried, static_cast<std::uint32_t>(f.bandwidth) - f.grow);
   }
   std::vector<std::size_t> byKey(flows.size());
   for (std::size_t i = 0; i < flows.size(); ++i) {
@@ -1439,8 +1518,40 @@ void push(Organism& organism, std::uint64_t simTick, float entropyRate, Rng& rng
       }
     }
   };
+  // D206, D207: growth has the first claim on the sender's store (taken back in key order, a byte per
+  // flow per round, if the rounding asked for more than the store holds); the flows share the rest.
+  std::vector<std::uint64_t> growFrom(nodeCount, 0);
+  if (anyGrowing) {
+    for (const Flow& f : flows) {
+      growFrom[indexOf(f.from)] += f.grow;
+    }
+    for (std::size_t n = 0; n < nodeCount; ++n) {
+      const std::uint64_t limit = organism.nodes[n].store.size();
+      while (growFrom[n] > limit) {
+        bool cut = false;
+        for (std::size_t g : byKey) {
+          if (growFrom[n] <= limit) {
+            break;
+          }
+          if (indexOf(flows[g].from) == n && flows[g].grow > 0) {
+            --flows[g].grow;
+            flows[g].completes = false;
+            --growFrom[n];
+            cut = true;
+          }
+        }
+        if (!cut) {
+          break;
+        }
+      }
+    }
+  }
   trim([](const Flow& a, const Flow& b) { return a.from == b.from; },
-       [](const Flow& f) { return static_cast<std::uint64_t>(f.from->store.size()); });
+       [&](const Flow& f) {
+         const std::uint64_t held = f.from->store.size();
+         const std::uint64_t grown = growFrom[indexOf(f.from)];
+         return held > grown ? held - grown : 0;
+       });
   trim([](const Flow& a, const Flow& b) { return a.to != nullptr && a.to == b.to; },
        [&](const Flow& f) -> std::uint64_t {
          if (f.to == nullptr) {
@@ -1478,6 +1589,18 @@ void push(Organism& organism, std::uint64_t simTick, float entropyRate, Rng& rng
   std::vector<std::vector<std::uint8_t>> payloads(flows.size());
   for (std::size_t f = 0; f < flows.size(); ++f) {
     Flow& flow = flows[f];
+    if (flow.grow > 0) {
+      // D206, D207: the growth is paid out of the push (its share), and held as the axon's
+      // structure (D55).
+      const std::uint32_t held = static_cast<std::uint32_t>(flow.from->store.size());
+      if (flow.grow > held) {
+        flow.grow = held;
+        flow.completes = false;
+      }
+      tryBuildFromCell(organism, *flow.from, flow.grow);
+      organism.neuralAxons[flow.axon].structuralMass += flow.grow;
+      organism.neuralAxons[flow.axon].lastGrowthBytes = flow.grow;
+    }
     const std::uint32_t carried =
         std::min<std::uint32_t>(flow.carried, static_cast<std::uint32_t>(flow.from->store.size()));
     flow.carried = carried;
@@ -1488,7 +1611,10 @@ void push(Organism& organism, std::uint64_t simTick, float entropyRate, Rng& rng
     }
     flow.from->ledgerAxonOut += carried;
     if (flow.axon < axonCount) {
-      organism.neuralAxons[flow.axon].lastCarriedBytes = carried;
+      // What the sender pushed into the socket and that left it: the growth it paid and what
+      // flowed on (D206; the fibre's drive and its feed weight's use read it, as before growth).
+      // The share's unused part stayed with the sender and is not counted.
+      organism.neuralAxons[flow.axon].lastCarriedBytes = carried + flow.grow;
     }
   }
   std::vector<std::size_t> emitting;  // vents, flagella and open axons, delivered below
@@ -1682,8 +1808,37 @@ void push(Organism& organism, std::uint64_t simTick, float entropyRate, Rng& rng
     }
   }
 
-  // 8. Feed-weight learning (D7): every axon's bandwidth follows what it carried.
+  // 7b. Growth (D206, D207): every growing axon lengthens to what its structure pays for, once
+  //     what it already is is paid (a loose tip that then touches a cell where a bond is allowed
+  //     connects, D205), in body order (a junction one axon takes this tick is taken for the
+  //     next); an axon at its reach and paid for is complete.
+  if (anyGrowing) {
+    std::vector<bool> completes(axonCount, false);
+    for (const Flow& f : flows) {
+      if (growingFlow(f) && f.completes) {
+        completes[f.axon] = true;
+      }
+    }
+    for (std::size_t k = 0; k < axonCount; ++k) {
+      if (growth[k].growing) {
+        NeuralAxon& axon = organism.neuralAxons[k];
+        applyAxonGrowth(organism, axon, growth[k], axon.lastGrowthBytes, completes[k],
+                        kWorldCellSize);
+      }
+    }
+    updateFreeBoneTips(organism);
+    organism.kinematicsSkeletonScratchValid_ = false;
+  }
+
+  // 8. Feed-weight learning (D7): every axon's bandwidth follows what it carried. D218 (Paul
+  //    2026-12-08): only an axon joined at both ends in this push learns ("how can something
+  //    without two ends learn anything? There's no feedback"). A loose axon (a growing cone, an
+  //    open axon) keeps its feed weight, neither learning nor relaxing to its gene; a cone starts
+  //    learning from the weight it had (its gene's, D206) with the first push after it connects.
   for (std::size_t k = 0; k < axonCount; ++k) {
+    if (!joined[k]) {
+      continue;
+    }
     NeuralAxon& axon = organism.neuralAxons[k];
     updateFeedWeight(axon, axon.lastCarriedBytes, bandwidthOf[k], organism.forgetTicks);
   }
@@ -2196,6 +2351,7 @@ DisposalReport disposeDeadCells(Organism& organism, EnergonField& field, float e
         // Opened at death by transitionAxonsOnNeuronDeath; this only guards a cell marked dead
         // directly (a test): it opens at the removed end.
         axon.uncappedNodeId = srcDead ? axon.srcNodeId : axon.dstNodeId;
+        axon.everJoined = true;  // D220: capped until now, so joined; its end is left open
       }
       if (srcDead) {
         silenceAxonFromDeadCell(axon);  // D66: idempotent after a death through killCells
@@ -2403,21 +2559,46 @@ void releaseEmissions(Organism& organism, const BarrenWorld& world, EnergonField
   }
 }
 
-// --- Shearing (D124, 2026-11-29) --------------------------------------------------------------
+// --- Shearing (D124, 2026-11-29; on the bundle, D204, 2026-12-06) -----------------------------
 
-float axonBoneStrain(const Organism& organism, const NeuralAxon& axon) {
-  const float rest = axon.boneRestLength;
+namespace {
+
+// The strain of one bundle (the pair edge `link` of the body's bone graph): the distance between
+// its two cells against the mean rest length of its seated bones (the edge's rest length, the same
+// mean that shapes the body, D56), tension only.
+float bundleStrain(const Organism& organism, const SkeletonLink& link) {
+  const float rest = link.restLength;
   if (!(rest > 0.0f)) {
-    return 0.0f;  // not seated: no bone yet
-  }
-  // A free stick has no cell at its tip: its length is its rest by construction (AxonBones.hpp).
-  const SkeletonNode* src = organism.findNode(axon.srcNodeId);
-  const SkeletonNode* dst = organism.findNode(axon.dstNodeId);
-  if (src == nullptr || dst == nullptr || src == dst) {
     return 0.0f;
   }
-  const float length = std::hypot(dst->worldX - src->worldX, dst->worldZ - src->worldZ);
+  const SkeletonNode* a = organism.findNode(link.parentNodeId);
+  const SkeletonNode* b = organism.findNode(link.childNodeId);
+  if (a == nullptr || b == nullptr || a == b) {
+    return 0.0f;
+  }
+  const float length = std::hypot(b->worldX - a->worldX, b->worldZ - a->worldZ);
   return std::max(0.0f, length - rest) / rest;
+}
+
+bool onLink(const NeuralAxon& axon, const SkeletonLink& link) {
+  return (axon.srcNodeId == link.parentNodeId && axon.dstNodeId == link.childNodeId) ||
+         (axon.srcNodeId == link.childNodeId && axon.dstNodeId == link.parentNodeId);
+}
+
+}  // namespace
+
+float axonBoneStrain(const Organism& organism, const NeuralAxon& axon) {
+  if (axon.boneRestLength < 0.0f) {
+    return 0.0f;  // not seated: no bone yet (not a fibre of its bundle's mean)
+  }
+  // A free stick has no cell at its tip, so it is on no pair: its length is its rest by
+  // construction (AxonBones.hpp).
+  for (const SkeletonLink& link : organism.bonePairs()) {
+    if (onLink(axon, link)) {
+      return bundleStrain(organism, link);
+    }
+  }
+  return 0.0f;
 }
 
 std::uint64_t releaseBrokenAxon(Organism& organism, NeuralAxon& axon, EnergonField& field,
@@ -2455,36 +2636,51 @@ ShearReport shearBones(Organism& organism, EnergonField& field, float entropyRat
   if (count == 0) {
     return report;
   }
-  // Every strain from the same pose, then each axon's own draw (no draw depends on list order).
+  // Every strain from the same pose, then one draw per bundle on the bundle's own stream, keyed by
+  // its pair of cells (no draw depends on list order, D105). A break takes one fibre of the bundle
+  // (its seated axons, by id), chosen uniformly on the same stream.
   std::vector<bool> broken(count, false);
-  std::vector<Rng> streams;
-  streams.reserve(count);
-  bool any = false;
-  for (std::size_t k = 0; k < count; ++k) {
-    const NeuralAxon& axon = organism.neuralAxons[k];
-    streams.push_back(base.fork(axon.id));
-    const float strain = axonBoneStrain(organism, axon);
-    if (strain > 0.0f && streams.back().chance(entropyRate * strain)) {
-      broken[k] = true;
-      any = true;
+  std::vector<std::pair<std::size_t, Rng>> breaks;  // the broken fibre and its bundle's stream
+  const std::vector<SkeletonLink> pairs = organism.bonePairs();
+  std::vector<std::size_t> fibres;
+  for (const SkeletonLink& link : pairs) {
+    const float strain = bundleStrain(organism, link);
+    if (!(strain > 0.0f)) {
+      continue;
     }
+    fibres.clear();
+    for (std::size_t k = 0; k < count; ++k) {
+      const NeuralAxon& axon = organism.neuralAxons[k];
+      if (axon.boneRestLength >= 0.0f && onLink(axon, link)) {
+        fibres.push_back(k);
+      }
+    }
+    if (fibres.empty()) {
+      continue;  // no seated bone on the pair: nothing to break
+    }
+    const std::uint32_t lo = std::min(link.parentNodeId, link.childNodeId);
+    const std::uint32_t hi = std::max(link.parentNodeId, link.childNodeId);
+    Rng stream = base.fork(engine::core::random::derive(lo, hi));
+    if (!stream.chance(entropyRate * strain)) {
+      continue;
+    }
+    std::sort(fibres.begin(), fibres.end(), [&](std::size_t a, std::size_t b) {
+      return organism.neuralAxons[a].id < organism.neuralAxons[b].id;
+    });
+    const std::size_t pick =
+        fibres[static_cast<std::size_t>(stream.range(0, static_cast<int>(fibres.size()) - 1))];
+    broken[pick] = true;
+    breaks.emplace_back(pick, stream);
   }
-  if (!any) {
+  if (breaks.empty()) {
     return report;
   }
   // Release in axon-id order (the field's injection order is then the body's own, D105).
-  std::vector<std::size_t> byId;
-  for (std::size_t k = 0; k < count; ++k) {
-    if (broken[k]) {
-      byId.push_back(k);
-    }
-  }
-  std::sort(byId.begin(), byId.end(), [&](std::size_t a, std::size_t b) {
-    return organism.neuralAxons[a].id < organism.neuralAxons[b].id;
+  std::sort(breaks.begin(), breaks.end(), [&](const auto& a, const auto& b) {
+    return organism.neuralAxons[a.first].id < organism.neuralAxons[b.first].id;
   });
-  for (const std::size_t k : byId) {
-    report.structureReleased +=
-        releaseBrokenAxon(organism, organism.neuralAxons[k], field, streams[k]);
+  for (auto& [k, stream] : breaks) {
+    report.structureReleased += releaseBrokenAxon(organism, organism.neuralAxons[k], field, stream);
     ++report.bonesBroken;
   }
   std::size_t k = 0;

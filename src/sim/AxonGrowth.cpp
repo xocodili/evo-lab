@@ -26,21 +26,34 @@ using engine::core::kinematics::normalizeAngle;
 
 }  // namespace
 
+float spannedRestLength(const Organism& body, std::uint32_t srcId, std::uint32_t dstId,
+                        float fallback) {
+  const SkeletonNode* src = body.findNode(srcId);
+  const SkeletonNode* dst = body.findNode(dstId);
+  if (src == nullptr || dst == nullptr || src == dst) {
+    return fallback;
+  }
+  const float distance = std::hypot(dst->worldX - src->worldX, dst->worldZ - src->worldZ);
+  return distance > 0.0f ? distance : fallback;
+}
+
 AxonGrowthResult castAxonRay(const Organism& body, std::uint32_t srcId, float linkTurn,
-                             float reach, std::uint32_t targetId, float cellSize) {
+                             float reach, std::uint32_t targetId, float cellSize, float start) {
   AxonGrowthResult result;
   reach = std::max(0.0f, reach);
+  start = std::clamp(start, 0.0f, reach);
   result.grownLength = reach;
   const SkeletonNode* src = body.findNode(srcId);
   if (src == nullptr) {
     return result;
   }
   const float direction = frameTurnToWorldDirection(body, srcId, linkTurn);
-  const col::Vec2 from{src->worldX, src->worldZ};
+  const col::Vec2 from{src->worldX + std::sin(direction) * start,
+                       src->worldZ + std::cos(direction) * start};
   const col::Vec2 tip{src->worldX + std::sin(direction) * reach,
                       src->worldZ + std::cos(direction) * reach};
-  // The growing axon: its bone's capsule from the source, its tip swept from the source out to
-  // the reach.
+  // The growing axon: its bone's capsule from the source (from its tip as grown so far, D206),
+  // its tip swept out to the reach.
   const col::Collider growing =
       col::Collider::capsule(from, from, from, tip, kBoneColliderRadius, 0, srcId, 0,
                              static_cast<std::uint8_t>(ColliderClass::Bone));
@@ -65,6 +78,7 @@ AxonGrowthResult castAxonRay(const Organism& body, std::uint32_t srcId, float li
     return result;
   }
   result.hitNodeId = hit->id;
+  result.hitLength = start + (reach - start) * std::clamp(firstToi, 0.0f, 1.0f);
   if (targetId != 0 && hit->id == targetId) {
     result.outcome = AxonGrowthOutcome::Target;
     result.grownLength = 0.0f;  // a bond as planned: its length is its gene
@@ -84,8 +98,140 @@ AxonGrowthResult castAxonRay(const Organism& body, std::uint32_t srcId, float li
     return result;
   }
   result.outcome = AxonGrowthOutcome::Surface;
-  result.grownLength = reach * std::clamp(firstToi, 0.0f, 1.0f);
+  result.grownLength = result.hitLength;
   return result;
+}
+
+// --- D206: growth over ticks ------------------------------------------------------------------
+
+float axonReach(const NeuralAxon& axon) {
+  return axon.boneReach >= 0.0f ? axon.boneReach : axon.boneRestLength;
+}
+
+bool axonGrowing(const NeuralAxon& axon) {
+  return axon.growing && !axon.cord && axon.boneRestLength >= 0.0f && axon.boneReach >= 0.0f;
+}
+
+double axonGrowthShare(const NeuralAxon& axon) {
+  return static_cast<double>(axon.growthShare) / static_cast<double>(kSignalLevelMax);
+}
+
+double axonStructureOwed(const NeuralAxon& axon) {
+  return std::max(0.0, static_cast<double>(stem::axonBuildCost(axon, axon.boneRestLength)) -
+                           static_cast<double>(axon.structuralMass));
+}
+
+std::uint8_t wireBondSocket(const Organism& body, const SkeletonNode& src, const SkeletonNode& hit,
+                            float direction, float cellSize) {
+  // The facing socket, as castAxonRay finds it; room as WIRE judges it (prepareWire, SharePair).
+  const float incoming = worldDirectionToFrameTurn(body, hit.id, normalizeAngle(direction + kPi));
+  const std::uint8_t socket =
+      nearestFreeSocket(linkToLocalTurn(cellSocketFrame(hit), incoming), socketCount(hit), nullptr);
+  if (socket >= hit.socketTypes.size() || hit.socketTypes[socket] != SocketType::Junction) {
+    return kNoSocket;
+  }
+  for (const NeuralAxon& a : body.neuralAxons) {
+    const bool inSocket = (a.srcNodeId == hit.id && a.srcSocket == socket) ||
+                          (a.dstNodeId == hit.id && a.dstSocket == socket);
+    const bool samePair = (a.srcNodeId == hit.id && a.dstNodeId == src.id) ||
+                          (a.dstNodeId == hit.id && a.srcNodeId == src.id);
+    if (inSocket && !samePair) {
+      return kNoSocket;
+    }
+  }
+  return newBoneClear(body, src, hit, cellSize) ? socket : kNoSocket;
+}
+
+AxonGrowthPlan planAxonGrowth(const Organism& body, const NeuralAxon& axon, float cellSize) {
+  AxonGrowthPlan plan;
+  plan.growing = axonGrowing(axon);
+  if (!plan.growing) {
+    return plan;
+  }
+  const float rest = axon.boneRestLength;
+  const float reach = axon.boneReach;
+  // A bonded axon lengthens to its reach; one already at or past it (a cone that connected at a
+  // span beyond its reach, D205, or a GROW's bone born touching with a gene below that) keeps its
+  // rest length and only pays what it is (D207).
+  plan.limit = std::max(rest, reach);
+  if (axon.uncappedNodeId != 0) {
+    // A loose tip: only an open axon whose source is a live cell of the body grows (its open end
+    // is no cell: a free stick).
+    const SkeletonNode* src = body.findNode(axon.srcNodeId);
+    if (src == nullptr || !src->alive || axon.uncappedNodeId != axon.dstNodeId ||
+        body.findNode(axon.dstNodeId) != nullptr) {
+      plan.growing = false;
+      return plan;
+    }
+    const float linkTurn = axonBoneLinkTurn(body, axon, axon.srcNodeId);
+    const AxonGrowthResult ray =
+        castAxonRay(body, axon.srcNodeId, linkTurn, reach, 0u, cellSize, rest);
+    if (ray.outcome != AxonGrowthOutcome::Nothing) {
+      plan.touches = true;
+      plan.hitNodeId = ray.hitNodeId;
+      plan.limit = std::max(rest, ray.hitLength);
+    }
+  }
+  plan.grows = plan.limit > rest;
+  // D207: what it owes for the length it already is (the build price of its rest length less the
+  // structure it holds), then the price of lengthening to this tick's limit: together the build
+  // price of the limit less what it holds.
+  plan.owed = axonStructureOwed(axon);
+  plan.due = std::max(0.0, static_cast<double>(stem::axonBuildCost(axon, plan.limit)) -
+                               static_cast<double>(axon.structuralMass));
+  // Complete: at (or past) its reach, paid for the length it is, and (a loose axon) its tip
+  // touching nothing. It takes no share from now on.
+  plan.complete = rest >= reach && plan.due <= 0.0 && !plan.touches;
+  return plan;
+}
+
+bool applyAxonGrowth(Organism& body, NeuralAxon& axon, const AxonGrowthPlan& plan,
+                     std::uint32_t paid, bool completes, float cellSize) {
+  (void)paid;  // already booked as its structure (stem::push)
+  if (!plan.growing) {
+    return false;
+  }
+  if (plan.complete) {
+    axon.growing = false;
+    return false;
+  }
+  // D207: its rest length is the length its structure pays for (the build price's inverse,
+  // stem::axonLengthAtPrice), once what it already is has been paid; up to this tick's limit
+  // (all of it when the push covered the whole due: exact in the mean); never shrinking.
+  const float rest = axon.boneRestLength;
+  const float paidFor =
+      completes ? plan.limit
+                : std::min(plan.limit, stem::axonLengthAtPrice(
+                                           axon, static_cast<double>(axon.structuralMass)));
+  axon.boneRestLength = std::max(rest, paidFor);
+  if (completes && axon.boneRestLength >= axon.boneReach && !plan.touches) {
+    axon.growing = false;  // complete: at its reach and paid for what it is
+    return false;
+  }
+  if (axon.uncappedNodeId == 0 || !plan.touches || axon.boneRestLength < plan.limit) {
+    return false;
+  }
+  // Its tip touches a cell: a bond where WIRE's rule allows one (judged now: another axon may
+  // have taken the junction this tick), its rest length the span (D205; what the jump adds is
+  // owed, D207); else it waits at the surface.
+  const SkeletonNode* src = body.findNode(axon.srcNodeId);
+  const SkeletonNode* hit = body.findNode(plan.hitNodeId);
+  if (src == nullptr || hit == nullptr || !hit->alive || hit == src) {
+    return false;
+  }
+  const float direction =
+      frameTurnToWorldDirection(body, src->id, axonBoneLinkTurn(body, axon, src->id));
+  const std::uint8_t socket = wireBondSocket(body, *src, *hit, direction, cellSize);
+  if (socket == kNoSocket) {
+    return false;
+  }
+  axon.dstNodeId = hit->id;
+  axon.dstSocket = socket;
+  axon.uncappedNodeId = 0;
+  axon.uncappedNeuronTypeRaw = 0;
+  axon.boneRestLength = spannedRestLength(body, src->id, hit->id, axon.boneRestLength);
+  body.kinematicsSkeletonScratchValid_ = false;
+  return true;
 }
 
 AxonGrowthResult growAxon(const Organism& body, NeuralAxon& axon, float cellSize) {
@@ -96,14 +242,21 @@ AxonGrowthResult growAxon(const Organism& body, NeuralAxon& axon, float cellSize
   const AxonGrowthResult result = castAxonRay(body, srcId, linkTurn, reach, targetId, cellSize);
   switch (result.outcome) {
     case AxonGrowthOutcome::Target:
-      break;  // a bond as planned
+      // A bond as planned (its direction and muscle genes as they are); its rest length the
+      // distance it spans (D205).
+      axon.boneReach = reach;
+      axon.boneRestLength = spannedRestLength(body, srcId, result.hitNodeId, axon.boneRestLength);
+      break;
     case AxonGrowthOutcome::OtherCell: {
       axon.dstNodeId = result.hitNodeId;
       axon.dstSocket = result.hitSocket;
       axon.uncappedNodeId = 0;
-      // Its bone where its cells are (a twin: its pair's bone), passive, as a re-dock seats it.
+      // Its bone's direction where its cells are (a twin: its pair's), passive, as a re-dock
+      // seats it; its rest length the distance it spans (D205), not its pair's mean.
       axon.boneRestLength = -1.0f;
       seatAxonBone(body, axon);
+      axon.boneReach = reach;
+      axon.boneRestLength = spannedRestLength(body, srcId, result.hitNodeId, axon.boneRestLength);
       break;
     }
     case AxonGrowthOutcome::Surface:

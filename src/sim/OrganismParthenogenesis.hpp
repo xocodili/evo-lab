@@ -101,10 +101,17 @@ struct ReproductionPassReport {
   // socket, no length planned there, a locus already grown).
   int buildSteps = 0;
   int buildStepsBlocked = 0;
+  // GROW steps that found no room for their cell (each tick a GROW waits for room counts; D208).
+  int buildStepsNoRoom = 0;
   // Instructions the buds' heads executed, and instructions that waited (the placenta could not
   // pay).
   int instructions = 0;
   int instructionWaits = 0;
+  // D208: instructions that waited because a GROW had no room for its cell (nothing paid).
+  int instructionRoomWaits = 0;
+  // D213: instructions that waited because the head was held on a WIRE whose axon is not yet
+  // fully grown (nothing paid).
+  int instructionGrowthWaits = 0;
   int births = 0;
   int budsReleased = 0;  // ended without a birth (placenta died, or the child was not viable)
   int failedCuts = 0;

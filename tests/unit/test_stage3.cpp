@@ -1,9 +1,10 @@
 // Stage 3 of the seed search (D182, 2026-12-04): reproduction, values only (D167, D178, D190).
-//   stage3 1  the graded reproductive progress (rung 4, LifeObjectives.hpp) is monotone across its
-//             stages on fixtures (recorded tick series): no sac < sac filling < placenta < its cells
-//             grown < the launch < BIRTH reached < a viable child born < the child alive at the
-//             horizon (score 1); a resorbed bud scores below a born child; a child that dies
-//             before the horizon scores below one that survives it
+//   stage3 1  the birth score (D211; rung 4, LifeObjectives.hpp) is 0.5 x plan progress + 0.5 x
+//             child health, monotone on fixtures (recorded tick series): no sac < sac filling <
+//             placenta < cells and axons built < launch readiness < the loop left < adult setters
+//             < BIRTH < a child healthy part of its horizon < the whole horizon (score 1); the run
+//             keeps its best (a resorbed bud); a child that dies before the horizon scores below
+//             one that survives it; the furthest stage is still reported
 //   stage3 2  the stage-3 catalog lists each SET and ADD value of the program (D190) and no other
 //             program part (D178); setting one keeps the architecture, changing anything else of
 //             the program does not; the budding genes are open in stage 3 and closed in stage 1
@@ -13,6 +14,28 @@
 //   stage3 4  the search runs stage 3: it records the stage, its run length, child horizon and
 //             objectives, writes the per-room reproduction columns, and refuses a resume as
 //             another stage
+//   stage3 5  D211 (revised: what is built): the birth plan is read from the program by the
+//             general rule (ind1166's: 4 GROWs, each a cell and its joining axon, 9 WIREs, the
+//             launch loop's 4 checks, 39 adult setters, BIRTH: 62 steps; no LABEL, a LABEL heading
+//             no loop, no BIRTH); progress counts the cells standing and the axons' grown
+//             fractions of what the plan's GROWs and WIREs built (a fizzle builds nothing, moves
+//             count nothing), the best pass's sum of check closeness (a backward move starts a new
+//             pass); D211 amended: leaving the loop (every check), the setters and BIRTH count only
+//             with a viable child released; an unviable BIRTH keeps the build and the best pass
+//   stage3 6  D211: a launch check's closeness on a body: a fill check its level / threshold
+//             (threshold 0 reads 1, a dead cell 0); an RX its plan axon (the bonded inbound axon,
+//             else the neighbour's growth cone from the socket facing the cursor) grown fraction
+//             x the sender's fill closeness, 0 with none; a NOT test or another kind its reading
+//   stage3 7  D214: a seed-pool genome enters as the seed's architecture carrying its values of
+//             the searched genes by path (clamped to the list's range; program values only with
+//             the seed's program structure; a path it lacks keeps the seed's); the search puts
+//             the pool after the seed in generation 0, records it in state.txt (paths and hashes)
+//             and refuses a resume with another pool
+//   stage3 8  D211 amended (2026-12-08): plan progress is measured against the parent's plan:
+//             its items (a cell by its locus and its parent locus in the plan's tree, an axon by
+//             its gene), matched one to one by what the bud built; a copy that lost the computer's
+//             GROW and the loop is still measured on 62 steps; a cell grown elsewhere and a
+//             duplicated WIRE earn nothing; the readiness is capped at the parent's checks
 
 #include "harness/GeneCatalog.hpp"
 #include "harness/LifeObjectives.hpp"
@@ -22,7 +45,11 @@
 #include "sim/BuildProgram.hpp"
 #include "sim/Genome.hpp"
 #include "sim/GenomeIO.hpp"
+#include "sim/NeuralAxon.hpp"
+#include "sim/Organism.hpp"
+#include "sim/StemPhysics.hpp"
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include <cmath>
@@ -41,6 +68,16 @@ namespace {
 namespace h = evolab::harness;
 namespace b = evolab::build;
 namespace fs = std::filesystem;
+
+evolab::Genome loadLibrary(const std::string& name) {
+  evolab::Genome genome;
+  std::string error;
+  const bool ok = evolab::loadGenomeFile(
+      std::string(EVOLAB_SOURCE_DIR) + "/data/genomes/library/" + name, genome, &error);
+  INFO(name << ": " << error);
+  REQUIRE(ok);
+  return genome;
+}
 
 evolab::Genome loadInd646() {
   evolab::Genome genome;
@@ -78,12 +115,18 @@ evolab::Genome withBudSiteDrives(evolab::Genome g, std::uint8_t level) {
   return g;
 }
 
-// A recorded tick at a stage (the fixtures' rows).
-h::ReproTick row(std::uint64_t tick, h::ReproStage stage, double fraction = 0.0) {
+// A recorded tick (the fixtures' rows): its stage (reports) and the birth score's parts (D211):
+// plan steps achieved of `steps` (the run's furthest share so far is the recorder's; the fixtures
+// give each row its own) and child health.
+constexpr int kSteps = 62;  // ind1166's plan (stage3 5)
+h::ReproTick row(std::uint64_t tick, h::ReproStage stage, double achieved, double health = 0.0) {
   h::ReproTick r;
   r.tick = tick;
   r.stage = stage;
-  r.fraction = fraction;
+  r.planAchieved = achieved;
+  r.planSteps = kSteps;
+  r.planProgress = achieved / kSteps;
+  r.childHealth = health;
   return r;
 }
 
@@ -91,22 +134,26 @@ double scoreOf(const std::vector<h::ReproTick>& ticks) { return h::rung4Progress
 
 }  // namespace
 
-TEST_CASE("stage3 1: reproductive progress is graded and monotone across its stages; a resorbed "
-          "bud scores below a born child, a child dead before the horizon below one alive at it",
+TEST_CASE("stage3 1: the birth score is plan progress plus child health, graded and monotone; "
+          "the run keeps its best; a child dead before the horizon scores below one alive at it",
           "[part][gate1]") {
   using S = h::ReproStage;
-  // Each fixture is a run that got one point further than the one before it.
+  // Each fixture is a run that got one point further than the one before it (ind1166's plan: 1
+  // placenta step, 4 cells, 13 axons, 4 launch checks, 39 setters, BIRTH).
   const std::vector<std::vector<h::ReproTick>> ladder = {
-      {row(1, S::None)},
-      {row(1, S::None), row(2, S::Sac, 0.1)},
+      {row(1, S::None, 0.0)},
+      {row(1, S::None, 0.0), row(2, S::Sac, 0.1)},          // the sac 10% toward the placenta
       {row(1, S::Sac, 0.1), row(2, S::Sac, 0.9)},
-      {row(1, S::Sac, 0.9), row(2, S::Placenta, 0.0)},
-      {row(1, S::Placenta, 0.0), row(2, S::Placenta, 1.0 / 5.0)},   // one of 4 cells grown
-      {row(1, S::Placenta, 0.2), row(2, S::Placenta, 4.0 / 5.0)},   // all 4, before the launch
-      {row(1, S::Placenta, 0.8), row(2, S::Launch)},
-      {row(1, S::Launch), row(2, S::BirthReached)},
-      {row(1, S::Launch), row(2, S::Born)},
-      {row(1, S::Born), row(2, S::ChildSurvived)},
+      {row(1, S::Sac, 0.9), row(2, S::Placenta, 1.0)},      // the placenta formed
+      {row(1, S::Placenta, 1.0), row(2, S::Placenta, 7.0)},   // 3 cells, their 3 axons grown
+      {row(1, S::Placenta, 7.0), row(2, S::Launch, 10.6)},    // 4 cells, axons 5.6 of 13
+      {row(1, S::Launch, 10.6), row(2, S::Launch, 11.6)},     // readiness 1 of 4
+      {row(1, S::Launch, 11.6), row(2, S::Launch, 12.6)},     // readiness 2 of 4
+      {row(1, S::Launch, 12.6), row(2, S::Placenta, 22.0)},   // every axon grown, the loop left
+      {row(1, S::Placenta, 22.0), row(2, S::Placenta, 61.0)},  // every setter
+      {row(1, S::Placenta, 61.0), row(2, S::Born, 62.0)},     // BIRTH: the plan done
+      {row(1, S::Born, 62.0), row(2, S::Born, 62.0, 0.5)},    // healthy half the horizon
+      {row(1, S::Born, 62.0, 0.5), row(2, S::ChildSurvived, 62.0, 1.0)},
   };
   double previous = -1.0;
   for (const std::vector<h::ReproTick>& run : ladder) {
@@ -114,34 +161,57 @@ TEST_CASE("stage3 1: reproductive progress is graded and monotone across its sta
     CHECK(s >= 0.0);
     CHECK(s <= 1.0);
     CHECK(s > previous);
+    CHECK(s == h::birthScore(run.back().planProgress, run.back().childHealth));
     previous = s;
   }
   CHECK(scoreOf(ladder.front()) == 0.0);
   CHECK(scoreOf(ladder.back()) == 1.0);
-  CHECK(h::reproductiveProgressScore(static_cast<double>(h::kReproStageMax)) == 1.0);
+  // The plan alone is half the score; the child's health the other half.
+  CHECK(scoreOf({row(1, S::Born, 62.0)}) == 0.5);
+  CHECK(h::rung4Progress(ladder[7]).readiness == 0.0);  // the fixtures' rows give no parts
+  {
+    std::vector<h::ReproTick> launch = ladder[7];
+    launch.back().planCells = 4;
+    launch.back().planCellsPlanned = 4;
+    launch.back().planAxonGrowth = 5.6;
+    launch.back().planAxons = 13;
+    launch.back().readiness = 2.0;
+    launch.back().launchChecks = 4;
+    const h::ReproductiveProgress p = h::rung4Progress(launch);
+    CHECK(p.planAchieved == 12.6);
+    CHECK(p.planSteps == kSteps);
+    CHECK(p.planCells == 4);
+    CHECK(p.planCellsPlanned == 4);
+    CHECK(p.planAxonGrowth == 5.6);
+    CHECK(p.planAxons == 13);
+    CHECK(p.readiness == 2.0);
+    CHECK(p.launchChecks == 4);
+  }
 
-  // A resorbed bud: its placenta built three cells, then ran dry (the run falls back to no bud);
-  // the furthest point is kept, and it is below any birth.
-  const std::vector<h::ReproTick> resorbed = {row(10, S::Sac, 0.5), row(20, S::Placenta, 0.6),
-                                              row(30, S::None), row(40, S::Sac, 0.2)};
-  const std::vector<h::ReproTick> born = {row(10, S::Sac, 0.5), row(20, S::Placenta, 0.6),
-                                          row(30, S::Launch), row(40, S::Born)};
+  // A resorbed bud: it reached 8 steps, then its placenta ran dry (the run falls back to a sac);
+  // the best is kept (score and the furthest stage), and it is below any birth.
+  const std::vector<h::ReproTick> resorbed = {row(10, S::Sac, 0.5), row(20, S::Placenta, 8.0),
+                                              row(30, S::None, 0.0), row(40, S::Sac, 0.2)};
+  const std::vector<h::ReproTick> born = {row(10, S::Sac, 0.5), row(20, S::Placenta, 8.0),
+                                          row(30, S::Launch, 12.6), row(40, S::Born, 62.0)};
   CHECK(h::rung4Progress(resorbed).tick == 20);
+  CHECK(h::rung4Progress(resorbed).scoreTick == 20);
+  CHECK(h::rung4Progress(resorbed).stage == S::Placenta);
+  CHECK(scoreOf(resorbed) == h::birthScore(8.0 / kSteps, 0.0));
   CHECK(scoreOf(resorbed) < scoreOf(born));
-  // A colony or an unviable bud (BIRTH reached, no viable child) is also below a born child.
-  CHECK(scoreOf({row(1, S::BirthReached)}) < scoreOf(born));
+  CHECK(h::rung4Progress(born).stage == S::Born);
 
-  // A born child that dies before the horizon (Born to the end) against one alive at it.
+  // A born child that dies before the horizon (healthy a share of it) against one alive at it.
   std::vector<h::ReproTick> died = born;
-  died.push_back(row(50, S::Born));
+  died.push_back(row(50, S::Born, 62.0, 0.5));
   died.back().childId = 7;
   died.back().childAge = 900;
   std::vector<h::ReproTick> survived = born;
-  survived.push_back(row(50, S::ChildSurvived));
+  survived.push_back(row(50, S::ChildSurvived, 62.0, 1.0));
   survived.back().childId = 7;
   survived.back().childAlive = true;
   CHECK(scoreOf(died) < scoreOf(survived));
-  CHECK(scoreOf(died) < 1.0);
+  CHECK(scoreOf(died) == 0.75);
   CHECK(scoreOf(survived) == 1.0);
   CHECK_FALSE(h::reproOutcome(died).childSurvived);
   CHECK(h::reproOutcome(survived).childSurvived);
@@ -365,6 +435,10 @@ TEST_CASE("stage3 3: a stage-3 evaluation runs with budding on, is not flagged f
   CHECK(r.repro.firstPlacentaTick > r.repro.firstSacTick);
   CHECK(static_cast<int>(r.repro.progress.stage) >= static_cast<int>(h::ReproStage::Placenta));
   CHECK(buds.progress == r.repro.progress.score);
+  // D211: the score is the birth score on the bud's plan: past the placenta's step, no child.
+  CHECK(r.repro.progress.planSteps == h::birthPlan(budding.program).steps());
+  CHECK(r.repro.progress.planAchieved >= 1.0);
+  CHECK(r.repro.progress.score == h::birthScore(r.repro.progress.planProgress, 0.0));
   CHECK(buds.progress > still.progress);
   // The parent's cells exclude the bud: the same four cells, scored on the run length.
   CHECK(r.parent.cells.size() == budding.loci.size());
@@ -438,4 +512,569 @@ TEST_CASE("stage3 4: the search runs stage 3, records its settings and objective
   CHECK_FALSE(h::runSeedSearch(seed, space, other, &error));
   CHECK(error.find("stage") != std::string::npos);
   fs::remove_all(root);
+}
+
+TEST_CASE("stage3 5: D211: the birth plan is read from the program by a general rule; progress "
+          "counts what is built, the best pass's check closeness, setters and BIRTH",
+          "[part][gate1]") {
+  evolab::Genome ind1166;
+  std::string error;
+  REQUIRE(evolab::loadGenomeFile(
+      std::string(EVOLAB_SOURCE_DIR) + "/data/genomes/library/stage3-pass12-ind1166.json", ind1166,
+      &error));
+  const b::Program& program = ind1166.program;
+  // Its plan: every GROW (a cell and its joining axon) and every WIRE (an axon) before BIRTH; the
+  // launch loop from the first LABEL to the last jump landing on it backward, its checks its tests
+  // (BIT fill and three RX fill); the adult setters the SETs between the loop and BIRTH.
+  const h::BirthPlan plan = h::birthPlan(program);
+  CHECK(plan.grows == std::vector<int>{1, 4, 9, 21});
+  CHECK(plan.wires == std::vector<int>{6, 11, 13, 18, 23, 25, 27, 32, 37});
+  for (const int g : plan.grows) {
+    CHECK(program[static_cast<std::size_t>(g)].op == b::Op::Grow);
+  }
+  for (const int w : plan.wires) {
+    CHECK(program[static_cast<std::size_t>(w)].op == b::Op::Wire);
+  }
+  CHECK(plan.axons() == 13);
+  CHECK(plan.buildEnd == 40);
+  CHECK(program[40].op == b::Op::Label);
+  CHECK(plan.loopFirst == 40);
+  CHECK(plan.loopLast == 49);
+  CHECK(program[49].op == b::Op::Jmp);
+  CHECK(plan.checks == std::vector<int>{41, 42, 44, 46});
+  CHECK(program[41].op == b::Op::Bit);
+  for (const int c : {42, 44, 46}) {
+    CHECK(program[static_cast<std::size_t>(c)].op == b::Op::Rx);
+  }
+  CHECK(plan.setters.size() == 39);
+  CHECK(plan.setters.front() == 51);
+  CHECK(plan.setters.back() == 109);
+  CHECK(plan.birth == 110);
+  CHECK(plan.steps() == 62);  // 1 + 4 + 13 + 4 + 39 + 1
+  // Every program the converter writes has this shape (ind646's: 30 setters).
+  {
+    const h::BirthPlan p646 = h::birthPlan(loadInd646().program);
+    CHECK(p646.grows.size() == 4);
+    CHECK(p646.axons() == 13);
+    CHECK(p646.checks.size() == 4);
+    CHECK(p646.setters.size() == 30);
+    CHECK(p646.steps() == 1 + 4 + 13 + 4 + 30 + 1);
+  }
+  // No LABEL: no loop, no setters (a SET before any LABEL is no adult setter); moves count nothing.
+  {
+    const b::Program p = {b::ptr(1), b::grow(0, 0), b::to(),
+                          b::set({b::GeneKind::Ceiling, 0, 0}, 5.0f), b::wire(1), b::birth(),
+                          b::wire(1)};
+    const h::BirthPlan q = h::birthPlan(p);
+    CHECK(q.grows == std::vector<int>{1});
+    CHECK(q.wires == std::vector<int>{4});  // the WIRE after BIRTH is not in the plan
+    CHECK(q.loopFirst == -1);
+    CHECK(q.checks.empty());
+    CHECK(q.setters.empty());
+    CHECK(q.steps() == 1 + 1 + 2 + 0 + 0 + 1);
+  }
+  // A first LABEL no jump lands on backward heads no loop: no checks, the setters from it.
+  {
+    const b::Program p = {b::ptr(1), b::label(1), b::bit(b::TestMode::If, evolab::SenseBit::Fill),
+                          b::set({b::GeneKind::Ceiling, 0, 0}, 5.0f), b::birth()};
+    const h::BirthPlan q = h::birthPlan(p);
+    CHECK(q.loopFirst == -1);
+    CHECK(q.checks.empty());
+    CHECK(q.setters == std::vector<int>{3});
+    CHECK(q.steps() == 1 + 0 + 0 + 0 + 1 + 1);
+  }
+  // No BIRTH: the plan runs to the end; its BIRTH step stays in the count (never reached).
+  {
+    const b::Program p = {b::ptr(1), b::wire(0)};
+    const h::BirthPlan q = h::birthPlan(p);
+    CHECK(q.birth == -1);
+    CHECK(q.wires == std::vector<int>{1});
+    CHECK(q.steps() == 1 + 1 + 1);
+  }
+
+  // The tracker, fed the head's executed instructions and the structure as it stands. Parent and
+  // bud: the same plan (an unchanged copy).
+  h::BirthPlanTracker t(ind1166, ind1166);
+  CHECK(t.achieved() == 1.0);  // the placenta's step
+  CHECK(t.steps() == 62);
+  CHECK(t.structure().cellsPlanned == 4);
+  CHECK(t.structure().axonsPlanned == 13);
+  const std::uint32_t mouthLocus = ind1166.morphology.loci[static_cast<std::size_t>(program[1].a)].nodeId;
+  // The build: moves build nothing; the first GROW (the head on the placenta) builds cell 6 on
+  // axon 14; a WIRE axon 16; the second GROW fizzles (nothing built) and records nothing.
+  t.executed(0, false, 0, 0, 0.0, 0);
+  t.executed(1, false, 6, 14, 0.0, 0);
+  t.executed(2, false, 0, 0, 0.0, mouthLocus);
+  t.executed(4, false, 0, 0, 0.0, mouthLocus);   // a fizzled GROW
+  t.executed(6, false, 0, 16, 0.0, mouthLocus);  // a WIRE
+  REQUIRE(t.builtCells().size() == 1);
+  CHECK(t.builtCells()[0].id == 6);
+  CHECK(t.builtCells()[0].key.locus == mouthLocus);
+  CHECK(t.builtCells()[0].key.parentLocus == 0);
+  REQUIRE(t.builtAxons().size() == 2);
+  CHECK(t.builtAxons()[0].id == 14);
+  CHECK(t.builtAxons()[0].key.feed);  // the mouth's joining axon is the placenta's feed
+  CHECK(t.builtAxons()[1].id == 16);
+  t.executed(1, false, 7, 99, 0.0, 0);  // the same GROW again builds over nothing it built first
+  CHECK(t.builtCells().size() == 1);
+  CHECK(t.achieved() == 1.0);  // nothing counts before the structure is read
+  {
+    // The structure on a body: cell 6 alive; axon 14 at 0.5 of its reach; axon 16 absent
+    // (pruned or broken).
+    evolab::Organism body;
+    evolab::SkeletonNode cell;
+    cell.id = 6;
+    cell.alive = true;
+    body.nodes.push_back(cell);
+    evolab::NeuralAxon axon;
+    axon.id = 14;
+    axon.boneRestLength = 0.63f;
+    axon.boneReach = 1.26f;
+    body.neuralAxons.push_back(axon);
+    h::PlanStructure st = h::planStructure(t, body);
+    CHECK(st.cells == 1);
+    CHECK(st.cellsPlanned == 4);
+    CHECK(st.axonGrowth == Catch::Approx(0.5));
+    CHECK(st.axonsPlanned == 13);
+    body.nodes.front().alive = false;  // a dead cell counts nothing
+    body.neuralAxons.front().boneRestLength = 2.0f;  // the fraction is capped at 1
+    st = h::planStructure(t, body);
+    CHECK(st.cells == 0);
+    CHECK(st.axonGrowth == 1.0);
+    // An axon with no reach recorded (its rest length is its gene) counts 1.
+    body.neuralAxons.front().boneReach = -1.0f;
+    CHECK(h::axonGrownFraction(body.neuralAxons.front()) == 1.0);
+  }
+  t.setStructure({4, 4, 5.5, 13});
+  CHECK(t.achieved() == 1.0 + 4 + 5.5);
+  // The launch readiness: the best pass's sum of check closeness (each as the head executed it).
+  const auto pass = [&](int from, double c41, double c42, double c44, double c46) {
+    for (int i = from; i <= 47; ++i) {
+      const double c = i == 41 ? c41 : i == 42 ? c42 : i == 44 ? c44 : i == 46 ? c46 : 0.0;
+      t.executed(i, c >= 1.0, 0, 0, c, 0);
+    }
+  };
+  CHECK(t.readiness() == 0.0);  // before the head reaches the loop
+  pass(40, 1.0, 0.8, 0.0, 0.1);
+  t.executed(48, false, 0, 0, 0.0, 0);
+  t.executed(49, false, 0, 0, 0.0, 0);
+  CHECK(t.readiness() == Catch::Approx(1.9));
+  // A weaker pass leaves the best; closeness on different passes never adds up.
+  pass(41, 0.5, 0.9, 0.0, 0.3);
+  t.executed(48, false, 0, 0, 0.0, 0);
+  t.executed(49, false, 0, 0, 0.0, 0);
+  CHECK(t.readiness() == Catch::Approx(1.9));
+  // A backward move inside the loop starts a new pass.
+  t.executed(41, false, 0, 0, 1.0, 0);
+  t.executed(42, false, 0, 0, 0.95, 0);
+  t.executed(43, false, 0, 0, 0.0, 0);
+  t.executed(41, false, 0, 0, 0.0, 0);  // moved backward: a new pass
+  t.executed(42, false, 0, 0, 0.0, 0);
+  t.executed(43, false, 0, 0, 0.0, 0);
+  t.executed(44, false, 0, 0, 0.0, 0);
+  CHECK(t.readiness() == Catch::Approx(1.95));
+  t.executed(45, false, 0, 0, 0.0, 0);
+  t.executed(46, false, 0, 0, 0.0, 0);
+  t.executed(47, false, 0, 0, 0.0, 0);
+  t.executed(48, false, 0, 0, 0.0, 0);
+  t.executed(49, false, 0, 0, 0.0, 0);
+  pass(41, 1.0, 1.0, 1.0, 0.5);
+  CHECK(t.readiness() == Catch::Approx(3.5));
+  // Leaving the loop forward (JMP? taken to after LABEL 0010) counts every check.
+  t.executed(48, true, 0, 0, 0.0, 0);
+  CHECK_FALSE(t.loopLeft());
+  t.executed(51, false, 0, 0, 0.0, 0);  // the first setter
+  CHECK(t.loopLeft());
+  CHECK(t.settersExecuted() == 1);
+  // D211 amended: leaving the loop and the setters count only once a viable child is released.
+  CHECK(t.readiness() == Catch::Approx(3.5));
+  CHECK(t.achieved() == Catch::Approx(1.0 + 4 + 5.5 + 3.5));
+  for (int i = 52; i < 110; ++i) {
+    t.executed(i, false, 0, 0, 0.0, 0);
+  }
+  CHECK(t.settersExecuted() == 39);
+  t.setStructure({4, 4, 13.0, 13});
+  // D211 amended: past the build counts only with a viable child. An unviable BIRTH (or none
+  // yet) earns the build and the best pass alone, as it stood when the head left the loop.
+  {
+    h::BirthPlanTracker unviable = t;
+    CHECK(unviable.achieved() == Catch::Approx(1.0 + 4 + 13 + 3.5));  // no BIRTH yet
+    unviable.birthExecuted(false);
+    CHECK_FALSE(unviable.viableBirth());
+    CHECK(unviable.readiness() == Catch::Approx(3.5));
+    CHECK(unviable.achieved() == Catch::Approx(1.0 + 4 + 13 + 3.5));
+  }
+  t.birthExecuted(true);
+  CHECK(t.viableBirth());
+  CHECK(t.readiness() == 4.0);
+  CHECK(t.achieved() == static_cast<double>(plan.steps()));
+}
+
+TEST_CASE("stage3 6: D211: launch-check closeness on a body: fill level / threshold, and an RX's "
+          "plan axon (bonded, else the neighbour's growth cone) x its sender's fill closeness",
+          "[part][gate1]") {
+  evolab::Organism body;
+  const auto addCell = [&](std::uint32_t id, std::size_t store, std::uint32_t ceiling,
+                           std::uint8_t fillThreshold) {
+    evolab::SkeletonNode c;
+    c.id = id;
+    c.alive = true;
+    c.neuron = evolab::NeuronType::Computer;  // a typed cell holds up to its store ceiling (D194)
+    c.store.assign(store, 1);
+    c.storeCeiling = ceiling;
+    c.senseThresholds[evolab::senseThresholdSlot(evolab::SenseBit::Fill)] = fillThreshold;
+    body.nodes.push_back(c);
+  };
+  // The capacity the fill reads against is the physics' (stem::cellCapacity); the tests take the
+  // level from it rather than assuming a number.
+  addCell(1, 10, 100, 20);  // the cursor
+  addCell(2, 50, 100, 20);  // a neighbour across socket 3 (bonded both ways)
+  addCell(3, 50, 100, 0);   // a neighbour across socket 4 (only its cone back)
+  const auto levelOf = [&](std::uint32_t id) {
+    const evolab::SkeletonNode& n = *body.findNode(id);
+    const float fill = static_cast<float>(n.store.size()) /
+                       static_cast<float>(std::max<std::size_t>(
+                           1, evolab::stem::cellCapacity(body, n)));
+    return static_cast<double>(std::lround(fill * 63.0f));
+  };
+  const auto axon = [&](std::uint32_t id, std::uint32_t src, std::uint8_t srcSocket,
+                        std::uint32_t dst, std::uint8_t dstSocket, float rest, float reach,
+                        std::uint32_t uncapped = 0) {
+    evolab::NeuralAxon a;
+    a.id = id;
+    a.srcNodeId = src;
+    a.srcSocket = srcSocket;
+    a.dstNodeId = dst;
+    a.dstSocket = dstSocket;
+    a.boneRestLength = rest;
+    a.boneReach = reach;
+    a.uncappedNodeId = uncapped;
+    body.neuralAxons.push_back(a);
+  };
+  axon(1, 1, 3, 2, 0, 1.26f, 1.26f);          // cursor -> 2, out of socket 3
+  axon(2, 2, 0, 1, 3, 1.26f, 1.26f);          // 2 -> cursor, into socket 3 (bonded)
+  axon(3, 1, 4, 3, 0, 1.26f, 1.26f);          // cursor -> 3, out of socket 4
+  axon(4, 3, 0, 99, evolab::kNoSocket, 0.3f, 1.2f, 99);  // 3's cone from the socket facing it
+  // BIT fill: the cursor's level / its threshold.
+  const double own = std::min(1.0, levelOf(1) / 20.0);
+  REQUIRE(own < 1.0);
+  CHECK(h::senseCloseness(body, *body.findNode(1), 0) == Catch::Approx(own));
+  CHECK(h::checkCloseness(body, b::bit(b::TestMode::If, evolab::SenseBit::Fill), 1, 0, false) ==
+        Catch::Approx(own));
+  // A threshold of 0 reads 1; a dead cell 0.
+  CHECK(h::senseCloseness(body, *body.findNode(3), 0) == 1.0);
+  body.findNode(2)->alive = false;
+  CHECK(h::senseCloseness(body, *body.findNode(2), 0) == 0.0);
+  body.findNode(2)->alive = true;
+  // RX at socket 3: the bonded inbound axon (complete) x the sender's closeness.
+  REQUIRE(h::rxPlanAxon(body, 1, 3) != nullptr);
+  CHECK(h::rxPlanAxon(body, 1, 3)->id == 2);
+  CHECK(h::checkCloseness(body, b::rx(b::TestMode::And, evolab::SenseBit::Fill), 1, 3, false) ==
+        Catch::Approx(std::min(1.0, levelOf(2) / 20.0)));
+  // RX at socket 4: no inbound bond; the neighbour's cone from the socket facing the cursor:
+  // its grown fraction (0.25) x the sender's closeness (threshold 0: 1).
+  REQUIRE(h::rxPlanAxon(body, 1, 4) != nullptr);
+  CHECK(h::rxPlanAxon(body, 1, 4)->id == 4);
+  CHECK(h::checkCloseness(body, b::rx(b::TestMode::And, evolab::SenseBit::Fill), 1, 4, false) ==
+        Catch::Approx(0.25));
+  // RX at a socket with nothing across it: 0. A NOT test or another kind: its reading.
+  CHECK(h::rxPlanAxon(body, 1, 5) == nullptr);
+  CHECK(h::checkCloseness(body, b::rx(b::TestMode::And, evolab::SenseBit::Fill), 1, 5, false) ==
+        0.0);
+  CHECK(h::checkCloseness(body, b::bit(b::TestMode::If, evolab::SenseBit::Fill, true), 1, 0, true) ==
+        1.0);
+  CHECK(h::checkCloseness(body, b::kind(b::TestMode::If, evolab::NeuronType::Mouth), 1, 0,
+                          false) == 0.0);
+}
+
+TEST_CASE("stage3 7: D214: a seed-pool genome is transplanted by gene path onto the seed's "
+          "architecture; the search puts the pool in generation 0 and records it",
+          "[part][gate1]") {
+  const evolab::Genome seed = loadLibrary("stage3-noah-ind646.json");
+  h::SearchSpace space;
+  std::string error;
+  REQUIRE(h::loadSearchSpace(std::string(EVOLAB_SOURCE_DIR) + "/data/search/stage3-genes-noah.json",
+                             seed, space, &error));
+  INFO(error);
+  const std::string architecture = h::architectureText(seed);
+  const std::vector<float> seedGenes = h::readGenes(seed, space);
+  std::map<std::string, std::size_t> at;
+  std::size_t programGenes = 0;
+  for (std::size_t i = 0; i < space.genes.size(); ++i) {
+    at[space.genes[i].path] = i;
+    programGenes += space.genes[i].path.rfind("program[", 0) == 0 ? 1 : 0;
+  }
+  REQUIRE(programGenes > 0);
+  const auto locusOf = [](evolab::Genome& g, evolab::NeuronType type) -> evolab::LocusGenes& {
+    for (std::size_t i = 0; i < g.loci.size(); ++i) {
+      if (g.morphology.loci[i].type == type) {
+        return g.loci[i];
+      }
+    }
+    FAIL("no such locus");
+    return g.loci.front();
+  };
+  REQUIRE(at.count("locus[2:A].startingStore"));
+  REQUIRE(at.count("locus[3:P].startingStore"));
+  REQUIRE(at.count("program[55].SET.ceiling"));
+
+  // A donor of the seed's architecture with three values changed: one inside its range, one above
+  // it (the actuator's starting store, range [1, 32]) and one SET value.
+  evolab::Genome donor = seed;
+  locusOf(donor, evolab::NeuronType::Perceptor).startingStore = 20.0f;
+  locusOf(donor, evolab::NeuronType::Actuator).startingStore = 100.0f;
+  donor.program[55].value = 70.0f;
+  {
+    evolab::Genome out;
+    h::TransplantReport r;
+    REQUIRE(h::transplantGenes(seed, space, donor, out, &r, &error));
+    CHECK(h::sameArchitecture(architecture, out));
+    CHECK(r.programMatches);
+    CHECK(r.kept == 0);
+    CHECK(r.keptProgram == 0);
+    CHECK(r.clamped == 1);
+    CHECK(r.taken == static_cast<int>(space.genes.size()) - 1);
+    CHECK(r.repaired == 0);
+    const std::vector<float> got = h::readGenes(out, space);
+    CHECK(got[at["locus[3:P].startingStore"]] == 20.0f);
+    CHECK(got[at["locus[2:A].startingStore"]] == space.genes[at["locus[2:A].startingStore"]].hi);
+    CHECK(got[at["locus[2:A].startingStore"]] == 32.0f);
+    CHECK(got[at["program[55].SET.ceiling"]] == 70.0f);
+    for (std::size_t i = 0; i < got.size(); ++i) {
+      if (space.genes[i].path.find("startingStore") == std::string::npos &&
+          space.genes[i].path != "program[55].SET.ceiling") {
+        INFO(space.genes[i].path);
+        CHECK(got[i] == seedGenes[i]);
+      }
+    }
+  }
+  // The same donor with another program structure (one instruction more): its program values are
+  // not taken (the seed's are kept), its recipe values are.
+  {
+    evolab::Genome other = donor;
+    b::Instruction ptr;
+    ptr.op = b::Op::Ptr;
+    ptr.a = 1;
+    other.program.insert(other.program.begin(), ptr);
+    evolab::Genome out;
+    h::TransplantReport r;
+    REQUIRE(h::transplantGenes(seed, space, other, out, &r, &error));
+    CHECK(h::sameArchitecture(architecture, out));
+    CHECK_FALSE(r.programMatches);
+    CHECK(r.keptProgram == static_cast<int>(programGenes));
+    CHECK(r.kept == static_cast<int>(programGenes));
+    CHECK(r.clamped == 1);
+    REQUIRE(out.program.size() == seed.program.size());
+    for (std::size_t i = 0; i < seed.program.size(); ++i) {
+      CHECK(b::sameInstruction(out.program[i], seed.program[i]));
+      CHECK(out.program[i].value == seed.program[i].value);
+    }
+    CHECK(locusOf(out, evolab::NeuronType::Perceptor).startingStore == 20.0f);
+  }
+  // A donor lacking paths (the computer's second template removed): those keep the seed's values.
+  {
+    evolab::Genome fewer = donor;
+    evolab::LocusGenes& c = locusOf(fewer, evolab::NeuronType::Computer);
+    REQUIRE(c.energyRegister.templates.size() == 2);
+    c.energyRegister.templates.pop_back();
+    std::size_t secondTemplate = 0;
+    for (const h::SearchGene& g : space.genes) {
+      secondTemplate += g.path.rfind("locus[4:C].register[1].", 0) == 0 ? 1 : 0;
+    }
+    REQUIRE(secondTemplate > 0);
+    evolab::Genome out;
+    h::TransplantReport r;
+    REQUIRE(h::transplantGenes(seed, space, fewer, out, &r, &error));
+    CHECK(h::sameArchitecture(architecture, out));
+    CHECK(r.kept == static_cast<int>(secondTemplate));
+    for (const std::string& p : r.keptPaths) {
+      CHECK(p.rfind("locus[4:C].register[1].", 0) == 0);
+    }
+    CHECK(locusOf(out, evolab::NeuronType::Computer).energyRegister.templates.size() == 2);
+  }
+  // A real pool genome (stage-3 pass 14's ind2515, another program): the seed's architecture.
+  const evolab::Genome ind2515 = loadLibrary("stage3-pass14-ind2515.json");
+  h::TransplantReport poolReport;
+  evolab::Genome poolOut;
+  REQUIRE(h::transplantGenes(seed, space, ind2515, poolOut, &poolReport, &error));
+  CHECK(h::sameArchitecture(architecture, poolOut));
+  CHECK_FALSE(poolReport.programMatches);
+  CHECK(poolReport.keptProgram == static_cast<int>(programGenes));
+  CHECK(poolReport.taken + poolReport.clamped + poolReport.kept ==
+        static_cast<int>(space.genes.size()));
+  CHECK(poolReport.taken > static_cast<int>(space.genes.size()) / 2);
+
+  // The search: population 4 = the seed, the two pool members, one variation; generation 0 only.
+  h::SearchOptions o;
+  o.population = 4;
+  o.generations = 0;
+  o.threads = 2;
+  o.seed = 5;
+  o.stage1.stage = 3;
+  o.stage1.roomSeeds = {42};
+  o.stage1.entropyRates = {0.03f};
+  o.stage1.reproTicks = 60;
+  o.stage1.childHorizonTicks = 30;
+  o.seedPool = {{"donor.json", donor}, {"ind2515.json", ind2515}};
+  const fs::path root = fs::path("stage3_pool_test");
+  fs::remove_all(root);
+  o.outDir = (root / "a").string();
+  REQUIRE(h::runSeedSearch(seed, space, o, &error));
+  const fs::path dir = root / "a" / "gen-0000";
+  const std::string state = readText(dir / "state.txt");
+  const std::size_t line = state.find("\nseed_pool 2 donor.json ");
+  CHECK(line != std::string::npos);
+  CHECK(state.find(" ind2515.json ", line) != std::string::npos);
+  // Individual 1 the seed, 2 and 3 the pool's transplants (exactly), 4 a variation of the seed.
+  {
+    evolab::Genome donorOut;
+    REQUIRE(h::transplantGenes(seed, space, donor, donorOut, nullptr, &error));
+    evolab::Genome g1, g2, g3, g4;
+    REQUIRE(evolab::loadGenomeFile((dir / "population" / "ind-1.json").string(), g1, &error));
+    REQUIRE(evolab::loadGenomeFile((dir / "population" / "ind-2.json").string(), g2, &error));
+    REQUIRE(evolab::loadGenomeFile((dir / "population" / "ind-3.json").string(), g3, &error));
+    REQUIRE(evolab::loadGenomeFile((dir / "population" / "ind-4.json").string(), g4, &error));
+    CHECK(evolab::genomeToJson(g1) == evolab::genomeToJson(seed));
+    CHECK(evolab::genomeToJson(g2) == evolab::genomeToJson(donorOut));
+    CHECK(evolab::genomeToJson(g3) == evolab::genomeToJson(poolOut));
+    CHECK(h::sameArchitecture(architecture, g4));
+    CHECK(evolab::genomeToJson(g4) != evolab::genomeToJson(seed));
+  }
+  // A resume must give the same pool: none, or another order, is another search.
+  for (int k = 0; k < 2; ++k) {
+    h::SearchOptions other = o;
+    other.generations = 1;
+    other.outDir = (root / ("b" + std::to_string(k))).string();
+    other.resumeDir = dir.string();
+    if (k == 0) {
+      other.seedPool.clear();
+    } else {
+      std::swap(other.seedPool[0], other.seedPool[1]);
+    }
+    CHECK_FALSE(h::runSeedSearch(seed, space, other, &error));
+    CHECK(error.find("seed_pool") != std::string::npos);
+  }
+  // A population too small for the seed and the pool is refused.
+  {
+    h::SearchOptions small = o;
+    small.population = 2;
+    small.outDir = (root / "c").string();
+    CHECK_FALSE(h::runSeedSearch(seed, space, small, &error));
+    CHECK(error.find("seed-pool") != std::string::npos);
+  }
+  fs::remove_all(root);
+}
+
+TEST_CASE("stage3 8: D211 amended (2026-12-08): plan progress is measured against the parent's "
+          "plan; the bud's built things match its items by what they are; a shortened copy "
+          "cannot shorten the plan, and what the copy adds earns nothing",
+          "[part][gate1]") {
+  evolab::Genome parent;
+  std::string error;
+  REQUIRE(evolab::loadGenomeFile(
+      std::string(EVOLAB_SOURCE_DIR) + "/data/genomes/library/stage3-pass12-ind1166.json", parent,
+      &error));
+  const b::Program& program = parent.program;
+  // The parent's items: each GROW's cell (its locus and its place in the plan's tree, the dry
+  // run's) and every plan axon's gene; each one valid.
+  const h::PlanItems items = h::planItems(parent);
+  REQUIRE(items.cells.size() == 4);
+  REQUIRE(items.axons.size() == 13);
+  const std::uint32_t mouthLocus = parent.morphology.loci[static_cast<std::size_t>(program[1].a)].nodeId;
+  const std::uint32_t actuatorLocus =
+      parent.morphology.loci[static_cast<std::size_t>(program[4].a)].nodeId;
+  CHECK(items.cells[0].locus == mouthLocus);
+  CHECK(items.cells[0].parentLocus == 0);  // grown off the placenta
+  CHECK_FALSE(items.cells[0].anyParent);
+  CHECK(items.cells[1].locus == actuatorLocus);
+  CHECK(items.cells[1].parentLocus == mouthLocus);  // grown off the mouth
+  for (const h::PlanCellKey& k : items.cells) {
+    CHECK(k.valid);
+  }
+  for (const h::PlanAxonKey& k : items.axons) {
+    CHECK(k.valid);
+  }
+  CHECK(items.axons[0].feed);
+  CHECK(h::sameCell(items.cells[0], {mouthLocus, 0, false, true}));
+  CHECK_FALSE(h::sameCell(items.cells[0], {mouthLocus, actuatorLocus, false, true}));  // elsewhere
+  CHECK_FALSE(h::sameCell(items.cells[1], {mouthLocus, 0, false, true}));  // another locus
+
+  // A copy that lost the computer's GROW and the launch loop (s3noah1's): its own plan shrinks,
+  // the plan it is measured against does not.
+  evolab::Genome shortCopy = parent;
+  shortCopy.program.erase(shortCopy.program.begin() + 40, shortCopy.program.begin() + 50);  // loop
+  shortCopy.program.erase(shortCopy.program.begin() + 21);  // GROW computer
+  REQUIRE(h::birthPlan(shortCopy.program).steps() < h::birthPlan(program).steps());
+  h::BirthPlanTracker t(parent, shortCopy);
+  CHECK(t.steps() == 62);
+  CHECK(t.plan().checks.size() == 4);   // the parent's
+  CHECK(t.budPlan().checks.empty());    // the copy's
+  // It grows the mouth off the placenta (on the feed) and the actuator off the mouth.
+  t.executed(1, false, 6, 14, 0.0, 0);
+  t.executed(4, false, 7, 15, 0.0, mouthLocus);
+  evolab::Organism body;
+  for (const std::uint32_t id : {6u, 7u}) {
+    evolab::SkeletonNode cell;
+    cell.id = id;
+    cell.alive = true;
+    body.nodes.push_back(cell);
+  }
+  for (const std::uint32_t id : {14u, 15u}) {
+    evolab::NeuralAxon axon;
+    axon.id = id;
+    axon.boneRestLength = 1.0f;
+    axon.boneReach = 1.0f;
+    body.neuralAxons.push_back(axon);
+  }
+  h::PlanStructure st = h::planStructure(t, body);
+  CHECK(st.cells == 2);
+  CHECK(st.cellsPlanned == 4);
+  CHECK(st.axonGrowth == 2.0);
+  CHECK(st.axonsPlanned == 13);
+  t.setStructure(st);
+  t.birthExecuted(false);  // its BIRTH released no viable child
+  CHECK(t.achieved() == 1.0 + 2 + 2.0);
+  CHECK(t.achieved() / t.steps() < 0.1);  // was 8 of 9 against its own plan
+
+  // A cell grown somewhere the parent's plan does not grow it matches nothing.
+  {
+    h::BirthPlanTracker moved(parent, parent);
+    moved.executed(4, false, 7, 15, 0.0, 0);  // the actuator, grown off the placenta
+    CHECK(h::planStructure(moved, body).cells == 0);
+  }
+  // What the copy adds earns nothing: a second WIRE of the same gene (a duplicated instruction)
+  // builds an axon the parent's one item has already taken.
+  {
+    evolab::Genome dup = parent;
+    dup.program.insert(dup.program.begin() + 7, program[6]);  // WIRE axon#4 twice
+    h::BirthPlanTracker extra(parent, dup);
+    extra.executed(6, false, 0, 14, 0.0, actuatorLocus);
+    extra.executed(7, false, 0, 15, 0.0, actuatorLocus);
+    CHECK(extra.builtAxons().size() == 2);
+    CHECK(h::planStructure(extra, body).axonGrowth == 1.0);
+  }
+  // The readiness is capped at the parent's checks: a copy with a fifth check.
+  {
+    evolab::Genome more = parent;
+    more.program.insert(more.program.begin() + 47, program[46]);  // another AND RX fill
+    h::BirthPlanTracker five(parent, more);
+    REQUIRE(five.budPlan().checks.size() == 5);
+    int previous = -1;
+    for (int i = five.budPlan().loopFirst; i <= five.budPlan().loopLast - 2; ++i) {
+      CHECK(i > previous);
+      previous = i;
+      five.executed(i, true, 0, 0, 1.0, mouthLocus);
+    }
+    CHECK(five.bestPass() == 5.0);
+    CHECK(five.readiness() == 4.0);
+  }
+  // An unchanged copy: parent and bud items are the same things, so it measures as before.
+  {
+    h::BirthPlanTracker same(parent, parent);
+    same.executed(1, false, 6, 14, 0.0, 0);
+    same.executed(4, false, 7, 15, 0.0, mouthLocus);
+    const h::PlanStructure s2 = h::planStructure(same, body);
+    CHECK(s2.cells == 2);
+    CHECK(s2.axonGrowth == 2.0);
+  }
 }

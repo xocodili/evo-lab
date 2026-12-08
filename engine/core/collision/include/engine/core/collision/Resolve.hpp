@@ -144,6 +144,20 @@ struct ContactSide {
 // at least minSeparation apart along the normal; the correction is shared by generalised
 // inverse mass (a capsule's ends by their barycentric share of the contact point). For two
 // circles this equals projectAlongNormal.
+//
+// Bounded (D217, 2026-12-08): no point moves by more than the overlap being resolved (the
+// correction). The generalised-mass share moves a capsule's end by lambda * bary * weight, and
+// with the near end held (weight 0) and the other party held too, lambda = correction / t^2 for
+// a contact at t from the held end: the free end was flung correction / t (6.7, 71 and 290
+// world units were measured at the shore). Now the projection is the same minimum-weighted-
+// motion solution with each point's move capped at the correction: a point that reaches the cap
+// stops there, and the rest of the separation is taken by the points that can still move, on
+// either side, in proportion to their generalised weight (the same KKT solution, with the caps
+// as bounds). A held point (weight 0) never moves. What the points cannot take within their caps
+// is left unresolved: a contact on a held capsule's held end, against a held party, moves the
+// free end by at most the overlap and leaves the rest (no fling). When no cap binds (every
+// circle pair, and every capsule contact whose ends both move freely enough), the result is the
+// unbounded projection, bit for bit.
 template <typename PointLike>
 bool projectContactSides(ContactSide<PointLike>& a, ContactSide<PointLike>& b, Vec2 normal,
                          float minSeparation) {
@@ -157,9 +171,84 @@ bool projectContactSides(ContactSide<PointLike>& a, ContactSide<PointLike>& b, V
     return false;
   }
   const float lambda = correction / weightSum;
-  a.move(normal, -lambda);
-  b.move(normal, lambda);
-  return true;
+  // Each point's rate of motion per unit lambda (bary * weight); the move is lambda * rate.
+  float rate[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+  float bary[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+  bool capped = false;
+  for (int k = 0; k < a.count; ++k) {
+    bary[k] = std::max(0.0f, a.bary[k]);
+    rate[k] = bary[k] * std::max(0.0f, a.weight[k]);
+    capped = capped || lambda * rate[k] > correction;
+  }
+  for (int k = 0; k < b.count; ++k) {
+    bary[2 + k] = std::max(0.0f, b.bary[k]);
+    rate[2 + k] = bary[2 + k] * std::max(0.0f, b.weight[k]);
+    capped = capped || lambda * rate[2 + k] > correction;
+  }
+  if (!capped) {
+    a.move(normal, -lambda);
+    b.move(normal, lambda);
+    return true;
+  }
+  // Water-filling over the caps: raise lambda; a point stops at the correction when lambda
+  // reaches correction / rate. The separation gained is sum(bary * min(lambda * rate,
+  // correction)), piecewise linear and rising in lambda; find where it equals the correction.
+  // At most 4 points: take them in order of their caps (ties by index, so the result does not
+  // depend on anything but the sides).
+  int order[4] = {0, 1, 2, 3};
+  std::sort(order, order + 4, [&](int i, int j) {
+    // Points that never move (rate 0) go last: their cap is infinite.
+    const bool mi = rate[i] > 0.0f;
+    const bool mj = rate[j] > 0.0f;
+    if (mi != mj) {
+      return mi;
+    }
+    if (!mi) {
+      return i < j;
+    }
+    if (rate[i] != rate[j]) {
+      return rate[i] > rate[j];  // the fastest point reaches its cap first
+    }
+    return i < j;
+  });
+  float gainedAtCap = 0.0f;  // separation from the points already at their caps
+  float freeWeight = 0.0f;   // sum(bary * rate) of the points not yet at their caps
+  for (int k = 0; k < 4; ++k) {
+    freeWeight += bary[k] * rate[k];
+  }
+  float solved = -1.0f;  // lambda; negative = every moving point is at its cap
+  for (int s = 0; s < 4; ++s) {
+    const int k = order[s];
+    if (rate[k] <= 0.0f) {
+      break;
+    }
+    const float lambdaCap = correction / rate[k];
+    // With the points before s at their caps and the rest free, the lambda that resolves it.
+    const float trial = freeWeight > 0.0f ? (correction - gainedAtCap) / freeWeight : 0.0f;
+    if (trial <= lambdaCap) {
+      solved = trial;
+      break;
+    }
+    gainedAtCap += bary[k] * correction;
+    freeWeight -= bary[k] * rate[k];
+  }
+  float move[4];
+  for (int k = 0; k < 4; ++k) {
+    move[k] = solved < 0.0f ? (rate[k] > 0.0f ? correction : 0.0f)
+                            : std::min(solved * rate[k], correction);
+  }
+  bool moved = false;
+  for (int k = 0; k < a.count; ++k) {
+    a.point[k]->worldX -= normal.x * move[k];
+    a.point[k]->worldZ -= normal.z * move[k];
+    moved = moved || move[k] > 0.0f;
+  }
+  for (int k = 0; k < b.count; ++k) {
+    b.point[k]->worldX += normal.x * move[2 + k];
+    b.point[k]->worldZ += normal.z * move[2 + k];
+    moved = moved || move[2 + k] > 0.0f;
+  }
+  return moved;
 }
 
 // --- Rigid response between bodies ---------------------------------------------------------
