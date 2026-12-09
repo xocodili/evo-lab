@@ -86,6 +86,12 @@ add_executable(evo-lab-search
 )
 target_link_libraries(evo-lab-search PRIVATE evolab_harness evolab_sim)
 
+# The second-generation test (life 4c) on any genome, without the test framework.
+add_executable(evo-lab-gen2
+  app/Gen2Main.cpp
+)
+target_link_libraries(evo-lab-gen2 PRIVATE evolab_harness evolab_sim)
+
 add_executable(evo-lab
   app/main.cpp
   app/CliArgs.cpp

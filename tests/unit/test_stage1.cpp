@@ -17,6 +17,7 @@
 //   stage1 7  the search writes its files and a resumed search continues as an uninterrupted one;
 //             a resume with other settings and a fresh search into an old run are refused
 
+#include "engine/core/random/Random.hpp"
 #include "harness/CleanRoom.hpp"
 #include "harness/GeneCatalog.hpp"
 #include "harness/LifeObjectives.hpp"
@@ -39,6 +40,7 @@
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <map>
 #include <set>
 #include <sstream>
 #include <string>
@@ -1269,4 +1271,279 @@ TEST_CASE("stage1 10: D137: each cell's trend is the least-squares line of its s
       CHECK(checked == static_cast<int>(gen0.loci.size()));
     }
   }
+}
+
+namespace {
+
+// D226 test helpers: a state.txt line's value, a room list, and a CSV's data rows (stage 1's
+// leading cells and values hold no quotes, so a plain split is exact for them).
+std::string stateValue(const std::string& state, const std::string& key) {
+  std::istringstream in(state);
+  std::string line;
+  while (std::getline(in, line)) {
+    if (line.rfind(key + " ", 0) == 0) {
+      return line.substr(key.size() + 1);
+    }
+  }
+  return "";
+}
+std::vector<std::uint64_t> roomList(const std::string& text) {
+  std::vector<std::uint64_t> rooms;
+  std::istringstream in(text);
+  std::string cell;
+  while (std::getline(in, cell, ',')) {
+    rooms.push_back(std::stoull(cell));
+  }
+  return rooms;
+}
+std::vector<std::vector<std::string>> dataRows(const std::string& csv) {
+  std::vector<std::vector<std::string>> rows;
+  std::istringstream in(csv);
+  std::string line;
+  std::getline(in, line);  // the header
+  while (std::getline(in, line)) {
+    std::vector<std::string> cells;
+    std::istringstream cs(line);
+    std::string cell;
+    while (std::getline(cs, cell, ',')) {
+      cells.push_back(cell);
+    }
+    rows.push_back(cells);
+  }
+  return rows;
+}
+
+}  // namespace
+
+TEST_CASE("stage1 11: D226: fresh seeds differ on every call; a fresh-rooms search draws new rooms "
+          "every generation, records them, scores the carried parents on them alone, replays "
+          "from the record and resumes",
+          "[part][gate1]") {
+  namespace rnd = engine::core::random;
+  {
+    std::set<std::uint64_t> seen;
+    for (int k = 0; k < 1000; ++k) {
+      seen.insert(rnd::freshSeed());
+    }
+    CHECK(seen.size() == 1000);
+    CHECK(rnd::freshSeed() != rnd::freshSeed());
+    const std::vector<std::uint64_t> a = h::drawFreshRoomSeeds(5);
+    const std::vector<std::uint64_t> b = h::drawFreshRoomSeeds(5);
+    REQUIRE(a.size() == 5);
+    CHECK(std::set<std::uint64_t>(a.begin(), a.end()).size() == 5);
+    for (const std::uint64_t room : a) {
+      CHECK(room <= 0xFFFFFFFFull);  // the 32-bit range
+    }
+    CHECK(a != b);
+  }
+
+  const evolab::Genome gen0 = loadGen0();
+  h::SearchSpace space;
+  std::string error;
+  REQUIRE(h::loadSearchSpace(std::string(EVOLAB_SOURCE_DIR) + "/data/search/stage1-genes.json",
+                             gen0, space, &error));
+  h::SearchOptions o;
+  o.population = 4;
+  o.generations = 2;
+  o.threads = 2;
+  o.seed = 5;
+  o.freshRooms = 2;
+  o.stage1.entropyRates = {evolab::kEntropyRate};  // one rate: half the runs
+  o.stage1.life1Ticks = 40;
+  o.stage1.life2Ticks = 40;
+  o.stage1.life2Schedule.onTicks = 10;
+  o.stage1.life2Schedule.offTicks = 10;
+  const std::size_t n = 4;
+  const std::size_t lead = 10;  // gen..flagged, life1, life2
+  const fs::path root = fs::path("stage1_fresh_test");
+  fs::remove_all(root);
+  o.outDir = (root / "whole").string();
+  INFO(error);
+  REQUIRE(h::runSeedSearch(gen0, space, o, &error));
+
+  std::vector<std::vector<std::uint64_t>> rooms;
+  for (int g = 0; g <= 2; ++g) {
+    char name[16];
+    std::snprintf(name, sizeof name, "gen-%04d", g);
+    const fs::path dir = root / "whole" / name;
+    const std::string state = readText(dir / "state.txt");
+    CHECK(stateValue(state, "fresh_rooms") == "2");
+    rooms.push_back(roomList(stateValue(state, "room_seeds")));
+    REQUIRE(rooms.back().size() == 2);
+    // The CSV columns name the generation's rooms.
+    const std::string csv = readText(dir / "evaluated.csv");
+    for (const std::uint64_t room : rooms.back()) {
+      CHECK(csv.find("s" + std::to_string(room) + "_e" +
+                     h::entropyRateLabel(o.stage1.entropyRates.front()) + "_life1,") !=
+            std::string::npos);
+    }
+    // No room of a generation is one of the previous generation's (2^32 rooms: a repeat is a
+    // one-in-a-billion event).
+    if (g > 0) {
+      for (const std::uint64_t room : rooms[g]) {
+        CHECK(std::find(rooms[g - 1].begin(), rooms[g - 1].end(), room) == rooms[g - 1].end());
+      }
+    }
+    const auto evaluated = dataRows(csv);
+    const auto population = dataRows(readText(dir / "population.csv"));
+    REQUIRE(population.size() == n);
+    // gen 0 evaluates the first population; later generations the n carried parents, re-scored,
+    // and the n children.
+    CHECK(evaluated.size() == (g == 0 ? n : 2 * n));
+    std::map<std::string, std::vector<std::string>> byId;
+    for (const auto& row : evaluated) {
+      REQUIRE(row.size() > lead);
+      byId[row[1]] = row;
+    }
+    if (g > 0) {
+      char prev[16];
+      std::snprintf(prev, sizeof prev, "gen-%04d", g - 1);
+      for (const auto& parent : dataRows(readText(root / "whole" / prev / "population.csv"))) {
+        INFO("parent " << parent[1]);
+        REQUIRE(byId.count(parent[1]) == 1);
+        CHECK(std::stoi(byId[parent[1]][4]) < g);  // born earlier: a carried parent
+      }
+    }
+    // Every survivor's score is the one this generation's evaluation gave it, on its rooms; and
+    // replays from the record (its genome and the recorded rooms) exactly.
+    h::Stage1Params replay = o.stage1;
+    replay.roomSeeds = rooms.back();
+    for (const auto& row : population) {
+      INFO("generation " << g << ", individual " << row[1]);
+      REQUIRE(byId.count(row[1]) == 1);
+      CHECK(byId[row[1]][8] == row[8]);
+      CHECK(byId[row[1]][9] == row[9]);
+      evolab::Genome genome;
+      REQUIRE(evolab::loadGenomeFile(
+          (dir / "population" / ("ind-" + row[1] + ".json")).string(), genome, &error));
+      const h::Stage1Evaluation e = h::evaluateStage1(genome, replay);
+      CHECK(e.life1 == std::strtod(row[8].c_str(), nullptr));
+      CHECK(e.life2 == std::strtod(row[9].c_str(), nullptr));
+    }
+  }
+
+  // The search's seed still drives variation: another fresh search with the same seed makes the
+  // same first population (its genes), on other rooms.
+  {
+    h::SearchOptions again = o;
+    again.generations = 0;
+    again.outDir = (root / "again").string();
+    REQUIRE(h::runSeedSearch(gen0, space, again, &error));
+    const auto first = dataRows(readText(root / "whole" / "gen-0000" / "evaluated.csv"));
+    const auto second = dataRows(readText(root / "again" / "gen-0000" / "evaluated.csv"));
+    REQUIRE(first.size() == second.size());
+    for (std::size_t i = 0; i < first.size(); ++i) {
+      CHECK(first[i][1] == second[i][1]);
+      for (std::size_t k = lead; k < lead + space.genes.size(); ++k) {
+        CHECK(first[i][k] == second[i][k]);
+      }
+    }
+    CHECK(roomList(stateValue(readText(root / "again" / "gen-0000" / "state.txt"),
+                              "room_seeds")) != rooms[0]);
+  }
+
+  // Resume: continues from the recorded population on new rooms, the parents re-scored.
+  h::SearchOptions part = o;
+  part.outDir = (root / "part").string();
+  part.generations = 1;
+  REQUIRE(h::runSeedSearch(gen0, space, part, &error));
+  h::SearchOptions resumed = part;
+  resumed.generations = 2;
+  resumed.resumeDir = (root / "part" / "gen-0001").string();
+  REQUIRE(h::runSeedSearch(gen0, space, resumed, &error));
+  {
+    const std::vector<std::uint64_t> before =
+        roomList(stateValue(readText(root / "part" / "gen-0001" / "state.txt"), "room_seeds"));
+    const std::vector<std::uint64_t> after =
+        roomList(stateValue(readText(root / "part" / "gen-0002" / "state.txt"), "room_seeds"));
+    REQUIRE(after.size() == 2);
+    CHECK(after != before);
+    const auto evaluated = dataRows(readText(root / "part" / "gen-0002" / "evaluated.csv"));
+    CHECK(evaluated.size() == 2 * n);
+    std::set<std::string> ids;
+    for (const auto& row : evaluated) {
+      ids.insert(row[1]);
+    }
+    for (const auto& parent : dataRows(readText(root / "part" / "gen-0001" / "population.csv"))) {
+      CHECK(ids.count(parent[1]) == 1);
+    }
+  }
+  // D130's checks stay: a fixed-room resume of a fresh-rooms state, or one with another number of
+  // fresh rooms, is refused; fresh rooms and given rooms exclude each other.
+  const std::vector<std::uint64_t> recorded2 =
+      roomList(stateValue(readText(root / "part" / "gen-0002" / "state.txt"), "room_seeds"));
+  for (int k = 0; k < 3; ++k) {
+    h::SearchOptions x = resumed;
+    x.generations = 3;
+    x.resumeDir = (root / "part" / "gen-0002").string();
+    x.outDir = (root / ("refused" + std::to_string(k))).string();
+    switch (k) {
+      case 0: x.freshRooms = 0; break;  // the D135 rooms from the seed
+      case 1: x.freshRooms = 0; x.stage1.roomSeeds = recorded2; break;  // even its own rooms
+      case 2: x.freshRooms = 3; break;
+    }
+    std::string why;
+    CHECK_FALSE(h::runSeedSearch(gen0, space, x, &why));
+    INFO(why);
+    CHECK(why.find("resume refused") != std::string::npos);
+    CHECK(why.find("fresh_rooms") != std::string::npos);
+    CHECK_FALSE(fs::exists(x.outDir));
+  }
+  {
+    h::SearchOptions x = o;
+    x.stage1.roomSeeds = {42};
+    x.outDir = (root / "both").string();
+    std::string why;
+    CHECK_FALSE(h::runSeedSearch(gen0, space, x, &why));
+    CHECK(why.find("exclude") != std::string::npos);
+  }
+  // A fixed-room state: resumed with fresh rooms is refused; one written before D226 (no
+  // fresh_rooms line) still resumes as a fixed-room search.
+  {
+    h::SearchOptions fixed = o;
+    fixed.freshRooms = 0;
+    fixed.stage1.roomSeeds = {42};
+    fixed.generations = 0;
+    fixed.outDir = (root / "fixed").string();
+    REQUIRE(h::runSeedSearch(gen0, space, fixed, &error));
+    const fs::path dir = root / "fixed" / "gen-0000";
+    const std::string state = readText(dir / "state.txt");
+    CHECK(stateValue(state, "fresh_rooms") == "0");
+    CHECK(stateValue(state, "room_seeds") == "42");
+    h::SearchOptions x = fixed;
+    x.stage1.roomSeeds.clear();
+    x.freshRooms = 2;
+    x.generations = 1;
+    x.resumeDir = dir.string();
+    x.outDir = (root / "fixed-fresh").string();
+    std::string why;
+    CHECK_FALSE(h::runSeedSearch(gen0, space, x, &why));
+    CHECK(why.find("fresh_rooms: recorded 0, flags 2") != std::string::npos);
+    const fs::path old = root / "pre-d226" / "gen-0000";
+    fs::create_directories(old / "population");
+    for (const char* file : {"evaluated.csv", "population.csv", "front.csv"}) {
+      fs::copy_file(dir / file, old / file);
+    }
+    for (const auto& entry : fs::directory_iterator(dir / "population")) {
+      fs::copy_file(entry.path(), old / "population" / entry.path().filename());
+    }
+    {
+      std::istringstream lines(state);
+      std::ofstream stripped(old / "state.txt", std::ios::trunc);
+      std::string line;
+      while (std::getline(lines, line)) {
+        if (line.rfind("fresh_rooms ", 0) != 0) {
+          stripped << line << '\n';
+        }
+      }
+    }
+    h::SearchOptions y = fixed;
+    y.generations = 1;
+    y.resumeDir = old.string();
+    y.outDir = (root / "pre-d226").string();
+    CHECK(h::runSeedSearch(gen0, space, y, &why));
+    INFO(why);
+    CHECK(fs::exists(root / "pre-d226" / "gen-0001" / "population.csv"));
+  }
+  fs::remove_all(root);
 }

@@ -1,7 +1,11 @@
 #include "engine/core/random/Random.hpp"
 
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cmath>
+#include <exception>
+#include <random>
 
 namespace engine::core::random {
 
@@ -20,6 +24,20 @@ std::uint64_t mix(std::uint64_t value) {
 
 std::uint64_t derive(std::uint64_t parent, std::uint64_t key) {
   return mix(mix(parent) ^ (key * 0xD6E8FEB86659FD93ULL + 0x632BE59BD9B4E019ULL));
+}
+
+std::uint64_t freshSeed() {
+  static std::atomic<std::uint64_t> calls{0};
+  std::uint64_t entropy = 0;
+  try {
+    std::random_device device;  // reseeded on every call
+    entropy = (static_cast<std::uint64_t>(device()) << 32) ^ static_cast<std::uint64_t>(device());
+  } catch (const std::exception&) {
+    entropy = 0;  // no entropy source: the clock and the call count still differ per call
+  }
+  const std::uint64_t clock = static_cast<std::uint64_t>(
+      std::chrono::high_resolution_clock::now().time_since_epoch().count());
+  return derive(derive(entropy, clock), calls.fetch_add(1));
 }
 
 Rng::Rng(std::uint64_t seed) {

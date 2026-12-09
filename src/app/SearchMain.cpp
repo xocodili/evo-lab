@@ -3,7 +3,7 @@
 //   evo-lab-search [--population N] [--generations G] [--threads T] [--seed S] [--out DIR]
 //                  [--resume DIR/gen-gggg] [--genome PATH] [--genes PATH]
 //                  [--supply X] [--ticks1 N] [--ticks2 N] [--feed-on N] [--feed-off N]
-//                  [--seeds N] [--rooms S1,S2,...] [--entropy-rates X1,X2,... | --entropy-rate X]
+//                  [--seeds N | --rooms S1,S2,... | --fresh-rooms N] [--entropy-rates X1,X2,... | --entropy-rate X]
 //                  [--stage 1|2|3] [--behaviour A|B] [--patch-distance X] [--patch-radius X]
 //                  [--ticks-behaviour N] [--ticks-repro N] [--child-horizon N]
 //                  [--seed-pool PATH[,PATH...]]
@@ -60,6 +60,13 @@ void printUsage() {
          "  --rooms S1,S2,...   the rooms explicitly, in this order (tests, reproduction; overrides\n"
          "                      --seeds). A room seed is the room's whole randomness: world, field\n"
          "                      and spawn\n"
+         "  --fresh-rooms N     draw N new rooms every generation, gen 0 included (D226): each\n"
+         "                      room seed fresh from outside the run (operating-system entropy and\n"
+         "                      the clock), from 0..4294967295, so the copy dice change every\n"
+         "                      generation; the whole population (carried parents and children) is\n"
+         "                      scored on that generation's rooms only. Each generation's rooms are\n"
+         "                      recorded (state.txt room_seeds, the log, the CSV columns): replay\n"
+         "                      with --measure --rooms <recorded>. Excludes --seeds and --rooms\n"
          "  --terrain-seed S    the tank's terrain for every room (default 42); 'room': each\n"
          "                      room on its own seed's terrain (depth and shore differ too)\n"
          "  --entropy-rate X    the world's entropy rate, in (0, 1) (default 0.03, D138): every\n"
@@ -115,6 +122,7 @@ int main(int argc, char** argv) {
   bool entropyRateGiven = false;   // --entropy-rate and --entropy-rates exclude each other
   bool entropyRatesGiven = false;
   std::vector<std::string> seedPoolPaths;  // D214
+  bool seedsGiven = false;  // --seeds (D226: excludes --fresh-rooms)
   try {
     for (int i = 1; i < argc; ++i) {
       const std::string arg = argv[i];
@@ -158,6 +166,7 @@ int main(int argc, char** argv) {
       } else if (arg == "--feed-off") {
         options.stage1.life2Schedule.offTicks = std::stoi(value());
       } else if (arg == "--seeds") {
+        seedsGiven = true;
         options.stage1.roomCount = std::stoi(value());
         if (options.stage1.roomCount < 1 ||
             options.stage1.roomCount > static_cast<int>(h::kDrawnRoomSeedMax)) {
@@ -177,6 +186,11 @@ int main(int argc, char** argv) {
           }
           options.stage1.roomSeeds.push_back(room);
           at = comma + 1;
+        }
+      } else if (arg == "--fresh-rooms") {
+        options.freshRooms = std::stoi(value());
+        if (options.freshRooms < 1) {
+          throw std::runtime_error("--fresh-rooms must be 1 or more");
         }
       } else if (arg == "--terrain-seed") {
         const std::string v = value();
@@ -293,9 +307,22 @@ int main(int argc, char** argv) {
     printUsage();
     return 2;
   }
-  // D135: the rooms, resolved once (drawn from --seed unless --rooms gave them).
+  // D135: the rooms, resolved once (drawn from --seed unless --rooms gave them). D226: fresh rooms
+  // are drawn by the search, every generation.
   const bool roomsGiven = !options.stage1.roomSeeds.empty();
-  options.stage1.roomSeeds = options.stage1.roomsFor(options.seed);
+  const bool fresh = options.freshRooms > 0;
+  if (fresh && (roomsGiven || seedsGiven)) {
+    std::cerr << "evo-lab-search: --fresh-rooms excludes --rooms and --seeds\n";
+    return 2;
+  }
+  if (fresh && (measure || !writeGeneList.empty())) {
+    std::cerr << "evo-lab-search: --fresh-rooms is for a search (replay a generation's rooms with "
+                 "--measure --rooms <its state.txt room_seeds>)\n";
+    return 2;
+  }
+  if (!fresh) {
+    options.stage1.roomSeeds = options.stage1.roomsFor(options.seed);
+  }
 
   evolab::Genome seed;
   std::string error;
@@ -499,7 +526,10 @@ int main(int argc, char** argv) {
   for (const std::uint64_t r : options.stage1.roomSeeds) {
     std::cout << ' ' << r;
   }
-  std::cout << (roomsGiven ? " (given)" : " (42 and drawn, D135)");
+  std::cout << (fresh ? " " + std::to_string(options.freshRooms) +
+                            " fresh every generation (D226)"
+                : roomsGiven ? std::string(" (given)")
+                             : std::string(" (42 and drawn, D135)"));
   std::cout << " on terrain "
             << (options.stage1.terrainFromRoom ? std::string("of each room")
                                                : std::to_string(options.stage1.terrainSeed))

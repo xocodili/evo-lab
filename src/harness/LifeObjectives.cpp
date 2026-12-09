@@ -893,11 +893,14 @@ void ReproRecorder::sample(const CellPopulation& population, std::uint64_t tick,
     row.childAge = row.childAlive ? tick - childBornTick_ : running_.childAge;
     // D198 (Paul 2026-12-06): is the child healthy? For this first generation, healthy = all four
     // cell types persisting (alive); debt is not counted. Counted over its life, within the horizon.
+    // The child's own cells only (D229, 2026-12-09): a bud it carries (its placenta and cells,
+    // nodeInBud) is its own child's, not its own, so a child that lost its mouth but carries a
+    // bud with one is not healthy.
     bool healthy = false;
     if (row.childAlive) {
       bool kind[4] = {false, false, false, false};
       for (const SkeletonNode& n : child->nodes) {
-        if (!n.alive) continue;
+        if (!n.alive || nodeInBud(*child, n.id)) continue;
         switch (n.neuron) {
           case NeuronType::Mouth: kind[0] = true; break;
           case NeuronType::Actuator: kind[1] = true; break;

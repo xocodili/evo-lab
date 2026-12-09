@@ -2,6 +2,9 @@
 
 #include "sim/GenomeIO.hpp"
 
+#include "engine/core/random/Random.hpp"
+
+#include <algorithm>
 #include <atomic>
 #include <cassert>
 #include <chrono>
@@ -21,6 +24,19 @@
 namespace evolab::harness {
 
 namespace fs = std::filesystem;
+
+std::vector<std::uint64_t> drawFreshRoomSeeds(int count) {
+  // D226: the full 32-bit range (the high half of a fresh 64-bit seed); rooms within one draw are
+  // distinct (they name the CSV columns), a repeat is drawn again.
+  std::vector<std::uint64_t> rooms;
+  while (rooms.size() < static_cast<std::size_t>(std::max(0, count))) {
+    const std::uint64_t room = engine::core::random::freshSeed() >> 32;
+    if (std::find(rooms.begin(), rooms.end(), room) == rooms.end()) {
+      rooms.push_back(room);
+    }
+  }
+  return rooms;
+}
 
 std::vector<Stage1Evaluation> evaluateBatch(const std::vector<Genome>& genomes,
                                             const Stage1Params& params, int threads) {
@@ -143,8 +159,10 @@ std::vector<std::pair<std::string, std::string>> searchSettings(const Genome& se
   for (std::size_t k = 0; k < o.stage1.entropyRates.size(); ++k) {
     rates += (k == 0 ? "" : ",") + exactFloatText(o.stage1.entropyRates[k]);
   }
-  // The rooms as the search runs them (D135: drawn from the search's seed unless given).
-  const std::vector<std::uint64_t> rooms = o.stage1.roomsFor(o.seed);
+  // The rooms as the search runs them (D135: drawn from the search's seed unless given). D226: a
+  // fresh-rooms search has no fixed rooms (each generation's are recorded beside the settings).
+  const std::vector<std::uint64_t> rooms =
+      o.freshRooms > 0 ? std::vector<std::uint64_t>{} : o.stage1.roomsFor(o.seed);
   std::string seeds;
   for (std::size_t k = 0; k < rooms.size(); ++k) {
     seeds += (k == 0 ? "" : ",") + std::to_string(rooms[k]);
@@ -161,7 +179,14 @@ std::vector<std::pair<std::string, std::string>> searchSettings(const Genome& se
       {"stage", std::to_string(o.stage1.stage)},
       // D137's trend score (D152): a state scored by D130's endpoint rule is another search.
       {"score_rule", "D137"},
-      {"room_seeds", seeds},
+  };
+  if (o.freshRooms <= 0) {
+    out.push_back({"room_seeds", seeds});
+  }
+  // D226: rooms drawn fresh each generation, N a generation (0: fixed rooms; a state written before
+  // D226 had none, readPopulation).
+  out.push_back({"fresh_rooms", std::to_string(std::max(0, o.freshRooms))});
+  const std::vector<std::pair<std::string, std::string>> rest = {
       {"terrain", o.stage1.terrainFromRoom ? std::string("room")
                                            : std::to_string(o.stage1.terrainSeed)},
       {"population", std::to_string(std::max(1, o.population))},
@@ -195,6 +220,7 @@ std::vector<std::pair<std::string, std::string>> searchSettings(const Genome& se
          return pool;
        }()},
   };
+  out.insert(out.end(), rest.begin(), rest.end());
   if (o.stage1.stage == 2) {
     // D158: the behaviour test and its parameters (FoodPatch.hpp, Stage2.hpp).
     out.push_back({"behaviour", std::string(1, static_cast<char>(o.stage1.patch.test))});
@@ -554,6 +580,9 @@ bool readPopulation(const std::string& dir, const Layout& layout,
       if (it == recorded.end() && key == "seed_pool" && value == "none") {
         continue;  // D214: a state written before seed pools had none
       }
+      if (it == recorded.end() && key == "fresh_rooms" && value == "0") {
+        continue;  // D226: a state written before fresh rooms had fixed rooms
+      }
       if (it == recorded.end()) {
         mismatches += "\n  " + key + ": not recorded (flags: " + value + ")";
       } else if (it->second != value) {
@@ -627,14 +656,21 @@ bool readPopulation(const std::string& dir, const Layout& layout,
 bool runSeedSearch(const Genome& seed, const SearchSpace& space, const SearchOptions& options,
                    std::string* error) {
   // D135: the rooms are resolved once, for the whole search (drawn from its seed unless given).
+  // D226: with fresh rooms, each generation draws its own (drawRooms below).
+  const bool fresh = options.freshRooms > 0;
   SearchOptions o = options;
-  o.stage1.roomSeeds = options.stage1.roomsFor(options.seed);
   const auto fail = [&](const std::string& what) {
     if (error != nullptr) {
       *error = what;
     }
     return false;
   };
+  if (fresh && !options.stage1.roomSeeds.empty()) {
+    return fail("fresh rooms (D226) and given rooms exclude each other");
+  }
+  if (!fresh) {
+    o.stage1.roomSeeds = options.stage1.roomsFor(options.seed);
+  }
   std::ostream* log = o.log;
   Layout layout;
   for (const SearchGene& g : space.genes) {
@@ -649,7 +685,7 @@ bool runSeedSearch(const Genome& seed, const SearchSpace& space, const SearchOpt
   if (o.stage1.stage < 1 || o.stage1.stage > 3) {
     return fail("stage must be 1, 2 or 3");
   }
-  if (layout.rooms.empty()) {
+  if (layout.rooms.empty() && !fresh) {
     return fail("no room seeds");
   }
   if (layout.rates.empty()) {
@@ -657,14 +693,28 @@ bool runSeedSearch(const Genome& seed, const SearchSpace& space, const SearchOpt
   }
   const std::vector<std::pair<std::string, std::string>> settings =
       searchSettings(seed, space, o);
-  std::string layoutRooms;
-  for (const std::uint64_t r : layout.rooms) {
-    layoutRooms += (layoutRooms.empty() ? "" : ",") + std::to_string(r);
-  }
-  layoutRooms += " at entropy rates";
-  for (std::size_t k = 0; k < layout.rates.size(); ++k) {
-    layoutRooms += (k == 0 ? " " : ",") + entropyRateLabel(layout.rates[k]);
-  }
+  // The rooms as a list (state.txt's room_seeds) and with their rates (the log).
+  const auto roomList = [&]() {
+    std::string list;
+    for (const std::uint64_t r : layout.rooms) {
+      list += (list.empty() ? "" : ",") + std::to_string(r);
+    }
+    return list;
+  };
+  const auto roomsText = [&]() {
+    std::string text = roomList() + (fresh ? " (fresh, D226)" : "") + " at entropy rates";
+    for (std::size_t k = 0; k < layout.rates.size(); ++k) {
+      text += (k == 0 ? " " : ",") + entropyRateLabel(layout.rates[k]);
+    }
+    return text;
+  };
+  // D226: a generation's fresh rooms, drawn before anything of it is evaluated.
+  const auto drawRooms = [&]() {
+    if (fresh) {
+      o.stage1.roomSeeds = drawFreshRoomSeeds(o.freshRooms);
+      layout.rooms = o.stage1.roomSeeds;
+    }
+  };
   nsga2::Bounds bounds;
   std::vector<float> seedGenes;
   for (const SearchGene& g : space.genes) {
@@ -734,7 +784,8 @@ bool runSeedSearch(const Genome& seed, const SearchSpace& space, const SearchOpt
       const std::string note = "stage-" + std::to_string(o.stage1.stage) +
                                " search front, generation " + std::to_string(g) +
                                ", individual " + std::to_string(r->x.id) + ": " +
-                               objectivesText(r->x.objectives, o.stage1.stage);
+                               objectivesText(r->x.objectives, o.stage1.stage) + " (rooms " +
+                               roomsText() + ")";
       if (!saveGenomeFile((dir / "front" / ("ind-" + std::to_string(r->x.id) + ".json")).string(),
                           genome, note, &e)) {
         return fail(e);
@@ -756,6 +807,11 @@ bool runSeedSearch(const Genome& seed, const SearchSpace& space, const SearchOpt
     for (const auto& [key, value] : settings) {
       state << key << ' ' << value << '\n';
     }
+    if (fresh) {
+      // D226: this generation's rooms (every score in its CSVs is on them); not a setting, so a
+      // resume does not compare it.
+      state << "room_seeds " << roomList() << '\n';
+    }
     if (log != nullptr) {
       std::vector<double> best(objectiveNames(o.stage1.stage).size(), 0.0);
       int flaggedNow = 0;
@@ -774,7 +830,7 @@ bool runSeedSearch(const Genome& seed, const SearchSpace& space, const SearchOpt
            << objectivesText(best, o.stage1.stage)
            << (o.stage1.stage == 3 ? " (repro progress the mean, homeostasis the worst, over rooms "
                                    : " (each the worst over rooms ")
-           << layoutRooms << ")\n";
+           << roomsText() << ")\n";
       for (const Row* r : front) {
         *log << "  front ind " << r->x.id << ": "
              << objectivesText(r->x.objectives, o.stage1.stage)
@@ -875,6 +931,7 @@ bool runSeedSearch(const Genome& seed, const SearchSpace& space, const SearchOpt
       return fail("the population (" + std::to_string(n) + ") cannot hold the seed and the " +
                   std::to_string(o.seedPool.size()) + " seed-pool genomes");
     }
+    drawRooms();  // D226: gen 0 on fresh rooms too
     nsga2::Rng rng(nsga2::generationSeed(o.seed, 0));
     std::vector<nsga2::Individual> first =
         nsga2::firstPopulation(seedGenes, bounds, o.nsga, n, nextId, rng);
@@ -943,6 +1000,25 @@ bool runSeedSearch(const Genome& seed, const SearchSpace& space, const SearchOpt
   }
   for (int g = generation + 1; g <= o.generations; ++g) {
     nsga2::Rng rng(nsga2::generationSeed(o.seed, g));
+    // D226: the carried parents are scored on this generation's fresh rooms, replacing every score
+    // from earlier rooms, and ranked on those scores alone for the mating tournaments.
+    std::vector<Row> rescored;
+    if (fresh) {
+      drawRooms();
+      if (!evaluate(population)) {
+        return false;
+      }
+      std::vector<nsga2::Individual> xs;
+      for (const Row& r : population) {
+        xs.push_back(r.x);
+      }
+      nsga2::rankAndCrowd(xs);
+      for (std::size_t i = 0; i < population.size(); ++i) {
+        population[i].x.rank = xs[i].rank;
+        population[i].x.crowding = xs[i].crowding;
+      }
+      rescored = population;
+    }
     std::vector<nsga2::Individual> parents;
     for (const Row& r : population) {
       parents.push_back(r.x);
@@ -973,6 +1049,13 @@ bool runSeedSearch(const Genome& seed, const SearchSpace& space, const SearchOpt
     std::vector<Row> pool = population;
     pool.insert(pool.end(), rows.begin(), rows.end());
     population = select(std::move(pool), n);
+    // D226: the generation's evaluated rows are the re-scored parents, then the children.
+    if (fresh) {
+      for (Row& r : rescored) {
+        r.ranked = false;
+      }
+      rows.insert(rows.begin(), rescored.begin(), rescored.end());
+    }
     std::map<std::uint64_t, const Row*> ranked;
     for (const Row& r : population) {
       ranked[r.x.id] = &r;

@@ -17,6 +17,14 @@ std::uint64_t mix(std::uint64_t value);
 // Child seed from a parent seed and a key (order-sensitive: derive(a, b) != derive(b, a)).
 std::uint64_t derive(std::uint64_t parent, std::uint64_t key);
 
+// A new seed from outside the run (D226, 2026-12-09): operating-system entropy (a new
+// std::random_device on every call) mixed through derive() with a clock reading and a count of the
+// calls made, so two calls never return the same seed in practice, even where std::random_device
+// is deterministic. Not deterministic by design: it is for the tools that choose a run's seeds
+// (the search's fresh rooms, harness/SeedSearch). Nothing inside a run calls it: a simulation stays
+// a pure function of its world seed (src/sim never calls it).
+std::uint64_t freshSeed();
+
 // xoshiro256** generator. Satisfies UniformRandomBitGenerator, so std distributions work too.
 class Rng {
  public:

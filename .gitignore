@@ -17,3 +17,8 @@ run-log*.txt
 headless-log.txt
 launch-err.txt
 startup.trace
+
+# Claude sync helpers (never commit)
+.sync*.tar
+.laptop*.sha1
+.video_frames/

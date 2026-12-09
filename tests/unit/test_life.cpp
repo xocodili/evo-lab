@@ -6,6 +6,9 @@
 //   store trend within its viable range; harness/Stage1.hpp: the same functions the search
 //   calls). Life 1's unfed control is asserted to fail.
 //   life 4 fruiting measures reproductive progress (D104; stage 2 of D106).
+//   life 4c second generation (Paul 2026-12-09): can a fed child reproduce too? Every child and
+//   grandchild of the stage-3 breeder's best generaliser, over 8 fixed rooms (Stage3.hpp,
+//   runSecondGeneration).
 //
 // Each test records its raw series to CSV in the working directory, asserts the ledger law on
 // every tick, prints its verdict as a structured summary and passes only on its rung's bar. They
@@ -21,6 +24,7 @@
 
 #include "harness/LifeObjectives.hpp"
 #include "harness/Stage1.hpp"
+#include "harness/Stage3.hpp"
 #include "sim/CampTopology.hpp"
 #include "sim/CellPopulation.hpp"
 #include "sim/Genome.hpp"
@@ -31,6 +35,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <chrono>
 #include <cstdint>
 #include <iostream>
 #include <string>
@@ -241,4 +246,62 @@ TEST_CASE("life 4b: fruiting reference: the gen-0 kite with its computer driving
   std::cout << h::formatRegulation(run.regulation);
   CHECK(run.auditBadTicks == 0);
   CHECK(run.ledgerBadCellTicks == 0);
+}
+
+TEST_CASE("life 4c: second generation: a fed parent's children, fed from birth, reproduce too; every "
+          "child and grandchild counted (ind290, 8 rooms at 3%)",
+          "[life4][.aspire]") {
+  // The stage-3 breeder 2's best generaliser (D223); the rooms are fixed (Paul 2026-12-09).
+  evolab::Genome genome;
+  std::string error;
+  const bool ok = evolab::loadGenomeFile(
+      std::string(EVOLAB_SOURCE_DIR) + "/data/genomes/library/stage3-breeder2-ind290.json", genome,
+      &error);
+  INFO(error);
+  REQUIRE(ok);
+  const std::vector<std::uint64_t> rooms = {1001, 2002, 3003, 4004, 5005, 6006, 7007, 8008};
+  constexpr float kRate = 0.03f;
+  const h::Stage1Params params;
+  const h::SecondGenerationParams gen;  // 60,000 ticks at most; health at 3 days (D229)
+  std::cout << "--- life 4c: second generation (stage3-breeder2-ind290, entropy "
+            << h::entropyRateLabel(kRate) << ", up to " << gen.maxTicks
+            << " ticks, health bar all four cell types alive " << gen.healthTicks
+            << " ticks after birth; children fed, grandchildren not; CSV "
+               "life4c_second_generation.csv, life4c_second_generation_lineage.csv) ---\n";
+  std::vector<h::SecondGenerationRun> runs;
+  std::vector<double> seconds;
+  for (const std::uint64_t room : rooms) {
+    const auto start = std::chrono::steady_clock::now();
+    runs.push_back(h::runSecondGeneration(genome, params, room, kRate, gen));
+    seconds.push_back(
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count());
+    std::cout << h::formatSecondGeneration(runs.back()) << "    (" << seconds.back() << " s)\n"
+              << std::flush;
+  }
+  h::writeSecondGenerationRoomsCsv("life4c_second_generation.csv", runs, seconds);
+  h::writeSecondGenerationLineageCsv("life4c_second_generation_lineage.csv", runs);
+  int children = 0, childrenHealthy = 0, childrenPlacenta = 0, childrenBirthed = 0;
+  int grandchildren = 0, grandchildrenHealthy = 0;
+  for (const h::SecondGenerationRun& r : runs) {
+    children += r.count(1);
+    childrenHealthy += r.healthy(1);
+    childrenPlacenta += r.reached(1, h::ReproStage::Placenta);
+    childrenBirthed += r.reached(1, h::ReproStage::Born);
+    grandchildren += r.count(2);
+    grandchildrenHealthy += r.healthy(2);
+  }
+  std::cout << "life 4c summary: children " << children << " (healthy at day 3 " << childrenHealthy
+            << ", reached a placenta " << childrenPlacenta << ", birthed " << childrenBirthed
+            << "); grandchildren " << grandchildren << " (healthy at day 3 "
+            << grandchildrenHealthy << ")\n";
+  // Asserted: the runs complete and the ledger law holds every tick. The generation counts are a
+  // measurement (aspirational), printed, not asserted.
+  for (const h::SecondGenerationRun& r : runs) {
+    INFO("room " << r.roomSeed);
+    CHECK(r.seeded);
+    CHECK(r.ticksRun > 0);
+    CHECK(r.auditTicks == r.ticksRun);
+    CHECK(r.auditBadTicks == 0);
+    CHECK(r.ledgerBadCellTicks == 0);
+  }
 }

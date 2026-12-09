@@ -3285,3 +3285,54 @@ Test state (merged tree, 2026-11-30 afternoon): gate1 301 cases, 2 failing (spaw
 **Copying errors (D222):** 4 of the 5 early stalls on fresh worlds are copy errors. The commonest: the mouth's copy gains a socket, the axon genes follow the renumbering but the program's relative pointer does not, so a GROW fizzles and the next WIRE waits for a cell that does not exist. The mouth's socket count changes in 13-16% of copies at 3%. A stopped bud stays attached and its parent buds no more (parents that gave birth budded 2-4 times). Accepted as the price paid; selection is left to find copy-robust lineages.
 
 **Running:** Breeder 2 (D223) on 7 worlds (42 plus 85, 16, 186, 162, 60, 229, drawn once), seeded from ind631 and generation 8's best.
+
+### 2026-12-09 — Overfitting, fresh dice and Breeder 5 (D224-D229)
+
+**Breeder 2 and 3 (fixed rooms).** Breeder 2 (7 rooms: 42, 85, 16, 186, 162, 60, 229; stopped after generation 6): median 0.06, 0.07, 0.19, 0.35, 0.45, 0.40, 0.35; best ind290 0.872 (parent health 0.9992), a cross of ind709's line with a failed line. Breeder 3 (D225; the same 7 rooms, base ind631 with ind290, ind709, ind254, bud48, ind976): median 0.06 to 0.38 over 8 generations; ind681 scored 1.0 with parent health 0.999. The seed bank was cleaned: stage-3 seeds whose program structure differs from ind631's moved to `data/genomes/library/archive/` (D225).
+
+**Overfitting, measured.** On 8 fresh rooms (7, 15, 77, 101, 147, 191, 214, 141) healthy births: ind631 4/8, ind593 4/8, ind290 3/8, ind588 3/8, ind681 2/8; every parent stayed at 0.98 or better. The cause is the copy's dice: the bud's copy RNG is a stream keyed on (world seed, tick, organism id), so in a fixed room the same parent budding on the same tick draws the same copy errors every generation, and the search selects genomes whose errors land harmlessly in its own rooms. ind290 and ind681 bud on the same tick in 6 of the 8 fresh rooms with identical copy errors. All 24 failed fresh runs carry a structural copy change: the placenta's socket count changed so the feed socket moved and the first GROWs fizzled (5; for example `JVVVJVVV` became `JVVJVVV`, the feed moved from socket 4 to 3, `PTR 4; GROW mouth` fizzled), the mouth's socket count changed (3), the mouth's junction copied as a vent (3; consistent with venting, not traced in the ledger), untraced (13). The adult homeostasis results are not affected: they were proved on fresh rooms.
+
+**Fresh dice (D226).** The engine stays deterministic within a run. `engine::core::random` gains `freshSeed()` (operating-system entropy and the clock, reseeded on every call), used only by the search: `evo-lab-search --fresh-rooms N` draws N new rooms every generation (generation 0 included), re-evaluates the carried parents on them and re-ranks before making children, and records each generation's rooms in `state.txt` so any run replays with `--measure`. Refused with `--rooms`, `--seeds`, `--measure` and `--write-gene-list`. Test `stage1 11`.
+
+**Early stop (D224, decided, not built):** the first 8 generations always run; a longer search stops from generation 8 on when the population median gains less than 0.03 in a generation; it never extends a search.
+
+**Breeder 4 (D227; 7 fresh rooms):** generation 0 best ind593 0.606 (parent health 0.990), median 0.056; generation 1 best 0.622, median 0.066; stopped for the 3-room baseline.
+
+**Breeder 5 (D228: 3 fresh rooms a generation, 8 generations, base ind631, pool ind290, ind709, ind254, bud48, ind976, ind593; population 80, seed 51; child bar 1 day).** From generation 1 each row covers 160 individuals (re-scored parents and children):
+
+| Gen | Median | Healthy births (1 day) | Individuals with a healthy child | Children alive at day 3 (at most) | Parent health >= 0.98 | < 0.9 |
+|---|---|---|---|---|---|---|
+| 0 | 0.053 | 2.5% | 5/80 | 1 | 25/80 | 49/80 |
+| 2 | 0.071 | 7.9% | 30 | 1 | 80 | 65 |
+| 4 | 0.171 | 17.7% | 62 | 12 | 116 | 28 |
+| 6 | 0.383 | 27.9% | 91 | 16 | 125 | 21 |
+| 8 | 0.401 | 24.8% | 93 | 22 | 138 | 17 |
+
+Reproduction and parent health rose together; parents were alive at the end of 1,198 of 1,200 runs. The gain is spread over many families (of generation 2's 30 individuals with a healthy child, 5 descend from ind290). Most attempts still stall while the placenta builds the child (stage 2). Over every fresh room each was scored in: ind354 7/9 healthy births (worst parent health 0.998), ind407 8/12, ind530 6/9, ind205 11/21, ind290 13/24. Saved: `stage3-breeder5-ind354/205/407/530.json`. These counts used D198's check, which also counted cells of a bud the child carried (fixed below); not re-scored.
+
+**Children are not fed.** The harness puts the feed bag on the parent only; a child lives on its endowment. Of generation 6's 167 children healthy at 1 day, the median died at about 4,000 ticks (2.2 days); at most 16 were alive at day 3.
+
+**Child bar raised to 3 days (D229).** A child is healthy if its four cell types are alive 5,400 ticks after birth (was 1,800). Reference: D21's famine, peripherals dead at about 6,700 ticks (3.7 days), hub 19,730 (torpedo body, pre-kite physics). The health check now counts the child's own cells only (`nodeInBud` excluded; `ReproRecorder` in LifeObjectives.cpp), so a child that lost its mouth but carries a bud with one is not healthy. Breeder 6 runs on it (3 fresh rooms x 8, base ind354, seed 61).
+
+**Machine resets (tooling).** The cloud machine running the searches restarted several times; a search saves only at the end of a generation. Resets came as events arrived while no background task was running; with a background watcher running there was no reset from 15:22 to 19:05.
+
+### 2026-12-09 (b) — The second generation (life 4c, D230)
+
+**Built:** `runSecondGeneration` (src/harness/Stage3.{hpp,cpp}): the stage-3 clean room (budding not blocked), the parent fed; every child of the parent wears the feed bag from its birth, grandchildren are not fed (D229). Lineage is read from the sim's records, not positions: a born organism has `origin == Birth` and `parentOrganismId`, the id its parent wore at the birth; each tracked organism is followed by `findByLineage` and every id a split gave it (D129) is kept. Each organism's own reproduction is read off its own body (sacs, buds by placenta id, the head on BIRTH when a bud goes), not from the population-wide pass report (ReproRecorder's counters and its first-child detection are population-wide, so they cannot be reused for a child while its parent and siblings also bud). Health (D229): all four cell types alive 5,400 ticks after birth, counting the organism's own cells only (a bud's placenta and cells excluded). Test `life 4c` (`[life4][.aspire]`, test_life.cpp) on `stage3-breeder2-ind290.json`, rooms 1001-8008 at 3%, up to 60,000 ticks; CSVs `life4c_second_generation.csv` (per room) and `life4c_second_generation_lineage.csv` (per organism). The same run on any genome: `evo-lab-gen2 --genome PATH [--rooms ...] [--csv PREFIX]` (src/app/Gen2Main.cpp).
+
+**Results (ind290, 8 rooms, 3%, 60,000 ticks each, ledger drift 0 every tick):** parents alive 8/8. 4 of 8 parents gave birth (room 1001 four times, at about 14,000-tick intervals; 3003, 5005, 7007 once); the other 4 carry one bud stalled from about tick 1,300 to the end. 7 children: the 6 judged are all healthy at day 3 (one born at 56,928 is pending); all 7 formed a placenta; 2 gave birth (1001 at 18,310 ticks after its own birth, 7007 at 13,162). 2 grandchildren, neither healthy at day 3: unfed, each started a placenta about 1,300 ticks after birth and lost its mouth first, at ages 4,996 and 3,747 (dead at 7,998 and 3,847). No later generations.
+
+**Buds carried at the end (15):** 3 are recent and moving (started in the last few thousand ticks). The other 12 are stalled: 6 on a GROW with no room for its cell (D208; 11,823-56,492 room waits; four of them at the same place, pc 9 with 2 of 4 cells built), 5 held on a WIRE whose axon never finishes growing (D213; 42,949-57,425 growth waits; in room 7007 the parent's bud with no cell built after 4 fizzled GROWs), 1 waiting for its placenta to pay (29,723 payment waits). 10 of the 12 stalled copies differ in structure from the budding cell's plan (program ops, loci or socket counts), 2 do not, so copy errors (D222) cover most stalls but not all. Causes beyond that classification are unmeasured.
+
+**Breeder 5's winners on the same 8 rooms (2026-12-09 evening, `evo-lab-gen2`):**
+
+| | ind290 | ind354 | ind407 | ind205 | ind530 |
+|---|---|---|---|---|---|
+| Rooms where the parent gave birth | 4 | 4 | 2 | 3 | 3 |
+| Children (healthy at day 3 / judged) | 7 (6/6) | 8 (5/7) | 4 (4/4) | 4 (4/4) | 3 (3/3) |
+| Children that built a placenta | 7 | 7 | 4 | 4 | 2 |
+| Children that gave birth | 2 | 3 | 1 | 1 | 0 |
+| Grandchildren (healthy at day 3) | 2 (0) | 3 (1) | 1 (0) | 2 (0) | 0 |
+
+Parents alive 40/40, ledger drift 0. The first grandchild healthy at 3 days: ind354, room 6006, born at tick 25,718 to a child born at 13,255, alive to age 14,072 unfed, its perceptor lost first at 13,989; it never budded. Why it outlived the 3.7-day famine reference is not measured (its starting store not yet read). In half or more of the rooms every genome's first bud stalls (GROW without room, WIRE never finished).
+

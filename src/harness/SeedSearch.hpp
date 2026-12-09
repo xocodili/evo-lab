@@ -17,10 +17,22 @@
 // rates (D137's trend score). Rooms and rates are recorded in state.txt (room_seeds,
 // entropy_rates, score_rule) and name the per-room CSV columns (s<seed>_e<rate>_...), and a resume
 // must give the same rooms and rates.
+// Fresh rooms (D226, 2026-12-09; SearchOptions::freshRooms, evo-lab-search --fresh-rooms N): a
+// room's world seed fixes every die of the run, the copy errors of a bud among them, so a search on
+// fixed rooms replays the same dice every generation. With fresh rooms each generation, gen 0
+// included, draws N new rooms (drawFreshRoomSeeds: engine::core::random::freshSeed, from the full
+// 32-bit range, distinct), and the whole population selection compares is scored on them alone:
+// the carried parents are re-evaluated on the generation's rooms (and re-ranked on those scores
+// before the mating tournaments), then the children; no individual keeps a score from earlier
+// rooms. Each generation's rooms are recorded in its state.txt (room_seeds), its log line and its
+// CSV columns (which name the rooms), so any evaluation replays with --measure --rooms <recorded>.
+// state.txt records fresh_rooms N (0 for a fixed-room search) and a resume must match it; a
+// fresh-rooms resume does not compare rooms (it draws new ones for the next generation). The
+// search's seed still drives variation (gen-0 variants, crossover, mutation).
 //
 // Output, per generation g, in <out>/gen-<gggg>/:
 //   evaluated.csv   every individual evaluated in the generation (gen 0: the first population;
-//                   later: the offspring): ids, parents, rank and crowding (in the pool it was
+//                   later: the offspring, after the re-scored parents with fresh rooms): ids, parents, rank and crowding (in the pool it was
 //                   selected from, blank if it did not survive), the flag, both objectives, every
 //                   searchable gene, the room that gave each objective, and per room both scores,
 //                   the per-cell breakdown of both rungs and the laws;
@@ -61,6 +73,9 @@ struct SearchOptions {
   // searched genes), then the usual variations of the seed. Recorded in state.txt (seed_pool:
   // each path and its genome's hash), so a resume must give the same pool.
   std::vector<SeedPoolGenome> seedPool;
+  // D226: rooms drawn fresh each generation (0: the fixed rooms of D135, stage1.roomSeeds or
+  // drawn from `seed`). With N > 0, stage1.roomSeeds must be empty.
+  int freshRooms = 0;
   Stage1Params stage1{};
   nsga2::Params nsga{};
   std::ostream* log = nullptr;
@@ -81,6 +96,10 @@ bool runSeedSearch(const Genome& seed, const SearchSpace& space, const SearchOpt
 bool varyIndividual(const Genome& parent, const SearchSpace& space, std::vector<float>& genes,
                     const std::string& seedArchitecture, Genome& out,
                     std::string* error = nullptr);
+
+// D226: `count` distinct room seeds, each from the full 32-bit range 0..2^32-1 (the high half of
+// engine::core::random::freshSeed()), different on every call. For the search only.
+std::vector<std::uint64_t> drawFreshRoomSeeds(int count);
 
 // Evaluate a batch of genomes on `threads` threads (results in input order; every room of every
 // genome is one job).
