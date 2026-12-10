@@ -4,6 +4,7 @@
 #include "engine/core/gfx/ShaderProgram.hpp"
 #include "engine/core/gfx/sprites/SpriteAtlasLibrary.hpp"
 #include "engine/core/gfx/sprites/SpriteRenderer.hpp"
+#include "game/OrganismDrawer.hpp"
 #include "game/TerrainMesh.hpp"
 
 #include "sim/BarrenWorld.hpp"
@@ -51,6 +52,12 @@ public:
   bool showNeuronDiagnostics() const { return showNeuronDiagnostics_; }
 
   bool spritesLoaded() const { return spritesLoaded_; }
+
+  // Which cells the world draws as sprites (also used by the HUD legend to draw them the same way).
+  OrganismDrawSpriteSupport organismSpriteSupport() const;
+  // Draw organism sprites with any view-projection (the world's, or a legend icon's).
+  void drawOrganismSprites(const std::vector<OrganismSpriteInstance>& sprites,
+                           const engine::core::gfx::Mat4& mvp, float eyeX, float eyeY, float eyeZ);
 
 private:
   engine::core::gfx::Mat4 viewProjMatrix(const engine::core::gfx::OrbitCamera& camera, int viewportW, int viewportH) const;

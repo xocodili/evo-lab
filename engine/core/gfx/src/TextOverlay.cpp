@@ -217,7 +217,7 @@ void TextOverlay::draw(const std::string& text, int viewportW, int viewportH, Te
   g.texImage2D(gl::GlEnum::kTexture2D, 0, static_cast<int>(gl::GlEnum::kRgba), textW, textH, 0,
                gl::GlEnum::kRgba, gl::GlEnum::kUnsignedByte, rgba.data());
 
-  constexpr float kMargin = 14.0f;
+  const float kMargin = kHudPanelStyle.margin;
   constexpr float kPadX = 16.0f;
   constexpr float kPadY = 14.0f;
   float panelX = static_cast<float>(viewportW) - panelW_ - kMargin;
@@ -234,8 +234,10 @@ void TextOverlay::draw(const std::string& text, int viewportW, int viewportH, Te
 
   std::vector<HudVertex> solidVerts;
   solidVerts.reserve(12);
-  pushRect(solidVerts, panelX, panelY, panelW_, panelH_, 0.04f, 0.06f, 0.10f, 0.88f);
-  pushRect(solidVerts, panelX, panelY, panelW_, 3.0f, 0.35f, 0.65f, 0.95f, 0.95f);
+  const HudPanelStyle& style = kHudPanelStyle;
+  pushRect(solidVerts, panelX, panelY, panelW_, panelH_, style.bgR, style.bgG, style.bgB, style.bgA);
+  pushRect(solidVerts, panelX, panelY, panelW_, style.accentHeight, style.accentR, style.accentG,
+           style.accentB, style.accentA);
 
   g.bindVertexArray(shared.vao);
   g.bindBuffer(gl::GlEnum::kArrayBuffer, shared.vbo);

@@ -80,5 +80,26 @@ void main() {
 }
 )";
 
+// HUD legend labels: a pre-rendered RGBA text bitmap on a quad.
+const char* kLegendTextVert = R"(#version 330 core
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec2 aUv;
+uniform mat4 uMvp;
+out vec2 vUv;
+void main() {
+  vUv = aUv;
+  gl_Position = uMvp * vec4(aPos, 1.0);
+}
+)";
+
+const char* kLegendTextFrag = R"(#version 330 core
+in vec2 vUv;
+uniform sampler2D uTex;
+out vec4 FragColor;
+void main() {
+  FragColor = texture(uTex, vUv);
+}
+)";
+
 }  // namespace evolab::game
 

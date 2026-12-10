@@ -55,6 +55,8 @@ float worldUnitsPerPixel(const engine::core::gfx::Mat4& mvp, int viewportW, int 
   return 1.0f / pxPerWorld;
 }
 
+}  // namespace
+
 void appendCellBillboard(std::vector<CellVertex>& verts, float wx, float wy, float wz, float eyeX,
                          float eyeY, float eyeZ, float r, float g, float b, float a,
                          float halfSize) {
@@ -151,6 +153,8 @@ void appendGroundLinkStrip(std::vector<CellVertex>& verts, float x0, float z0, f
   }
 }
 
+namespace {
+
 void appendShortAxonStub(std::vector<CellVertex>& verts, const SkeletonNode& src,
                          const SkeletonNode& dst, float yOffset, float r, float g, float b,
                          float a, float maxWorldLength, float halfWidth) {
@@ -169,6 +173,8 @@ void appendShortAxonStub(std::vector<CellVertex>& verts, const SkeletonNode& src
   const float endZ = src.worldZ + nz * useLen;
   appendGroundLinkStrip(verts, src.worldX, src.worldZ, endX, endZ, y, halfWidth, r, g, b, a);
 }
+
+}  // namespace
 
 void appendHeadingChevron(std::vector<CellVertex>& verts, float wx, float wy, float wz, float heading,
                           float length, float r, float g, float b, float a) {
@@ -196,6 +202,8 @@ void appendHeadingChevron(std::vector<CellVertex>& verts, float wx, float wy, fl
     verts.push_back(vertex);
   }
 }
+
+namespace {
 
 std::size_t totalOrganismFuel(const Organism& organism) {
   return organism.totalFuelBytes();
@@ -303,6 +311,8 @@ void campVisualNodePosition(const Organism& organism, const SkeletonNode& node,
   outX = hub.worldX + std::sin(worldYaw) * armWorld;
   outZ = hub.worldZ + std::cos(worldYaw) * armWorld;
 }
+
+}  // namespace
 
 void appendBirthFirework(std::vector<CellVertex>& verts, float eyeX, float eyeY, float eyeZ,
                          float hubX, float hubY, float hubZ, float birthHeading,
@@ -447,6 +457,128 @@ void appendPerceptorFocusArc(std::vector<CellVertex>& verts, float cx, float cz,
   }
 }
 
+// --- The world view's elements: one colour and one shape each (the HUD legend draws these) ---
+
+namespace {
+
+// Cell bodies by kind.
+constexpr ViewColour kMouthBody{1.0f, 0.55f, 0.22f, 1.0f};
+constexpr ViewColour kPerceptorBody{0.35f, 0.78f, 0.95f, 1.0f};
+constexpr ViewColour kActuatorBody{0.55f, 0.95f, 0.45f, 1.0f};
+constexpr ViewColour kComputerBody{0.98f, 0.92f, 0.45f, 1.0f};
+constexpr ViewColour kStemBody{0.55f, 0.82f, 0.95f, 1.0f};
+// The small-cell marker ring (legibility overlay).
+constexpr ViewColour kCellMarker{0.72f, 0.95f, 1.0f, 0.45f};
+// Bones: held between two live cells, or open (a dead cell's or a free tip's).
+constexpr ViewColour kBoneHeld{0.86f, 0.82f, 0.70f, 0.9f};
+constexpr ViewColour kBoneOpen{0.62f, 0.58f, 0.52f, 0.7f};
+// Muscle bundle (CAMP skeleton visual): a line and a strip.
+constexpr ViewColour kMuscleLine{0.98f, 0.88f, 0.22f, 1.0f};
+constexpr ViewColour kMuscleStrip{0.72f, 0.96f, 0.34f, 1.0f};
+// Axon stub (bodies without the CAMP skeleton visual).
+constexpr ViewColour kAxonStub{0.72f, 0.86f, 0.34f, 0.92f};
+// Heading chevron: idle, and on a tick the flagellum's stroke was paid.
+constexpr ViewColour kHeadingIdle{0.28f, 0.98f, 1.0f, 0.75f};
+constexpr ViewColour kHeadingStroke{0.55f, 1.0f, 1.0f, 1.0f};
+// Neuron diagnostics overlay (V).
+constexpr ViewColour kTasteRing{0.25f, 0.92f, 0.95f, 0.42f};
+constexpr ViewColour kStickyRing{0.98f, 0.88f, 0.22f, 0.55f};
+constexpr ViewColour kBiteRing{1.0f, 0.45f, 0.18f, 0.62f};
+constexpr ViewColour kTasteFlash{0.35f, 1.0f, 0.55f, 0.75f};
+
+}  // namespace
+
+ViewColour cellBodyColour(NeuronType neuron) {
+  switch (neuron) {
+    case NeuronType::Mouth:
+      return kMouthBody;
+    case NeuronType::Perceptor:
+      return kPerceptorBody;
+    case NeuronType::Actuator:
+      return kActuatorBody;
+    case NeuronType::Computer:
+      return kComputerBody;
+    case NeuronType::None:
+      return kStemBody;
+  }
+  return kCellMarker;
+}
+
+void appendCellBody(std::vector<CellVertex>& verts, NeuronType neuron, float wx, float wy, float wz,
+                    float eyeX, float eyeY, float eyeZ, float alpha, float halfSize) {
+  const ViewColour c = cellBodyColour(neuron);
+  appendCellBillboard(verts, wx, wy, wz, eyeX, eyeY, eyeZ, c.r, c.g, c.b, alpha * c.a, halfSize);
+}
+
+void appendCellMarkerRing(std::vector<CellVertex>& verts, float cx, float cz, float y,
+                          float markerRadius, float worldPerPx, float alpha) {
+  appendGroundCircleRing(verts, cx, cz, y, markerRadius, 20, std::max(worldPerPx * 0.6f, 1.0e-4f),
+                         kCellMarker.r, kCellMarker.g, kCellMarker.b, alpha * kCellMarker.a);
+}
+
+void appendBoneStrip(std::vector<CellVertex>& verts, float ax, float az, float bx, float bz,
+                     float y, bool open, float alpha) {
+  const ViewColour& c = open ? kBoneOpen : kBoneHeld;
+  appendGroundLinkStrip(verts, ax, az, bx, bz, y, kBoneColliderRadius, c.r, c.g, c.b,
+                        alpha * c.a);
+}
+
+void appendMuscleLink(std::vector<OrganismLineVertex>& lineVerts, std::vector<CellVertex>& verts,
+                      float px, float pz, float cx, float cz, float y, float halfWidth,
+                      float alpha) {
+  appendMuscleLine(lineVerts, px, y, pz, cx, y, cz, kMuscleLine.r, kMuscleLine.g, kMuscleLine.b,
+                   alpha * kMuscleLine.a);
+  appendGroundLinkStrip(verts, px, pz, cx, cz, y, halfWidth, kMuscleStrip.r, kMuscleStrip.g,
+                        kMuscleStrip.b, alpha * kMuscleStrip.a);
+}
+
+void appendAxonStub(std::vector<CellVertex>& verts, float sx, float sz, float ex, float ez, float y,
+                    float halfWidth, float alpha) {
+  appendGroundLinkStrip(verts, sx, sz, ex, ez, y, halfWidth, kAxonStub.r, kAxonStub.g, kAxonStub.b,
+                        alpha * kAxonStub.a);
+}
+
+void appendHeadingMark(std::vector<CellVertex>& verts, float wx, float wy, float wz, float heading,
+                       float length, bool strokePaid, float alpha) {
+  const ViewColour& c = strokePaid ? kHeadingStroke : kHeadingIdle;
+  appendHeadingChevron(verts, wx, wy, wz, heading, length * (strokePaid ? 1.35f : 1.0f), c.r, c.g,
+                       c.b, alpha * c.a);
+}
+
+void appendTasteRing(std::vector<CellVertex>& verts, float cx, float cz, float y, float radius,
+                     float lineWidth) {
+  appendGroundCircleRing(verts, cx, cz, y, radius, 48, lineWidth, kTasteRing.r, kTasteRing.g,
+                         kTasteRing.b, kTasteRing.a);
+}
+
+void appendStickyRing(std::vector<CellVertex>& verts, float cx, float cz, float y, float radius,
+                      float lineWidth) {
+  appendGroundCircleRing(verts, cx, cz, y, radius, 36, lineWidth, kStickyRing.r, kStickyRing.g,
+                         kStickyRing.b, kStickyRing.a);
+}
+
+void appendBiteRing(std::vector<CellVertex>& verts, float cx, float cz, float y, float radius,
+                    float lineWidth) {
+  appendGroundCircleRing(verts, cx, cz, y, radius, 28, lineWidth, kBiteRing.r, kBiteRing.g,
+                         kBiteRing.b, kBiteRing.a);
+}
+
+void appendTasteFlash(std::vector<CellVertex>& verts, float cx, float cz, float y, float biteRadius,
+                      float lineWidth) {
+  appendGroundCircleRing(verts, cx, cz, y, biteRadius * 1.08f, 28, lineWidth * 1.35f,
+                         kTasteFlash.r, kTasteFlash.g, kTasteFlash.b, kTasteFlash.a);
+}
+
+void appendPerceptorCone(std::vector<CellVertex>& verts, float cx, float cz, float y, float heading,
+                         float halfAngle, float radius, float lineWidth, float intensity) {
+  const float arcAlpha = 0.38f + 0.24f * intensity;
+  const float arcG = 0.72f + 0.26f * intensity;
+  appendPerceptorFocusArc(verts, cx, cz, y, heading, halfAngle, radius, lineWidth, 0.35f, arcG,
+                          0.78f, arcAlpha);
+}
+
+namespace {
+
 OrganismSpriteInstance makeSpriteInstance(const char* atlasId, const char* clipName, float wx,
                                           float wy, float wz, float halfSizeWorld, float alpha,
                                           float simTimeSec) {
@@ -466,6 +598,33 @@ OrganismSpriteInstance makeSpriteInstance(const char* atlasId, const char* clipN
 }
 
 }  // namespace
+
+void appendCellVisual(std::vector<CellVertex>& verts, std::vector<OrganismSpriteInstance>& sprites,
+                      NeuronType neuron, bool campVisual, const OrganismDrawSpriteSupport& support,
+                      float wx, float wy, float wz, float eyeX, float eyeY, float eyeZ, float alpha,
+                      float halfSize, float simTimeSec) {
+  // Sprites (bodies without the CAMP skeleton visual, the gen-0 kite among them, when the atlas
+  // loaded); otherwise the coloured disc.
+  const char* atlas = nullptr;
+  const char* clip = nullptr;
+  if (!campVisual) {
+    if (neuron == NeuronType::Mouth && support.mouthSprites()) {
+      atlas = "mouth";
+      clip = "mouth_idle";
+    } else if (neuron == NeuronType::Perceptor && support.perceptorSprites()) {
+      atlas = "perceptor";
+      clip = "eye_open";
+    } else if (neuron == NeuronType::Actuator && support.actuatorSprites()) {
+      atlas = "actuator";
+      clip = "flagella_idle";
+    }
+  }
+  if (atlas != nullptr) {
+    sprites.push_back(makeSpriteInstance(atlas, clip, wx, wy, wz, halfSize, alpha, simTimeSec));
+  } else {
+    appendCellBody(verts, neuron, wx, wy, wz, eyeX, eyeY, eyeZ, alpha, halfSize);
+  }
+}
 
 OrganismDrawBatch buildOrganismDrawBatch(const std::vector<Organism>& organisms, float eyeX,
                                          float eyeY, float eyeZ, const engine::core::gfx::Mat4& mvp,
@@ -564,9 +723,7 @@ OrganismDrawBatch buildOrganismDrawBatch(const std::vector<Organism>& organisms,
         }
         const bool open = b == nullptr || !a->alive || !b->alive;
         const float y = (ay + by) * 0.5f;
-        appendGroundLinkStrip(batch.cellVerts, ax, az, bx, bz, y, kBoneColliderRadius,
-                              open ? 0.62f : 0.86f, open ? 0.58f : 0.82f, open ? 0.52f : 0.70f,
-                              alpha * (open ? 0.7f : 0.9f));
+        appendBoneStrip(batch.cellVerts, ax, az, bx, bz, y, open, alpha);
       }
     }
 
@@ -589,10 +746,8 @@ OrganismDrawBatch buildOrganismDrawBatch(const std::vector<Organism>& organisms,
         const float worldPerPx = worldUnitsPerPixel(mvp, viewportW, viewportH, px, py, pz);
         const float halfWidth = (kNeuralAxonWidthPx * 0.5f) * worldPerPx;
         const float linkY = (py + cy) * 0.5f;
-        appendMuscleLine(batch.boneLineVerts, px, linkY, pz, cx, linkY, cz, 0.98f, 0.88f, 0.22f,
+        appendMuscleLink(batch.boneLineVerts, batch.cellVerts, px, pz, cx, cz, linkY, halfWidth,
                          alpha);
-        appendGroundLinkStrip(batch.cellVerts, px, pz, cx, cz, linkY, halfWidth, 0.72f, 0.96f,
-                              0.34f, alpha);
       }
     } else {
       for (const NeuralAxon& axon : organism.neuralAxons) {
@@ -636,8 +791,7 @@ OrganismDrawBatch buildOrganismDrawBatch(const std::vector<Organism>& organisms,
           endX = sx + segDx * (maxAxonLen / segLen);
           endZ = sz + segDz * (maxAxonLen / segLen);
         }
-        appendGroundLinkStrip(batch.cellVerts, sx, sz, endX, endZ, sy + 0.06f, halfWidth, 0.72f,
-                              0.86f, 0.34f, alpha * 0.92f);
+        appendAxonStub(batch.cellVerts, sx, sz, endX, endZ, sy + 0.06f, halfWidth, alpha);
       }
     }
 
@@ -660,12 +814,8 @@ OrganismDrawBatch buildOrganismDrawBatch(const std::vector<Organism>& organisms,
           const float worldPerPx =
               worldUnitsPerPixel(mvp, viewportW, viewportH, ax, ay, az);
           const float chevronLen = kNeuralAxonMaxLengthPx * worldPerPx;
-          const float strokePulse = organism.lastStrokePaid ? 1.35f : 1.0f;
-          const float chevronR = organism.lastStrokePaid ? 0.55f : 0.28f;
-          const float chevronG = organism.lastStrokePaid ? 1.0f : 0.98f;
-          appendHeadingChevron(batch.cellVerts, ax, ay, az, campRenderBodyYaw(organism),
-                               chevronLen * strokePulse, chevronR, chevronG, 1.0f,
-                               alpha * (organism.lastStrokePaid ? 1.0f : 0.75f));
+          appendHeadingMark(batch.cellVerts, ax, ay, az, campRenderBodyYaw(organism), chevronLen,
+                            organism.lastStrokePaid, alpha);
         }
       }
     }
@@ -674,9 +824,6 @@ OrganismDrawBatch buildOrganismDrawBatch(const std::vector<Organism>& organisms,
       if (!node.alive) {
         continue;
       }
-      float r = 0.72f;
-      float g = 0.95f;
-      float b = 1.0f;
       float vx = 0.0f;
       float vy = 0.0f;
       float vz = 0.0f;
@@ -692,9 +839,7 @@ OrganismDrawBatch buildOrganismDrawBatch(const std::vector<Organism>& organisms,
       // fill, and does not collide.
       const float markerRadius = kCellMarkerMinDiameterPx * 0.5f * worldPerPx;
       if (markerRadius > halfSize) {
-        appendGroundCircleRing(batch.cellVerts, vx, vz, vy, markerRadius, 20,
-                               std::max(worldPerPx * 0.6f, 1.0e-4f), 0.72f, 0.95f, 1.0f,
-                               alpha * 0.45f);
+        appendCellMarkerRing(batch.cellVerts, vx, vz, vy, markerRadius, worldPerPx, alpha);
       }
 
       if (showNeuronDiagnostics && organismUsesCampNeuronPhases(organism)) {
@@ -702,83 +847,29 @@ OrganismDrawBatch buildOrganismDrawBatch(const std::vector<Organism>& organisms,
         const float lineWidth = std::max(worldPerPx * 1.8f, 0.015f);
         // Taste ring on every cell that stem-tastes, at its own heritable radius.
         if (capacity::stemTastes(node)) {
-          appendGroundCircleRing(batch.cellVerts, vx, vz, diagY,
-                                 capacity::tasteRadius(node, cellSize), 48, lineWidth, 0.25f,
-                                 0.92f, 0.95f, 0.42f);
+          appendTasteRing(batch.cellVerts, vx, vz, diagY, capacity::tasteRadius(node, cellSize),
+                          lineWidth);
         }
         if (node.neuron == NeuronType::Mouth) {
           const float stickyR = cellSize * kMouthStickyRadiusFactor;
           const float biteR = cellSize * kMouthContactRadiusFactor;
-          appendGroundCircleRing(batch.cellVerts, vx, vz, diagY + 0.004f, stickyR, 36, lineWidth,
-                                 0.98f, 0.88f, 0.22f, 0.55f);
-          appendGroundCircleRing(batch.cellVerts, vx, vz, diagY + 0.008f, biteR, 28, lineWidth,
-                                 1.0f, 0.45f, 0.18f, 0.62f);
+          appendStickyRing(batch.cellVerts, vx, vz, diagY + 0.004f, stickyR, lineWidth);
+          appendBiteRing(batch.cellVerts, vx, vz, diagY + 0.008f, biteR, lineWidth);
           if (node.tasteSalience > kOrganismCampReflexMinValence) {
-            appendGroundCircleRing(batch.cellVerts, vx, vz, diagY + 0.012f, biteR * 1.08f, 28,
-                                   lineWidth * 1.35f, 0.35f, 1.0f, 0.55f, 0.75f);
+            appendTasteFlash(batch.cellVerts, vx, vz, diagY + 0.012f, biteR, lineWidth);
           }
         } else if (node.neuron == NeuronType::Perceptor) {
           const float senseR = perceptorDiagnosticSenseRadius(cellSize, organism, node);
           // The perceptor's cone, fixed in the body frame (D94). Brighter arc = more energon in
           // the cone.
           const float arcHeading = campLocomotionBodyYaw(organism) + senseConeLinkTurn(node);
-          const float arcAlpha = 0.38f + 0.24f * node.perceptIntensity;
-          const float arcG = 0.72f + 0.26f * node.perceptIntensity;
-          appendPerceptorFocusArc(batch.cellVerts, vx, vz, diagY + 0.01f, arcHeading,
-                                  node.senseConeHalfAngle, senseR, lineWidth, 0.35f, arcG, 0.78f,
-                                  arcAlpha);
+          appendPerceptorCone(batch.cellVerts, vx, vz, diagY + 0.01f, arcHeading,
+                              node.senseConeHalfAngle, senseR, lineWidth, node.perceptIntensity);
         }
       }
 
-      if (node.neuron == NeuronType::Mouth) {
-        r = 1.0f;
-        g = 0.55f;
-        b = 0.22f;
-        if (spriteSupport.mouthSprites() && !campVisual) {
-          batch.spriteInstances.push_back(makeSpriteInstance("mouth", "mouth_idle", vx, vy, vz,
-                                                           halfSize, alpha, simTimeSec));
-        } else {
-          appendCellBillboard(batch.cellVerts, vx, vy, vz, eyeX, eyeY, eyeZ, r, g, b, alpha,
-                              halfSize);
-        }
-        continue;
-      }
-      if (node.neuron == NeuronType::Perceptor) {
-        r = 0.35f;
-        g = 0.78f;
-        b = 0.95f;
-        if (spriteSupport.perceptorSprites() && !campVisual) {
-          batch.spriteInstances.push_back(makeSpriteInstance("perceptor", "eye_open", vx, vy, vz,
-                                                             halfSize, alpha, simTimeSec));
-        } else {
-          appendCellBillboard(batch.cellVerts, vx, vy, vz, eyeX, eyeY, eyeZ, r, g, b, alpha,
-                              halfSize);
-        }
-        continue;
-      }
-      if (node.neuron == NeuronType::Actuator) {
-        r = 0.55f;
-        g = 0.95f;
-        b = 0.45f;
-        if (spriteSupport.actuatorSprites() && !campVisual) {
-          batch.spriteInstances.push_back(makeSpriteInstance("actuator", "flagella_idle", vx, vy, vz,
-                                                             halfSize, alpha, simTimeSec));
-        } else {
-          appendCellBillboard(batch.cellVerts, vx, vy, vz, eyeX, eyeY, eyeZ, r, g, b, alpha,
-                              halfSize);
-        }
-        continue;
-      }
-      if (node.neuron == NeuronType::Computer) {
-        r = 0.98f;
-        g = 0.92f;
-        b = 0.45f;
-      } else if (node.neuron == NeuronType::None) {
-        r = 0.55f;
-        g = 0.82f;
-        b = 0.95f;
-      }
-      appendCellBillboard(batch.cellVerts, vx, vy, vz, eyeX, eyeY, eyeZ, r, g, b, alpha, halfSize);
+      appendCellVisual(batch.cellVerts, batch.spriteInstances, node.neuron, campVisual,
+                       spriteSupport, vx, vy, vz, eyeX, eyeY, eyeZ, alpha, halfSize, simTimeSec);
     }
 
     if (organism.parthenogenesisCelebrationStartTick != 0 && hub != nullptr) {

@@ -2,6 +2,7 @@
 
 #include "engine/core/gfx/gl/GlContext.hpp"
 #include "engine/core/gfx/sprites/SpriteAtlasLibrary.hpp"
+#include "game/EnergonDrawer.hpp"
 #include "game/GameShaders.hpp"
 #include "game/OrganismDrawer.hpp"
 #include "sim/CellConstants.hpp"
@@ -21,107 +22,6 @@ namespace evolab::game {
 namespace {
 
 using engine::core::gfx::gl::GlContext;
-
-struct EnergonVertex {
-  float x, y, z;
-  float r, g, b, a;
-};
-
-void pushEnergonVertex(std::vector<EnergonVertex>& out, float x, float y, float z, float r, float g,
-                        float b, float a) {
-  out.push_back({x, y, z, r, g, b, a});
-}
-
-void appendSunfallGroundPatch(std::vector<EnergonVertex>& verts, float x, float y, float z,
-                              float arm, float pillar, float r, float g, float b, float alpha) {
-  pushEnergonVertex(verts, x - arm, y, z, r, g, b, alpha);
-  pushEnergonVertex(verts, x + arm, y, z, r, g, b, alpha * 0.85f);
-  pushEnergonVertex(verts, x, y, z - arm, r, g, b, alpha);
-  pushEnergonVertex(verts, x, y, z + arm, r, g, b, alpha * 0.85f);
-  pushEnergonVertex(verts, x, y, z, r, g, b, alpha);
-  pushEnergonVertex(verts, x, y + pillar, z, r * 1.08f, g * 1.05f, b * 0.95f, alpha * 0.55f);
-}
-
-void appendBlobStreak(std::vector<EnergonVertex>& verts, const EnergonBlob& blob) {
-  const float sizeScale =
-      static_cast<float>(blob.initialBytes) * evolab::kEnergonRenderSizeScale;
-  const float byteNorm = sizeScale / static_cast<float>(evolab::kEnergonMaxBytesPerBlob);
-  const bool isSunfall = blob.origin == evolab::EnergonOrigin::Sunfall;
-
-  const std::uint8_t tailByte =
-      blob.remaining > 0 ? evolab::energonByteAt(blob, 0) : blob.bytes[0];
-  const std::uint8_t headByte =
-      blob.remaining > 0 ? evolab::energonByteAt(blob, std::max(0, blob.remaining - 1))
-                         : tailByte;
-
-  float tr = 0.0f;
-  float tg = 0.0f;
-  float tb = 0.0f;
-  float hr = 0.0f;
-  float hg = 0.0f;
-  float hb = 0.0f;
-  evolab::energonPaletteRgb(tailByte, tr, tg, tb);
-  evolab::energonPaletteRgb(headByte, hr, hg, hb);
-
-  float r = (tr + hr) * 0.5f;
-  float g = (tg + hg) * 0.5f;
-  float b = (tb + hb) * 0.5f;
-
-  float alpha = 1.0f;  // (faded by the retired time-to-live clock until 2026-11-30, D139)
-  // Colour is worth only (Paul, 2026-11-29: energon is energon): no tint by origin.
-  if (blob.grounded && !blob.onWet) {
-    const float grey = 0.35f + 0.15f * byteNorm;
-    r = grey * 0.6f + r * 0.4f;
-    g = grey * 0.6f + g * 0.4f;
-    b = grey * 0.6f + b * 0.4f;
-    alpha *= 0.65f;
-  } else if (blob.onWet) {
-    r += 0.08f * byteNorm;
-    g += 0.06f * byteNorm;
-    alpha = std::min(1.0f, alpha + 0.15f);
-    if (isSunfall && blob.grounded) {
-      alpha = std::max(0.45f, alpha);
-    }
-  }
-
-  if (!blob.grounded) {
-    const float streak = isSunfall ? (2.0f + sizeScale * 3.0f) : (1.4f + sizeScale * 2.6f);
-    pushEnergonVertex(verts, blob.x, blob.y, blob.z, r, g, b, alpha);
-    pushEnergonVertex(verts, blob.x, blob.y - streak, blob.z, tr * 0.7f, tg * 0.7f, tb * 0.6f,
-                      0.0f);
-    const float w = 0.08f + byteNorm * 0.12f;
-    pushEnergonVertex(verts, blob.x + w, blob.y, blob.z, hr, hg, hb, alpha * 0.85f);
-    pushEnergonVertex(verts, blob.x + w, blob.y - streak, blob.z, tr * 0.7f, tg * 0.7f, tb * 0.6f,
-                      0.0f);
-  } else {
-    const float pillar =
-        isSunfall ? (1.15f + sizeScale * 0.95f) : (0.35f + sizeScale * 0.55f);
-    const bool hasSegment =
-        blob.remaining > 1 &&
-        (std::abs(blob.headX - blob.tailX) > 1.0e-3f || std::abs(blob.headZ - blob.tailZ) > 1.0e-3f);
-    if (isSunfall && blob.onWet && !hasSegment) {
-      const float arm = 0.35f + byteNorm * 0.55f;
-      appendSunfallGroundPatch(verts, blob.x, blob.y, blob.z, arm, pillar, r, g, b, alpha);
-    } else if (isSunfall && blob.onWet && hasSegment) {
-      pushEnergonVertex(verts, blob.tailX, blob.y, blob.tailZ, tr, tg, tb, alpha);
-      pushEnergonVertex(verts, blob.headX, blob.y, blob.headZ, hr, hg, hb, alpha * 0.9f);
-      const float arm = 0.28f + byteNorm * 0.4f;
-      appendSunfallGroundPatch(verts, blob.x, blob.y, blob.z, arm, pillar * 0.65f, r, g, b,
-                               alpha * 0.85f);
-    } else if (hasSegment) {
-      pushEnergonVertex(verts, blob.tailX, blob.y, blob.tailZ, tr, tg, tb, alpha);
-      pushEnergonVertex(verts, blob.headX, blob.y, blob.headZ, hr, hg, hb, alpha * 0.85f);
-      pushEnergonVertex(verts, blob.x, blob.y, blob.z, r, g, b, alpha * 0.9f);
-      pushEnergonVertex(verts, blob.x, blob.y + pillar * 0.5f, blob.z, r, g, b, alpha * 0.25f);
-    } else {
-      pushEnergonVertex(verts, blob.x, blob.y, blob.z, r, g, b, alpha);
-      pushEnergonVertex(verts, blob.x, blob.y + pillar, blob.z, hr, hg, hb, alpha * 0.35f);
-      const float w = 0.05f + byteNorm * 0.1f;
-      pushEnergonVertex(verts, blob.x + w, blob.y, blob.z, r, g, b, alpha * 0.9f);
-      pushEnergonVertex(verts, blob.x + w, blob.y + pillar * 0.7f, blob.z, r, g, b, alpha * 0.2f);
-    }
-  }
-}
 
 }  // namespace
 
@@ -373,7 +273,7 @@ void GameRenderer::drawEnergon(const std::vector<EnergonBlob>& blobs,
   std::vector<EnergonVertex> verts;
   verts.reserve(std::min(drawCount, static_cast<std::size_t>(8192)) * 4);
   for (std::size_t i = 0; i < drawCount; ++i) {
-    appendBlobStreak(verts, blobs[i]);
+    appendEnergonString(verts, blobs[i]);
   }
   if (verts.empty()) {
     return;
@@ -417,12 +317,7 @@ void GameRenderer::drawOrganisms(const std::vector<Organism>& organisms,
   camera.eyePosition(eyeX, eyeY, eyeZ);
 
   const engine::core::gfx::Mat4 mvp = viewProjMatrix(camera, viewportW, viewportH);
-  OrganismDrawSpriteSupport spriteSupport;
-  spriteSupport.rendererReady = spriteRenderer_.isInitialized();
-  spriteSupport.mouthAtlas = mouthAtlasLoaded_;
-  spriteSupport.perceptorAtlas = perceptorAtlasLoaded_;
-  spriteSupport.actuatorAtlas = actuatorAtlasLoaded_;
-  spriteSupport.billboardsOnly = renderDebug_;
+  const OrganismDrawSpriteSupport spriteSupport = organismSpriteSupport();
   OrganismDrawOptions drawOptions;
   drawOptions.world = world;
   drawOptions.billboardsOnly = renderDebug_;
@@ -481,21 +376,38 @@ void GameRenderer::drawOrganisms(const std::vector<Organism>& organisms,
     g.drawArrays(engine::core::gfx::gl::GlEnum::kTriangles, 0, cellVertexCount_);
   }
 
-  if (spriteSupport.rendererReady && !batch.spriteInstances.empty()) {
-    std::vector<engine::core::gfx::sprites::SpriteRenderRequest> spriteRequests;
-    spriteRequests.reserve(batch.spriteInstances.size());
-    for (const OrganismSpriteInstance& instance : batch.spriteInstances) {
-      engine::core::gfx::sprites::SpriteRenderRequest req;
-      req.atlasId = instance.atlasId != nullptr ? instance.atlasId : "";
-      req.clipName = instance.clipName != nullptr ? instance.clipName : "";
-      req.draw = instance.draw;
-      spriteRequests.push_back(std::move(req));
-    }
-    spriteRenderer_.draw(spriteLibrary_, spriteRequests, mvp, eyeX, eyeY, eyeZ);
-  }
+  drawOrganismSprites(batch.spriteInstances, mvp, eyeX, eyeY, eyeZ);
 
   g.enable(engine::core::gfx::gl::GlEnum::kDepthTest);
   g.bindVertexArray(0);
+}
+
+OrganismDrawSpriteSupport GameRenderer::organismSpriteSupport() const {
+  OrganismDrawSpriteSupport support;
+  support.rendererReady = spriteRenderer_.isInitialized();
+  support.mouthAtlas = mouthAtlasLoaded_;
+  support.perceptorAtlas = perceptorAtlasLoaded_;
+  support.actuatorAtlas = actuatorAtlasLoaded_;
+  support.billboardsOnly = renderDebug_;
+  return support;
+}
+
+void GameRenderer::drawOrganismSprites(const std::vector<OrganismSpriteInstance>& sprites,
+                                       const engine::core::gfx::Mat4& mvp, float eyeX, float eyeY,
+                                       float eyeZ) {
+  if (!initialized_ || !spriteRenderer_.isInitialized() || sprites.empty()) {
+    return;
+  }
+  std::vector<engine::core::gfx::sprites::SpriteRenderRequest> spriteRequests;
+  spriteRequests.reserve(sprites.size());
+  for (const OrganismSpriteInstance& instance : sprites) {
+    engine::core::gfx::sprites::SpriteRenderRequest req;
+    req.atlasId = instance.atlasId != nullptr ? instance.atlasId : "";
+    req.clipName = instance.clipName != nullptr ? instance.clipName : "";
+    req.draw = instance.draw;
+    spriteRequests.push_back(std::move(req));
+  }
+  spriteRenderer_.draw(spriteLibrary_, spriteRequests, mvp, eyeX, eyeY, eyeZ);
 }
 
 }  // namespace evolab::game

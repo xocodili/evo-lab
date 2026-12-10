@@ -10,5 +10,7 @@ extern const char* kEnergonVert;
 extern const char* kEnergonFrag;
 extern const char* kCellVert;
 extern const char* kCellFrag;
+extern const char* kLegendTextVert;
+extern const char* kLegendTextFrag;
 
 }  // namespace evolab::game

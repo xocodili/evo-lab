@@ -3,8 +3,10 @@ add_library(evolab_game STATIC
   game/GameShaders.cpp
   game/OrganismDrawer.cpp
   game/OrganismInspector.cpp
+  game/EnergonDrawer.cpp
   game/GameRenderer.cpp
   game/GameHud.cpp
+  game/GameLegend.cpp
   game/CellPicker.cpp
   game/GameInspector.cpp
 )

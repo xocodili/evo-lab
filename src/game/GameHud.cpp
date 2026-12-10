@@ -21,17 +21,7 @@ const char* kHudSizeTemplate =
     "Cells: 999 CAMP campers (999 degraded, 999 stem)\n"
     "Hover: Camper #99999 CAMP\n"
     "Tick: 99999999  Seed: 99999999\n"
-    "[Paused]"
-    "\nLegend\n"
-    "  cells: orange mouth, sky-blue perceptor,\n"
-    "    green actuator, yellow computer, pale blue stem\n"
-    "  mouth rings: orange bite reach, yellow sticky,\n"
-    "    green flash = tasting food\n"
-    "  pale yellow ring: taste disc\n"
-    "  blue-green arc: perceptor cone (bright = food)\n"
-    "  energon colour = worth: dark blue poor -> red rich\n"
-    "    (waste pellets are dim dark blue)\n"
-    "  grey: on dry land; vertical streaks: falling\n";
+    "[Paused]";
 
 }  // namespace
 
@@ -52,17 +42,7 @@ std::string formatDiagnosticsText(const SimDiagnostics& stats) {
       "Cells: %d CAMP campers (%d degraded, %d stem)\n"
       "%s\n"
       "Tick: %llu  Seed: %llu\n"
-      "%s"
-      "\nLegend\n"
-      "  cells: orange mouth, sky-blue perceptor,\n"
-      "    green actuator, yellow computer, pale blue stem\n"
-      "  mouth rings: orange bite reach, yellow sticky,\n"
-      "    green flash = tasting food\n"
-      "  pale yellow ring: taste disc\n"
-      "  blue-green arc: perceptor cone (bright = food)\n"
-      "  energon colour = worth: dark blue poor -> red rich\n"
-      "    (waste pellets are dim dark blue)\n"
-        "  grey: on dry land; vertical streaks: falling\n",
+      "%s",
       stats.archetypeLabel, stats.fps,
       static_cast<unsigned long long>(stats.simTick / kTicksPerDay + 1), stats.clockHours,
       stats.clockMinutes, stats.dayNight, stats.sunIntensity * 100.0f,

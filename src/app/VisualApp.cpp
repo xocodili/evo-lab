@@ -10,6 +10,7 @@
 #include "engine/core/gfx/UiFont.hpp"
 #include "game/CellPicker.hpp"
 #include "game/GameHud.hpp"
+#include "game/GameLegend.hpp"
 #include "game/GameInspector.hpp"
 #include "game/GameRenderer.hpp"
 #include "game/OrganismInspector.hpp"
@@ -254,6 +255,7 @@ int runVisualApp(const CliArgs& args) {
 
   engine::core::gfx::UiFont uiFont;
   game::GameHud hud;
+  game::GameLegend legend;
   game::GameInspector inspector;
   bool uiReady = false;
 
@@ -295,6 +297,9 @@ int runVisualApp(const CliArgs& args) {
       if (!uiFont.load(fontPath, engine::core::gfx::kDefaultUiFontPointSize)) {
         std::cerr << "UI font failed to load: " << fontPath << '\n';
       } else if (hud.init(uiFont) && inspector.init(uiFont)) {
+        if (!legend.init(uiFont)) {
+          std::cerr << "HUD legend disabled (legend init failed).\n";
+        }
         uiReady = true;
         trace.step("ui_ready");
       } else {
@@ -472,6 +477,7 @@ int runVisualApp(const CliArgs& args) {
 
     if (uiReady) {
       hud.draw(diag, viewW, viewH);
+      legend.draw(renderer, viewW, viewH);
     }
 
     platform.swap();
@@ -497,6 +503,7 @@ int runVisualApp(const CliArgs& args) {
 
   if (uiReady) {
     inspector.shutdown();
+    legend.shutdown();
     hud.shutdown();
   }
   renderer.shutdown();
