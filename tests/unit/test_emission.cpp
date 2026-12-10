@@ -32,6 +32,7 @@
 #include "sim/CollisionRules.hpp"
 #include "sim/DayCycle.hpp"
 #include "sim/Energon.hpp"
+#include "sim/EnergonInformation.hpp"
 #include "sim/EnergonString.hpp"
 #include "sim/Genome.hpp"
 #include "sim/GrowthPlacement.hpp"
@@ -984,6 +985,239 @@ TEST_CASE("emission 8: one rot for every free string (D108, D139): each byte los
     CHECK(pieces[2]->tailX > pieces[1]->headX);
     CHECK(field.freeValue() + field.valueLedger().decayedOut == value0);
     std::cout << "[emission 8] both 1s gone after " << ticks << " ticks\n";
+  }
+}
+
+TEST_CASE("emission 8b (review prototype, rot2): the per-unit-chance rot samples Binomial(v, "
+          "rate) per byte, deterministically from the string's stream",
+          "[emission][energon][decay][part][gate1]") {
+  // Called directly, so the case holds whichever rule the switch selects.
+  const float rate = evolab::kEntropyRate;
+  const double p = static_cast<double>(rate);
+  for (const int v : {1, 8, 33, 127, 255}) {
+    constexpr int kStrings = 2000;
+    double sum = 0.0;
+    double sumSq = 0.0;
+    int zeros = 0;
+    int negative = 0;
+    int ledgerMisses = 0;
+    for (int s = 0; s < kStrings; ++s) {
+      evolab::EnergonBlob blob;
+      const std::vector<std::uint8_t> bytes(evolab::kEnergonMaxBytesPerBlob,
+                                            static_cast<std::uint8_t>(v));
+      evolab::energonBlobAssignBytes(blob, bytes.data(), static_cast<int>(bytes.size()));
+      evolab::Rng rng(engine::core::random::derive(99, static_cast<std::uint64_t>(s)));
+      const std::uint64_t lost = evolab::energonRotBlobPerUnit(blob, rate, rng);
+      std::uint64_t check = 0;
+      for (int i = 0; i < blob.remaining; ++i) {
+        const int loss = v - blob.bytes[i];
+        negative += loss < 0 ? 1 : 0;
+        check += static_cast<std::uint64_t>(loss);
+        sum += loss;
+        sumSq += static_cast<double>(loss) * loss;
+        zeros += loss == 0 ? 1 : 0;
+      }
+      ledgerMisses += lost == check ? 0 : 1;
+    }
+    CHECK(negative == 0);
+    CHECK(ledgerMisses == 0);
+    const double n = static_cast<double>(kStrings) * evolab::kEnergonMaxBytesPerBlob;
+    const double mean = sum / n;
+    const double var = sumSq / n - mean * mean;
+    const double expMean = v * p;
+    const double expVar = v * p * (1.0 - p);
+    std::cout << "[emission 8b] v=" << v << " mean loss " << mean << " (" << expMean << "), var "
+              << var << " (" << expVar << "), P(0) " << zeros / n << " ("
+              << std::pow(1.0 - p, v) << ")\n";
+    // 128,000 draws: the mean within 5 standard errors, the variance within 5%.
+    CHECK(mean == Catch::Approx(expMean).margin(5.0 * std::sqrt(expVar / n)));
+    CHECK(var == Catch::Approx(expVar).epsilon(0.05));
+    CHECK(zeros / n == Catch::Approx(std::pow(1.0 - p, v)).margin(0.01));
+  }
+  // The same stream gives the same string.
+  evolab::EnergonBlob a;
+  std::vector<std::uint8_t> bytes(40);
+  for (std::size_t i = 0; i < bytes.size(); ++i) {
+    bytes[i] = static_cast<std::uint8_t>(1 + (i * 37) % 255);
+  }
+  evolab::energonBlobAssignBytes(a, bytes.data(), static_cast<int>(bytes.size()));
+  evolab::EnergonBlob b = a;
+  evolab::Rng ra(7);
+  evolab::Rng rb(7);
+  evolab::energonRotBlobPerUnit(a, rate, ra);
+  evolab::energonRotBlobPerUnit(b, rate, rb);
+  CHECK(std::equal(a.bytes, a.bytes + a.remaining, b.bytes));
+}
+
+TEST_CASE("emission 8c (review prototype, rot3): the string rule breaks a string by losing one "
+          "whole byte, values never cool; an interior loss leaves the removed byte's place empty",
+          "[emission][energon][decay][part][gate1]") {
+  const float rate = evolab::kEntropyRate;
+  SECTION("the draw: a break with probability rate, the byte uniform over the string, "
+          "deterministic from the string's stream") {
+    constexpr int kDraws = 200000;
+    constexpr int kBytes = 10;
+    evolab::EnergonBlob blob;
+    const std::vector<std::uint8_t> bytes(kBytes, 50);
+    evolab::energonBlobAssignBytes(blob, bytes.data(), kBytes);
+    std::array<int, kBytes> at{};
+    int breaks = 0;
+    for (int d = 0; d < kDraws; ++d) {
+      evolab::Rng rng(engine::core::random::derive(5, static_cast<std::uint64_t>(d)));
+      const int index = evolab::energonStringBreakDraw(blob, rate, rng);
+      REQUIRE(index < kBytes);
+      if (index >= 0) {
+        ++breaks;
+        ++at[static_cast<std::size_t>(index)];
+      }
+    }
+    const double p = static_cast<double>(rate);
+    const double share = static_cast<double>(breaks) / kDraws;
+    std::cout << "[emission 8c] break share " << share << " (" << p << ")\n";
+    CHECK(share == Catch::Approx(p).margin(5.0 * std::sqrt(p * (1.0 - p) / kDraws)));
+    for (const int c : at) {
+      // About 600 per index: within 5 standard errors of breaks / kBytes.
+      const double e = static_cast<double>(breaks) / kBytes;
+      CHECK(static_cast<double>(c) == Catch::Approx(e).margin(5.0 * std::sqrt(e)));
+    }
+    evolab::Rng ra(11);
+    evolab::Rng rb(11);
+    for (int d = 0; d < 1000; ++d) {
+      CHECK(evolab::energonStringBreakDraw(blob, rate, ra) ==
+            evolab::energonStringBreakDraw(blob, rate, rb));
+    }
+    evolab::EnergonBlob cornucopia = blob;
+    cornucopia.cornucopia = true;
+    evolab::Rng rc(3);
+    CHECK(evolab::energonStringBreakDraw(cornucopia, 1.0f, rc) == -1);
+  }
+
+  SECTION("in the field: one byte leaves as decay, the rest keep their values; an end loss "
+          "shortens the string, an interior loss splits it with the facing ends at least two "
+          "pitches apart (not re-ligated); a one-byte string that breaks is gone") {
+    struct RuleGuard {
+      evolab::EnergonRotRule old = evolab::energonRotRule();
+      ~RuleGuard() { evolab::setEnergonRotRule(old); }
+    } guard;
+    evolab::setEnergonRotRule(evolab::EnergonRotRule::StringBreak);
+    evolab::SimConfig config;
+    const evolab::BarrenWorld world(config.seed, config.resolution, evolab::Tide(stillWater()));
+    const auto site = findSite(world, true, 6.0f);
+    REQUIRE(site.has_value());
+    const float pitch = kCell * evolab::kEnergonSegmentUnitFactor;
+    int interior = 0;
+    int ends = 0;
+    int singlesGone = 0;
+    for (std::uint32_t trial = 1; trial <= 40; ++trial) {
+      // An 8-byte compact pellet (one pitch long, as a vent lays it): a split must open the gap.
+      evolab::EnergonField field(trial, noSunfall());
+      evolab::EnergonBlob pellet;
+      std::vector<std::uint8_t> bytes(8);
+      for (int i = 0; i < 8; ++i) {
+        bytes[static_cast<std::size_t>(i)] = static_cast<std::uint8_t>(10 + i);
+      }
+      evolab::energonBlobAssignBytes(pellet, bytes.data(), 8);
+      pellet.initialBytes = 8;
+      pellet.origin = evolab::EnergonOrigin::Fragment;
+      pellet.grounded = true;
+      pellet.onWet = true;
+      pellet.tailX = site->first;
+      pellet.tailZ = site->second;
+      pellet.headX = site->first + pitch;
+      pellet.headZ = site->second;
+      evolab::energonBlobSyncCenter(pellet);
+      field.injectBlob(pellet);
+      const std::uint64_t value0 = field.freeValue();
+      evolab::BarrenWorld clock(config.seed, config.resolution, evolab::Tide(stillWater()));
+      int t = 0;
+      for (; t < 2000 && field.valueLedger().decayedOut == 0; ++t) {
+        clock.tick();
+        field.tick(clock, 0.0f, kCell, kHeight);
+      }
+      REQUIRE(field.valueLedger().decayedOut > 0);
+      CHECK(field.freeValue() + field.valueLedger().decayedOut == value0);
+      // Which byte went: the one value missing from the survivors (all values distinct, none
+      // cooled).
+      std::vector<int> left;
+      for (const evolab::EnergonBlob& b : field.blobs()) {
+        for (int i = 0; i < b.remaining; ++i) {
+          left.push_back(b.bytes[i]);
+        }
+      }
+      REQUIRE(left.size() == 7u);
+      int gone = -1;
+      for (int i = 0; i < 8 && gone < 0; ++i) {
+        if (std::find(left.begin(), left.end(), 10 + i) == left.end()) {
+          gone = i;
+        }
+      }
+      REQUIRE(gone >= 0);
+      CHECK(field.valueLedger().decayedOut == static_cast<std::uint64_t>(10 + gone));
+      if (gone == 0 || gone == 7) {
+        ++ends;
+        REQUIRE(field.activeCount() == 1);
+        const evolab::EnergonBlob& b = field.blobs().front();
+        CHECK(b.remaining == 7);
+        for (int i = 0; i < 7; ++i) {
+          CHECK(b.bytes[i] == 10 + i + (gone == 0 ? 1 : 0));
+        }
+      } else {
+        ++interior;
+        REQUIRE(field.activeCount() == 2);  // not re-ligated this tick
+        const evolab::EnergonBlob* tail = &field.blobs()[0];
+        const evolab::EnergonBlob* head = &field.blobs()[1];
+        if (tail->bytes[0] != 10) {
+          std::swap(tail, head);
+        }
+        CHECK(tail->remaining == gone);
+        CHECK(head->remaining == 7 - gone);
+        CHECK(head->bytes[0] == 11 + gone);
+        const float gap = std::hypot(head->tailX - tail->headX, head->tailZ - tail->headZ);
+        CHECK(gap == Catch::Approx(2.0f * pitch).margin(1e-4));
+        CHECK(gap > pitch);  // ligation needs ends within one pitch
+        CHECK(head->tailX > tail->headX);  // in order along the old string
+        // One more tick: still two strings (the gap holds in still water).
+        clock.tick();
+        field.tick(clock, 0.0f, kCell, kHeight);
+        int bytesNow = 0;
+        for (const evolab::EnergonBlob& b : field.blobs()) {
+          bytesNow += b.remaining;
+        }
+        if (bytesNow == 7) {
+          CHECK(field.activeCount() == 2);
+        }
+      }
+
+      // A lone byte: never cools, then is gone at once, its whole value booked as decay.
+      evolab::EnergonField single(trial, noSunfall());
+      evolab::EnergonBlob one;
+      const std::uint8_t v = 127;
+      evolab::energonBlobAssignBytes(one, &v, 1);
+      one.initialBytes = 1;
+      one.origin = evolab::EnergonOrigin::Fragment;
+      one.grounded = true;
+      one.onWet = true;
+      one.x = site->first;
+      one.z = site->second;
+      evolab::energonBlobInitPoint(one);
+      single.injectBlob(one);
+      evolab::BarrenWorld clock2(config.seed, config.resolution, evolab::Tide(stillWater()));
+      for (int k = 0; k < 2000 && single.activeCount() > 0; ++k) {
+        clock2.tick();
+        single.tick(clock2, 0.0f, kCell, kHeight);
+        if (single.activeCount() > 0) {
+          CHECK(single.blobs().front().bytes[0] == 127);
+          CHECK(single.valueLedger().decayedOut == 0u);
+        }
+      }
+      CHECK(single.activeCount() == 0);
+      CHECK(single.valueLedger().decayedOut == 127u);
+      singlesGone += single.activeCount() == 0 ? 1 : 0;
+    }
+    std::cout << "[emission 8c] 40 pellets: " << interior << " interior breaks, " << ends
+              << " end breaks; lone bytes gone " << singlesGone << "\n";
+    CHECK(interior > 0);
+    CHECK(ends > 0);
   }
 }
 

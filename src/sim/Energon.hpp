@@ -333,6 +333,11 @@ private:
   // (no compaction): the bytes on either side become strings of their own, in place (dead bytes
   // at an end only shorten the string). Ligation may rejoin pieces whose ends touch.
   void splitAtDeadBytes();
+  // REVIEW PROTOTYPE (rot3): the string rule (EnergonRotRule::StringBreak), called from tick()
+  // where the rot acts: each string today's rule rots has a `rate` chance of losing one byte at
+  // a uniform index (energonStringBreakDraw), its value booked as decay; an interior loss splits
+  // it, the pieces' facing ends at least two byte pitches apart.
+  void breakStrings(const BarrenWorld& world, float cellSize);
 
 
 

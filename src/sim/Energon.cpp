@@ -756,7 +756,8 @@ void EnergonField::updateBlob(EnergonBlob& blob, const BarrenWorld& world, float
   // (order independent). A byte that reaches 0 is gone:
   // splitAtDeadBytes splits the string there. Falling strings (sunfall in the air) and the
   // cornucopia do not rot.
-  if (blob.grounded && !blob.cornucopia) {
+  // (Review prototype, rot3: under the string rule values never cool; breakStrings acts instead.)
+  if (blob.grounded && !blob.cornucopia && energonRotRule() != EnergonRotRule::StringBreak) {
     Rng rng(engine::core::random::derive(engine::core::random::derive(seed_, world.tickCount()),
                                          blob.id));
     valueLedger_.decayedOut += energonRotBlob(blob, world.entropyRate(), rng);
@@ -999,6 +1000,9 @@ void EnergonField::tick(const BarrenWorld& world, float sunIntensity, float cell
                                 return blob.remaining == 0;
                               }),
                blobs_.end());
+  if (energonRotRule() == EnergonRotRule::StringBreak) {
+    breakStrings(world, cellSize);
+  }
   splitAtDeadBytes();
 
   ligateTouchingStrings(cellSize);
@@ -1006,6 +1010,89 @@ void EnergonField::tick(const BarrenWorld& world, float sunIntensity, float cell
   spawnSunfall(world, sunIntensity, cellSize);
   trimToCap();
   peakBlobs_ = std::max(peakBlobs_, static_cast<int>(blobs_.size()));
+}
+
+void EnergonField::breakStrings(const BarrenWorld& world, float cellSize) {
+  const float rate = world.entropyRate();
+  if (rate <= 0.0f) {
+    return;
+  }
+  // The removed byte's place stays empty: the facing ends of the two pieces end up at least two
+  // byte pitches apart (adjacent bytes sit one pitch apart; ligation needs ends within one).
+  const float pitch = cellSize * kEnergonSegmentUnitFactor;
+  const float minEndGap = 2.0f * pitch;
+  const std::uint64_t tickSeed = engine::core::random::derive(seed_, world.tickCount());
+  bool emptied = false;
+  // The strings alive now, by slot (a split appends its head piece, which first rolls next tick).
+  const std::size_t count = blobs_.size();
+  for (std::size_t s = 0; s < count; ++s) {
+    EnergonBlob& blob = blobs_[s];
+    if (!blob.grounded || blob.cornucopia || blob.remaining == 0) {
+      continue;  // the strings today's rule rots, no others
+    }
+    // The same stream today's rot uses for this string this tick (order independent).
+    Rng rng(engine::core::random::derive(tickSeed, blob.id));
+    const int index = energonStringBreakDraw(blob, rate, rng);
+    if (index < 0) {
+      continue;
+    }
+    const int n = static_cast<int>(blob.remaining);
+    valueLedger_.decayedOut += blob.bytes[index];
+    if (n == 1) {
+      blob.remaining = 0;  // a one-byte string that breaks is gone
+      emptied = true;
+      continue;
+    }
+    if (index == 0) {
+      std::memmove(blob.bytes, blob.bytes + 1, static_cast<std::size_t>(n - 1));
+      blob.remaining = static_cast<std::uint16_t>(n - 1);
+      energonShrinkTailGeometry(blob);
+      continue;
+    }
+    if (index == n - 1) {
+      blob.remaining = static_cast<std::uint16_t>(n - 1);
+      energonShrinkHeadGeometry(blob);
+      continue;
+    }
+    // Interior: each piece keeps its own bytes where they lie (the tail piece ends at byte
+    // index - 1, the head piece starts at byte index + 1), then both move apart along the string,
+    // half the shortfall each, until their facing ends are minEndGap apart.
+    float dirX = blob.headX - blob.tailX;
+    float dirZ = blob.headZ - blob.tailZ;
+    const float length = std::sqrt(dirX * dirX + dirZ * dirZ);
+    if (length > 0.0f) {
+      dirX /= length;
+      dirZ /= length;
+    } else {
+      const float heading = rng.range(0.0f, kTwoPi);  // a point string: the axis from its stream
+      dirX = std::cos(heading);
+      dirZ = std::sin(heading);
+    }
+    const float last = static_cast<float>(n - 1);
+    const EnergonOrigin origin = blob.origin;
+    const std::uint32_t headId =
+        splitChompRange(blob, index, 1, static_cast<float>(index - 1) / last,
+                        static_cast<float>(index + 1) / last);
+    EnergonBlob& tailPiece = blobs_[s];  // insertBlob may have moved the vector
+    if (headId == 0) {
+      continue;
+    }
+    EnergonBlob& headPiece = blobs_.back();
+    headPiece.origin = origin;
+    const float gapX = headPiece.tailX - tailPiece.headX;
+    const float gapZ = headPiece.tailZ - tailPiece.headZ;
+    const float gap = std::sqrt(gapX * gapX + gapZ * gapZ);
+    if (gap < minEndGap) {
+      const float half = 0.5f * (minEndGap - gap);
+      energonTranslateBlob(tailPiece, -half * dirX, -half * dirZ);
+      energonTranslateBlob(headPiece, half * dirX, half * dirZ);
+    } else {
+      energonBlobSyncCenter(headPiece);
+    }
+  }
+  if (emptied) {
+    purgeDepletedBlobs();
+  }
 }
 
 void EnergonField::splitAtDeadBytes() {
