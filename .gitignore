@@ -22,3 +22,4 @@ startup.trace
 .sync*.tar
 .laptop*.sha1
 .video_frames/
+.claude-sync*

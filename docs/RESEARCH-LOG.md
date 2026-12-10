@@ -3336,3 +3336,24 @@ Reproduction and parent health rose together; parents were alive at the end of 1
 
 Parents alive 40/40, ledger drift 0. The first grandchild healthy at 3 days: ind354, room 6006, born at tick 25,718 to a child born at 13,255, alive to age 14,072 unfed, its perceptor lost first at 13,989; it never budded. Why it outlived the 3.7-day famine reference is not measured (its starting store not yet read). In half or more of the rooms every genome's first bud stalls (GROW without room, WIRE never finished).
 
+### 2026-12-10 — Breeder 6 and 7 on the 3-day bar, the coven, and the open world (D229, D231, D232)
+
+**Breeder 6** (3 fresh rooms x 8, base ind354, seed 61, child health counted on the child's own cells): median 0.054 -> 0.354 by generation 4, then 0.30-0.35; births 10 -> 179 a generation; 5 children healthy at 3 days over the run (3 in generation 8); parents with worst-room health >= 0.98: 29/80 -> 139/160. The typical born child stayed healthy for about 72% of the 3 days throughout. Second generation (life 4c, rooms 1001-8008) on its 8 winners: 42/42 fed children healthy at day 3, 18 grandchildren, 1 healthy at 3 days (ind628, first cell lost at 5,424 ticks); ind628 gave birth in 6 of 8 rooms. Grandchildren's first cell loss mostly 4,000-4,700 ticks; every grandchild checked had started a bud.
+
+**Breeder 7** (D231: base ind628, pool the other Breeder 6 winners and its last front, seed 71; 8 generations, then extended by resume from its own population, not re-seeded):
+
+| Gen | 0 | 2 | 4 | 6 | 7 | 8 | 9 | 10 | 11 | 12 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| Median | 0.043 | 0.074 | 0.323 | 0.346 | 0.396 | 0.358 | 0.359 | 0.369 | 0.364 | 0.313 |
+| Children healthy at 3 days | 0 | 2 | 9 | 6 | 6 | 9 | 13 | 8 | 2 | 0 |
+| Typical child's healthy share | 0.72 | 0.70 | 0.73 | 0.76 | 0.80 | 0.80 | 0.78 | 0.79 | 0.78 | 0.80 |
+| Parent health >= 0.98 | 37/80 | 124 | 138 | 133 | 133 | 144 | 140 | 141 | 146 | 151 |
+
+59 children healthy at 3 days over the run (Breeder 6: 5). Six parents produced 3-day children in two or more independent room sets (ind536 in 3; ind202, ind368, ind458, ind555, ind676 in 2); ind536 is ind458's child, ind676 ind555's. The early stop (D232: from generation 8, a median gain below 0.01 in a generation; judged per generation; a review trigger, not an end) fired at generation 9 (0.358 -> 0.359); Paul extended three more generations, in which parent health rose to its best and the median held. Each re-seed restarts near 0.05 and spends about 4 generations recovering, so runs are now extended by resume.
+
+**The coven** (shortlist, not locked; library README): ind536, ind816, ind555, ind368, ind458, ind676, ind202, ind348, ind1024 (Breeder 7); ind628, ind557 (Breeder 6); ind354 (Breeder 5); ind290 (Breeder 2). All share ind631's 91-instruction program.
+
+**The perceptor has shrunk.** ind536's perceptor cone: reach factor 0.645 (seed 1.4; about 0.77 units, short of the mouth 1.26 away), half-angle 0.283 rad (seed 0.785). Consistent with sensing priced by area (D144) and no stage since 3 December rewarding food found (every reproduction search used the feed bag); not traced further.
+
+**The open world (first look).** ind536 seeding the 60-camper world (seed 42, sunfall, no feed bag, 12,000 ticks, 83 s): campers (four cell types alive) 60 at 0.25 days, 59 at 1.25, 42 at 1.5, 25 at 2.75, 2 at 3.5, 1 from day 4 to the end. Of the 8 organisms alive at the end, 6 were born in the world (generation 1), none a full camper. The deaths come in waves near 1.5, 2.5 and 3.5 days; the timing fits starvation (D21's famine: peripherals at about 3.7 days), not traced. Open with it: the rot rate of free energon (D139: a full byte gone in about 78 ticks; the per-unit-chance prototype in wt/rot2, X19) and steering (one fixed flagellum makes no torque on the kite's centre line).
+
