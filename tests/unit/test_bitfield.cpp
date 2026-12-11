@@ -334,7 +334,7 @@ TEST_CASE("bitfield 5: the genome file round-trips thresholds, patterns and care
   }
   g.fruiting.placenta.cell.senseThresholds[senseThresholdSlot(SenseBit::Light)] = 9;
   const std::string text = genomeToJson(g);
-  CHECK(text.find("\"format\": \"evolab.genome/7\"") != std::string::npos);  // D202 (was /6, /5, /4, /3)
+  CHECK(text.find("\"format\": \"evolab.genome/8\"") != std::string::npos);  // D238 (was /7, /6, /5, /4, /3)
   CHECK(text.find("\"width\"") == std::string::npos);
   // D202 (format 7): "expected" is back, as six levels per slot (the /2 key was a level per slot);
   // the 6-bit "pattern" masks are gone (was: no "expected" key at all).

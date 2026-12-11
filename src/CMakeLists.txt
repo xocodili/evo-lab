@@ -77,6 +77,7 @@ add_library(evolab_harness STATIC
   harness/GeneCatalog.cpp
   harness/Nsga2.cpp
   harness/SeedSearch.cpp
+  harness/FounderSet.cpp
 )
 target_include_directories(evolab_harness PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 find_package(Threads REQUIRED)
@@ -98,6 +99,7 @@ add_executable(evo-lab
   app/main.cpp
   app/CliArgs.cpp
   app/SmokeTest.cpp
+  app/PopulationSeed.cpp
   app/StartupTrace.cpp
   app/VisualApp.cpp
 )
@@ -137,3 +139,62 @@ add_custom_command(
 if(WIN32)
   target_link_libraries(evo-lab PRIVATE imm32 version setupapi winmm)
 endif()
+
+# The build stamp (Paul 2026-12-11; cmake/BuildStamp.cmake): a generated header with the source
+# tree's hash (src/ and engine/, CR-free), the git commit and dirty flag when git is there, the
+# platform, compiler and build type. Regenerated on every build; rewritten only when it changes.
+set(EVOLAB_STAMP_DIR ${CMAKE_BINARY_DIR}/generated)
+add_custom_target(evolab_build_stamp_gen
+  COMMAND ${CMAKE_COMMAND}
+          -DSOURCE_DIR=${CMAKE_SOURCE_DIR}
+          -DOUT=${EVOLAB_STAMP_DIR}/build_stamp.hpp
+          -DPLATFORM=${CMAKE_SYSTEM_NAME}-${CMAKE_SYSTEM_PROCESSOR}
+          -DCOMPILER=${CMAKE_CXX_COMPILER_ID}-${CMAKE_CXX_COMPILER_VERSION}
+          -DBUILD_TYPE=${CMAKE_BUILD_TYPE}
+          -P ${CMAKE_SOURCE_DIR}/cmake/BuildStamp.cmake
+  BYPRODUCTS ${EVOLAB_STAMP_DIR}/build_stamp.hpp
+  COMMENT "Build stamp"
+  VERBATIM
+)
+add_library(evolab_build_stamp INTERFACE)
+target_include_directories(evolab_build_stamp INTERFACE ${EVOLAB_STAMP_DIR})
+add_dependencies(evolab_build_stamp evolab_build_stamp_gen)
+# The search records the stamp in each generation's state.txt (SeedSearch.cpp).
+target_link_libraries(evolab_harness PUBLIC evolab_build_stamp)
+add_dependencies(evolab_harness evolab_build_stamp_gen)
+
+# The scoring panel (Paul 2026-12-11; harness/Panel.hpp): Kolmogorov, Adami and MODES, each its
+# own judge. A measurement tool: its own library, so the compressors it links stay out of the
+# sim and the harness. Every compressor is optional; the ones found are compiled in and named in
+# the scorecard's settings.
+add_library(evolab_panel STATIC
+  harness/Panel.cpp
+  harness/PanelCompress.cpp
+)
+target_include_directories(evolab_panel PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(evolab_panel PUBLIC evolab_harness evolab_sim evolab_build_stamp)
+add_dependencies(evolab_panel evolab_build_stamp_gen)
+find_package(LibLZMA QUIET)
+if(LibLZMA_FOUND)
+  target_link_libraries(evolab_panel PRIVATE LibLZMA::LibLZMA)
+  target_compile_definitions(evolab_panel PRIVATE EVOLAB_PANEL_HAVE_LZMA=1)
+endif()
+find_package(BZip2 QUIET)
+if(BZIP2_FOUND)
+  target_link_libraries(evolab_panel PRIVATE BZip2::BZip2)
+  target_compile_definitions(evolab_panel PRIVATE EVOLAB_PANEL_HAVE_BZIP2=1)
+endif()
+find_path(EVOLAB_ZSTD_INCLUDE_DIR zstd.h)
+find_library(EVOLAB_ZSTD_LIBRARY NAMES zstd libzstd zstd_static)
+if(EVOLAB_ZSTD_INCLUDE_DIR AND EVOLAB_ZSTD_LIBRARY)
+  target_include_directories(evolab_panel PRIVATE ${EVOLAB_ZSTD_INCLUDE_DIR})
+  target_link_libraries(evolab_panel PRIVATE ${EVOLAB_ZSTD_LIBRARY})
+  target_compile_definitions(evolab_panel PRIVATE EVOLAB_PANEL_HAVE_ZSTD=1)
+endif()
+message(STATUS "evo-lab-panel compressors: xz=${LibLZMA_FOUND} bzip2=${BZIP2_FOUND} "
+               "zstd=${EVOLAB_ZSTD_LIBRARY}")
+
+add_executable(evo-lab-panel
+  app/PanelMain.cpp
+)
+target_link_libraries(evo-lab-panel PRIVATE evolab_panel evolab_harness evolab_sim)

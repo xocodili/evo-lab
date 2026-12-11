@@ -1,0 +1,19 @@
+{
+  "name": "breedfeed1-top13-sep-puberty",
+  "note": "breedfeed1-top13-sep with the puberty switch (variant C) applied to every member by one rule (scratchpad puberty13/mkpuberty.py): the computer's T1 ('hungry') equals T0 except it expects its own fill low and drives its bud site 0, at gestation and adult. For the puberty search only (Paul 2026-12-11: keep the original 13 as they are). The rule reproduces stage3-breedfeed1-ind1034-sep-pubertyC exactly.",
+  "members": [
+    "../library/stage3-breedfeed1-ind584-sep-puberty.json",
+    "../library/stage3-breedfeed1-ind627-sep-puberty.json",
+    "../library/stage3-breedfeed1-ind535-sep-puberty.json",
+    "../library/stage3-breedfeed1-ind1034-sep-puberty.json",
+    "../library/stage3-breedfeed1-ind944-sep-puberty.json",
+    "../library/stage3-breedfeed1-ind761-sep-puberty.json",
+    "../library/stage3-breedfeed1-ind1020-sep-puberty.json",
+    "../library/stage3-breedfeed1-ind986-sep-puberty.json",
+    "../library/stage3-breedfeed1-ind493-sep-puberty.json",
+    "../library/stage3-breedfeed1-ind1165-sep-puberty.json",
+    "../library/stage3-breedfeed1-ind1204-sep-puberty.json",
+    "../library/stage3-breedfeed1-ind1248-sep-puberty.json",
+    "../library/stage3-breedfeed1-ind1257-sep-puberty.json"
+  ]
+}

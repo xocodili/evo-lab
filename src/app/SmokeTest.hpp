@@ -13,5 +13,8 @@ int convertGenome(const CliArgs& args);
 // --reorder-build IN OUT: a program genome's build section in D203 order (reorderGenomeFile);
 // prints the instruction counts and every old instruction index's new one.
 int reorderBuild(const CliArgs& args);
+// --add-seps IN OUT: a program genome given the SEP conversion rule (addSepsGenomeFile, D238);
+// prints the counts.
+int addSepsToGenome(const CliArgs& args);
 
 }  // namespace evolab

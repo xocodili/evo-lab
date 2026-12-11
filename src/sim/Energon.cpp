@@ -698,6 +698,12 @@ void EnergonField::spawnSunfall(const BarrenWorld& world, float sunIntensity, fl
     blob.origin = EnergonOrigin::Sunfall;
     blob.x = posDist(rng);
     blob.z = posDist(rng);
+    // A falling string is a point at its place until it lands (updateBlob lays its segment out
+    // then): its head and tail there too, so a split in the air (splitAtDeadBytes, through
+    // splitChompRange, which places the pieces from head and tail) keeps both pieces where the
+    // string was. Fix 2026-12-11: they were left at (0, 0), and every string split while
+    // falling landed at the world's centre.
+    energonBlobInitPoint(blob);
     std::uniform_real_distribution<float> skySpread(0.0f, 12.0f);
     blob.y = chaosJitterFloat(config_.skyY + skySpread(rng), world.entropyRate(), rng);
     blob.vy = -chaosJitterFloat(config_.fallSpeed, world.entropyRate(), rng);

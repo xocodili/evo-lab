@@ -1,0 +1,19 @@
+{
+  "name": "breedfeed1-top13-sep",
+  "note": "D238 (2026-12-11): breedfeed1-top13 with SEPs, each member converted by evo-lab --add-seps (the general rule: a SEP before each GROW and before the first LABEL), so its segments are the copy bins: the cell-building segments and the launch-and-adult segment. Same members, same order. Amended 2026-12-11 (Paul: a unique 13): ind1141 was heritably identical to ind986 (same panel canonical hash d709428d38a58ebe with SEPs) and is replaced by ind493 (breedfeed1 generations 6-8; a 3-day child in 4 of 12 fresh rooms, the parent alive in 10 of 12). All 13 members have distinct canonical hashes.",
+  "members": [
+    "../library/stage3-breedfeed1-ind584-sep.json",
+    "../library/stage3-breedfeed1-ind627-sep.json",
+    "../library/stage3-breedfeed1-ind535-sep.json",
+    "../library/stage3-breedfeed1-ind1034-sep.json",
+    "../library/stage3-breedfeed1-ind944-sep.json",
+    "../library/stage3-breedfeed1-ind761-sep.json",
+    "../library/stage3-breedfeed1-ind1020-sep.json",
+    "../library/stage3-breedfeed1-ind986-sep.json",
+    "../library/stage3-breedfeed1-ind493-sep.json",
+    "../library/stage3-breedfeed1-ind1165-sep.json",
+    "../library/stage3-breedfeed1-ind1204-sep.json",
+    "../library/stage3-breedfeed1-ind1248-sep.json",
+    "../library/stage3-breedfeed1-ind1257-sep.json"
+  ]
+}

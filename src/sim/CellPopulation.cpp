@@ -357,6 +357,47 @@ void CellPopulation::seedGenomes(const BarrenWorld& world, float cellSize, float
       false);
 }
 
+namespace {
+// The key of the founder pick stream, forked from the camper spawn stream (2026-12-11).
+constexpr std::uint64_t kFounderPickKey = 0xF0DE5EEDULL;
+}  // namespace
+
+void CellPopulation::seedGenomePool(const BarrenWorld& world, float cellSize, float heightScale,
+                                    int count, const std::vector<Genome>& pool,
+                                    std::vector<std::size_t>* memberOf) {
+  if (memberOf != nullptr) {
+    memberOf->clear();
+  }
+  if (pool.empty()) {
+    clear();
+    return;
+  }
+  // One draw a build attempt (a member whose program gives no birth is not seeded, and the site
+  // draws again with a new pick); the member is recorded only for a body that is kept.
+  Rng pick = chaosSpawnRng(world.seed(), kChaosSaltCamper).fork(kFounderPickKey);
+  const int last = static_cast<int>(pool.size()) - 1;
+  std::size_t picked = 0;
+  seedOnWetTerrain(
+      world, cellSize, heightScale, count, kChaosSaltCamper, true, 100,
+      [this, &world, &pool, &pick, &picked, last](float wx, float wz, float wy, Rng& rng) {
+        picked = static_cast<std::size_t>(pick.range(0, last));
+        const float spawnYaw = chaosSpawnHeading(rng);
+        return spawnOrganismFromGenome(pool[picked], nextId_++, wx, wz, wy,
+                                       chaosInitialStorage(world.entropyRate(), rng),
+                                       world.tickCount(), spawnYaw, world.entropyRate());
+      },
+      [&world, cellSize, heightScale, memberOf, &picked](Organism& organism, Rng& rng) {
+        (void)rng;
+        initializeArticulatedSpawnPose(organism, world, cellSize, heightScale, organism.heading);
+        organism.landAdjacent =
+            organismLandAdjacent(world, organism.rootWorldX(), organism.rootWorldZ(), cellSize);
+        if (memberOf != nullptr) {
+          memberOf->push_back(picked);
+        }
+      },
+      false);
+}
+
 void CellPopulation::tick(const BarrenWorld& world, EnergonField& energon, float cellSize,
                           float heightScale, float sunIntensity) {
   const float halfExtent = worldHalfExtent(world, cellSize);
@@ -443,11 +484,11 @@ void CellPopulation::tick(const BarrenWorld& world, EnergonField& energon, float
   energon.syncMouthAttachments(organisms_, world, cellSize, heightScale);
   energon.pruneMouthAnchors(organisms_, cellSize);
 
-  // Shearing (D124): once every body has moved (its own bone solve and the shore's; the shove is
-  // rigid and stretches no bone), every bone under tension breaks with chance the world's entropy
-  // rate x its
-  // strain, on a stream per axon (the body's shear stream forked by the axon's id). A broken axon
-  // goes before the push and its holdings go into the water; a body left in pieces is split by
+  // Shearing (D124, D204, D234): once every body has moved (its own bone solve and the shore's; the
+  // shove is rigid and stretches no bone), every bundle stretched past kBoneYieldStrain loses one
+  // fibre with chance the world's entropy rate x (strain - yield) / its seated fibres, on a stream
+  // per bundle (the body's shear stream forked by its pair of cell ids; stem::shearBones). A broken
+  // axon goes before the push and its holdings go into the water; a body left in pieces is split by
   // the dead-tissue pass at the end of the tick (D55's split).
   lastShear_ = ShearPassReport{};
   for (const std::size_t i : byId) {
@@ -494,11 +535,13 @@ void CellPopulation::tick(const BarrenWorld& world, EnergonField& energon, float
   energon.purgeDepletedBlobs();
   lastHgt_ = tickHgtDockPass(organisms_, energon, cellSize, entropyRate, world.random());
   nonFinite_.checkAll(organisms_, simTick, "dock (HGT)");
-  // Dead cells are deleted on the tick they die (D55, 2026-11-26), after every pass that can
-  // kill a cell this tick (upkeep, bud release, a graft's placeholder): each recycled its store
-  // when it died (D35), so the deletion moves no store, only structural mass to the water. Then
-  // pruned axons go, and a body left without a bone between two of its parts (a deletion, a
-  // graft, a dock or a pruned axon: every axon is a bone) is split by its bones.
+  // Dead cells are deleted (D55, 2026-11-26), after every pass that can kill a cell this tick
+  // (upkeep, bud release, a graft's placeholder). D236 (2026-12-11): a cell dies in stages: it
+  // pushes its store out over ticks and is deleted on the tick its push moved nothing, what it
+  // still holds and its structure going into the water. Before that, withering axons retract to
+  // their makers and withdrawn placentas go back up their cords. A body left without a bone
+  // between two of its parts (a deletion, a graft, a dock, a withered axon: every axon is a bone)
+  // is split by its bones.
   lastDisposal_ = disposeDeadTissuePass(organisms_, energon, world, cellSize, heightScale, simTick,
                                         nextId_);
   nonFinite_.checkAll(organisms_, simTick, "dead-tissue disposal");

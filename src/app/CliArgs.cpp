@@ -171,6 +171,16 @@ CliArgs parseCliArgs(int argc, char** argv) {
         throw std::runtime_error("Missing value for --genome");
       }
       args.genomePath = argv[++i];
+    } else if (arg == "--hash-at") {
+      if (i + 1 >= argc) {
+        throw std::runtime_error("Missing value for --hash-at");
+      }
+      args.hashAtTick = static_cast<std::uint64_t>(parsePositiveInt(argv[++i], "--hash-at"));
+    } else if (arg == "--founders") {
+      if (i + 1 >= argc) {
+        throw std::runtime_error("Missing value for --founders");
+      }
+      args.foundersPath = argv[++i];
     } else if (arg == "--save-genomes") {
       if (i + 1 >= argc) {
         throw std::runtime_error("Missing value for --save-genomes");
@@ -193,6 +203,12 @@ CliArgs parseCliArgs(int argc, char** argv) {
       }
       args.reorderBuildIn = argv[++i];
       args.reorderBuildOut = argv[++i];
+    } else if (arg == "--add-seps") {
+      if (i + 2 >= argc) {
+        throw std::runtime_error("--add-seps needs IN and OUT");
+      }
+      args.addSepsIn = argv[++i];
+      args.addSepsOut = argv[++i];
     } else if (arg == "--mouth-ceiling") {
       if (i + 1 >= argc) {
         throw std::runtime_error("Missing value for --mouth-ceiling");
@@ -207,6 +223,9 @@ CliArgs parseCliArgs(int argc, char** argv) {
     } else {
       throw std::runtime_error("Unknown argument: " + std::string(arg));
     }
+  }
+  if (!args.genomePath.empty() && !args.foundersPath.empty()) {
+    throw std::runtime_error("--genome and --founders are alternatives: give one");
   }
   return args;
 }
@@ -234,6 +253,12 @@ void printHelp() {
             << "  --feedbag            Feedbag harness: keep food at the first camper's mouth\n"
             << "  --render-debug       Billboards-only campers; cap energon draw for clarity\n"
             << "  --genome PATH        Seed every organism from this genome file\n"
+            << "  --hash-at N          Visual: print the world state hash after tick N and exit\n"
+            << "  --founders PATH      Seed from a founder set file (JSON: name, note, members):\n"
+            << "                       each spawn position takes one member drawn at random on a\n"
+            << "                       stream from --seed (deterministic). Member paths are\n"
+            << "                       relative to the founder set file's folder (or absolute).\n"
+            << "                       Not with --genome. e.g. data/genomes/founders/breedfeed1-top13.json\n"
             << "  --save-genomes DIR   Headless: at the end, save every live organism's genome\n"
             << "  --save-gen0-genome P Write the gen-0 kite's genome (spawn seed --seed) and exit\n"
             << "  --convert-genome IN OUT  Convert a legacy /2, /3, /4 or /5 genome file, or a /6\n"
@@ -245,6 +270,9 @@ void printHelp() {
             << "  --reorder-build IN OUT  D203: rewrite a program genome's build section (before\n"
             << "                       its first LABEL) as each GROW then the WIREs between its\n"
             << "                       cell and the cells before it; print the index map; exit\n"
+            << "  --add-seps IN OUT    D238: add SEPs to a program genome by the general rule (a\n"
+            << "                       SEP before each GROW and before the first LABEL), write\n"
+            << "                       OUT, print the counts; exit\n"
             << "  --mouth-ceiling N    With --convert-genome: seed the mouth's adult SET ceiling\n"
             << "                       at N bytes (a measured value, D195)\n"
             << "  --exit               Exit after headless run (for smoke tests)\n"

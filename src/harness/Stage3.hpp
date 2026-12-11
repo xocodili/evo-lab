@@ -48,10 +48,13 @@ struct ReproRun {
   RegulationScore parent;   // objective 2 (parent.score)
   std::uint64_t sacByteTicks = 0;  // bytes in sacs summed over ticks (the test, not a leak)
   std::uint64_t ticksRun = 0;      // the ticks run (the run length, or birth + horizon)
+  ReproFeedAccount feed;           // how the parent was fed, and what the parent and child ate
 };
 
 // One reproduction run of `genome` in room `roomSeed` at `entropyRate` (params.reproTicks,
-// params.childHorizonTicks). Deterministic. `reproCsv` / `parentCsv`: write the progress series and
+// params.childHorizonTicks; params.reproFeed: the feed bag on the parent, or the patch-fed room:
+// no bag, the stage-2 test-A patch from the parent's pose at spawn and the room seed, one string
+// a tick for the whole run). Deterministic. `reproCsv` / `parentCsv`: write the progress series and
 // the parent's per-cell series there (empty: do not write).
 ReproRun runReproduction(const Genome& genome, const Stage1Params& params, std::uint64_t roomSeed,
                          float entropyRate, const std::string& reproCsv = {},

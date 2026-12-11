@@ -689,7 +689,7 @@ TEST_CASE("emission 5: a flagellum spends its units as work; 2% is thrust away f
 }
 
 TEST_CASE("emission 6: an open axon bleeds at its tip: its length's hop loss and the dial are "
-          "entropy, the rest leaves there as tape, no thrust",
+          "entropy, the rest leaves there as tape, no stroke",
           "[emission][axon][part][gate1]") {
   evolab::SimConfig config;
   const evolab::BarrenWorld world(config.seed, config.resolution, evolab::Tide(stillWater()));
@@ -758,7 +758,20 @@ TEST_CASE("emission 6: an open axon bleeds at its tip: its length's hop loss and
         CHECK(blob.tailX == Catch::Approx(field.blobs()[b - 1].headX).margin(1e-4));
       }
     }
-    CHECK(o.queuedImpulses.empty());  // no pump, no exit speed, no thrust
+    // No pump and no stroke; the pellets' recoil (D239, 2026-12-11) only while the tip is wet,
+    // on the sender, away from the tip (emission 11 checks it by size).
+    if (world.isWetWorld(tipX, tipZ, kCell)) {
+      REQUIRE(o.queuedImpulses.size() == 1);
+      CHECK(o.queuedImpulses.front().nodeId == o.nodes.front().id);
+      CHECK(o.queuedImpulses.front().x * std::sin(bleedYaw) +
+                o.queuedImpulses.front().z * std::cos(bleedYaw) <
+            0.0f);
+      CHECK(o.lastBleedRecoil > 0.0f);
+    } else {
+      CHECK(o.queuedImpulses.empty());
+      CHECK(o.lastBleedRecoil == 0.0f);
+    }
+    o.queuedImpulses.clear();  // the body is not stepped here
     field.clear();
   }
   const double lossRate = static_cast<double>(lost) / static_cast<double>(carried);
@@ -1334,5 +1347,434 @@ TEST_CASE("emission 9: a pellet is a string like any other: bitten, split and li
     CHECK(joined.remaining == 2 * first.remaining);
     CHECK(std::hypot(joined.headX - joined.tailX, joined.headZ - joined.tailZ) ==
           Catch::Approx(2.0f * pitch).margin(1e-4));
+  }
+}
+
+namespace {
+
+// D239, derived in the test from the constants (not from ventTapeRecoil): a vent's tape of `bytes`
+// bytes leaves as pellets of up to kEnergonMaxBytesPerBlob; each is extruded one byte pitch
+// (kWorldCellSize x kEnergonSegmentUnitFactor) against its drag (kCellWaterDrag x
+// kEnergonSegmentUnitFactor x its bytes / kEnergonMaxBytesPerBlob), overdamped: force = distance
+// x drag.
+double derivedRecoil(std::size_t bytes) {
+  const double pitch = static_cast<double>(kCell) * evolab::kEnergonSegmentUnitFactor;
+  const double fullDrag =
+      static_cast<double>(evolab::kCellWaterDrag) * evolab::kEnergonSegmentUnitFactor;
+  const auto cap = static_cast<std::size_t>(evolab::kEnergonMaxBytesPerBlob);
+  double f = 0.0;
+  for (std::size_t at = 0; at < bytes; at += cap) {
+    const std::size_t chunk = std::min(cap, bytes - at);
+    f += pitch * fullDrag * static_cast<double>(chunk) / static_cast<double>(cap);
+  }
+  return f;
+}
+
+// The gen-0 kite as kiteDrivingOnlyItsFlagellum leaves it (every drive zero; the actuator's
+// flagellum at `flagellumDrive`), its actuator's vent sockets in its own count (read off its
+// socket types), in order.
+std::vector<std::uint8_t> actuatorVents(evolab::Organism& kite) {
+  std::vector<std::uint8_t> vents;
+  const evolab::SkeletonNode& a = actuatorOf(kite);
+  for (std::size_t s = 0; s < a.socketTypes.size(); ++s) {
+    if (a.socketTypes[s] == evolab::SocketType::Vent) {
+      vents.push_back(static_cast<std::uint8_t>(s));
+    }
+  }
+  return vents;
+}
+
+// A vent's tape of `bytes` bytes (each of value `value`) at the actuator's socket `socket`, as
+// the push leaves it (EmissionKind::Tape at the socket point, along the socket). Built by hand
+// so a test can set its exact byte count; `units` is what the bytes are worth.
+EmissionParcel ventTape(evolab::Organism& kite, std::uint8_t socket, std::size_t bytes,
+                        std::uint8_t value) {
+  const evolab::SkeletonNode& a = actuatorOf(kite);
+  EmissionParcel p;
+  p.kind = EmissionKind::Tape;
+  p.nodeId = a.id;
+  p.socket = socket;
+  p.y = a.worldY;
+  p.yaw = evolab::stem::socketWorldYaw(kite, a, socket);
+  evolab::stem::socketPoint(a, p.yaw, p.x, p.z);
+  p.tape.assign(bytes, value);
+  p.units = static_cast<std::uint64_t>(std::llround(static_cast<double>(bytes * value) / kU0));
+  return p;
+}
+
+float rootYaw(const evolab::Organism& o) { return o.bodyDynamics.rootWorldYaw; }
+
+std::pair<float, float> dragCentre(const evolab::Organism& o) {
+  float x = 0.0f;
+  float z = 0.0f;
+  for (const evolab::SkeletonNode& n : o.nodes) {
+    x += n.worldX;
+    z += n.worldZ;
+  }
+  return {x / static_cast<float>(o.nodes.size()), z / static_cast<float>(o.nodes.size())};
+}
+
+}  // namespace
+
+TEST_CASE("emission 10: a vent recoils (D239): each pellet pushes its cell away from the socket "
+          "by its extrusion distance x its drag, only when wet; no cost, no wake",
+          "[emission][vent][part][gate1]") {
+  evolab::SimConfig config;
+  const evolab::BarrenWorld world(config.seed, config.resolution, evolab::Tide(stillWater()));
+  const float half = static_cast<float>(world.heightmap().resolution - 1) * kCell * 0.5f;
+  const auto wetSite = findSite(world, true, 6.0f);
+  const auto drySite = findSite(world, false, 4.0f);
+  REQUIRE(wetSite.has_value());
+  REQUIRE(drySite.has_value());
+  const auto cap = static_cast<std::size_t>(evolab::kEnergonMaxBytesPerBlob);
+
+  SECTION("the helper is the derivation: a full pellet ~0.00032, a 1-byte one 1/64 of it") {
+    CHECK(evolab::stem::ventTapeRecoil(0) == 0.0f);
+    CHECK(evolab::stem::ventTapeRecoil(cap) == Catch::Approx(derivedRecoil(cap)).epsilon(1e-5));
+    CHECK(evolab::stem::ventTapeRecoil(cap) == Catch::Approx(0.00031944).epsilon(1e-3));
+    CHECK(evolab::stem::ventTapeRecoil(1) * 64.0f ==
+          Catch::Approx(evolab::stem::ventTapeRecoil(cap)).epsilon(1e-5));
+    CHECK(evolab::stem::ventTapeRecoil(3 * cap + 17) ==
+          Catch::Approx(derivedRecoil(3 * cap + 17)).epsilon(1e-5));
+  }
+
+  SECTION("one full pellet pushes the kite away from the socket by the derived amount") {
+    evolab::Organism kite;
+    kiteDrivingOnlyItsFlagellum(kite, world, wetSite->first, wetSite->second, 0.7f, 0.0f);
+    const std::vector<std::uint8_t> vents = actuatorVents(kite);
+    REQUIRE(!vents.empty());
+    const EmissionParcel tape = ventTape(kite, vents.front(), cap, 200);
+    kite.emissions.push_back(tape);
+    evolab::EnergonField field(3, noSunfall());
+    evolab::Rng rng(4);
+    evolab::stem::releaseEmissions(kite, world, field, rng);
+    const float f = static_cast<float>(derivedRecoil(cap));
+    const float dx = std::sin(tape.yaw);
+    const float dz = std::cos(tape.yaw);
+    REQUIRE(kite.queuedImpulses.size() == 1);
+    const evolab::Organism::QueuedImpulse& j = kite.queuedImpulses.front();
+    CHECK(j.nodeId == actuatorOf(kite).id);
+    CHECK(j.x == Catch::Approx(-dx * f).margin(1e-8));
+    CHECK(j.z == Catch::Approx(-dz * f).margin(1e-8));
+    CHECK(kite.lastVentRecoil == Catch::Approx(f).epsilon(1e-5));
+    CHECK(kite.lastThrustImpulse == 0.0f);  // a vent is not a stroke
+    CHECK(kite.lastWakeParcelStrings == 0);  // no wake
+    CHECK(field.blobs().size() == 1);       // the pellet, and nothing else
+    // The body step: overdamped (D159), the kite of n wet cells moves f / (n x kCellWaterDrag)
+    // away from the socket.
+    const auto c0 = dragCentre(kite);
+    evolab::capacity::runLocomotion(kite, world, kCell, kHeight, half, rng);
+    const auto c1 = dragCentre(kite);
+    const float away = -((c1.first - c0.first) * dx + (c1.second - c0.second) * dz);
+    const float expected = f / (static_cast<float>(kite.nodes.size()) * evolab::kCellWaterDrag);
+    std::cout << "[emission 10] full pellet: recoil=" << f << " kite (" << kite.nodes.size()
+              << " cells) moved " << away << " away from the socket (expected " << expected
+              << ")\n";
+    CHECK(away == Catch::Approx(expected).epsilon(0.25));
+  }
+
+  SECTION("a half-full pellet pushes half; a 1-byte pellet 1/64") {
+    float recoil[3] = {0.0f, 0.0f, 0.0f};
+    const std::size_t sizes[3] = {cap, cap / 2, 1};
+    for (int k = 0; k < 3; ++k) {
+      evolab::Organism kite;
+      kiteDrivingOnlyItsFlagellum(kite, world, wetSite->first, wetSite->second, 0.0f, 0.0f);
+      kite.emissions.push_back(ventTape(kite, actuatorVents(kite).front(), sizes[k], 50));
+      evolab::EnergonField field(3, noSunfall());
+      evolab::Rng rng(4);
+      evolab::stem::releaseEmissions(kite, world, field, rng);
+      REQUIRE(kite.queuedImpulses.size() == 1);
+      recoil[k] = std::hypot(kite.queuedImpulses.front().x, kite.queuedImpulses.front().z);
+      CHECK(recoil[k] == Catch::Approx(derivedRecoil(sizes[k])).epsilon(1e-4));
+    }
+    CHECK(recoil[1] == Catch::Approx(0.5f * recoil[0]).epsilon(1e-4));
+    CHECK(recoil[2] == Catch::Approx(recoil[0] / 64.0f).epsilon(1e-4));
+  }
+
+  SECTION("a dry vent pushes nothing; nor does a wet one with the harness's locomotion off") {
+    for (int k = 0; k < 2; ++k) {
+      const auto& site = k == 0 ? drySite : wetSite;
+      evolab::Organism kite;
+      kiteDrivingOnlyItsFlagellum(kite, world, site->first, site->second, 0.0f, 0.0f);
+      kite.disableNurseryLocomotion = k == 1;
+      const EmissionParcel tape = ventTape(kite, actuatorVents(kite).front(), cap, 200);
+      REQUIRE(world.isWetWorld(tape.x, tape.z, kCell) == (k == 1));
+      kite.emissions.push_back(tape);
+      evolab::EnergonField field(3, noSunfall());
+      evolab::Rng rng(4);
+      evolab::stem::releaseEmissions(kite, world, field, rng);
+      CHECK(kite.queuedImpulses.empty());
+      CHECK(kite.lastVentRecoil == 0.0f);
+      CHECK(kite.lastVentedUnits == tape.units);  // the tape still leaves
+      CHECK(field.blobs().size() == 1);
+    }
+  }
+
+  SECTION("a vent on one side only turns the body, the way its lever says") {
+    evolab::Organism probe;
+    kiteDrivingOnlyItsFlagellum(probe, world, wetSite->first, wetSite->second, 0.3f, 0.0f);
+    const std::vector<std::uint8_t> vents = actuatorVents(probe);
+    REQUIRE(vents.size() >= 2);
+    float turns[2] = {0.0f, 0.0f};
+    for (int k = 0; k < 2; ++k) {
+      const std::uint8_t socket = k == 0 ? vents.front() : vents.back();
+      evolab::Organism kite;
+      kiteDrivingOnlyItsFlagellum(kite, world, wetSite->first, wetSite->second, 0.3f, 0.0f);
+      evolab::Organism still = kite;  // the control: the same body, no recoil
+      const EmissionParcel tape = ventTape(kite, socket, 8 * cap, 200);
+      kite.emissions.push_back(tape);
+      evolab::EnergonField field(3, noSunfall());
+      evolab::Rng rng(4);
+      evolab::stem::releaseEmissions(kite, world, field, rng);
+      REQUIRE(kite.queuedImpulses.size() == 1);
+      // Its torque about the drag centre: r x F = rz Fx - rx Fz (yaw positive north -> east).
+      const auto c = dragCentre(kite);
+      const evolab::SkeletonNode& a = actuatorOf(kite);
+      const float torque = (a.worldZ - c.second) * kite.queuedImpulses.front().x -
+                           (a.worldX - c.first) * kite.queuedImpulses.front().z;
+      const float y0 = rootYaw(kite);
+      evolab::capacity::runLocomotion(kite, world, kCell, kHeight, half, rng);
+      evolab::Rng rng2(4);
+      const float s0 = rootYaw(still);
+      evolab::capacity::runLocomotion(still, world, kCell, kHeight, half, rng2);
+      turns[k] = (rootYaw(kite) - y0) - (rootYaw(still) - s0);
+      std::cout << "[emission 10] vent " << int(socket) << ": torque=" << torque
+                << " turn (less the control's)=" << turns[k] << '\n';
+      REQUIRE(std::abs(torque) > 1e-6f);
+      CHECK(turns[k] * torque > 0.0f);  // turns the way its torque says
+    }
+    CHECK(turns[0] * turns[1] < 0.0f);  // the two sides turn opposite ways
+  }
+
+  SECTION("through the push: the recoil is the tape's, the ledger does not drift, the flagellum's "
+          "thrust is unchanged beside it") {
+    evolab::Organism kite;
+    kiteDrivingOnlyItsFlagellum(kite, world, wetSite->first, wetSite->second, 0.7f, 0.5f);
+    const std::uint8_t vent = actuatorVents(kite).front();
+    for (RegisterTemplate& t : actuatorOf(kite).energyRegister.templates) {
+      t.drive[vent] = evolab::valveLevel(0.5f);
+    }
+    evolab::EnergonField field(3, noSunfall());
+    evolab::Rng rng(9);
+    REQUIRE(evolab::stem::organismLedgerDrift(kite) == 0);
+    // The kite swims about 1.6 a tick here; 15 ticks keep both sockets in the site's open water.
+    for (int t = 1; t <= 15; ++t) {
+      INFO("tick " << t);
+      evolab::stem::push(kite, static_cast<std::uint64_t>(t), evolab::kEntropyRate, rng);
+      const auto tapes = parcelsOf(kite, EmissionKind::Tape);
+      const auto strokes = parcelsOf(kite, EmissionKind::Flagellum);
+      REQUIRE(tapes.size() == 1);
+      REQUIRE(strokes.size() == 1);
+      const std::size_t bytes = tapes.front()->tape.size();
+      const std::uint64_t work = strokes.front()->work;
+      const float sYaw = tapes.front()->yaw;
+      const float fYaw = strokes.front()->yaw;
+      REQUIRE(world.isWetWorld(tapes.front()->x, tapes.front()->z, kCell));
+      REQUIRE(world.isWetWorld(strokes.front()->x, strokes.front()->z, kCell));
+      const std::uint64_t entropy = kite.ledgerEntropy;
+      const std::uint64_t toField = kite.ledgerReleasedToField;
+      const std::uint64_t units = tapes.front()->units;
+      const std::uint64_t value0 = field.freeValue();
+      const std::uint64_t tapeValue = sumOf(tapes.front()->tape);
+      evolab::stem::releaseEmissions(kite, world, field, rng);
+      // No extra cost: the release books nothing but the tape's units into the water.
+      CHECK(kite.ledgerEntropy == entropy);
+      CHECK(kite.ledgerReleasedToField - toField == units);
+      CHECK(field.freeValue() - value0 == tapeValue);
+      // The stroke's impulse exactly as D74 (emission 5), and the vent's recoil beside it.
+      const float thrust = static_cast<float>(work) * evolab::kActuatorThrustPerStrokeByte *
+                           evolab::kFlagellumThrustEfficiency;
+      CHECK(kite.lastThrustImpulse == Catch::Approx(thrust).epsilon(1e-6));
+      CHECK(kite.lastVentRecoil == Catch::Approx(derivedRecoil(bytes)).epsilon(1e-4));
+      // Two impulses at the actuator, the stroke's and the recoil, told apart by size (the
+      // stroke's is over ten times the recoil's here).
+      REQUIRE(kite.queuedImpulses.size() == 2);
+      const bool strokeFirst = std::hypot(kite.queuedImpulses[0].x, kite.queuedImpulses[0].z) >
+                               std::hypot(kite.queuedImpulses[1].x, kite.queuedImpulses[1].z);
+      const evolab::Organism::QueuedImpulse& stroke = kite.queuedImpulses[strokeFirst ? 0 : 1];
+      const evolab::Organism::QueuedImpulse& recoil = kite.queuedImpulses[strokeFirst ? 1 : 0];
+      CHECK(stroke.x == Catch::Approx(-std::sin(fYaw) * thrust).margin(1e-7));
+      CHECK(stroke.z == Catch::Approx(-std::cos(fYaw) * thrust).margin(1e-7));
+      CHECK(recoil.x == Catch::Approx(-std::sin(sYaw) * derivedRecoil(bytes)).margin(1e-7));
+      CHECK(recoil.z == Catch::Approx(-std::cos(sYaw) * derivedRecoil(bytes)).margin(1e-7));
+      evolab::capacity::runLocomotion(kite, world, kCell, kHeight, half, rng);
+      CHECK(evolab::stem::organismLedgerDrift(kite) == 0);
+      CHECK(evolab::stem::ledgerImbalancedNodes(kite) == 0);
+      field.clear();
+    }
+    CHECK(evolab::stem::organismLedgerDrift(kite) == 0);
+  }
+
+  SECTION("each kind books its own recoil: a vent's, a bleed's and a sac leak's") {
+    evolab::Organism kite;
+    kiteDrivingOnlyItsFlagellum(kite, world, wetSite->first, wetSite->second, 0.0f, 0.0f);
+    kite.emissions.push_back(ventTape(kite, actuatorVents(kite).front(), cap, 200));
+    EmissionParcel bleed = ventTape(kite, actuatorVents(kite).front(), cap / 2, 200);
+    bleed.kind = EmissionKind::Bleed;
+    kite.emissions.push_back(bleed);
+    evolab::EnergonField field(3, noSunfall());
+    evolab::Rng rng(4);
+    evolab::stem::releaseEmissions(kite, world, field, rng);
+    CHECK(kite.queuedImpulses.size() == 2);
+    CHECK(kite.lastVentRecoil == Catch::Approx(derivedRecoil(cap)).epsilon(1e-5));
+    CHECK(kite.lastBleedRecoil == Catch::Approx(derivedRecoil(cap / 2)).epsilon(1e-5));
+    CHECK(kite.lastSacLeakRecoil == 0.0f);
+    CHECK(kite.lastBledUnits == bleed.units);
+  }
+}
+
+namespace {
+
+// A lone cell at (x, z) with one open axon east of it (as emission 6: the end a dead receiver
+// left, D220), its socket's drive 0.5 (32 units a tick into the axon); returns the cell.
+evolab::Organism bleedingCell(float x, float z) {
+  evolab::Organism o = bodyOf({cellAt(1, x, z, 400000)});
+  evolab::AxonGenes genes = evolab::axonGenesAtSeed();
+  genes.boneRestLength = 2.0f * evolab::nominalBoneLength(kCell);
+  genes.srcSocket = 2;
+  evolab::NeuralAxon axon = evolab::buildAxon(genes, 1, 0);
+  axon.boneAngle = 3.14159265f / 2.0f;
+  const evolab::AxonGrowthResult grown = evolab::growAxon(o, axon, kCell);
+  REQUIRE(grown.outcome == evolab::AxonGrowthOutcome::Nothing);
+  axon.dstNodeId = o.freshNodeId();
+  axon.uncappedNodeId = axon.dstNodeId;
+  axon.dstSocket = evolab::kNoSocket;
+  axon.boneRestLength = grown.grownLength;
+  axon.everJoined = true;
+  axon.feedWeight = axon.feedWeightGene = 1.0f;
+  axon.feedLearnRate = 0.0f;
+  o.addNeuralAxon(axon);
+  o.nodes.front().energyRegister.templates = {
+      venting({{o.neuralAxons.front().srcSocket, 0.5f}}, {2, 4, 6})};
+  return o;
+}
+
+}  // namespace
+
+TEST_CASE("emission 11: a bleed and a sac's leak recoil as a vent does (D239): per pellet its "
+          "extrusion distance x its drag, on the emitting cell, opposite the pellets' way out, "
+          "only when wet; no cost",
+          "[emission][axon][part][gate1]") {
+  evolab::SimConfig config;
+  const evolab::BarrenWorld world(config.seed, config.resolution, evolab::Tide(stillWater()));
+  const float half = static_cast<float>(world.heightmap().resolution - 1) * kCell * 0.5f;
+  const auto wetSite = findSite(world, true, 6.0f);
+  const auto drySite = findSite(world, false, 6.0f);
+  REQUIRE(wetSite.has_value());
+  REQUIRE(drySite.has_value());
+  const auto cap = static_cast<std::size_t>(evolab::kEnergonMaxBytesPerBlob);
+
+  SECTION("a bleeding open axon pushes its sender away from the tip by the derived amount, every "
+          "tick; the ledger does not drift") {
+    evolab::Organism o = bleedingCell(wetSite->first, wetSite->second);
+    evolab::EnergonField field(3, noSunfall());
+    evolab::Rng rng(6);
+    REQUIRE(evolab::stem::organismLedgerDrift(o) == 0);
+    for (int t = 1; t <= 20; ++t) {
+      INFO("tick " << t);
+      evolab::stem::push(o, static_cast<std::uint64_t>(t), evolab::kEntropyRate, rng);
+      const auto tips = parcelsOf(o, EmissionKind::Bleed);
+      REQUIRE(tips.size() == 1);
+      const EmissionParcel tip = *tips.front();
+      REQUIRE(world.isWetWorld(tip.x, tip.z, kCell));
+      // The bleed leaves outward along the axon: its yaw points from the sender to the tip.
+      const evolab::SkeletonNode& cell = o.nodes.front();
+      CHECK(std::sin(tip.yaw) * (tip.x - cell.worldX) + std::cos(tip.yaw) * (tip.z - cell.worldZ) >
+            0.0f);
+      REQUIRE(tip.tape.size() > cap);  // a dim pattern: several pellets a tick
+      const std::uint64_t entropy = o.ledgerEntropy;
+      const std::uint64_t toField = o.ledgerReleasedToField;
+      evolab::stem::releaseEmissions(o, world, field, rng);
+      CHECK(o.ledgerEntropy == entropy);                     // no cost
+      CHECK(o.ledgerReleasedToField - toField == tip.units);  // the tape, and nothing else
+      const float f = static_cast<float>(derivedRecoil(tip.tape.size()));
+      REQUIRE(o.queuedImpulses.size() == 1);
+      const evolab::Organism::QueuedImpulse& j = o.queuedImpulses.front();
+      CHECK(j.nodeId == cell.id);  // the axon's live end
+      CHECK(j.x == Catch::Approx(-std::sin(tip.yaw) * f).margin(1e-7));
+      CHECK(j.z == Catch::Approx(-std::cos(tip.yaw) * f).margin(1e-7));
+      CHECK(o.lastBleedRecoil == Catch::Approx(f).epsilon(1e-5));
+      CHECK(o.lastVentRecoil == 0.0f);
+      // The body step: one wet cell moves f / kCellWaterDrag, away from the tip.
+      const float x0 = cell.worldX;
+      const float z0 = cell.worldZ;
+      evolab::capacity::runLocomotion(o, world, kCell, kHeight, half, rng);
+      const float away = -((o.nodes.front().worldX - x0) * std::sin(tip.yaw) +
+                           (o.nodes.front().worldZ - z0) * std::cos(tip.yaw));
+      if (t == 1) {
+        std::cout << "[emission 11] bleed: " << tip.tape.size() << " bytes, recoil " << f
+                  << ", the cell moved " << away << " away from the tip (expected "
+                  << f / evolab::kCellWaterDrag << ")\n";
+      }
+      CHECK(away == Catch::Approx(f / evolab::kCellWaterDrag).epsilon(0.05));
+      CHECK(evolab::stem::organismLedgerDrift(o) == 0);
+      CHECK(evolab::stem::ledgerImbalancedNodes(o) == 0);
+      field.clear();
+    }
+  }
+
+  SECTION("a dry bleed pushes nothing; nor a wet one with the harness's locomotion off") {
+    for (int k = 0; k < 2; ++k) {
+      const auto& site = k == 0 ? drySite : wetSite;
+      evolab::Organism o = bleedingCell(site->first, site->second);
+      o.disableNurseryLocomotion = k == 1;
+      evolab::EnergonField field(3, noSunfall());
+      evolab::Rng rng(6);
+      evolab::stem::push(o, 1, evolab::kEntropyRate, rng);
+      const auto tips = parcelsOf(o, EmissionKind::Bleed);
+      REQUIRE(tips.size() == 1);
+      REQUIRE(world.isWetWorld(tips.front()->x, tips.front()->z, kCell) == (k == 1));
+      const std::uint64_t units = tips.front()->units;
+      evolab::stem::releaseEmissions(o, world, field, rng);
+      CHECK(o.queuedImpulses.empty());
+      CHECK(o.lastBleedRecoil == 0.0f);
+      CHECK(o.lastBledUnits == units);  // the bleed still leaves
+      CHECK(evolab::stem::organismLedgerDrift(o) == 0);
+    }
+  }
+
+  SECTION("a sac's leak pushes the sac's cell away from its socket by its pellets' bytes; dry, "
+          "nothing") {
+    for (int k = 0; k < 2; ++k) {
+      const auto& site = k == 0 ? wetSite : drySite;
+      evolab::Organism kite;
+      kiteDrivingOnlyItsFlagellum(kite, world, site->first, site->second, 0.4f, 0.0f);
+      // A leak as the push leaves it (EmissionKind::SacLeak at a socket of the actuator, along
+      // the socket), its units released as the hot bytes every release packs.
+      EmissionParcel leak = ventTape(kite, actuatorVents(kite).front(), 0, 1);
+      leak.kind = EmissionKind::SacLeak;
+      leak.tape.clear();
+      leak.units = 300;  // ~4,260 of value: 17 hot bytes, one pellet
+      REQUIRE(world.isWetWorld(leak.x, leak.z, kCell) == (k == 0));
+      kite.emissions.push_back(leak);
+      evolab::EnergonField field(3, noSunfall());
+      evolab::Rng rng(4);
+      const std::uint64_t entropy = kite.ledgerEntropy;
+      const std::uint64_t toField = kite.ledgerReleasedToField;
+      evolab::stem::releaseEmissions(kite, world, field, rng);
+      CHECK(kite.ledgerEntropy == entropy);
+      CHECK(kite.ledgerReleasedToField - toField == leak.units);
+      std::size_t bytes = 0;
+      for (const evolab::EnergonBlob& b : field.blobs()) {
+        bytes += static_cast<std::size_t>(b.remaining);
+      }
+      REQUIRE(bytes > 0u);
+      if (k == 1) {
+        CHECK(kite.queuedImpulses.empty());
+        CHECK(kite.lastSacLeakRecoil == 0.0f);
+        continue;
+      }
+      const float f = static_cast<float>(derivedRecoil(bytes));
+      REQUIRE(kite.queuedImpulses.size() == 1);
+      const evolab::Organism::QueuedImpulse& j = kite.queuedImpulses.front();
+      CHECK(j.nodeId == actuatorOf(kite).id);
+      CHECK(j.x == Catch::Approx(-std::sin(leak.yaw) * f).margin(1e-8));
+      CHECK(j.z == Catch::Approx(-std::cos(leak.yaw) * f).margin(1e-8));
+      CHECK(kite.lastSacLeakRecoil == Catch::Approx(f).epsilon(1e-5));
+      CHECK(kite.lastVentRecoil == 0.0f);
+      CHECK(kite.lastBleedRecoil == 0.0f);
+      std::cout << "[emission 11] sac leak: " << leak.units << " units as " << bytes
+                << " bytes, recoil " << f << '\n';
+    }
   }
 }

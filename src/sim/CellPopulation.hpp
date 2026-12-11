@@ -84,6 +84,13 @@ public:
   // seedCampers with every body built from `genome` (clears the population first).
   void seedGenomes(const BarrenWorld& world, float cellSize, float heightScale, int count,
                    const Genome& genome);
+  // seedGenomes from a pool (a founder set, 2026-12-11): seedCampers' sites and draws, each body built
+  // from one member of `pool` drawn uniformly at random on a pick stream forked from the spawn
+  // stream (keyed, so no existing stream is advanced: the sites, heights, headings and stores are
+  // seedGenomes'). Clears the population first. When `memberOf` is given it is filled with each
+  // seeded organism's pool index, in organisms() order. An empty pool seeds nothing.
+  void seedGenomePool(const BarrenWorld& world, float cellSize, float heightScale, int count,
+                      const std::vector<Genome>& pool, std::vector<std::size_t>* memberOf = nullptr);
   void tick(const BarrenWorld& world, EnergonField& energon, float cellSize, float heightScale,
             float sunIntensity = 1.0f);
 

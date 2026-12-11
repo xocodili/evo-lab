@@ -38,6 +38,20 @@ class EnergonField;
 
 
 
+// Staged death (D236, Paul 2026-12-11). A dying cell is dead for every check (alive is false: no
+// viability, camper or organism-alive count, no eating, sensing, upkeep, learning, signal); it
+// keeps its body place and pushes its store out through the ordinary push with its drives frozen at
+// the moment it began dying, until a push moves nothing; then it is Dead and the deletion pass
+// removes it (stem::disposeDeadCells), its own axons with it. A withdrawn placenta is the parent's
+// machinery being taken back up its cord (stem::withdrawPlacentas): never disposed as a dead cell.
+// None on a live cell, and on a cell set dead outside that path (a graft's placeholder, a test).
+enum class CellDeathStage : std::uint8_t {
+  None = 0,
+  Dying = 1,
+  Dead = 2,
+  Withdrawn = 3,
+};
+
 // Joint / attachment site. World pose is filled each tick by engine forward kinematics
 // (KinematicSkeleton + KinematicLocalPose — see docs/KINEMATICS.md) via Organism::updateKinematics.
 
@@ -53,6 +67,12 @@ struct SkeletonNode {
   NeuronType neuron = NeuronType::None;
 
   bool alive = true;
+  // D236: where the cell is in its death (CellDeathStage), the template whose drives it pushes by
+  // while dying (frozen at its death: the winner of its last push; -1: none, it pushes nothing), and
+  // the bytes its last push moved out of its store while dying.
+  CellDeathStage deathStage = CellDeathStage::None;
+  int dyingTemplate = -1;
+  std::uint32_t dyingMovedBytes = 0;
 
   float worldX = 0.0f;
 
@@ -352,6 +372,17 @@ struct BudState {
   std::shared_ptr<const build::PartsLibrary> library;
 };
 
+// A placenta being withdrawn (D236, Paul 2026-12-11): after its bud was released (a clean birth,
+// its own death, or the hub unable to pay the cord) the placenta is the parent's machinery and goes
+// back up its cord: its store, its structure (with its joins to the bud), then the cord's own
+// structure refund to the hub at kAxonRetractSpeedup x the cord's bandwidth a tick
+// (stem::withdrawPlacentas). Removed when nothing is left.
+struct PlacentaWithdrawal {
+  std::uint32_t hubNodeId = 0;
+  std::uint32_t placentaNodeId = 0;
+  std::uint32_t cordAxonId = 0;
+};
+
 // A bud sac (push v2, D57, 2026-11-26): what a cell has pushed into one of its empty bud sites
 // (socket types, D71, 2026-11-27: the only socket type a sac forms on).
 // It is placenta tissue being laid down (D146, `built`) and loose bytes (`store`), not a cell yet.
@@ -530,6 +561,8 @@ public:
   std::vector<BudState> buds;
   // Bud sacs being filled by pushes into empty sockets (push v2, D57).
   std::vector<BudSac> sacs;
+  // Placentas being withdrawn up their cords (D236).
+  std::vector<PlacentaWithdrawal> withdrawals;
   // Body frame the bones' joint angles were written in (set when the body is laid out); the
   // genome stores bone angles relative to it.
   float linkFrameYaw = 0.0f;
@@ -541,8 +574,8 @@ public:
   // Emissions on their way into the water (left a store in the push, released by the tick's
   // emission phase; held energy of the body until then).
   std::vector<EmissionParcel> emissions;
-  // Flagellum thrust queued by the emission phase for the next body step (D74): each an impulse
-  // at a cell (summed in translation, each with its own lever in the turn).
+  // Flagellum thrust (D74) and emission recoil (D239) queued by the emission phase for the next body
+  // step: each an impulse at a cell (summed in translation, each with its own lever in the turn).
   struct QueuedImpulse {
     std::uint32_t nodeId = 0;
     float x = 0.0f;
@@ -554,10 +587,22 @@ public:
   // and the entropy of the emission dial (vents and bleeds).
   std::uint64_t lastFlagellumUnits = 0;
   float lastThrustImpulse = 0.0f;
+  // The recoil queued by the last emission phase (D239), the sum of its magnitudes
+  // (stem::ventTapeRecoil of each wet emission's bytes), in the units of lastThrustImpulse: the
+  // vents', the open axons' bleeds', the sacs' leaks'.
+  float lastVentRecoil = 0.0f;
+  float lastBleedRecoil = 0.0f;
+  float lastSacLeakRecoil = 0.0f;
   int lastWakeParcelStrings = 0;
   std::uint64_t lastVentedUnits = 0;
   std::uint64_t lastBledUnits = 0;
   std::uint64_t lastSacLeakUnits = 0;
+  // Telemetry (D236): units refunded into this body's stores by withering axons and withdrawn
+  // placentas, after the hop loss: cumulative, and in the last deletion pass. The withdrawals' part
+  // alone, cumulative.
+  std::uint64_t retractRefundTotal = 0;
+  std::uint64_t lastRetractRefund = 0;
+  std::uint64_t withdrawRefundTotal = 0;
   // World ledger inflows (D55, 2026-11-26). Gen-0 endowment: the stores its factory placed plus
   // the structural mass of its cells (finalizeSpawn). From the field: the gross units its mouths
   // took from the field (what a bite yields before its mastication cost). A body made inside the

@@ -130,6 +130,7 @@ Stage1Room evaluateStage1Room(const Genome& genome, const Stage1Params& params,
     const ReproRun r = runReproduction(genome, params, roomSeed, entropyRate, life1Csv, life2Csv);
     room.repro = r.outcome;
     room.parent = r.parent;
+    room.feed = r.feed;
     room.auditBadTicks += r.run.auditBadTicks;
     room.ledgerBadCellTicks += r.run.ledgerBadCellTicks;
     room.ticks += r.run.ticks;

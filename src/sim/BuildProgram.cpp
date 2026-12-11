@@ -190,6 +190,7 @@ Instruction loop(int n) { return make(Op::Loop, n); }
 Instruction loopEnd() { return make(Op::LoopEnd); }
 Instruction birth() { return make(Op::Birth); }
 Instruction label(int templ) { return make(Op::Label, templ & kLabelTemplateMask); }
+Instruction sep() { return make(Op::Sep); }
 Instruction rx(TestMode mode, SenseBit b, bool invert) {
   return makeTest(Op::Rx, mode, static_cast<int>(b), invert);
 }
@@ -566,6 +567,7 @@ StepOutcome BuildMachine::step() {
       break;
     }
     case Op::Label:
+    case Op::Sep:  // D238: the instruction price only (paid above); the head moves on
       break;
     case Op::Birth:
       execBirth();

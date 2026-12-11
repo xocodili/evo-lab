@@ -39,7 +39,7 @@
 // Pace: one executed instruction per step() (Paul: one instruction a tick).
 //
 // Costs (D173 ruling 1, D175, D176; built 2026-12-04, BuildMachine::payFrom). Every executed
-// instruction (LABEL and a LOOP's closing brace included: they are instructions of the program)
+// instruction (LABEL, SEP and a LOOP's closing brace included: they are instructions of the program)
 // pays the instruction price (instructionPrice: the entropy rate x a stem cell's basal cost, 0.03
 // at the world's dial, derived, no new number) as entropy, plus what its action costs, all from
 // one paying cell's store (the placenta on the bud path):
@@ -96,6 +96,12 @@
 // backward; nearest wins"). Execution continues at the instruction after the LABEL (the template
 // is not executed again). No such LABEL: the jump fizzles (the head goes on to the next
 // instruction). A LABEL reached by falling through executes as a no-op.
+//
+// SEP (D238, Paul 2026-12-11; design claude/design/recombination-v1.md): the segment delimiter.
+// No arguments. Executed (by falling through: no jump targets it, it is not a LABEL) it pays the
+// instruction price and does nothing else; the head moves on. Its work is in the copy: the
+// program's segments, the runs between SEPs, are the copy bins (copyProgramWithEntropy, D238
+// replacing D184's fixed 64-instruction blocks), and later the units two build plans align by.
 //
 // WIRE's bond rule (D174, Paul 2026-12-04): a socket may host a reciprocal pair, like an
 // electrical synapse (gap junction) carrying signals both ways through one junction. A facing
@@ -195,6 +201,7 @@ Instruction loop(int n);
 Instruction loopEnd();
 Instruction birth();
 Instruction label(int templ);
+Instruction sep();  // D238
 Instruction rx(TestMode mode, SenseBit b, bool invert = false);
 
 // --- Settable genes (D173 open question: which genes are settable) --------------------------

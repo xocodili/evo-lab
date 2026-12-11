@@ -211,11 +211,11 @@ TEST_CASE("genome io 3: the reader is strict: every deviation is refused with it
     const char* errorHas;
   };
   const std::vector<Bad> bads = {
-      // D202 (2026-12-06): the format is evolab.genome/7 (was /6 since D195, /5 since D194, /4
-      // since D173, /3 since D165); the "wrong format" is now /8 (was /7).
-      {"wrong format", replaced(good, "evolab.genome/7", "evolab.genome/8"), "format"},
+      // D238 (2026-12-11): the format is evolab.genome/8 (was /7 since D202, /6 since D195, /5
+      // since D194, /4 since D173, /3 since D165); the "wrong format" is now /9 (was /8).
+      {"wrong format", replaced(good, "evolab.genome/8", "evolab.genome/9"), "format"},
       // Format 1 wrote valves as drives in [0, 1]; since D116 they are levels (format 2).
-      {"format 1", replaced(good, "evolab.genome/7", "evolab.genome/1"), "format"},
+      {"format 1", replaced(good, "evolab.genome/8", "evolab.genome/1"), "format"},
       // D202: an axon's layout is six widths, each at most 32 bits, at most 32 in all; a /7 axon
       // must carry one.
       {"a layout past 32 bits", replaced(good, "\"layout\": [1, 1, 1, 1, 1, 1]",

@@ -24,6 +24,9 @@ int main(int argc, char** argv) {
     if (!args.reorderBuildIn.empty()) {
       return evolab::reorderBuild(args);
     }
+    if (!args.addSepsIn.empty()) {
+      return evolab::addSepsToGenome(args);
+    }
     if (!args.convertGenomeIn.empty()) {
       return evolab::convertGenome(args);
     }
@@ -31,7 +34,8 @@ int main(int argc, char** argv) {
       throw std::runtime_error("--save-genomes needs --headless");
     }
     if (args.headless) {
-      if (args.debugIntervalMs > 0 || !args.genomePath.empty() || !args.saveGenomesDir.empty()) {
+      if (args.debugIntervalMs > 0 || !args.genomePath.empty() || !args.foundersPath.empty() ||
+          !args.saveGenomesDir.empty()) {
         return evolab::runHeadlessDebugSession(args);
       }
       return evolab::runHeadlessSmoke(args);

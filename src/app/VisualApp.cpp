@@ -1,7 +1,10 @@
+#include <iomanip>
 #include "app/VisualApp.hpp"
 
 #include "app/CliArgs.hpp"
+#include "app/PopulationSeed.hpp"
 #include "app/StartupTrace.hpp"
+#include "support/WorldStateHash.hpp"
 #include "engine/core/time/FixedTimestepClock.hpp"
 #include "engine/core/gfx/Viewport.hpp"
 #include "engine/core/gfx/Camera.hpp"
@@ -39,27 +42,6 @@
 namespace evolab {
 
 namespace {
-
-// --genome PATH (2026-12-04): every organism from that genome file, as the headless run does.
-void seedPopulation(CellPopulation& cells, const SimConfig& config, const BarrenWorld& world,
-                    float cellSize, float heightScale, const Genome* genome) {
-  if (genome != nullptr) {
-    cells.seedGenomes(world, cellSize, heightScale, config.camperCount, *genome);
-    return;
-  }
-  switch (config.archetype) {
-    case SeedArchetype::StemCell:
-      cells.seedStemCells(world, cellSize, heightScale, config.camperCount, config.seed);
-      break;
-    case SeedArchetype::Actuator:
-      cells.seedActuatorOrganisms(world, cellSize, heightScale, config.camperCount, config.seed);
-      break;
-    case SeedArchetype::Camper:
-    default:
-      cells.seedCampers(world, cellSize, heightScale, config.camperCount, config.seed);
-      break;
-  }
-}
 
 struct ViewportSize {
   int w = 0;
@@ -158,19 +140,11 @@ int runVisualApp(const CliArgs& args) {
   CellPopulation cells;
   game::TerrainMesh mesh = game::buildTerrainMesh(world.heightmap(), kWorldCellSize);
   trace.step("mesh");
-  Genome loadedGenome;
-  const bool fromGenome = !args.genomePath.empty();
-  if (fromGenome) {
-    std::string error;
-    if (!loadGenomeFile(args.genomePath, loadedGenome, &error)) {
-      std::cerr << "genome load failed: " << error << '\n';
-      return 1;
-    }
-    std::cout << "genome: " << args.genomePath << " (" << loadedGenome.morphology.loci.size()
-              << " loci, " << loadedGenome.axons.size() << " axons)\n";
+  SeedSource seedSource;
+  if (!loadSeedSource(args, seedSource)) {
+    return 1;
   }
-  const Genome* seedGenome = fromGenome ? &loadedGenome : nullptr;
-  seedPopulation(cells, config, world, kWorldCellSize, kTerrainHeightScale, seedGenome);
+  seedPopulation(cells, config, world, kWorldCellSize, kTerrainHeightScale, seedSource);
   harness::FeedbagHarness feedbag;
   if (args.feedbag) {
     feedbag.attachFirstCamper(cells);
@@ -320,7 +294,7 @@ int runVisualApp(const CliArgs& args) {
       cells.clear();
       SimConfig regenConfig = config;
       regenConfig.seed = visualSeed;
-      seedPopulation(cells, regenConfig, world, kWorldCellSize, kTerrainHeightScale, seedGenome);
+      seedPopulation(cells, regenConfig, world, kWorldCellSize, kTerrainHeightScale, seedSource);
       feedbag.clear();
       if (args.feedbag) {
         feedbag.attachFirstCamper(cells);
@@ -383,6 +357,13 @@ int runVisualApp(const CliArgs& args) {
         energon.tick(world, sun, kWorldCellSize, kTerrainHeightScale);
         feedbag.supply(cells, energon, kWorldCellSize, world.tickCount());
         cells.tick(world, energon, kWorldCellSize, kTerrainHeightScale, sun);
+        if (args.hashAtTick != 0 && world.tickCount() == args.hashAtTick) {
+          // --hash-at: the headless smoke's hash after the same tick (tests/support/WorldStateHash).
+          std::cout << "visual hash: seed=" << config.seed << " tick=" << world.tickCount()
+                    << " state=" << std::hex << std::setw(16) << std::setfill('0')
+                    << testsupport::worldStateHash(cells, energon) << std::dec << std::endl;
+          return 0;
+        }
         if (i + 1 < steps) {
           platform.pumpEvents();
         }

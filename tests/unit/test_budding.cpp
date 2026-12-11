@@ -672,7 +672,7 @@ TEST_CASE("budding 0: genome round trip, with and without entropy", "[budding][p
       bondsFailed += report.bondsFailed;
       bondsReseated += report.bondsReseated;
       programChanged += evolab::build::sameProgram(c.program, germline.program) ? 0 : 1;
-      programBreached += report.programBlocksBreached > 0 ? 1 : 0;
+      programBreached += report.programSegmentsBreached > 0 ? 1 : 0;
     }
     INFO("bondsFailed=" << bondsFailed << " bondsReseated=" << bondsReseated);
     CHECK(bondsReseated == 0);
@@ -680,12 +680,15 @@ TEST_CASE("budding 0: genome round trip, with and without entropy", "[budding][p
     INFO("structural=" << structural << "/400 programChanged=" << programChanged << "/400");
     CHECK(structural == 0);
     REQUIRE_FALSE(germline.program.empty());
-    // D184 (2026-12-04): the program is copied in 64-instruction blocks, one copy-error trial per
-    // block at the structural rate; only a breached block's instructions are checked, so a program
-    // changes only in a breached copy. The founder is one block: about 3% of copies are breached
-    // (binomial, within 5 sd). (Until D184: per-instruction trials, P(changed) = 1 - (1 - rate)^(2 x
-    // instructions), more than 300 of 400.)
-    const double blocks = std::ceil(static_cast<double>(germline.program.size()) / 64.0);
+    // D184 (2026-12-04): one copy-error trial per copy bin at the structural rate; only a breached
+    // bin's instructions are checked, so a program changes only in a breached copy. D238
+    // (2026-12-11): the bins are the program's segments (the runs between SEPs), no longer
+    // 64-instruction blocks; the founder holds no SEP, so it is one segment: about 3% of copies
+    // are breached (binomial, within 5 sd). Was: blocks = ceil(size / 64). (Until D184:
+    // per-instruction trials, P(changed) = 1 - (1 - rate)^(2 x instructions), more than 300 of
+    // 400.)
+    const double blocks = static_cast<double>(evolab::programSegmentStarts(germline.program).size());
+    CHECK(blocks == 1.0);
     const double pBreach =
         1.0 - std::pow(1.0 - static_cast<double>(evolab::misalignmentRate(evolab::kEntropyRate)),
                        blocks);
@@ -1289,6 +1292,14 @@ TEST_CASE("budding 3: the passive cut fails at the world entropy rate", "[buddin
   const std::size_t budCells = parent.buds.front().builtNodeIds.size();
   const std::size_t placentaStoreAtCut = parent.findNode(placentaId)->store.size();
   const evolab::Organism attached = parent;
+  int joinsIntoPlacenta = 0;
+  for (const evolab::NeuralAxon& axon : parent.neuralAxons) {
+    const auto& built = parent.buds.front().builtNodeIds;
+    joinsIntoPlacenta += axon.dstNodeId == placentaId &&
+                                 std::find(built.begin(), built.end(), axon.srcNodeId) != built.end()
+                             ? 1
+                             : 0;
+  }
 
   // After a clean cut the parent is the body it had before it fruited: same cells, bones, axons.
   const auto backToBase = [&](const evolab::Organism& o) {
@@ -1349,7 +1360,9 @@ TEST_CASE("budding 3: the passive cut fails at the world entropy rate", "[buddin
     std::int64_t after = organismEnergy(copy);
     for (const evolab::Organism& child : newborns) {
       after += organismEnergy(child);
-      bad += evolab::countDanglingAxons(child) != 0 ? 1 : 0;
+      // D236: a bud cell's joins into the placenta open there and go with the child as free
+      // sticks (until D236 they went into the water at the cut); nothing else is left open.
+      bad += evolab::countDanglingAxons(child) != joinsIntoPlacenta ? 1 : 0;
       bad += evolab::stem::ledgerImbalancedNodes(child) != 0 ? 1 : 0;
       bad += evolab::axonGraphLegal(child) ? 0 : 1;
     }
@@ -1368,17 +1381,33 @@ TEST_CASE("budding 3: the passive cut fails at the world entropy rate", "[buddin
       bad += hubGot == 0 ? 0 : 1;
     } else {
       ++clean;
-      fieldOnClean += toField;
       bad += newborns.size() == 1 ? 0 : 1;
+      // D236 (2026-12-11): the placenta is withdrawn up its cord into the hub (until D236 it was
+      // cut free and its store burst into the water, and nothing returned to the hub). The hub
+      // uses what comes back (its store spent each tick) so its room never stops it.
+      bad += copy.withdrawals.size() == 1 ? 0 : 1;
+      evolab::Rng withdrawRng(static_cast<std::uint64_t>(trial) + 7);
+      for (int t = 0; t < 200000 && !copy.withdrawals.empty(); ++t) {
+        evolab::stem::withdrawPlacentas(copy, room.energon, evolab::kEntropyRate, withdrawRng);
+        evolab::SkeletonNode* hub = copy.findNode(hubId);
+        evolab::stem::spendFromCell(copy, *hub, static_cast<std::uint32_t>(hub->store.size()));
+      }
+      bad += copy.withdrawals.empty() ? 0 : 1;
+      bad += evolab::stem::ledgerImbalancedNodes(copy) != 0 ? 1 : 0;
+      const std::uint64_t hubBack = copy.findNode(hubId)->ledgerAxonIn - hubInBefore;
+      const std::uint64_t toFieldAfter = copy.ledgerReleasedToField - fieldBefore;
+      fieldOnClean += toFieldAfter;
       bad += backToBase(copy);
-      bad += hubGot == 0 ? 0 : 1;  // cut free: nothing returns to the hub
+      bad += hubBack > 0 ? 0 : 1;        // the placenta came back to the hub
+      bad += toFieldAfter == 0 ? 0 : 1;  // and none of it went into the water
     }
     room.energon.purgeDepletedBlobs();
   }
   const double p = evolab::abscissionFailRate(evolab::kEntropyRate);
   const double mean = kTrials * p;
   const double sd = std::sqrt(kTrials * p * (1.0 - p));
-  std::cout << "[budding 3] trials=" << kTrials << " failedCuts=" << failed
+  std::cout << "[budding 3] trials=" << kTrials << " joinsIntoPlacenta=" << joinsIntoPlacenta
+            << " failedCuts=" << failed
             << " expected=" << mean << " sd=" << sd << " born=" << born
             << " colonies=" << colonies << " bad=" << bad
             << " placentaStoreAtCut=" << placentaStoreAtCut << " budCells=" << budCells

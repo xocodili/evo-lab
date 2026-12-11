@@ -7,6 +7,7 @@
 // carry two computers. Gates are physics: the graft happens at the dock rate, energy is
 // conserved up to booked heat, and every cell's ledger balances.
 
+#include "support/StagedDeath.hpp"
 #include "sim/AxonBones.hpp"
 #include "sim/CampTopology.hpp"
 #include "sim/CellConstants.hpp"
@@ -481,8 +482,10 @@ TEST_CASE("HGT graft: a grafted or re-docked cord stub is an ordinary energy axo
     evolab::EnergonField deathField(42);
     {
       evolab::Rng deathRng(9);
-      evolab::stem::killCell(organism, *organism.findNode(evolab::kCampActuatorId), deathField,
-                             evolab::kEntropyRate, deathRng);
+      // D236: its staged death ends at once (as if its first push moved nothing); its own axons
+      // (A -> C, A -> M) go into the water with it, so only C's stub C -> A is left on C.
+      evolab::testsupport::killAndEndDeath(organism, {evolab::kCampActuatorId}, deathField,
+                                           evolab::kEntropyRate, deathRng);
       const evolab::stem::DisposalReport disposed =
           evolab::stem::disposeDeadCells(organism, deathField, evolab::kEntropyRate, deathRng);
       REQUIRE(disposed.cellsRemoved == 1);

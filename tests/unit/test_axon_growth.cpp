@@ -1141,8 +1141,8 @@ TEST_CASE("grow 12: GROW places its cell touching its parent, joined by a short 
   CHECK(evolab::stem::organismLedgerDrift(mother) == drift);
 }
 
-TEST_CASE("grow 5: a loose axon past its grace is pruned: it held no content, so its cell's store "
-          "is untouched; its structure goes into the water at its booked mass; the ledger is exact",
+TEST_CASE("grow 5: a loose axon past its grace withers: it held no content; its structure refunds "
+          "to its cell (D236; was: into the water at its booked mass); the ledger is exact",
           "[growth][axon-growth][rent][part][gate1]") {
   // A cell with an empty store and a loose axon of reach 1.26 with grace gene 0.5 (D133: 0.5 x
   // its cell's upkeep a tick, 1.27 = basal 1 + sockets 0.24 + the axon's rent 0.03: 0.64 bytes of
@@ -1170,12 +1170,19 @@ TEST_CASE("grow 5: a loose axon past its grace is pruned: it held no content, so
     const std::size_t store = o.findNode(1)->store.size();
     const std::uint64_t toField = o.ledgerReleasedToField;
     const std::uint64_t heat = o.ledgerEntropy;
+    const std::uint32_t cellMass = o.findNode(1)->structuralMass;
     pruned = evolab::stem::pruneAxons(o, field, evolab::kEntropyRate, rng);
     if (pruned > 0) {
       CHECK(o.neuralAxons.empty());
-      CHECK(o.findNode(1)->store.size() == store);  // no content to drain back
-      // Its structure: the booked 10, into the water less the world entropy rate as heat (D55).
-      CHECK((o.ledgerReleasedToField - toField) + (o.ledgerEntropy - heat) == 10u);
+      // D236 (2026-12-11): a complete loose axon (not a growing cone) withers: its structure, the
+      // booked 10 (under its 3 x bandwidth a tick), refunds to its maker in one tick, the hop loss
+      // as heat; nothing into the water (until D236: into the water less the entropy rate, D55).
+      // It held no content, so the refund is all its cell gets (what lands beyond its tank grows
+      // the tank and pays for it, D157: the cell's structure).
+      CHECK(o.ledgerReleasedToField == toField);
+      CHECK((o.findNode(1)->store.size() - store) + (o.findNode(1)->structuralMass - cellMass) +
+                (o.ledgerEntropy - heat) ==
+            10u);
     }
     CHECK(evolab::stem::organismLedgerDrift(o) == 0);
     CHECK(evolab::stem::ledgerImbalancedNodes(o) == 0);

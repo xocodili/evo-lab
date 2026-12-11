@@ -1,8 +1,10 @@
 // Dead cells are deleted (D55, 2026-11-26, step 3 of collision-and-axon-bones-v1).
 //
-// When a cell dies it first recycles (D35: its store passes along its connected axons to live
-// neighbours, the rest goes to the field). At the end of the tick it died in, the deletion pass
-// removes it: its shell (the structural mass its build cost, booked in the cell when it was
+// D236 (2026-12-11; was D35's one-tick recycling): a killed cell dies in stages. It keeps its
+// store and pushes it out over ticks by its frozen drives; at the end of the tick its push moved
+// nothing, the deletion pass removes it (fixtures that only need a cell gone end its staged death
+// at once, support/StagedDeath.hpp): what it still holds goes to the field, its own axons go into
+// the water with it, and its shell (the structural mass its build cost, booked in the cell when it was
 // built, or given to a gen-0 cell as part of its endowment) goes into the water as raw energon
 // less the world entropy rate; the node is freed; each of its axons with a live end left becomes
 // dangling, its bone a free stick on its live cell; an axon with no live end left is deleted and
@@ -10,6 +12,7 @@
 // leaving as its own organism where it was. Gates are physics: every ledger balances, and the
 // world ledger of the living (stores + structure + heat + releases = endowment + intake) holds.
 
+#include "support/StagedDeath.hpp"
 #include "engine/core/kinematics/Math.hpp"
 #include "engine/core/random/Random.hpp"
 #include "sim/AxonBones.hpp"
@@ -180,7 +183,8 @@ TEST_CASE("deletion 1: a dead cell recycles, its shell goes to the water, its no
         stores + camper.ledgerEntropy + evolab::stem::organismStructuralMass(camper));
   CHECK(evolab::stem::organismLedgerDrift(camper) == 0);
 
-  // Death: the last act is recycling (D35), as before.
+  // Death (D236, 2026-12-11; was D35's one-tick recycling): the cell begins dying and keeps its
+  // store; it pushes it out over the following ticks.
   evolab::SkeletonNode* victim = camper.findNode(P);
   const std::size_t victimStore = victim->store.size();
   REQUIRE(victimStore > 0);
@@ -193,12 +197,38 @@ TEST_CASE("deletion 1: a dead cell recycles, its shell goes to the water, its no
   const std::int64_t energyBefore = evolab::stem::organismEnergy(camper);
   evolab::stem::killCell(camper, *victim, field, evolab::kEntropyRate, rng);
   victim = camper.findNode(P);
-  REQUIRE(victim != nullptr);  // still there until the tick's deletion pass
+  REQUIRE(victim != nullptr);  // still there while it dies
   CHECK_FALSE(victim->alive);
-  CHECK(victim->store.empty());
-  CHECK(victim->ledgerAxonOut > 0);  // passed to its live neighbours
-  CHECK(victim->ledgerAxonOut + victim->ledgerReleased == victimStore);
+  CHECK(victim->deathStage == evolab::CellDeathStage::Dying);
+  CHECK(victim->store.size() == victimStore);  // nothing passed or burst at the death itself
+  CHECK(victim->ledgerAxonOut == 0);
+  CHECK(victim->ledgerReleased == 0);
   CHECK(victim->structuralMass == shellMass);  // the shell is held until deletion
+  // Dying, it is not deleted.
+  {
+    std::uint32_t idle = 100;
+    const evolab::TissueDisposalPassReport dying = runDisposal(population, field, world, idle);
+    CHECK(dying.cellsRemoved == 0);
+    REQUIRE(population.size() == 1);
+  }
+  // It pushes until a push moves nothing (D236), then it is dead.
+  std::uint64_t pushes = 0;
+  for (std::uint64_t t = 2; t < 5000 && population.front().findNode(P)->deathStage ==
+                                            evolab::CellDeathStage::Dying;
+       ++t) {
+    evolab::stem::push(population.front(), t, evolab::kEntropyRate, rng);
+    ++pushes;
+  }
+  victim = population.front().findNode(P);
+  REQUIRE(victim->deathStage == evolab::CellDeathStage::Dead);
+  const std::size_t leftInStore = victim->store.size();
+  // Its own axons (P->M, P->C, P->A) go into the water with it (D236: its maker is gone).
+  std::uint64_t ownAxons = 0;
+  for (const evolab::NeuralAxon& axon : population.front().neuralAxons) {
+    ownAxons += axon.srcNodeId == P ? axon.structuralMass : 0u;
+  }
+  std::cout << "[deletion 1] pushes while dying=" << pushes << " moved out="
+            << victim->ledgerAxonOut << " left=" << leftInStore << '\n';
 
   const std::uint64_t heatBefore = camper.ledgerEntropy;
   const std::uint64_t releasedBefore = camper.ledgerReleasedToField;
@@ -217,9 +247,11 @@ TEST_CASE("deletion 1: a dead cell recycles, its shell goes to the water, its no
   for (const evolab::SkeletonNode& node : after.nodes) {
     CHECK(node.alive);
   }
-  // The shell: its build cost, less the world entropy rate, into the water where the cell was.
-  CHECK(report.structureReleased == shellMass);
-  CHECK(after.ledgerEntropy - heatBefore + after.ledgerReleasedToField - releasedBefore == shellMass);
+  // The shell (and its own axons, D236): their build cost, less the world entropy rate, into the
+  // water where the cell was; what its store still held, into the field.
+  CHECK(report.structureReleased == shellMass + ownAxons);
+  CHECK(after.ledgerEntropy - heatBefore + after.ledgerReleasedToField - releasedBefore ==
+        shellMass + ownAxons + leftInStore);
   // D143 (2026-11-30): a cell's shell is a cell's build price and its capacities (thousands of
   // units), so it enters the water as several strings (each at most kEnergonMaxBytesPerBlob
   // bytes; was one string while the shell was under 34 units), all where the cell was.
@@ -232,25 +264,27 @@ TEST_CASE("deletion 1: a dead cell recycles, its shell goes to the water, its no
   // kEntropyRate of the shell is rounded stochastically to its floor or ceiling in units of heat;
   // the rest enters the field at the exchange rate, a whole field value by stochastic rounding
   // (stem::unitsToFieldValue, the one release rule; fx 2026-11-30: was the floor).
-  const double heatShare = static_cast<double>(shellMass) * evolab::kEntropyRate;
+  // D236: the shell and the cell's own axons go in one release; the store's rest in its own.
+  const double released = static_cast<double>(shellMass + ownAxons);
+  const double heatShare = released * evolab::kEntropyRate;
   const auto shellValueIs = [&](double entropy) {
-    const double exact =
-        (static_cast<double>(shellMass) - entropy) * evolab::kStorageUnitFieldValue;
-    return static_cast<double>(valueAdded) == std::floor(exact) ||
-           static_cast<double>(valueAdded) == std::ceil(exact);
+    const double exact = (released - entropy) * evolab::kStorageUnitFieldValue +
+                         static_cast<double>(leftInStore) * evolab::kStorageUnitFieldValue;
+    return std::abs(static_cast<double>(valueAdded) - exact) <= 2.0;
   };
   std::cout << "[deletion 1] shell=" << shellMass << " fieldValueAdded=" << valueAdded
             << " heat=" << after.ledgerEntropy - heatBefore
             << " toField=" << after.ledgerReleasedToField - releasedBefore << '\n';
   CHECK((shellValueIs(std::floor(heatShare)) || shellValueIs(std::ceil(heatShare))));
 
-  // Its six axons (M<->P, P<->C, P<->A) dangle from their live cells as free sticks, each one
-  // rest length from its live cell; no axon was deleted (each had a live end).
-  CHECK(report.axonsFreed == 6);
-  CHECK(report.axonsRemoved == 0);
-  CHECK(after.neuralAxons.size() == 12);
-  CHECK(freeSticks(after) == 6);
-  CHECK(evolab::countDanglingAxons(after) == 6);
+  // D236: its own three axons (P->M, P->C, P->A) went into the water with it; the three into it
+  // (M->P, C->P, A->P) dangle from their live makers as free sticks, each one rest length from
+  // its live cell (they wither only if their makers stop paying for them).
+  CHECK(report.axonsFreed == 3);
+  CHECK(report.axonsRemoved == 3);
+  CHECK(after.neuralAxons.size() == 9);
+  CHECK(freeSticks(after) == 3);
+  CHECK(evolab::countDanglingAxons(after) == 3);
   for (const evolab::NeuralAxon& axon : after.neuralAxons) {
     if (!evolab::axonHasFreeTip(after, axon)) {
       continue;
@@ -308,8 +342,7 @@ TEST_CASE("deletion 3: a chain-wired camper whose perceptor dies splits into M a
     population.front().syncKinematicsPose(world, kCell, kHeight);
   }
   evolab::Rng rng(3);
-  evolab::stem::killCell(population.front(), *population.front().findNode(P), field,
-                         evolab::kEntropyRate, rng);
+  evolab::testsupport::killAndEndDeath(population.front(), {P}, field, evolab::kEntropyRate, rng);
   const auto before = poseByNode(population);
   const std::int64_t energyBefore = populationEnergy(population);
 
@@ -338,9 +371,10 @@ TEST_CASE("deletion 3: a chain-wired camper whose perceptor dies splits into M a
   CHECK(tail.findNode(A) != nullptr);
   CHECK(tail.alive);
   CHECK(tail.rootNodeId == C);  // the existing rule: no mouth, so its computer
-  // Each keeps the dead cell's axons on its side as free sticks (M->P, P->M; C->P, P->C).
-  CHECK(freeSticks(head) == 2);
-  CHECK(freeSticks(tail) == 2);
+  // Each keeps its own axon into the dead cell as a free stick (M->P; C->P); the dead cell's own
+  // axons (P->M, P->C) went into the water with it (D236).
+  CHECK(freeSticks(head) == 1);
+  CHECK(freeSticks(tail) == 1);
   // No teleport: every cell is exactly where it was.
   const float moved = worstMove(before, population);
   std::cout << "[deletion 3] split moved=" << moved << '\n';
@@ -385,22 +419,23 @@ TEST_CASE("deletion 4: an axon with no live end left is deleted, with its struct
     REQUIRE(built != nullptr);
     const std::uint32_t builtId = built->id;
     REQUIRE(built->structuralMass > 0u);
-    // What the deaths of P and C release: their shells and every axon between them.
+    // What the deaths of P and C release: their shells and every axon of their own (D236: a dead
+    // maker's axons go with it), which takes in every axon between them.
     std::uint64_t held = camper.findNode(P)->structuralMass + camper.findNode(C)->structuralMass;
     for (const evolab::NeuralAxon& axon : camper.neuralAxons) {
-      const bool pc = (axon.srcNodeId == P && axon.dstNodeId == C) ||
-                      (axon.srcNodeId == C && axon.dstNodeId == P);
-      held += pc ? axon.structuralMass : 0u;
+      const bool own = axon.srcNodeId == P || axon.srcNodeId == C;
+      held += own ? axon.structuralMass : 0u;
     }
     evolab::Rng rng(4);
-    evolab::stem::killCells(camper, {P, C}, field, evolab::kEntropyRate, rng);
+    evolab::testsupport::killAndEndDeath(camper, {P, C}, field, evolab::kEntropyRate, rng);
     REQUIRE(camper.alive);
     const std::int64_t energyBefore = evolab::stem::organismEnergy(camper);
     std::uint32_t nextId = 100;
     const evolab::TissueDisposalPassReport report = runDisposal(population, field, world, nextId);
     const evolab::Organism& after = population.front();
     CHECK(report.cellsRemoved == 2);
-    CHECK(report.axonsRemoved == 2);  // P->C and C->P: no live end left
+    // P->C and C->P (no live end left), and P->M, P->A, C->M, C->A (their maker died, D236).
+    CHECK(report.axonsRemoved == 6);
     CHECK(after.findNeuralAxonById(builtId) == nullptr);
     CHECK(report.structureReleased == held);  // two shells + the two axons
     for (const evolab::NeuralAxon& axon : after.neuralAxons) {
@@ -415,23 +450,23 @@ TEST_CASE("deletion 4: an axon with no live end left is deleted, with its struct
     std::vector<evolab::Organism> population{restCamper(1, 0.0f, 0.0f, world)};
     evolab::Rng rng(4);
     std::uint32_t nextId = 100;
-    evolab::stem::killCell(population.front(), *population.front().findNode(P), field,
-                           evolab::kEntropyRate, rng);
+    evolab::testsupport::killAndEndDeath(population.front(), {P}, field, evolab::kEntropyRate,
+                                         rng);
     runDisposal(population, field, world, nextId);
     const evolab::NeuralAxon* stick = population.front().findNeuralAxon(M, P);
     REQUIRE(stick != nullptr);
     REQUIRE(evolab::axonHasFreeTip(population.front(), *stick));
     const std::uint32_t stickId = stick->id;
-    // Now the mouth dies: its free sticks (M->P, P->M) have no live end left and go; its axons
-    // to C and A dangle from those.
-    evolab::stem::killCell(population.front(), *population.front().findNode(M), field,
-                           evolab::kEntropyRate, rng);
+    // Now the mouth dies: its own axons (its free stick M->P, M->C, M->A) go with it (D236); the
+    // axons into it (C->M, A->M) dangle from C and A. (P->M went with P.)
+    evolab::testsupport::killAndEndDeath(population.front(), {M}, field, evolab::kEntropyRate,
+                                         rng);
     REQUIRE(population.front().alive);
     const evolab::TissueDisposalPassReport report = runDisposal(population, field, world, nextId);
     const evolab::Organism& after = population.front();
     CHECK(report.cellsRemoved == 1);
-    CHECK(report.axonsRemoved == 2);
-    CHECK(report.axonsFreed == 4);  // M<->C, M<->A
+    CHECK(report.axonsRemoved == 3);
+    CHECK(report.axonsFreed == 2);  // C->M, A->M
     CHECK(after.findNeuralAxonById(stickId) == nullptr);
     CHECK(after.nodes.size() == 2);
     // The root died: re-chosen by the existing rule (the first live node in node order: the
@@ -458,8 +493,8 @@ struct CorpseStick {
   CorpseStick() {
     population.push_back(restCamper(1, 0.0f, 0.0f, world));
     evolab::Rng rng(6);
-    evolab::stem::killCell(population.front(), *population.front().findNode(P), field,
-                           evolab::kEntropyRate, rng);
+    evolab::testsupport::killAndEndDeath(population.front(), {P}, field, evolab::kEntropyRate,
+                                         rng);
     runDisposal(population, field, world, nextId);
     const evolab::Organism& donor = population.front();
     const evolab::NeuralAxon* stick = donor.findNeuralAxon(M, P);
@@ -601,7 +636,8 @@ TEST_CASE("deletion 6: a graft donor's placeholder is removed by the same rule",
     CHECK(placeholder->structuralMass == 0u);
     CHECK(placeholder->ledgerStructureOut == placeholder->ledgerStructureIn);  // it left whole
   }
-  // The stub's twin (P->M) is removed below: it holds its gen-0 build price (D117).
+  // The stub's twin (P->M) would be removed below, holding its gen-0 build price (D117); since
+  // D236 it went into the water with P (its maker) when P was deleted, so none is left.
   std::uint64_t twinMass = 0;
   for (const evolab::NeuralAxon& axon : population[0].neuralAxons) {
     if (axon.srcNodeId == P && axon.dstNodeId == M) {
@@ -623,11 +659,12 @@ TEST_CASE("deletion 6: a graft donor's placeholder is removed by the same rule",
   for (const evolab::SkeletonNode& node : donor.nodes) {
     CHECK(node.alive);
   }
-  // The stub's twin (P->M) had no live end left once the mouth went: deleted. M<->C and M<->A
-  // dangle from C and A; P<->C and P<->A still do.
-  CHECK(report.axonsRemoved == 1);
+  // A graft's placeholder is not a staged death: its axons follow the rule as before D236. M<->C
+  // and M<->A dangle from C and A; C->P and A->P still do (P's own axons went with it, D236).
+  CHECK(twinMass == 0u);
+  CHECK(report.axonsRemoved == 0);
   CHECK(report.axonsFreed == 4);
-  CHECK(freeSticks(donor) == 8);
+  CHECK(freeSticks(donor) == 6);
   CHECK(report.energyDrift == 0);
   CHECK(populationEnergy(population) == energyBefore);
   CHECK(evolab::stem::ledgerImbalancedNodes(donor) == 0);
@@ -698,6 +735,7 @@ TEST_CASE("deletion 8: gen-0 structure is endowment, and the world ledger holds 
   int cellsRemoved = 0;
   int pieces = 0;
   int passDrift = 0;
+  int dyingCellTicks = 0;  // D236: dying cells seen at the end of a tick
   // Push v2 (2026-11-26 (i)): peripheral cells are fed by the computer's push, so in this world
   // no cell dies in the first 2,000 ticks any more; the run goes on (up to 9,000 ticks) until
   // deletions have happened.
@@ -717,7 +755,11 @@ TEST_CASE("deletion 8: gen-0 structure is endowment, and the world ledger holds 
                          static_cast<int>(std::abs(cells.lastDisposalReport().energyDrift)));
     for (const evolab::Organism& organism : cells.organisms()) {
       for (const evolab::SkeletonNode& node : organism.nodes) {
-        REQUIRE(node.alive);  // no dead cell outlives its tick
+        // No dead cell outlives its tick. D236: a dying cell (still pushing its store out) and a
+        // withdrawn placenta (going back up its cord) are in the body across ticks.
+        REQUIRE((node.alive || node.deathStage == evolab::CellDeathStage::Dying ||
+                 node.deathStage == evolab::CellDeathStage::Withdrawn));
+        dyingCellTicks += node.deathStage == evolab::CellDeathStage::Dying ? 1 : 0;
       }
     }
   }
@@ -726,7 +768,8 @@ TEST_CASE("deletion 8: gen-0 structure is endowment, and the world ledger holds 
             << " cellsRemoved=" << cellsRemoved << " pieces=" << pieces
             << " held=" << audit.held << " endowment=" << audit.endowment
             << " fromField=" << audit.fromField << " heat=" << audit.entropy
-            << " toField=" << audit.toField << " worstDrift=" << worstDrift << '\n';
+            << " toField=" << audit.toField << " worstDrift=" << worstDrift
+            << " dyingCellTicks=" << dyingCellTicks << '\n';
   CHECK(worstDrift == 0);
   CHECK(passDrift == 0);
   CHECK(cellsRemoved > 0);
@@ -738,8 +781,9 @@ TEST_CASE("deletion 9: a dead cell's light goes out (D66): its outbound axons ca
   evolab::BarrenWorld world(42, 128, evolab::makeTideFromConfig(evolab::SimConfig{}));
   evolab::EnergonField field(42, noSunfall());
   evolab::Rng emitRng(11);  // the signal loss's draws (emitSignals)
-  // Gen-0 all-to-all wiring: after P is deleted M stays joined to C and A, and P's outbound
-  // axons P->M, P->C, P->A are left dangling as free sticks on their live receivers.
+  // Gen-0 all-to-all wiring: after P is deleted M stays joined to C and A. D236: while P dies its
+  // outbound axons P->M, P->C, P->A stay in the body (it pushes along them) and read 0; when it is
+  // deleted they go into the water with it.
   std::vector<evolab::Organism> population{restCamper(1, 0.0f, 0.0f, world)};
   const auto outboundOfP = [&](const evolab::Organism& organism) {
     std::vector<const evolab::NeuralAxon*> axons;
@@ -798,7 +842,8 @@ TEST_CASE("deletion 9: a dead cell's light goes out (D66): its outbound axons ca
     evolab::stem::emitSignals(population.front(), ++tick, evolab::kEntropyRate, emitRng);
     CHECK(readsZero(population.front(), "dead, not yet deleted") == 3);
   }
-  // Deleted: the axons dangle with no source cell, and keep reading 0 every tick after.
+  // Deleted (its staged death ended, D236): its outbound axons went into the water with it.
+  evolab::testsupport::endDeathNow(population.front());
   std::uint32_t nextId = 100;
   const evolab::TissueDisposalPassReport report = runDisposal(population, field, world, nextId);
   CHECK(report.cellsRemoved == 1);
@@ -807,7 +852,7 @@ TEST_CASE("deletion 9: a dead cell's light goes out (D66): its outbound axons ca
     CHECK(organism.findNode(P) == nullptr);
     dangling += readsZero(organism, "deleted");
   }
-  CHECK(dangling == 3);
+  CHECK(dangling == 0);
   for (int k = 0; k < 20; ++k) {
     ++tick;
     for (evolab::Organism& organism : population) {

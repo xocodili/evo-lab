@@ -1,12 +1,13 @@
 // Shearing (D124, 2026-11-29, Paul): bones under tension break. On the bundle (D204,
-// 2026-12-06, Paul: shear, as in shearing a sheep).
+// 2026-12-06, Paul: shear, as in shearing a sheep). Bones flex before they shear (D234,
+// 2026-12-10, Paul: a yield strain and load sharing).
 //
 // Every axon is a bone (D56), and the axons between one pair of cells are one bundle. Each tick,
-// once every body has moved, every bundle longer than its mean rest length (the mean that shapes
-// the body) draws once and breaks with chance kEntropyRate x strain, strain =
-// max(0, length - mean rest) / mean rest, on a stream keyed by its pair of cells (D11, D105); a
-// break takes one fibre, chosen uniformly on the same stream. A lone axon is a bundle of one
-// (D124's rule). A broken bone is a broken axon: it is detached from both cells and removed, nothing reconnects, and everything it
+// once every body has moved, every bundle stretched past kBoneYieldStrain (0.09) draws once and
+// breaks with chance kEntropyRate x (strain - kBoneYieldStrain) / n, strain =
+// max(0, length - mean rest) / mean rest (the mean that shapes the body), n its seated fibres, on
+// a stream keyed by its pair of cells (D11, D105); a break takes one fibre, chosen uniformly on
+// the same stream. A lone axon is a bundle of one. A bundle at or under its yield never breaks. A broken bone is a broken axon: it is detached from both cells and removed, nothing reconnects, and everything it
 // holds goes into the water as energon (its content, none between phases, and its structure, as
 // pellets, D110, D118); nothing drains back to a cell. A body left in pieces splits by D55's rule
 // (disposeDeadTissuePass).
@@ -188,6 +189,49 @@ TEST_CASE("shear 1: a bone at rest never breaks, nor one shorter than its rest, 
     }
     CHECK(broken == 0);
   }
+  SECTION("D234: every bundle stretched up to its yield (0.05, and the yield itself) flexes and "
+          "never breaks") {
+    for (const float s : {0.05f, evolab::kBoneYieldStrain}) {
+      evolab::Organism o0 = base;
+      for (evolab::NeuralAxon& axon : o0.neuralAxons) {
+        axon.boneRestLength = length(o0, axon) / (1.0f + s);
+      }
+      // Float rounding may leave a bundle a hair past the yield: lengthen its rests by one ulp at
+      // a time until every bundle is at or under it (the edge itself is what is tested).
+      for (int step = 0; step < 64; ++step) {
+        bool over = false;
+        for (evolab::NeuralAxon& axon : o0.neuralAxons) {
+          if (evolab::stem::axonBoneStrain(o0, axon) > evolab::kBoneYieldStrain) {
+            axon.boneRestLength = std::nextafter(axon.boneRestLength, 1.0e9f);
+            over = true;
+          }
+        }
+        if (!over) {
+          break;
+        }
+      }
+      float largest = 0.0f;
+      for (const evolab::NeuralAxon& axon : o0.neuralAxons) {
+        const float strain = evolab::stem::axonBoneStrain(o0, axon);
+        REQUIRE(strain <= evolab::kBoneYieldStrain);
+        CHECK(strain > s - 1.0e-5f);  // stretched by s (to float precision), not relaxed
+        largest = std::max(largest, strain);
+      }
+      evolab::EnergonField field(1, noSunfall());
+      int broken = 0;
+      // Many ticks: the same body drawn on 20,000 tick streams (each bundle on its own key).
+      for (std::uint64_t tick = 0; tick < 20000; ++tick) {
+        evolab::Organism o = o0;
+        broken += evolab::stem::shearBones(o, field, evolab::kEntropyRate,
+                                           evolab::Rng(engine::core::random::derive(13, tick)))
+                      .bonesBroken;
+      }
+      std::cout << "[shear 1] every bundle at strain " << largest << " (yield "
+                << evolab::kBoneYieldStrain << "): " << broken << " breaks in 20000 ticks\n";
+      CHECK(broken == 0);
+      CHECK(field.blobs().empty());
+    }
+  }
   SECTION("a free stick (no cell at its tip) is held at its rest length: strain 0") {
     evolab::NeuralAxon* ma = firstAxon(base, M, A);
     REQUIRE(ma != nullptr);
@@ -198,8 +242,8 @@ TEST_CASE("shear 1: a bone at rest never breaks, nor one shorter than its rest, 
   }
 }
 
-TEST_CASE("shear 2: a bundle stretched by s breaks at rate kEntropyRate x s, one fibre a break, "
-          "on its own stream",
+TEST_CASE("shear 2: a bundle of n fibres stretched by s breaks at rate kEntropyRate x (s - yield) / n, "
+          "one fibre a break, on its own stream",
           "[shear][part][gate1]") {
   evolab::Organism base = kiteAtRest();
   restAtPose(base);
@@ -213,10 +257,12 @@ TEST_CASE("shear 2: a bundle stretched by s breaks at rate kEntropyRate x s, one
   const std::uint32_t fibreA = pc->id;
   const std::uint32_t fibreB = cp->id;
   constexpr int kTrials = 20000;
-  // The P-C bundle of two fibres, and the same pair with one fibre (a lone axon: D124's rule
-  // exactly). One draw per bundle: the thick bundle is no more fragile than the thin one.
+  // The P-C bundle of two fibres, and the same pair with one fibre (a lone axon). One draw per
+  // bundle, its chance divided among its seated fibres (D234: the thick bundle shares the load and
+  // breaks half as often as the thin one at the same strain). Strains past the yield only (at or
+  // under it: shear 1).
   for (const bool lone : {false, true}) {
-    for (const float s : {0.1f, 0.5f, 2.0f}) {
+    for (const float s : {0.5f, 2.0f, 5.0f}) {
       evolab::Organism stretched = base;
       if (lone) {
         stretched.neuralAxons.erase(
@@ -263,7 +309,11 @@ TEST_CASE("shear 2: a bundle stretched by s breaks at rate kEntropyRate x s, one
           }
         }
       }
-      const double p = static_cast<double>(evolab::kEntropyRate) * s;
+      const double fibres = lone ? 1.0 : 2.0;
+      const double p = static_cast<double>(evolab::kEntropyRate) *
+                       (static_cast<double>(strain) - static_cast<double>(evolab::kBoneYieldStrain)) /
+                       fibres;
+      REQUIRE(p > 0.0);
       const double mean = p * kTrials;
       const double sd = std::sqrt(kTrials * p * (1.0 - p));
       std::cout << "[shear 2] " << (lone ? "lone axon" : "bundle of 2") << " s=" << s << ": "
@@ -295,7 +345,7 @@ TEST_CASE("shear 3: a broken axon releases exactly its content plus structure in
   kite.ledgerEndowment += kStructure - ma->structuralMass;
   ma->structuralMass = kStructure;
   ma->upkeepDebtBytes = 3;
-  // Strained past 1 / kEntropyRate: it breaks on every stream. D204: a break takes one fibre of
+  // Strained past yield + 1 / kEntropyRate: it breaks on every stream. D204: a break takes one fibre of
   // the bundle, chosen uniformly, so the twin (A->M) is taken out first and M->A is a bundle of one
   // (a lone axon: D124's rule); which fibre a bundle loses is shear 2's.
   ma->boneRestLength = length(kite, *ma) / 40.0f;
@@ -311,7 +361,10 @@ TEST_CASE("shear 3: a broken axon releases exactly its content plus structure in
     kite.kinematicsSkeletonScratchValid_ = false;
     ma = kite.findNeuralAxonById(id);
   }
-  REQUIRE(evolab::kEntropyRate * evolab::stem::axonBoneStrain(kite, *ma) >= 1.0f);
+  // A bundle of one (D234: chance kEntropyRate x (strain - yield) / 1).
+  REQUIRE(evolab::kEntropyRate *
+              (evolab::stem::axonBoneStrain(kite, *ma) - evolab::kBoneYieldStrain) >=
+          1.0f);
 
   std::map<std::uint32_t, std::vector<std::uint64_t>> books;
   for (const evolab::SkeletonNode& n : kite.nodes) {
@@ -389,11 +442,15 @@ TEST_CASE("shear 4: a body whose only link breaks splits where it was",
   std::set<std::uint32_t> link;
   for (evolab::NeuralAxon& axon : body.neuralAxons) {
     if (order(axon.srcNodeId) + order(axon.dstNodeId) == 3) {  // P-C, either way
-      axon.boneRestLength = length(body, axon) / 40.0f;      // certain to break
+      axon.boneRestLength = length(body, axon) / 100.0f;     // certain to break
       link.insert(axon.id);
     }
   }
   REQUIRE(link.size() == 2);
+  REQUIRE(evolab::kEntropyRate *
+              (evolab::stem::axonBoneStrain(body, *body.findNeuralAxonById(*link.begin())) -
+               evolab::kBoneYieldStrain) / 2.0f >=
+          1.0f);
   std::vector<evolab::Organism> population{body};
   const std::int64_t energyBefore = populationEnergy(population);
   std::map<std::uint32_t, std::pair<float, float>> pose;
@@ -402,7 +459,8 @@ TEST_CASE("shear 4: a body whose only link breaks splits where it was",
   }
 
   // D204: the link is one bundle of two fibres; it draws once a tick and a break takes one fibre,
-  // so it takes two ticks (two draws) to part. The second draw sees a bundle of one, still certain.
+  // so it takes two ticks (two draws) to part. Strain 99: certain for the bundle of two
+  // (0.03 x 98.91 / 2 > 1, D234) and for the bundle of one the second draw sees.
   const evolab::stem::ShearReport first =
       evolab::stem::shearBones(population.front(), field, evolab::kEntropyRate, evolab::Rng(3));
   CHECK(first.bonesBroken == 1);
@@ -461,4 +519,78 @@ TEST_CASE("shear 4: a body whose only link breaks splits where it was",
     CHECK(piece.ledgerEndowment == 0u);
     CHECK(piece.ledgerFromField == 0u);
   }
+}
+
+TEST_CASE("shear 5: with every bundle stretched, some under and some past the yield, the breaks do "
+          "not depend on the order of the body's axon list (D105, D234)",
+          "[shear][part][gate1]") {
+  evolab::Organism base = kiteAtRest();
+  restAtPose(base);
+  for (evolab::NeuralAxon& axon : base.neuralAxons) {
+    axon.structuralMass = 0;  // the draws only
+  }
+  // Each of the kite's six bundles at its own strain: two flex (under the yield), four are past
+  // it; one of those loses a fibre first, so it is a bundle of one.
+  const std::vector<std::pair<std::pair<std::uint32_t, std::uint32_t>, float>> strains = {
+      {{M, A}, 0.04f}, {{P, C}, 0.09f}, {{M, P}, 0.6f},
+      {{M, C}, 1.5f},  {{A, P}, 3.0f},  {{A, C}, 6.0f}};
+  for (const auto& [pair, s] : strains) {
+    for (evolab::NeuralAxon& axon : base.neuralAxons) {
+      if ((axon.srcNodeId == pair.first && axon.dstNodeId == pair.second) ||
+          (axon.srcNodeId == pair.second && axon.dstNodeId == pair.first)) {
+        axon.boneRestLength = length(base, axon) / (1.0f + s) * 1.000001f;
+      }
+    }
+  }
+  {
+    const evolab::NeuralAxon* ca = firstAxon(base, C, A);
+    REQUIRE(ca != nullptr);
+    const std::uint32_t gone = ca->id;
+    base.neuralAxons.erase(
+        std::remove_if(base.neuralAxons.begin(), base.neuralAxons.end(),
+                       [&](const evolab::NeuralAxon& a) { return a.id == gone; }),
+        base.neuralAxons.end());
+    base.kinematicsSkeletonScratchValid_ = false;
+  }
+  REQUIRE(base.neuralAxons.size() == 11);
+  std::set<std::uint32_t> flexing;
+  for (const evolab::NeuralAxon& axon : base.neuralAxons) {
+    if (evolab::stem::axonBoneStrain(base, axon) <= evolab::kBoneYieldStrain) {
+      flexing.insert(axon.id);
+    }
+  }
+  REQUIRE(flexing.size() == 4);  // M-A and P-C, both fibres each
+
+  evolab::EnergonField field(1, noSunfall());
+  int disagree = 0;
+  int breaks = 0;
+  int flexBroken = 0;
+  for (std::uint64_t trial = 0; trial < 5000; ++trial) {
+    const evolab::Rng stream(engine::core::random::derive(4321, trial));
+    std::set<std::uint32_t> lost[3];
+    for (int order = 0; order < 3; ++order) {
+      evolab::Organism o = base;
+      if (order == 1) {
+        std::reverse(o.neuralAxons.begin(), o.neuralAxons.end());
+      } else if (order == 2) {
+        std::rotate(o.neuralAxons.begin(), o.neuralAxons.begin() + 5, o.neuralAxons.end());
+      }
+      evolab::stem::shearBones(o, field, evolab::kEntropyRate, stream);
+      for (const evolab::NeuralAxon& axon : base.neuralAxons) {
+        if (!hasAxon(o, axon.id)) {
+          lost[order].insert(axon.id);
+        }
+      }
+    }
+    disagree += (lost[1] != lost[0] ? 1 : 0) + (lost[2] != lost[0] ? 1 : 0);
+    breaks += static_cast<int>(lost[0].size());
+    for (const std::uint32_t id : lost[0]) {
+      flexBroken += flexing.count(id) > 0 ? 1 : 0;
+    }
+  }
+  std::cout << "[shear 5] 5000 ticks, three list orders: " << breaks << " breaks, " << disagree
+            << " disagreements, " << flexBroken << " under the yield\n";
+  CHECK(breaks > 0);
+  CHECK(disagree == 0);
+  CHECK(flexBroken == 0);
 }

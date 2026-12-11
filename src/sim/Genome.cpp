@@ -3276,6 +3276,7 @@ class DryRun {
         break;
       }
       case Op::Label:
+      case Op::Sep:  // D238
         break;
       case Op::Birth:
         return false;
@@ -3571,31 +3572,35 @@ void pointMutate(const Genome& g, Instruction& in, float jitter, Rng& rng) {
   in.value = geneDecimal(in.value);  // D121
 }
 
-// The run an instruction heads, inside the block that ends before `blockEnd`: a LOOP with its
-// block through its matching `}`, else itself. A LOOP whose `}` lies past the block (or has none)
-// is the LOOP alone: no copy error crosses a block boundary (D184).
-std::size_t runEnd(const Program& p, std::size_t i, std::size_t blockEnd) {
+// The run an instruction heads, inside the segment that ends before `segmentEnd`: a LOOP with
+// its body through its matching `}`, else itself. A LOOP whose `}` lies past the segment (or has
+// none) is the LOOP alone: no copy error crosses a segment boundary (D184, D238).
+std::size_t runEnd(const Program& p, std::size_t i, std::size_t segmentEnd) {
   if (p[i].op != Op::Loop) {
     return i;
   }
   int depth = 0;
-  for (std::size_t j = i; j < blockEnd; ++j) {
+  for (std::size_t j = i; j < segmentEnd; ++j) {
     if (p[j].op == Op::Loop) {
       ++depth;
     } else if (p[j].op == Op::LoopEnd && --depth == 0) {
       return j;
     }
   }
-  return i;  // unmatched inside the block: the LOOP alone
+  return i;  // unmatched inside the segment: the LOOP alone
 }
 
-// The program's copy block (D184): the world's 64, the axon channel's capacity (equal to the
-// energon string's, D110). Not a tunable of its own.
-constexpr std::size_t kProgramCopyBlock = static_cast<std::size_t>(kAxonChannelCapacity);
-static_assert(kAxonChannelCapacity == static_cast<std::uint32_t>(kEnergonMaxBytesPerBlob),
-              "D110: the axon channel and the energon string share the world's 64");
-
 }  // namespace
+
+std::vector<std::size_t> programSegmentStarts(const build::Program& program) {
+  std::vector<std::size_t> starts;
+  for (std::size_t i = 0; i < program.size(); ++i) {
+    if (i == 0 || program[i].op == Op::Sep) {
+      starts.push_back(i);
+    }
+  }
+  return starts;
+}
 
 void copyProgramWithEntropy(Genome& genome, const GenomeCopyRates& rates, Rng& rng,
                             GenomeCopyReport* report) {
@@ -3603,25 +3608,29 @@ void copyProgramWithEntropy(Genome& genome, const GenomeCopyRates& rates, Rng& r
   if (s <= 0.0f || genome.program.empty()) {
     return;
   }
-  // D184 (Paul 2026-12-04, "like telomeres: a shield that holds until it frays"): the parent's
-  // program is copied in consecutive blocks of kProgramCopyBlock instructions (the last may be
-  // shorter). Each block has one trial at the rate; untripped, it copies exactly. Tripped (a
-  // breach), each of its instructions has one chance at the rate; when it fires, a point mutation
-  // or a structural error with equal odds (today's two per-instruction passes ran at the same
-  // rate), the structural op drawn with the locus and axon mix. Every error stays in its block.
+  // D184 (Paul 2026-12-04, "like telomeres: a shield that holds until it frays"), its bins since
+  // D238 (Paul 2026-12-11) the program's segments (programSegmentStarts: each SEP opens one; the
+  // instructions before the first SEP are the first; no SEP, one segment) in place of D184's
+  // fixed 64-instruction blocks. Each segment has one trial at the rate; untripped, it copies
+  // exactly. Tripped (a breach), each of its instructions (its opening SEP included) has one
+  // chance at the rate; when it fires, a point mutation or a structural error with equal odds
+  // (today's two per-instruction passes ran at the same rate), the structural op drawn with the
+  // locus and axon mix. Every error stays in its segment.
   const Program& source = genome.program;
+  const std::vector<std::size_t> starts = programSegmentStarts(source);
   Program out;
   out.reserve(source.size() + source.size() / 8 + 1);
-  for (std::size_t blockStart = 0; blockStart < source.size(); blockStart += kProgramCopyBlock) {
-    const std::size_t blockEnd = std::min(source.size(), blockStart + kProgramCopyBlock);
-    const auto first = source.begin() + static_cast<std::ptrdiff_t>(blockStart);
-    const auto last = source.begin() + static_cast<std::ptrdiff_t>(blockEnd);
+  for (std::size_t k = 0; k < starts.size(); ++k) {
+    const std::size_t segStart = starts[k];
+    const std::size_t segEnd = k + 1 < starts.size() ? starts[k + 1] : source.size();
+    const auto first = source.begin() + static_cast<std::ptrdiff_t>(segStart);
+    const auto last = source.begin() + static_cast<std::ptrdiff_t>(segEnd);
     if (!rng.chance(s)) {
       out.insert(out.end(), first, last);
       continue;
     }
-    if (report != nullptr) ++report->programBlocksBreached;
-    for (std::size_t i = blockStart; i < blockEnd;) {
+    if (report != nullptr) ++report->programSegmentsBreached;
+    for (std::size_t i = segStart; i < segEnd;) {
       if (!rng.chance(s)) {
         out.push_back(source[i]);
         ++i;
@@ -3635,7 +3644,7 @@ void copyProgramWithEntropy(Genome& genome, const GenomeCopyRates& rates, Rng& r
         ++i;
         continue;
       }
-      const std::size_t end = runEnd(source, i, blockEnd);
+      const std::size_t end = runEnd(source, i, segEnd);
       const StructuralOp op = drawStructuralOp(rng);
       switch (op) {
         case StructuralOp::Deletion:

@@ -379,9 +379,10 @@ TEST_CASE("tank 3: an empty tank persists while its rent is paid; an unpaid rent
 
 TEST_CASE("tank 4: the ledger is exact through growth, rent, digestion and death",
           "[tank][part][gate1]") {
-  // Two cells wired both ways; the first holds a full tank and dies: its store recycles into the
-  // second (D35), whose tank grows and pays for itself; then the shell, tank included, goes into
-  // the water (D55). The survivor starves: its rent goes unpaid and digests its tank.
+  // Two cells wired both ways; the first holds a full tank and dies: while it dies it pushes its
+  // store out (D236, 2026-12-11; was D35's one-tick recycling), some of it into the second, whose
+  // tank grows and pays for itself; then the shell, tank included, and what is left goes into the
+  // water (D55). The survivor starves: its rent goes unpaid and digests its tank.
   evolab::Organism o;
   o.id = 1;
   o.alive = true;
@@ -405,8 +406,20 @@ TEST_CASE("tank 4: the ledger is exact through growth, rent, digestion and death
   const std::uint32_t receiverTank = o.nodes[1].tankBytes;
   const std::uint32_t dyingStructure = o.nodes[0].structuralMass;
   REQUIRE(dyingStructure == stem::tankStructure(o.nodes[0].tankBytes));
+  // Its valves all open when it dies (the template that won its last push).
+  {
+    evolab::RegisterTemplate t;
+    t.drive.assign(o.nodes[0].socketTypes.size(), evolab::valveLevel(1.0f));
+    o.nodes[0].energyRegister.templates = {t};
+    o.nodes[0].lastTemplate = 0;
+  }
   stem::killCell(o, o.nodes[0], field, evolab::kEntropyRate, rng);
-  CHECK(o.nodes[1].tankBytes > receiverTank);  // the recycled bytes grew the receiver's tank
+  for (std::uint64_t t = 1; t < 100000 && o.nodes[0].deathStage == evolab::CellDeathStage::Dying;
+       ++t) {
+    stem::push(o, t, evolab::kEntropyRate, rng);  // its vents' tape waits in o.emissions
+  }
+  REQUIRE(o.nodes[0].deathStage == evolab::CellDeathStage::Dead);
+  CHECK(o.nodes[1].tankBytes > receiverTank);  // the pushed bytes grew the receiver's tank
   CHECK(o.nodes[1].store.size() <= o.nodes[1].tankBytes);
   CHECK(stem::ledgerImbalancedNodes(o) == 0);
   CHECK(stem::organismLedgerDrift(o) == 0);

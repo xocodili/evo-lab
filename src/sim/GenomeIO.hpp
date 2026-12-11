@@ -74,7 +74,10 @@
 
 namespace evolab {
 
-inline constexpr const char* kGenomeFormat = "evolab.genome/7";
+inline constexpr const char* kGenomeFormat = "evolab.genome/8";
+// The format before SEP (D238): read as it is (the same keys as /8), never written; a SEP in it is
+// refused, naming the version.
+inline constexpr const char* kGenomeFormat7 = "evolab.genome/7";
 // The format before the axon layouts (D202): read (every axon at the seed layout, width 1 per
 // sense, and templates converted by the rule), never written.
 inline constexpr const char* kGenomeFormat6 = "evolab.genome/6";
@@ -88,6 +91,11 @@ inline constexpr const char* kGenomeFormat3 = "evolab.genome/3";
 // The format before the bit fields (D165): read and converted (see above), never written.
 inline constexpr const char* kGenomeFormatLegacy = "evolab.genome/2";
 
+// --- SEP, the segment delimiter (D238; format evolab.genome/8, Paul 2026-12-11) ----------------
+// A /8 file is a /7 file whose program may hold the word SEP (no new key: SEP takes no argument).
+// A /7 file (or older) still loads as before; one whose program holds a SEP is refused with "SEP
+// needs genome format /8; this file is /7", so an older build meets a version, not an unknown
+// word. Writing is /8 only.
 // --- Graded signals on a 32-bit axon (D202, Paul 2026-12-06; format evolab.genome/7) -----------
 // A /7 file is a /6 file whose every axon component (recipes, the cord's and the placenta's feed
 // axon) also carries "layout": six widths in bits (SenseBit order: fill, taste, touch, acting,
@@ -95,8 +103,8 @@ inline constexpr const char* kGenomeFormatLegacy = "evolab.genome/2";
 // expected levels and six care levels ("expected": [[6 levels] per slot], "care": [[6 levels] per
 // slot], each 0..63; the care levels PROVISIONAL, graded) in place of the 6-bit "pattern" and
 // "care" masks. A /6 file (and older) is read with every axon at the seed layout (width 1 per
-// sense: D165 exactly) and every mask bit b as level 63 b (Paul's conversion rule). Writing is /7
-// only.
+// sense: D165 exactly) and every mask bit b as level 63 b (Paul's conversion rule). Writing was /7
+// only (until D238's /8).
 // D207 (2026-12-07, no format bump): every axon's "assembly" also carries "growthShare", a level
 // 0..63 (AxonGenes::growthShare). Written always; a file without it (any format) loads with the
 // seed, kGrowthShareSeed (32).
@@ -321,6 +329,32 @@ BuildReorder reorderBuildSection(Genome& genome);
 // load, already in D203 order). `report`, if given, gets the reorder.
 bool reorderGenomeFile(const std::string& inPath, const std::string& outPath,
                        std::string* error = nullptr, BuildReorder* report = nullptr);
+
+// D238 (Paul 2026-12-11; design claude/design/recombination-v1.md): the SEP conversion rule, a
+// general rule (no hand placement, like D183's): a SEP before each GROW and before the first
+// LABEL. Where the instruction is guarded by a DO (or a run of DOs: DO skips exactly the next
+// instruction), the SEP goes before the run, so every DO still guards what it guarded. No SEP is
+// added where the instruction before that place is already a SEP (applied twice, the rule adds
+// nothing). The SEPs carry no report line (line 0); every other instruction is kept verbatim, its
+// line too. Refuses (why) an empty program, or a result in which a jump would land on a different
+// instruction than before (labels are found by distance, findLabel). A SEP pays the instruction
+// price and does nothing else, so the program builds the same body (as if born, nothing is paid);
+// on a bud each SEP costs a tick and the price. No draws.
+struct SepConversion {
+  bool converted = false;
+  std::string why;
+  std::size_t oldLength = 0;
+  std::size_t newLength = 0;
+  std::size_t added = 0;        // SEPs added
+  std::size_t segments = 0;     // the result's segments (programSegmentStarts)
+  std::vector<int> newIndexOf;  // per old instruction: its new index
+};
+SepConversion addSeps(Genome& genome);
+// The file tool (`evo-lab --add-seps IN OUT`): IN read as it was written (no conversion), the SEP
+// rule applied (addSeps), OUT written with the old note plus a D238 sentence. A file with no
+// program is refused. `report`, if given, gets the conversion.
+bool addSepsGenomeFile(const std::string& inPath, const std::string& outPath,
+                       std::string* error = nullptr, SepConversion* report = nullptr);
 
 // The JSON text of a genome. Throws std::invalid_argument on a genome that cannot be written (a
 // non-finite value; loci and morphology loci that disagree).

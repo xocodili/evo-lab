@@ -284,6 +284,9 @@ void releaseRemovedTissue(Organism& organism, const std::unordered_set<std::uint
   }
   for (SkeletonNode& node : organism.nodes) {
     if (ids.count(node.id) != 0 && !kept(node)) {
+      // D236: a cell that died its staged death this tick may still hold the store its last
+      // (empty) push left; it goes into the water with its shell, as the deletion pass does.
+      stem::releaseStoreToField(organism, node, field, rng);
       stem::releaseNodeStructure(organism, node, field, entropyRate, rng);
     }
   }
@@ -323,7 +326,8 @@ Organism makeChild(const Organism& parent, const BudState& bud, std::uint32_t ch
   const GenomeFrames childFrames = genomeFrames(bud.genome);
   for (std::size_t i = 0; i < loci.size(); ++i) {
     const SkeletonNode* node = parent.findNode(bud.builtNodeIds[i]);
-    if (!liveCell(node)) {
+    // D236: every bud cell goes with the child, a dying one too (it goes on dying there).
+    if (node == nullptr || (!node->alive && node->deathStage == CellDeathStage::None)) {
       continue;
     }
     SkeletonNode cell = *node;
@@ -361,12 +365,20 @@ Organism makeChild(const Organism& parent, const BudState& bud, std::uint32_t ch
   for (const NeuralAxon& axon : parent.neuralAxons) {
     const auto src = toLocus.find(axon.srcNodeId);
     const auto dst = toLocus.find(axon.dstNodeId);
-    if (axon.cord || axon.uncappedNodeId != 0 || src == toLocus.end() || dst == toLocus.end()) {
+    // D236: an axon open at one of the bud's own cells (a dying one) moves too, open there.
+    const bool openAtBudCell = axon.uncappedNodeId != 0 &&
+                               (axon.uncappedNodeId == axon.srcNodeId ||
+                                axon.uncappedNodeId == axon.dstNodeId);
+    if (axon.cord || (axon.uncappedNodeId != 0 && !openAtBudCell) || src == toLocus.end() ||
+        dst == toLocus.end()) {
       continue;
     }
     NeuralAxon moved = axon;
     moved.srcNodeId = src->second;
     moved.dstNodeId = dst->second;
+    if (openAtBudCell) {
+      moved.uncappedNodeId = axon.uncappedNodeId == axon.srcNodeId ? src->second : dst->second;
+    }
     // Its muscle gene is the one it was built with: its axon recipe's (D179: an axon's heritable
     // properties come from the instruction that builds it). Until 2026-12-04 it was read off the
     // genome's axon genes on the pair (the old builder built bud bones passive).
@@ -475,7 +487,15 @@ bool axonGraphLegal(const Organism& organism) {
     }
     const SkeletonNode* src = organism.findNode(axon.srcNodeId);
     const SkeletonNode* dst = organism.findNode(axon.dstNodeId);
-    if (src == nullptr || dst == nullptr || !src->alive || !dst->alive) {
+    if (src == nullptr || dst == nullptr) {
+      return false;
+    }
+    // D236: a dying cell keeps its own capped axons into live cells (it pushes along them), and a
+    // withdrawn placenta stays capped on its cord until it has gone back up it.
+    const bool srcOk = src->alive || src->deathStage == CellDeathStage::Dying;
+    const bool dstOk =
+        dst->alive || (axon.withdrawing && dst->deathStage == CellDeathStage::Withdrawn);
+    if (!srcOk || !dstOk) {
       return false;
     }
   }
@@ -896,106 +916,159 @@ BudReleaseResult releaseBud(Organism& parent, std::size_t budIndex, std::vector<
     }
   }
   const bool planComplete = budPlanComplete(bud);
-  const bool placentaAlive = liveCell(parent.findNode(bud.placentaNodeId));
-  // Viability: an executed plan and the four-type set. Nothing else.
-  const bool viable = planComplete && placentaAlive && hasFourTypes(parent, &budCells, nullptr);
+  // Viability: an executed plan and the four-type set among the bud's live cells. D236: the
+  // placenta's state no longer enters (it is withdrawn whatever the trigger, below).
+  const bool viable = planComplete && hasFourTypes(parent, &budCells, nullptr);
+  const bool anyBudCell = std::any_of(budCells.begin(), budCells.end(), [&](std::uint32_t id) {
+    return parent.findNode(id) != nullptr;
+  });
 
-  if (viable) {
-    Organism child = makeChild(parent, bud, nextOrganismId, simTick, entropyRate, rng);
-    // The cut between the parent and the placenta: passive, fails at the world entropy rate.
-    result.cutFailed = rng.chance(abscissionFailRate(entropyRate));
-    if (result.cutFailed) {
-      // Failed cut: a colony (2026-11-26, Paul; supersedes D28's dead-placenta outcome). Nothing
-      // is released. The placenta stays alive as living tissue, the cord stays a one-way
-      // cord, and the complete child stays bonded to the parent through the placenta: the body
-      // now carries both CAMP sets plus the placenta. Only the bud's bookkeeping ends, so either
-      // computer can fruit again; the cord keeps carrying the hub's drive on its socket (push
-      // v2), and a placenta that dies later is reabsorbed (D45) by
-      // reabsorbDeadColonyPlacentas.
-      result.colony = true;
-      parent.kinematicsSkeletonScratchValid_ = false;
-      return result;
-    }
-    result.born = true;
-    result.childId = child.id;
-    ++nextOrganismId;
-    // Abscission continuity: the child's cells stay exactly where the bud's cells were. Its
-    // genome frame (linkFrameYaw, the jittered heading makeChild drew) only orients the plan;
-    // its root yaw and joint state are measured from the pose it has, bent or straight, and
-    // whatever bend it carries relaxes under the ordinary joint physics. No re-layout.
-    child.adoptKinematicStateFromWorldPose(world, cellSize, heightScale);
-    child.landAdjacent =
-        organismLandAdjacent(world, child.rootWorldX(), child.rootWorldZ(), cellSize);
-    newborns.push_back(std::move(child));
-    parent.offspringSpawnedCount += 1;
-    parent.lastParthenogenesisSpawned = true;
-    parent.lastParthenogenesisSuccessTick = simTick;
-    parent.parthenogenesisCelebrationStartTick = simTick;
-    parent.parthenogenesisBirthHeading = parent.heading;
-  } else {
-    // Not born: the bud dies attached, by the ordinary death path (D35: each dying cell first
-    // passes its store to its live neighbours, the rest bursts into the field). The bud's cells
-    // die together (their live neighbour is the placenta), then the placenta, still on its cord
-    // (its live neighbour is the hub). The cut below then only removes a dead placenta.
-    std::vector<std::uint32_t> dying(budCells.begin(), budCells.end());
-    std::sort(dying.begin(), dying.end());
-    stem::killCells(parent, dying, field, entropyRate, rng);
-    if (SkeletonNode* placenta = parent.findNode(bud.placentaNodeId); liveCell(placenta)) {
-      stem::killCell(parent, *placenta, field, entropyRate, rng);
-    }
+  // The child's heading draw comes first and the cut's second, as before D236: the child is made
+  // (and discarded on a failed cut) on a copy of the stream, then remade from the same draws once
+  // the placenta's joins have been dealt with.
+  const Rng beforeChild = rng;
+  if (viable || anyBudCell) {
+    (void)makeChild(parent, bud, nextOrganismId, simTick, entropyRate, rng);
   }
-  // The bud's cells (moved or dead) leave the parent with every axon and bone on them, including
-  // the placenta's joins to the bud. No bud cell id is left behind. What moved to the child (its
-  // live cells and the axons between them) keeps its structural mass; the rest is released.
-  {
-    const auto movedCell = [&](const SkeletonNode& node) { return result.born && node.alive; };
-    const auto movedAxon = [&](const NeuralAxon& axon) {
-      const SkeletonNode* src = parent.findNode(axon.srcNodeId);
-      const SkeletonNode* dst = parent.findNode(axon.dstNodeId);
-      // A loose axon of a bud cell (D99) moves with its cell (makeChild).
-      const bool loose = axon.uncappedNodeId != 0 && axon.uncappedNodeId == axon.dstNodeId &&
-                         budCells.count(axon.srcNodeId) != 0 && liveCell(src) &&
-                         axonHasFreeTip(parent, axon);
-      return result.born && !axon.cord &&
-             (loose || (axon.uncappedNodeId == 0 && budCells.count(axon.srcNodeId) != 0 &&
-                        budCells.count(axon.dstNodeId) != 0 && liveCell(src) && liveCell(dst)));
-    };
-    releaseRemovedTissue(parent, budCells, movedCell, movedAxon, field, entropyRate, tissue);
+  // The cut between the parent and the placenta: passive, fails at the world entropy rate.
+  result.cutFailed = rng.chance(abscissionFailRate(entropyRate));
+  if (viable && result.cutFailed) {
+    // Failed cut: a colony (2026-11-26, Paul; supersedes D28's dead-placenta outcome). Nothing
+    // is released. The placenta stays alive as living tissue, the cord stays a one-way
+    // cord, and the complete child stays bonded to the parent through the placenta: the body
+    // now carries both CAMP sets plus the placenta. Only the bud's bookkeeping ends, so either
+    // computer can fruit again; the cord keeps carrying the hub's drive on its socket (push
+    // v2), and a placenta that dies later is reabsorbed (D45) by
+    // reabsorbDeadColonyPlacentas. (D236 leaves this path as it was.)
+    result.colony = true;
+    parent.kinematicsSkeletonScratchValid_ = false;
+    return result;
   }
-  eraseNodesAndEdges(parent, budCells);
 
-  // The cut between the parent and the placenta: passive, fails at the world entropy rate (a
-  // viable bud drew it above). With no live child the outcome is the same either way.
-  if (!viable) {
-    result.cutFailed = rng.chance(abscissionFailRate(entropyRate));
-  }
-  std::unordered_set<std::uint32_t> placentaOnly{bud.placentaNodeId};
-  if (viable || !result.cutFailed) {
-    // Clean cut: cord and cord bone go first, then the placenta dies cut free (no live
-    // neighbour, so its whole store bursts into the field as food).
+  // D236 (Paul 2026-12-11): cord and placenta are the parent's machinery. On every trigger (a
+  // clean birth, the placenta's death, the hub unable to pay the cord) the child, the bud's cells,
+  // is released at once, however far its build has got, and the placenta is withdrawn up its cord
+  // (stem::withdrawPlacentas). A bud cell's joins into the placenta open at it (they go with the
+  // child as free sticks; they wither only if their cell stops paying, D236 rule 1); the
+  // placenta's own joins to the bud go back with it (their structure is folded into its own).
+  SkeletonNode* placenta = parent.findNode(bud.placentaNodeId);
+  NeuralAxon* cord = parent.findNeuralAxonById(bud.cordAxonId);
+  if (placenta != nullptr) {
+    std::vector<std::uint32_t> foldIds;
     for (NeuralAxon& axon : parent.neuralAxons) {
-      if (axon.srcNodeId == bud.placentaNodeId || axon.dstNodeId == bud.placentaNodeId) {
-        stem::releaseAxonStructure(parent, axon, field, entropyRate, tissue);
+      if (axon.id == bud.cordAxonId) {
+        continue;
+      }
+      if (axon.dstNodeId == placenta->id && budCells.count(axon.srcNodeId) != 0) {
+        if (axon.uncappedNodeId == 0) {
+          axon.everJoined = true;  // D220: joined until now
+        }
+        const std::uint32_t openId = parent.freshNodeId();
+        axon.dstNodeId = openId;
+        axon.uncappedNodeId = openId;
+        axon.uncappedNeuronTypeRaw = 0;
+        axon.dstSocket = kNoSocket;
+        axon.boneMuscle = false;
+        axon.uncappedWorldX = placenta->worldX;
+        axon.uncappedWorldZ = placenta->worldZ;
+      } else if (axon.srcNodeId == placenta->id || axon.dstNodeId == placenta->id) {
+        stem::bookCellStructure(*placenta, axon.structuralMass);
+        axon.structuralMass = 0;
+        foldIds.push_back(axon.id);
       }
     }
     parent.neuralAxons.erase(
         std::remove_if(parent.neuralAxons.begin(), parent.neuralAxons.end(),
                        [&](const NeuralAxon& axon) {
-                         return axon.srcNodeId == bud.placentaNodeId ||
-                                axon.dstNodeId == bud.placentaNodeId;
+                         return std::find(foldIds.begin(), foldIds.end(), axon.id) !=
+                                foldIds.end();
                        }),
         parent.neuralAxons.end());
-    if (SkeletonNode* placenta = parent.findNode(bud.placentaNodeId); liveCell(placenta)) {
-      stem::killCell(parent, *placenta, field, entropyRate, rng);
+    updateFreeBoneTips(parent);
+  }
+
+  if (viable || anyBudCell) {
+    Rng childRng = beforeChild;
+    Organism child = makeChild(parent, bud, nextOrganismId, simTick, entropyRate, childRng);
+    ++nextOrganismId;
+    if (viable) {
+      result.born = true;
+      result.childId = child.id;
+      // Abscission continuity: the child's cells stay exactly where the bud's cells were. Its
+      // genome frame (linkFrameYaw, the jittered heading makeChild drew) only orients the plan;
+      // its root yaw and joint state are measured from the pose it has, bent or straight, and
+      // whatever bend it carries relaxes under the ordinary joint physics. No re-layout.
+      child.adoptKinematicStateFromWorldPose(world, cellSize, heightScale);
+      child.landAdjacent =
+          organismLandAdjacent(world, child.rootWorldX(), child.rootWorldZ(), cellSize);
+      parent.offspringSpawnedCount += 1;
+      parent.lastParthenogenesisSpawned = true;
+      parent.lastParthenogenesisSuccessTick = simTick;
+      parent.parthenogenesisCelebrationStartTick = simTick;
+      parent.parthenogenesisBirthHeading = parent.heading;
+    } else {
+      // Not viable: released as a separate body, where its cells die by the staged death (D236;
+      // Paul: "the parent can only hope... they get to eat their corpse"). With no live
+      // differentiated cell left it is dead by the organism-death rule at once, and what it holds
+      // goes into the water (settleOrganismDeath).
+      std::vector<std::uint32_t> all;
+      for (const SkeletonNode& node : child.nodes) {
+        if (node.alive) {
+          all.push_back(node.id);
+        }
+      }
+      std::sort(all.begin(), all.end());
+      Rng deathRng = tissue.fork(engine::core::random::derive(child.id, kSaltTissue));
+      stem::killCells(child, all, field, entropyRate, deathRng);
+      if (child.alive) {
+        stem::settleOrganismDeath(child, field, entropyRate, deathRng);
+      }
+    }
+    newborns.push_back(std::move(child));
+  }
+
+  // The bud's cells leave the parent with every axon among them (and their free sticks); an axon
+  // from one of them to another cell of the parent is cut, its structure into the water (D55).
+  {
+    const auto movedCell = [&](const SkeletonNode& node) {
+      return node.alive || node.deathStage != CellDeathStage::None;
+    };
+    const auto movedAxon = [&](const NeuralAxon& axon) {
+      const SkeletonNode* src = parent.findNode(axon.srcNodeId);
+      const bool loose = axon.uncappedNodeId != 0 && axon.uncappedNodeId == axon.dstNodeId &&
+                         budCells.count(axon.srcNodeId) != 0 && src != nullptr &&
+                         movedCell(*src) && axonHasFreeTip(parent, axon);
+      return !axon.cord && (loose || (budCells.count(axon.srcNodeId) != 0 &&
+                                      budCells.count(axon.dstNodeId) != 0));
+    };
+    releaseRemovedTissue(parent, budCells, movedCell, movedAxon, field, entropyRate, tissue);
+  }
+  eraseNodesAndEdges(parent, budCells);
+
+  // The placenta goes back up its cord. With no cord left (a shear broke it) there is nothing to
+  // carry it: it goes into the water, as every placenta did before D236.
+  placenta = parent.findNode(bud.placentaNodeId);
+  cord = parent.findNeuralAxonById(bud.cordAxonId);
+  if (placenta != nullptr) {
+    placenta->alive = false;
+    placenta->deathStage = CellDeathStage::Withdrawn;
+    placenta->neuron = NeuronType::None;
+    placenta->ateThisTick = false;
+    placenta->lastEmitted = OwnSignal{};
+    placenta->debtBytes = 0;
+    if (cord != nullptr && cord->srcNodeId == bud.hubNodeId &&
+        cord->dstNodeId == bud.placentaNodeId) {
+      cord->uncappedNodeId = 0;
+      cord->withdrawing = true;
+      cord->growing = false;
+      cord->transitArrearsTicks = 0;
+      parent.withdrawals.push_back({bud.hubNodeId, bud.placentaNodeId, bud.cordAxonId});
+    } else {
+      std::unordered_set<std::uint32_t> placentaOnly{bud.placentaNodeId};
+      releaseRemovedTissue(parent, placentaOnly, field, entropyRate, tissue);
+      eraseNodesAndEdges(parent, placentaOnly);
     }
   }
-  // No dead placenta is left on the parent (D45): the host reabsorbs it (node, cord bone and
-  // cord axon are removed), so the socket is free again and no open end remains. A placenta that
-  // died before this call (starved, or killed above with a non-viable bud) already passed what
-  // it could up the cord (D35 death recycling) when it died. Its structural mass and its cord's
-  // go into the water (D55).
-  releaseRemovedTissue(parent, placentaOnly, field, entropyRate, tissue);
-  eraseNodesAndEdges(parent, placentaOnly);
   parent.kinematicsSkeletonScratchValid_ = false;
   return result;
 }
@@ -1089,16 +1162,20 @@ int reabsorbDeadColonyPlacentas(Organism& organism, std::vector<Organism>& newbo
                                 std::uint64_t simTick, std::uint32_t& nextOrganismId,
                                 EnergonField& field, Rng& rng, EndedOrganismBooks& ended) {
   const float entropyRate = world.entropyRate();  // the world's (D138)
-  // A colony placenta: an undifferentiated cell at the end of a cord that is no bud's. Dead, it
-  // already passed what it could to its live neighbours (D35) when it died; the host now removes
-  // it with its bones and axons (D45).
+  // A colony placenta: an undifferentiated cell at the end of a cord that is no bud's. Dead (its
+  // staged death over, D236: it pushed what it could while dying), the host now removes it with its
+  // bones and axons (D45); what it still holds goes into the water.
   std::unordered_set<std::uint32_t> dead;
   for (const NeuralAxon& axon : organism.neuralAxons) {
     if (!axon.cord || cordInBud(organism, axon)) {
       continue;
     }
     const SkeletonNode* placenta = organism.findNode(axon.dstNodeId);
-    if (placenta != nullptr && !placenta->alive && placenta->neuron == NeuronType::None) {
+    // D236: a dying placenta is still pushing (it is reabsorbed once its staged death is over) and
+    // a withdrawn one goes back up its cord.
+    if (placenta != nullptr && !placenta->alive && placenta->neuron == NeuronType::None &&
+        placenta->deathStage != CellDeathStage::Dying &&
+        placenta->deathStage != CellDeathStage::Withdrawn) {
       dead.insert(placenta->id);
     }
   }
@@ -1174,6 +1251,15 @@ int splitBodyIntoPieces(Organism& organism, std::vector<Organism>& newborns,
       part.buds.erase(std::remove_if(part.buds.begin(), part.buds.end(),
                                      [&](const BudState& b) { return ids.count(b.hubNodeId) == 0; }),
                       part.buds.end());
+      // D236: a withdrawal goes with its placenta (held to its hub by the cord, so in one piece).
+      part.withdrawals.erase(
+          std::remove_if(part.withdrawals.begin(), part.withdrawals.end(),
+                         [&](const PlacentaWithdrawal& w) { return ids.count(w.placentaNodeId) == 0; }),
+          part.withdrawals.end());
+      organism.withdrawals.erase(
+          std::remove_if(organism.withdrawals.begin(), organism.withdrawals.end(),
+                         [&](const PlacentaWithdrawal& w) { return ids.count(w.placentaNodeId) != 0; }),
+          organism.withdrawals.end());
       organism.buds.erase(
           std::remove_if(organism.buds.begin(), organism.buds.end(),
                          [&](const BudState& b) { return ids.count(b.hubNodeId) != 0; }),
@@ -1262,12 +1348,17 @@ ReproductionPassReport tickParthenogenesisPass(std::vector<Organism>& population
     for (std::size_t b = 0; b < organism.buds.size();) {
       const BudState& bud = organism.buds[b];
       // A dead placenta, or a copy that could not seat a new cell (D67: the duplication fails and
-      // the bud dies, D99): the bud is released unborn (its cells and placenta die).
-      if (!liveCell(organism.findNode(bud.placentaNodeId)) || bud.unseatedCell) {
+      // the bud dies, D99): the bud is released. D236: so is a bud whose hub could not pay its
+      // cord's rent this tick (payUpkeep marked the cord): the child is released at once, born if
+      // viable, and the placenta is withdrawn up its cord.
+      const NeuralAxon* budCord = organism.findNeuralAxonById(bud.cordAxonId);
+      const bool cordUnpaid = budCord != nullptr && budCord->cord && axonMarkedForPruning(*budCord);
+      if (!liveCell(organism.findNode(bud.placentaNodeId)) || bud.unseatedCell || cordUnpaid) {
         const BudReleaseResult released = releaseBud(organism, b, newborns, field, world, cellSize,
                                                      heightScale, simTick, nextOrganismId, rng,
                                                      &tissueRng);
-        ++report.budsReleased;
+        report.births += released.born ? 1 : 0;
+        report.budsReleased += released.born ? 0 : 1;
         report.failedCuts += released.cutFailed ? 1 : 0;
         continue;
       }
@@ -1399,7 +1490,11 @@ TissueDisposalPassReport disposeDeadTissuePass(std::vector<Organism>& population
       continue;
     }
     Rng rng = world.random().stream(engine::core::random::derive(organism.id, kSaltTissueDisposal));
+    // D236: withering axons retract (pruneAxons) and withdrawn placentas go back up their cords,
+    // refunding their makers, before the dead cells are deleted.
+    organism.lastRetractRefund = 0;
     report.axonsPruned += stem::pruneAxons(organism, field, entropyRate, rng);
+    report.placentasWithdrawn += stem::withdrawPlacentas(organism, field, entropyRate, rng);
     const stem::DisposalReport disposed = stem::disposeDeadCells(organism, field, entropyRate, rng);
     report.cellsRemoved += disposed.cellsRemoved;
     report.axonsFreed += disposed.axonsFreed;

@@ -374,6 +374,7 @@ const char* opWord(Op op) {
     case Op::Rx: return "RX";
     case Op::Label: return "LABEL";
     case Op::LoopEnd: return "}";
+    case Op::Sep: return "SEP";  // D238 (format /8: a new word, no new key)
   }
   throw std::invalid_argument("genome: unknown program operation");
 }
@@ -853,8 +854,11 @@ struct LegacyRead {
 thread_local LegacyRead* tLegacy = nullptr;
 // D194: reading a file of evolab.genome/5 or /6 (its cells carry "storeCeiling").
 thread_local bool tCeilings = false;
-// D202: reading a file of evolab.genome/7 (its axons carry "layout").
+// D202: reading a file of evolab.genome/7 or /8 (its axons carry "layout").
 thread_local bool tLayouts = false;
+// D238: the version of the file being read ("/7"), when it is older than /8 (SEP refused); empty
+// when SEP is allowed.
+thread_local const char* tNoSep = nullptr;
 
 RegisterTemplate readTemplate(const Json& v, const std::string& path,
                               std::vector<std::vector<float>>* legacyLevels) {
@@ -1354,6 +1358,12 @@ Instruction readInstruction(const Genome& g, const std::string& text, const std:
     }
   }
   if (!found) throw ReadError(path + ": unknown operation \"" + w[k] + "\"");
+  if (in.op == build::Op::Sep && tNoSep != nullptr) {
+    // D238: SEP is a word of format /8; an older file holding one is refused, naming its version.
+    throw ReadError(path + ": SEP needs genome format " +
+                    std::string(kGenomeFormat).substr(std::string(kGenomeFormat).rfind('/')) +
+                    "; this file is " + tNoSep);
+  }
   if (test != build::opIsTest(in.op)) {
     throw ReadError(path + ": " + (test ? "not a test: \"" : "a test needs IF, AND or OR: \"") +
                     w[k] + "\"");
@@ -1481,7 +1491,8 @@ bool genomeFromJson(std::string_view text, Genome& out, std::string* error,
     // D173: formats 6, 5 and 4 hold the recipes and the program (5 and 6 also the store ceilings,
     // D194; 6 the mouth's too and the D195 valve seed); 5 and 4 are upgraded and 3 and 2
     // converted (below).
-    const bool v7 = format == kGenomeFormat;  // D202: the axon layouts
+    const bool v8 = format == kGenomeFormat;  // D238: SEP
+    const bool v7 = v8 || format == kGenomeFormat7;  // D202: the axon layouts
     const bool v6 = v7 || format == kGenomeFormat6;
     const bool v5 = v6 || format == kGenomeFormat5;
     const bool v4 = v5 || format == kGenomeFormat4;  // recipes and a program
@@ -1492,11 +1503,16 @@ bool genomeFromJson(std::string_view text, Genome& out, std::string* error,
     }
     tCeilings = v5;
     tLayouts = v7;
+    const std::string version = format.substr(format.rfind('/') == std::string::npos
+                                                  ? 0
+                                                  : format.rfind('/'));
+    tNoSep = v8 ? nullptr : version.c_str();
     struct Reset {
       ~Reset() {
         tLegacy = nullptr;
         tCeilings = false;
         tLayouts = false;
+        tNoSep = nullptr;
       }
     } reset;
     if (top.has("note")) {
@@ -1720,7 +1736,7 @@ bool convertGenomeFile(const std::string& inPath, const std::string& outPath,
   // SETs before BIRTH restoring them); one already on the seeds comes out with its program as it
   // was. A /6 file is never upgraded on read (a search's tuned gestation values are kept).
   if (format == kGenomeFormat4 || format == kGenomeFormat5 || format == kGenomeFormat6 ||
-      format == kGenomeFormat) {
+      format == kGenomeFormat7 || format == kGenomeFormat) {
     const ProgramConversion conv = upgradeProgramGenome(genome);
     if (!conv.converted) {
       if (error != nullptr) *error = inPath + ": cannot upgrade it: " + conv.why;
@@ -1731,7 +1747,8 @@ bool convertGenomeFile(const std::string& inPath, const std::string& outPath,
     if (slash != std::string::npos) base = base.substr(slash + 1);
     std::string note = oldNote;
     note += note.empty() ? "" : " ";
-    const bool current = format == kGenomeFormat6 || format == kGenomeFormat;  // D202: /6 = /7
+    const bool current = format == kGenomeFormat6 || format == kGenomeFormat7 ||
+                         format == kGenomeFormat;  // D202: /6 = /7; D238: /7 = /8
     note += (current ? std::string("Upgraded from the ") + format + " file "
                      : "Converted to " + std::string(kGenomeFormat) + " from the " +
                            format.substr(format.find_last_of('/')) + " file ") +
@@ -2854,6 +2871,105 @@ bool reorderGenomeFile(const std::string& inPath, const std::string& outPath, st
           "order); the same instructions and arguments, " +
           std::to_string(r.oldBuildLength) + " -> " + std::to_string(r.newBuildLength) +
           " instructions before the first LABEL; everything from it on verbatim.";
+  return saveGenomeFile(outPath, genome, note, error);
+}
+
+SepConversion addSeps(Genome& genome) {
+  using build::Op;
+  SepConversion result;
+  const build::Program& old = genome.program;
+  result.oldLength = old.size();
+  if (old.empty()) {
+    result.why = "no program";
+    return result;
+  }
+  // Where each SEP goes: before each GROW and before the first LABEL, moved back over a run of DOs
+  // in front of it.
+  std::vector<bool> sepBefore(old.size(), false);
+  bool labelSeen = false;
+  for (std::size_t i = 0; i < old.size(); ++i) {
+    const bool firstLabel = old[i].op == Op::Label && !labelSeen;
+    labelSeen = labelSeen || old[i].op == Op::Label;
+    if (old[i].op != Op::Grow && !firstLabel) continue;
+    std::size_t at = i;
+    while (at > 0 && old[at - 1].op == Op::Do) --at;
+    if (at > 0 && old[at - 1].op == Op::Sep) continue;  // one there already
+    sepBefore[at] = true;
+  }
+  build::Program p;
+  p.reserve(old.size() + old.size() / 4 + 1);
+  std::vector<int> newIndexOf(old.size(), -1);
+  for (std::size_t i = 0; i < old.size(); ++i) {
+    if (sepBefore[i]) {
+      p.push_back(build::sep());
+      ++result.added;
+    }
+    newIndexOf[i] = static_cast<int>(p.size());
+    p.push_back(old[i]);
+  }
+  // Every jump lands where it landed (findLabel searches by distance, which the SEPs change).
+  for (std::size_t j = 0; j < old.size(); ++j) {
+    if (old[j].op != Op::Jmp && old[j].op != Op::JmpIf) continue;
+    const int was = build::findLabel(old, static_cast<int>(j), old[j].a);
+    const int now = build::findLabel(p, newIndexOf[j], old[j].a);
+    if (now != (was < 0 ? -1 : newIndexOf[static_cast<std::size_t>(was)])) {
+      result.why = "the jump at instruction " + std::to_string(j + 1) +
+                   " would land elsewhere with the SEPs in";
+      return result;
+    }
+  }
+  result.newLength = p.size();
+  result.segments = programSegmentStarts(p).size();
+  result.newIndexOf = std::move(newIndexOf);
+  genome.program = std::move(p);
+  result.converted = true;
+  return result;
+}
+
+bool addSepsGenomeFile(const std::string& inPath, const std::string& outPath, std::string* error,
+                       SepConversion* report) {
+  std::ifstream file(inPath, std::ios::binary);
+  if (!file) {
+    if (error != nullptr) *error = "cannot open " + inPath;
+    return false;
+  }
+  std::ostringstream text;
+  text << file.rdbuf();
+  std::string oldNote;
+  try {
+    const Json doc = Parser(text.str()).document();
+    In top(doc, "genome");
+    if (top.has("note")) oldNote = top.s("note");
+  } catch (const std::exception& e) {
+    if (error != nullptr) *error = inPath + ": " + e.what();
+    return false;
+  }
+  Genome genome;
+  std::string why;
+  if (!genomeFromJson(text.str(), genome, &why, false)) {
+    if (error != nullptr) *error = inPath + ": " + why;
+    return false;
+  }
+  if (genome.program.empty()) {
+    if (error != nullptr) *error = inPath + ": no program";
+    return false;
+  }
+  const SepConversion r = addSeps(genome);
+  if (report != nullptr) *report = r;
+  if (!r.converted) {
+    if (error != nullptr) *error = inPath + ": cannot add SEPs: " + r.why;
+    return false;
+  }
+  std::string base = inPath;
+  const std::size_t slash = base.find_last_of("/\\");
+  if (slash != std::string::npos) base = base.substr(slash + 1);
+  std::string note = oldNote;
+  note += note.empty() ? "" : " ";
+  note += "D238 (Paul 2026-12-11, segments are the copy bins): SEPs added to " + base +
+          " by evo-lab --add-seps, the general rule (a SEP before each GROW and before the first "
+          "LABEL), " + std::to_string(r.added) + " SEPs, " + std::to_string(r.oldLength) + " -> " +
+          std::to_string(r.newLength) + " instructions, " + std::to_string(r.segments) +
+          " segments; every other instruction verbatim.";
   return saveGenomeFile(outPath, genome, note, error);
 }
 

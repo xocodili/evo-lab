@@ -44,6 +44,13 @@ struct CliArgs {
   // kite's genome as spawned with spawn seed --seed (data/genomes/gen0-kite.json is seed 42) and
   // exit.
   std::string genomePath;
+  // --founders PATH (2026-12-11; visual and headless): a founder set file (harness/FounderSet.hpp);
+  // each spawn position takes one member drawn uniformly at random on a stream forked from the
+  // world seed. An alternative to --genome (both: an error).
+  std::string foundersPath;
+  // --hash-at N (2026-12-11, visual): print the world state hash after tick N (the same hash the
+  // headless smoke prints after --frames N) and exit; a check that the live build is the headless world.
+  std::uint64_t hashAtTick = 0;
   std::string saveGenomesDir;
   std::string saveGen0GenomePath;
   // --convert-genome IN OUT (D183): migrate a legacy /2, /3, /4 or /5 genome file to /6 by the general
@@ -54,6 +61,10 @@ struct CliArgs {
   // reorderGenomeFile, sim/GenomeIO.hpp) and exit.
   std::string reorderBuildIn;
   std::string reorderBuildOut;
+  // --add-seps IN OUT (D238): a program genome given the SEP conversion rule (addSepsGenomeFile,
+  // sim/GenomeIO.hpp) and exit.
+  std::string addSepsIn;
+  std::string addSepsOut;
   // --mouth-ceiling N (D195): with --convert-genome, seed the mouth's adult SET ceiling at N bytes
   // (a measured value, setAdultMouthCeiling); 0: the conversion's own seed.
   std::uint32_t mouthCeiling = 0;

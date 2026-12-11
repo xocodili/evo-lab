@@ -16,6 +16,7 @@
 // re-dock has a socket; with the diagonal's two axons lost, A's and M's junctions toward each
 // other are free.
 
+#include "support/StagedDeath.hpp"
 #include "engine/core/kinematics/Math.hpp"
 #include "engine/core/random/Random.hpp"
 #include "sim/Capacities.hpp"
@@ -106,7 +107,8 @@ Fixture makeFixture(bool loseDiagonal, evolab::Handedness hand = evolab::Handedn
                         o.neuralAxons.end());
     o.kinematicsSkeletonScratchValid_ = false;
   }
-  evolab::stem::killCell(o, *o.findNode(P), field, evolab::kEntropyRate, rng);
+  // D236: the fixture's death ends at once (its staged death as if its first push moved nothing).
+  evolab::testsupport::killAndEndDeath(o, {P}, field, evolab::kEntropyRate, rng);
   evolab::stem::disposeDeadCells(o, field, evolab::kEntropyRate, rng);
   REQUIRE(o.findNode(P) == nullptr);
   o.ensureUniqueAxonIds();

@@ -8,6 +8,7 @@
 //    are passive. A body whose root cell dies is re-rooted by ensureKinematicRootNodeId's rule
 //    without a jump.
 
+#include "support/StagedDeath.hpp"
 #include "support/BudProgram.hpp"
 #include "engine/core/kinematics/Math.hpp"
 
@@ -480,7 +481,9 @@ DeadCellRun runWithDeadCell(std::uint32_t deadId, int ticks, std::uint32_t& root
   evolab::SkeletonNode* victim = camper->findNode(deadId);
   REQUIRE(victim != nullptr);
   evolab::Rng rng(5);
-  evolab::stem::killCell(*camper, *victim, tank.energon, evolab::kEntropyRate, rng);
+  // D236 (2026-12-11): the cell's staged death ends at once (as if its first push moved nothing),
+  // so it is deleted at the end of this tick, as every dead cell was before D236.
+  evolab::testsupport::killAndEndDeath(*camper, {deadId}, tank.energon, evolab::kEntropyRate, rng);
   REQUIRE(!camper->findNode(deadId)->alive);
   REQUIRE(camper->alive);
   if (hubAlwaysFeeds) {
@@ -541,7 +544,8 @@ TEST_CASE("continuity 3: a camper whose perceptor dies loses the cell and keeps 
   // Changed with D55 (2026-11-26): the dead perceptor used to stay, held at its bones; now it is
   // deleted the tick it dies. The gen-0 body (the kite since 2026-11-27; the torpedo before) is
   // wired every cell to every other, so M is still joined to C and A: one body of three cells, not
-  // a split. The six axons on P (M<->P, P<->C, P<->A) dangle as free sticks.
+  // a split. The three axons into P (M->P, C->P, A->P) dangle as free sticks; P's own three went
+  // into the water with it (D236; until D236 all six dangled).
   //
   // "Keeps its shape" on every tick it lives: every bone at its length, every pair of cells a
   // diameter apart, every live cell posed, and nothing jumps. A jump is a cell moving more than
@@ -556,7 +560,7 @@ TEST_CASE("continuity 3: a camper whose perceptor dies loses the cell and keeps 
     // deleted rebuilds the skeleton after the step, so its cache is not valid then).
     CHECK(run.skeletonChecks >= run.ticks - 1);
     CHECK(run.missingJoints == 0);             // M, C and A posed every tick
-    CHECK(run.freeSticks == 6);
+    CHECK(run.freeSticks == 3);
     CHECK(run.worstBone < 0.01f);              // M-C and C-A at bone length
     CHECK(run.worstPair >= kCell - kContactTol);  // every pair of cells a diameter apart
     CHECK(run.deletionTick < 0.25f * kCell);      // deleting the cell moves nothing far
@@ -661,8 +665,9 @@ TEST_CASE("continuity 4: when the root cell dies the body is re-rooted by the ru
   // The same with the dead mouth deleted first (D55): the root is re-chosen by the rule and the
   // joint state is measured from where the cells are, so the step is again an ordinary one.
   evolab::Organism deleted = alive;
-  evolab::stem::killCell(deleted, *deleted.findNode(evolab::kCampMouthId), tank.energon,
-                         evolab::kEntropyRate, rng);
+  // D236: its staged death ends at once (as if its first push moved nothing), so it is deleted.
+  evolab::testsupport::killAndEndDeath(deleted, {evolab::kCampMouthId}, tank.energon,
+                                       evolab::kEntropyRate, rng);
   const evolab::stem::DisposalReport disposed =
       evolab::stem::disposeDeadCells(deleted, tank.energon, evolab::kEntropyRate, rng);
   evolab::ensureKinematicRootNodeId(deleted);
@@ -690,8 +695,11 @@ TEST_CASE("continuity 5: a dead cell's bones do not contract",
   const std::uint32_t id = tank.seedAt(tank.siteX, tank.siteZ, 42);
   evolab::Organism& camper = *tank.population.findById(id);
   evolab::Rng rng(5);
-  evolab::stem::killCell(camper, *camper.findNode(evolab::kCampPerceptorId), tank.energon,
-                         evolab::kEntropyRate, rng);
+  // D236 (2026-12-11): a killed cell first dies in stages, pushing its store out along its own
+  // fibres by its frozen drives (so they carry and contract like any fibre with flow); here its
+  // staged death is over (Dead: its last push moved nothing) and it waits for the deletion pass.
+  evolab::testsupport::killAndEndDeath(camper, {evolab::kCampPerceptorId}, tank.energon,
+                                       evolab::kEntropyRate, rng);
   // Every live cell drives every socket at full: whatever can flow, flows.
   for (evolab::SkeletonNode& node : camper.nodes) {
     for (evolab::RegisterTemplate& t : node.energyRegister.templates) {

@@ -655,7 +655,14 @@ Gestation gestate(const evolab::Organism& parent, const Genome& genome, std::uin
   out.mother.buds.front().genome = genome;
   const std::uint32_t placentaId = out.mother.buds.front().placentaNodeId;
   while (!evolab::budPlanComplete(out.mother.buds.front())) {
-    out.mother.findNode(placentaId)->store.assign(2000000, evolab::kNeuronConfidenceNeutral);
+    // Booked as a birth credit (D236: the placenta now stays on the parent after the release,
+    // withdrawn up its cord, so its own ledger is read; unbooked, it did not balance).
+    {
+      evolab::SkeletonNode& placenta = *out.mother.findNode(placentaId);
+      const std::size_t held = placenta.store.size();
+      placenta.store.assign(2000000, evolab::kNeuronConfidenceNeutral);
+      placenta.ledgerBirthIn += placenta.store.size() - held;
+    }
     bool blocked = false;
     if (!evolab::testsupport::growNextBudCell(out.mother, 0, evolab::kEntropyRate, rng, &blocked)) {
       out.blocked = blocked;

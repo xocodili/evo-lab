@@ -292,11 +292,17 @@ void payUpkeep(Organism& organism, EnergonField& field, float entropyRate, Rng& 
 // Three-factor plasticity on every axon's believe weight; costs the receiving cell energy.
 void learn(Organism& organism, float entropyRate, Rng& rng);
 
-// Kill one cell (every death path goes through here or killCells). Its last act (D35): pass its
-// store to live neighbours over its connected axons (either direction; per axon at most the
-// axon's bandwidth and the receiver's room; shared proportionally; hop loss is entropy; booked as
-// axon out / axon in). Only what cannot be passed is released to the field at the exchange rate
-// (value is energy). Then its axons are detached by the ordinary death rules.
+// Kill one cell (every death path goes through here or killCells). D236 (Paul 2026-12-11;
+// supersedes D35's one-tick recycling): the cell begins dying (CellDeathStage::Dying). It is dead
+// for every check from now (alive false: viability, camper and organism-alive counts; it stops
+// eating, sensing, paying upkeep and learning) and its light goes out (D66). It keeps its store and
+// its place in the body. Every capped axon into it opens at it (D220: it bleeds; it withers only if
+// its maker stops paying, pruneAxons), except a gestating bud's cord (its placenta is withdrawn,
+// releaseBud). From the next push it pushes its store along its own capped axons into live cells,
+// its open axons and its sockets by the drives of the template that won its last push (frozen),
+// with bandwidth, receiver room and hop loss as usual (stem::push); the first push that moves 0
+// bytes makes it Dead, and the deletion pass sends the rest of its store and its structure into the
+// water and removes it, its own axons with it (disposeDeadCells). Then the organism-death rule.
 void killCell(Organism& organism, SkeletonNode& node, EnergonField& field, float entropyRate,
               Rng& rng);
 // Kill several cells in one simultaneous death: each passes only to live cells outside the set.
@@ -328,6 +334,10 @@ void bookCellStructure(SkeletonNode& cell, std::uint32_t units);
 std::uint64_t releaseStructureAt(Organism& organism, float x, float y, float z,
                                  std::uint64_t units, EnergonField& field, float entropyRate,
                                  Rng& rng);
+// Release what a cell's store holds into the field at the cell (value is energy, as every release:
+// unitsToFieldValue), booked ledgerReleased. Returns the units released.
+std::uint64_t releaseStoreToField(Organism& organism, SkeletonNode& node, EnergonField& field,
+                                  Rng& rng);
 // Release a cell's structural mass (plus `extraUnits` already taken off removed axons, released
 // with it in one batch) at the cell; booked ledgerStructureOut. Returns units released.
 std::uint64_t releaseNodeStructure(Organism& organism, SkeletonNode& node, EnergonField& field,
@@ -344,15 +354,38 @@ std::int64_t organismEnergy(const Organism& organism);
 // with another body (a birth, a split, a graft move energy between bodies; summed over the
 // population those cancel).
 std::int64_t organismLedgerDrift(const Organism& organism);
-// Prune every axon marked for pruning (unpaid upkeep), releasing its structural mass.
+// D236 (Paul 2026-12-11; withering is driven by income and can be reversed): every axon marked
+// this tick (its rent unpaid past grace, payUpkeep) withers for the tick: its far end detaches (a
+// free stick on its source, open at an id no cell has; D220's everJoined set), it refunds to its
+// maker (its source) up to kAxonRetractSpeedup x its bandwidth (axonFeedBandwidth) from its
+// structural mass (it holds nothing in transit between phases), at most the maker's room, landing
+// by the ordinary landing (hop loss of its length as entropy, landInStore; booked axon in on the
+// maker), and shortens to what its remaining structure pays for (axonLengthAtPrice); at 0 it is
+// deleted. It is then growing toward its reach (D206, D207: its reach kept as its gene), so it
+// stops shrinking and may grow and re-dock (D205) once its maker pays again. A never-joined
+// growing cone, and an axon whose maker is dead or dying, is pruned as before: its structure into
+// the water, the axon deleted. A cord being withdrawn is left to withdrawPlacentas. Draws on
+// `rng.fork` keyed by the axon id. Returns the axons deleted.
 int pruneAxons(Organism& organism, EnergonField& field, float entropyRate, Rng& rng);
 
+// D236: the placentas being withdrawn (Organism::withdrawals), one tick each: up to
+// kAxonRetractSpeedup x the cord's bandwidth units (at most the hub's room) ride up the cord to the
+// hub, by the ordinary landing (the cord's hop loss is entropy; booked axon in on the hub and axon
+// out or structure out on the placenta): the placenta's store first (its bytes), then its
+// structure; when nothing is left of it the placenta is removed and the cord, a free stick on the
+// hub, refunds its own structure the same way, shortening with it, and is deleted at 0. With its
+// hub dead or dying nothing is refunded: everything goes into the water. Returns the withdrawals
+// finished.
+int withdrawPlacentas(Organism& organism, EnergonField& field, float entropyRate, Rng& rng);
+
 // Dead-cell deletion (D55, 2026-11-26). Every dead cell is removed from the body: what its store
-// still holds goes to the field (it holds none: it recycled at death, D35), its structural mass
-// goes into the water less the world entropy rate, and the node is freed. Each of its axons
-// with a live end left becomes dangling, open at the removed end, its bone a free stick on its
-// live cell; one with no live end left is deleted and its structural mass released with the
-// shell. The body is not split here (see disposeDeadTissuePass).
+// still holds goes to the field, its structural mass goes into the water less the world entropy
+// rate, and the node is freed. D236: a dying cell (still pushing) and a withdrawn placenta are not
+// dead cells here. A cell that died its staged death (CellDeathStage::Dead) takes every axon of
+// its own (its source end) into the water with it. Each other axon on a removed cell with a live
+// end left becomes dangling, open at the removed end, its bone a free stick on its live cell; one
+// with no live end left is deleted and its structural mass released with the shell. The body is
+// not split here (see disposeDeadTissuePass).
 struct DisposalReport {
   int cellsRemoved = 0;
   int axonsFreed = 0;    // became (or stayed) dangling with a free stick
@@ -362,20 +395,22 @@ struct DisposalReport {
 DisposalReport disposeDeadCells(Organism& organism, EnergonField& field, float entropyRate,
                                 Rng& rng);
 
-// --- Shearing (D124, 2026-11-29, Paul; on the bundle, D204, 2026-12-06) ----------------------
-// Bones under tension break. Every axon is a bone (D56), and the axons between one pair of cells
-// are one bundle (D52: the fibre bundle is averaged; the body's bone graph holds the pair at its
-// bundle's mean rest length, AxonBones.hpp). After the body's motion of the tick (its bone solve,
-// the shore's re-solve and the cross-body shove, which is rigid and moves no bone's length), each
-// bundle under tension draws once: it breaks with chance kEntropyRate x its strain, and a break
-// takes ONE fibre of the bundle, chosen uniformly (D204, Paul 2026-12-06: shear, as in shearing a
-// sheep; one draw per bundle, so a thick bundle is not more fragile than a thin one). A broken
+// --- Shearing (D124, 2026-11-29, Paul; on the bundle, D204, 2026-12-06; yield, D234, 2026-12-10)
+// Bones stretched past their yield break. Every axon is a bone (D56), and the axons between one
+// pair of cells are one bundle (D52: the fibre bundle is averaged; the body's bone graph holds the
+// pair at its bundle's mean rest length, AxonBones.hpp). After the body's motion of the tick (its
+// bone solve, the shore's re-solve and the cross-body shove, which is rigid and moves no bone's
+// length), each bundle stretched past kBoneYieldStrain (0.09, CellConstants.hpp) draws once: it
+// breaks with chance kEntropyRate x (strain - kBoneYieldStrain) / n, n its seated fibres (D234,
+// Paul 2026-12-10: bones flex before they shear, and the fibres of a bundle share the load), and a
+// break takes ONE fibre of the bundle, chosen uniformly (D204, Paul 2026-12-06: shear, as in
+// shearing a sheep; one draw per bundle). A bundle at or under its yield never breaks. A broken
 // fibre is a broken axon: nothing reconnects, it is detached from both cells and removed, and
 // everything it holds goes into the water as energon (below). A bundle of several fibres loses one
 // at a time; the rest still hold the pair. A body left in pieces is split at the end of the tick
-// by the existing rule (disposeDeadTissuePass, D55's split). No new constant, threshold or special
-// case: the cord, a twin, a graft's bond and a muscle are bones like any other, and a lone axon is
-// a bundle of one (D124's rule exactly).
+// by the existing rule (disposeDeadTissuePass, D55's split). No special case: the cord, a twin, a
+// graft's bond and a muscle are bones like any other, and a lone axon is a bundle of one.
+// (Until D234 the chance was kEntropyRate x strain for any stretch, whatever the fibre count.)
 //
 // The strain is the bundle's: max(0, length - rest) / rest, `length` the distance between its two
 // cells in the body's plane (XZ, the solver's geometry; D47), `rest` the mean rest length of the
@@ -405,7 +440,7 @@ struct ShearReport {
 };
 // The shear pass for one body: every bundle draws on its own stream, `base.fork(derive(lo, hi))`
 // keyed by its pair of cell ids (lo < hi; D11, D105: order-independent; no other draw moves): one
-// chance draw if its strain is above 0; if it breaks, one draw choosing the fibre among its seated
+// chance draw if its strain is above kBoneYieldStrain (D234); if it breaks, one draw choosing the fibre among its seated
 // axons in id order (none for a bundle of one), then that fibre's release draws. Every strain is
 // read from the same pose before anything is removed. Broken axons are released
 // (releaseBrokenAxon, in axon-id order) and erased; the body's kinematic state is then taken from
@@ -433,6 +468,14 @@ std::uint64_t unitsToFieldValue(std::uint64_t units, Rng& rng);
 // the value exactly. No floor per byte; gen-0's (1, 1, 1) lays about 14 bytes per unit.
 std::vector<std::uint8_t> layTape(SkeletonNode& node, const RegisterTemplate* t,
                                   std::uint64_t units, Rng& rng);
+// An emission's recoil (D239, Paul 2026-12-11: vents, open axons' bleeds, sacs' leaks): the
+// force, in the units of a stroke's impulse
+// (Organism::queuedImpulses), that extrudes a tape of `tapeBytes` bytes into the water as its
+// pellets (up to kEnergonMaxBytesPerBlob bytes each): per pellet, its extrusion distance (one byte
+// pitch, kWorldCellSize x kEnergonSegmentUnitFactor) x its drag (kCellWaterDrag x
+// kEnergonSegmentUnitFactor x bytes / kEnergonMaxBytesPerBlob), overdamped (D159). A full pellet
+// ~0.00032. Derived from existing constants only.
+float ventTapeRecoil(std::size_t tapeBytes);
 // Units held in the body's emissions (left a store, not yet in the water).
 std::uint64_t organismEmissionUnits(const Organism& organism);
 // The emission phase, once per tick for every organism right after its push
@@ -447,6 +490,12 @@ std::uint64_t organismEmissionUnits(const Organism& organism);
 // (Organism::queuedImpulses); the water takes the equal and opposite impulse in a parcel of one
 // cell: the free strings within one cell radius behind the socket move nodes x the body's move
 // along the socket's direction. Its units were entropy at the push; nothing is released for it.
+// Recoil (D239): while the point an emission's pellets leave from is wet (and the harness's
+// locomotion is on), the emitting cell takes the force that extruded them, ventTapeRecoil of
+// their bytes, opposite their outward direction, queued with the strokes: a vent's cell away
+// from its socket, an open axon's sender away from its tip along the axon, a sac's cell away
+// from its socket (Organism::lastVentRecoil, lastBleedRecoil, lastSacLeakRecoil). No cost, no
+// wake.
 void releaseEmissions(Organism& organism, const BarrenWorld& world, EnergonField& field,
                       Rng& rng);
 

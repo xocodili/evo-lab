@@ -14,6 +14,7 @@
 // Fractions are paid in whole bytes by stochastic rounding on the caller's keyed stream (as the
 // register's 0.03-per-slot upkeep), so the means are exact; the ledger balances every tick.
 
+#include "support/StagedDeath.hpp"
 #include "support/BudProgram.hpp"
 #include "harness/FeedbagHarness.hpp"
 #include "sim/BarrenWorld.hpp"
@@ -427,9 +428,16 @@ TEST_CASE("rent 2: a build step pays 8 for its cell and 8 x length / 1.26 for ea
     evolab::EnergonField field(42);
     evolab::Rng deathRng(9);
     const std::uint64_t structureBefore = evolab::stem::organismStructuralMass(mother);
-    evolab::stem::killCells(mother, std::vector<std::uint32_t>(dying.begin(), dying.end()), field,
-                            evolab::kEntropyRate, deathRng);
+    // D236: their staged death ends at once (as if their first push moved nothing): what their
+    // stores still hold goes to the field with their shells at deletion.
+    evolab::testsupport::killAndEndDeath(
+        mother, std::vector<std::uint32_t>(dying.begin(), dying.end()), field,
+        evolab::kEntropyRate, deathRng);
     CHECK(evolab::stem::organismStructuralMass(mother) == structureBefore);  // held until deletion
+    std::uint64_t stores = 0;
+    for (const evolab::SkeletonNode& n : mother.nodes) {
+      stores += dying.count(n.id) != 0 ? n.store.size() : 0u;
+    }
     const std::uint64_t heatBefore = mother.ledgerEntropy;
     const std::uint64_t fieldBefore = mother.ledgerReleasedToField;
     const evolab::stem::DisposalReport report =
@@ -437,7 +445,8 @@ TEST_CASE("rent 2: a build step pays 8 for its cell and 8 x length / 1.26 for ea
     CHECK(report.cellsRemoved == 3);
     CHECK(report.structureReleased == booked);
     CHECK(evolab::stem::organismStructuralMass(mother) == structureBefore - booked);
-    CHECK(mother.ledgerEntropy - heatBefore + mother.ledgerReleasedToField - fieldBefore == booked);
+    CHECK(mother.ledgerEntropy - heatBefore + mother.ledgerReleasedToField - fieldBefore ==
+          booked + stores);
     CHECK(evolab::stem::ledgerImbalancedNodes(mother) == 0);
     CHECK(evolab::stem::organismLedgerDrift(mother) == driftBefore);
     std::cout << "[rent 2] bud tissue booked " << booked << ", released " << report.structureReleased

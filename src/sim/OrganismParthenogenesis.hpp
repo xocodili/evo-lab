@@ -43,14 +43,16 @@
 //   4. Abscission: when the program executes BIRTH (D177, 2026-12-04; until then when the plan
 //      was complete, D85) and the bud is viable, the cut is passive and fails with
 //      kAbscissionFailRate. A clean cut: the child's cells leave as a new organism and the
-//      placenta, cut free, dies (its store bursts into the field); node, cord bone and cord axon
-//      are removed. A failed cut makes a colony (2026-11-26): nothing is released, the placenta
+//      placenta is withdrawn up its cord into the hub (D236, 2026-12-11; until then it died cut
+//      free and its store burst into the field). A failed cut makes a colony (2026-11-26): nothing is released, the placenta
 //      stays alive on its cord and the child stays bonded through it; only the bud's
 //      bookkeeping ends. A colony placenta that dies later is reabsorbed (D45) and a piece of
 //      the body left without the root leaves as its own organism.
-//   5. If the placenta dies first (debt), or the bud is not viable, the bud dies attached: every
-//      dying cell first passes its store to live neighbours (D35), the rest goes to the field,
-//      and the dead placenta is reabsorbed (D45: no dead placenta, open end or held socket).
+//   5. If the placenta dies first (debt), or the hub cannot pay the cord (D236), the child is
+//      released at once: born if viable; if not, a separate body whose cells die there. The
+//      placenta is withdrawn up its cord (D236, 2026-12-11; until then the bud died attached,
+//      each dying cell passing its store to live neighbours, D35, and the placenta was
+//      reabsorbed into the water, D45).
 
 #include "sim/Genome.hpp"
 #include "sim/Organism.hpp"
@@ -196,10 +198,20 @@ int settleBudSacs(Organism& organism, EnergonField& field, std::uint64_t simTick
 // (build::stepBud, BuildProgram.hpp; D173, D177). The old builder (tryBuildStep,
 // nextBuildStepNeed) was removed on 2026-12-04; build::budNextNeed is what the next instruction
 // needs.
-// End a bud: abscission (plan complete and viable) or release (anything else). Removes the bud.
-// The program's BIRTH calls it (build::stepBud); so does the pass for a bud whose placenta died.
-// Tissue that does not go on to the child (the placenta, the cord, the feed axons, a dead bud's
-// cells) releases its structural mass into the water (D55), drawing on `tissueRng` if given.
+// End a bud. Removes the bud. The program's BIRTH calls it (build::stepBud); so does the pass for
+// a bud whose placenta died (starved, or its head halted and it ran dry), whose copy could not seat
+// a cell, or (D236) whose hub could not pay its cord's rent this tick. Viable: the plan executed and
+// the four types live among the bud's cells (D236: the placenta's state does not enter). A viable
+// bud draws the cut; a failed cut makes a colony, exactly as before D236. Otherwise (D236, Paul
+// 2026-12-11) the child, every bud cell (a dying one too), is released at once as its own body
+// with the axons among its cells: born if viable; if not, its cells die there (staged death,
+// stem::killCells) and, with no live differentiated cell, the organism-death rule sends what it
+// holds into the water. A bud cell's joins into the placenta open there (free sticks on the
+// child); the placenta's own joins to the bud fold their structure into it. The placenta is
+// withdrawn up its cord (CellDeathStage::Withdrawn, the cord `withdrawing`, Organism::withdrawals;
+// stem::withdrawPlacentas refunds its store, its structure and the cord's to the hub). An axon
+// from a bud cell to another parent cell is cut, its structure into the water (D55), drawing on
+// `tissueRng` if given; with no cord left the placenta goes into the water.
 BudReleaseResult releaseBud(Organism& parent, std::size_t budIndex, std::vector<Organism>& newborns,
                             EnergonField& field, const BarrenWorld& world, float cellSize,
                             float heightScale, std::uint64_t simTick,
@@ -221,8 +233,8 @@ SkeletonNode placentaCellOf(const FruitingGenes& factory);
 bool releaseBudAsIfBorn(Organism& standIn, std::size_t budIndex, std::uint32_t childId,
                         std::uint64_t simTick, Organism& child);
 
-// Reabsorb every dead colony placenta (D45: node, bones and axons removed; its store already went
-// to its live neighbours at death, D35). A piece of the body left without the root leaves as its
+// Reabsorb every dead colony placenta (D45: node, bones and axons removed). D236: once its staged
+// death is over (it pushed what it could while dying); what it still holds goes into the water. A piece of the body left without the root leaves as its
 // own organism (appended to `newborns`). Returns the number of pieces that left.
 int reabsorbDeadColonyPlacentas(Organism& organism, std::vector<Organism>& newborns,
                                 const BarrenWorld& world, float cellSize, float heightScale,
@@ -255,7 +267,8 @@ struct TissueDisposalPassReport {
   int cellsRemoved = 0;
   int axonsFreed = 0;
   int axonsRemoved = 0;
-  int axonsPruned = 0;
+  int axonsPruned = 0;       // D236: axons deleted by pruneAxons (withered away, or pruned)
+  int placentasWithdrawn = 0;  // D236: withdrawals finished (stem::withdrawPlacentas)
   int piecesSplit = 0;
   std::uint64_t structureReleased = 0;
   EndedOrganismBooks endedBooks;  // the books of organisms its splits ended (D129)

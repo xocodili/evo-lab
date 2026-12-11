@@ -1,0 +1,11 @@
+{
+  "name": "puberty2-top5",
+  "note": "Puberty search puberty2 (2026-12-11): stage 3 patch-fed from the 13 breedfeed1 founders with the puberty switch, 8 generations on the recoil + teleport-fix build. ind607, ind441, ind455 (most rooms with a 3-day child over the run) and ind704, ind663 (generation-8 front).",
+  "members": [
+    "../library/stage3-puberty2-ind607.json",
+    "../library/stage3-puberty2-ind441.json",
+    "../library/stage3-puberty2-ind455.json",
+    "../library/stage3-puberty2-ind704.json",
+    "../library/stage3-puberty2-ind663.json"
+  ]
+}

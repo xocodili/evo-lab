@@ -84,6 +84,14 @@ struct NeuralAxon {
   // (transitionAxonsOnNeuronDeath, stem::disposeDeadCells); kept when the axon moves with its cell
   // (a birth, a split). Not a gene: a body built from a genome starts with it false.
   bool everJoined = false;
+  // D236 (Paul 2026-12-11): a cord being withdrawn (a clean birth, its placenta's death, or its
+  // rent unpaid past grace while its bud gestated). It carries nothing, sends no signal and pays
+  // no rent; the placenta's mass, then its own structure, ride back on it to the hub
+  // (stem::withdrawPlacentas). Not a gene.
+  bool withdrawing = false;
+  // Telemetry (D236): the units this axon refunded to its maker in the last withering tick (before
+  // the hop loss), 0 when it did not wither.
+  std::uint32_t lastRetractedBytes = 0;
   // Growth share (D207, a gene: AxonGenes::growthShare): the level (0..63, share = level / 63) of
   // its sender's push that builds it while it grows.
   std::uint8_t growthShare = kGrowthShareSeed;

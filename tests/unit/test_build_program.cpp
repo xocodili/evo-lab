@@ -1268,7 +1268,7 @@ struct Gestating {
 
 TEST_CASE("build 9: on the placenta path BIRTH releases the child; the placenta and cord go",
           "[build-program][part][gate1]") {
-  SECTION("all full: BIRTH, a separate child of 4 cells and 12 axons, the placenta reabsorbed") {
+  SECTION("all full: BIRTH, a separate child of 4 cells and 12 axons, the placenta withdrawn (D236)") {
     bool born = false;
     for (std::uint64_t attempt = 0; attempt < 20 && !born; ++attempt) {
       Gestating g(100 + attempt);  // the cut fails at the entropy rate (a colony): try again
@@ -1301,8 +1301,24 @@ TEST_CASE("build 9: on the placenta path BIRTH releases the child; the placenta 
                            NeuronType::Computer}) {
         CHECK(cellOfKind(child, k) != nullptr);
       }
-      // The parent: its own kite again; no bud, no placenta, no cord, no feed, no child cell.
+      // D236 (2026-12-11): the placenta is withdrawn up its cord into the hub (until D236 it was
+      // reabsorbed at the cut, its store into the water). Once that is over, the parent is its own
+      // kite again: no bud, no placenta, no cord, no feed, no child cell.
       CHECK(g.parent.buds.empty());
+      REQUIRE(g.parent.withdrawals.size() == 1);
+      REQUIRE(g.parent.findNode(g.placentaId) != nullptr);
+      CHECK(g.parent.findNode(g.placentaId)->deathStage == evolab::CellDeathStage::Withdrawn);
+      {
+        evolab::Rng withdrawRng(5);
+        const std::uint32_t hubId = g.parent.withdrawals.front().hubNodeId;
+        for (int t = 0; t < 200000 && !g.parent.withdrawals.empty(); ++t) {
+          evolab::stem::withdrawPlacentas(g.parent, g.field, evolab::kEntropyRate, withdrawRng);
+          // The hub uses what it gets back (its store spent), so its room never stops it.
+          evolab::SkeletonNode* hub = g.parent.findNode(hubId);
+          evolab::stem::spendFromCell(g.parent, *hub, static_cast<std::uint32_t>(hub->store.size()));
+        }
+        CHECK(g.parent.withdrawals.empty());
+      }
       CHECK(g.parent.nodes.size() == parentCells);
       CHECK(g.parent.findNode(g.placentaId) == nullptr);
       for (std::uint32_t id : g.childCells) {
@@ -2775,5 +2791,97 @@ TEST_CASE("build 22: D212: a head building a bud stays on its own bud: a move on
     m.run(5);
     CHECK(m.head().cursor == hubId);
     CHECK(m.fizzled() == 0);
+  }
+}
+
+TEST_CASE("build 23: D238: SEP pays the instruction price and does nothing else; no jump targets it",
+          "[build-program][part][gate1]") {
+  // A test-authored program on the built bud's mouth, paid by the placenta (as build 10's tests and
+  // loops): KIND sets the flag, then SEPs; each SEP must leave the head (cursor, pointer, flag) and
+  // the body as they were, move the head on by one, and pay only the instruction price, as LABEL.
+  Gestating g(100, true, kFunding);
+  std::uint32_t mouthId = 0;
+  for (std::uint32_t id : g.childCells) {
+    if (g.parent.findNode(id)->neuron == NeuronType::Mouth) mouthId = id;
+  }
+  REQUIRE(mouthId != 0);
+  const double price = b::BuildMachine::instructionPrice(evolab::kEntropyRate);
+  b::Program program = {b::kind(TestMode::If, NeuronType::Mouth), b::sep(), b::ptr(1), b::sep(),
+                        b::kind(TestMode::If, NeuronType::Actuator), b::sep(), b::label(5)};
+  constexpr int kRun = 300;
+  for (int i = 0; i < kRun; ++i) program.push_back(b::sep());
+  b::BuildMachine m(g.parent, g.library, program, mouthId, g.library.cellRecipe("mouth"), 0);
+  m.payFrom(g.placentaId, evolab::kEntropyRate, evolab::Rng(5));
+  int bad = 0;
+  int seps = 0;
+  std::uint64_t sepEntropy = 0;
+  std::uint64_t labelCeiling = 0;
+  const std::size_t cells = g.parent.nodes.size();
+  const std::size_t axons = g.parent.neuralAxons.size();
+  bool flagSeenTrue = false;
+  bool flagSeenFalse = false;
+  while (m.head().pc < static_cast<int>(program.size())) {
+    const auto before = m.head();
+    const int fizzledBefore = m.fizzled();
+    const Books booksBefore = books(g.parent, g.placentaId);
+    REQUIRE(m.step() == b::StepOutcome::Executed);
+    const b::InstructionBill& bill = m.lastBill();
+    bad += checkBalance(booksBefore, books(g.parent, g.placentaId), bill, 300 + m.lastPc());
+    if (bill.op == b::Op::Label) labelCeiling = bill.ceiling;
+    if (bill.op != b::Op::Sep) continue;
+    ++seps;
+    sepEntropy += bill.entropy;
+    CHECK(bill.structure == 0u);
+    CHECK(bill.moved == 0u);
+    CHECK(bill.bitsChanged == 0);
+    CHECK(bill.ceiling == static_cast<std::uint64_t>(std::ceil(price)));
+    CHECK(bill.paid == bill.entropy);
+    CHECK(bill.paid <= 1u);
+    CHECK(m.head().pc == before.pc + 1);  // falls through: on to the next instruction
+    CHECK(m.head().cursor == before.cursor);
+    CHECK(m.head().pointer == before.pointer);
+    CHECK(m.head().flag == before.flag);
+    CHECK(m.head().loopMarks == before.loopMarks);
+    CHECK(m.fizzled() == fizzledBefore);  // never a fizzle
+    CHECK(g.parent.nodes.size() == cells);
+    CHECK(g.parent.neuralAxons.size() == axons);
+    (before.flag ? flagSeenTrue : flagSeenFalse) = true;
+  }
+  CHECK(bad == 0);
+  CHECK(seps == kRun + 3);
+  CHECK(flagSeenTrue);
+  CHECK(flagSeenFalse);
+  CHECK(labelCeiling == static_cast<std::uint64_t>(std::ceil(price)));  // a SEP's ceiling is LABEL's
+  CHECK(m.head().pointer == 1);  // only the PTR moved it
+  // The instruction price by stochastic rounding: 0.03 a SEP, about 9 units over 303 (binomial).
+  const double expect = price * seps;
+  std::cout << "[build 23] " << seps << " SEPs paid " << sepEntropy << " units of entropy (expected "
+            << expect << ")\n";
+  CHECK(std::fabs(static_cast<double>(sepEntropy) - expect) <
+        5.0 * std::sqrt(seps * price * (1.0 - price)));
+
+  // No jump targets a SEP (its template field is 0, the complement of 1111, but it is no LABEL):
+  // JMP 1111 with only a SEP after it fizzles; the head goes on through the SEP.
+  CHECK(b::findLabel({b::jmp(0xF), b::sep()}, 0, 0xF) == -1);
+  CHECK(b::findLabel({b::jmp(0xF), b::sep(), b::label(0)}, 0, 0xF) == 2);
+  {
+    b::BuildMachine free(g.parent, g.library, {b::jmp(0xF), b::sep(), b::ptr(1)}, mouthId,
+                         g.library.cellRecipe("mouth"), 0);
+    CHECK(free.costMode() == b::CostMode::Free);
+    free.run(10);
+    CHECK(free.executed() == 3);
+    CHECK(free.fizzled() == 1);  // the JMP
+    CHECK(free.head().pointer == 1);
+  }
+  // Read and written as the word SEP, no arguments.
+  {
+    evolab::Genome genome = *g.library.genome;
+    genome.program = {b::sep(), b::birth()};
+    evolab::Genome back;
+    std::string error;
+    const std::string text = evolab::genomeToJson(genome);
+    CHECK(text.find("\"SEP\"") != std::string::npos);
+    REQUIRE(evolab::genomeFromJson(text, back, &error));
+    CHECK(b::sameProgram(back.program, genome.program));
   }
 }

@@ -3,8 +3,10 @@
 // errors. D183 (Paul 2026-12-04: "Please remove the hard coding."): every /3 file is converted by
 // ONE general rule (generalBuildProgram, GenomeIO.hpp) that knows no body; the kite programs that
 // were written in C++ are deleted. D184 (Paul 2026-12-04, agent "bins"): the program is copied in
-// 64-instruction blocks, one trial each; only a breached block takes per-instruction errors
-// (genome program 9, 10).
+// bins, one trial each; only a breached bin takes per-instruction errors (genome program 9, 10).
+// D238 (Paul 2026-12-11, agent "sep"): the bins are the program's segments (the runs between
+// SEPs), no longer 64-instruction blocks (genome program 5, 6, 9, 10 updated; 13-17 new: the SEP
+// copy rule and the SEP conversion rule).
 //
 // "Today's builder" here is the path a /3 file takes into a world (spawnOrganismFromGenome and the
 // spawn pose). The program build runs the converted genome's program from its fourth instruction
@@ -41,6 +43,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdint>
+#include <cstring>
 #include <fstream>
 #include <iostream>
 #include <map>
@@ -672,7 +675,7 @@ TEST_CASE("genome program 3: /4 round trip is bit-exact; the data files are the 
     REQUIRE(evolab::loadGenomeFile(dataPath("data/genomes/library/stage2-pass1-ind646.json"), v3));
     REQUIRE(evolab::setAdultMouthCeiling(v3, kInd646MouthSeed));
     CHECK(evolab::genomeToJson(v3) == evolab::genomeToJson(v4));
-    // The .v4 file (evolab.genome/7 since D202, 2026-12-06, was /6 since D195; the name kept) is what the migration
+    // The .v4 file (evolab.genome/8 since D238, 2026-12-11, /7 since D202, /6 since D195; the name kept) is what the migration
     // tool writes from the /3 file, note and all (regenerate with evo-lab --convert-genome
     // data/genomes/library/stage2-pass1-ind646.json data/genomes/library/stage2-pass1-ind646.v4.json
     // --mouth-ceiling 62). D196 (2026-12-05, no format bump): the tool upgrades a /6 file too
@@ -769,8 +772,9 @@ TEST_CASE("genome program 4: a copy at entropy 0 is exact; the program's copy dr
 TEST_CASE("genome program 5: program mutation rates match the dial over many copies",
           "[genome-program][part][gate1]") {
   // Programs with no LOOP (every instruction one structural chance): the general rule's programs of
-  // the three-cell body and of the gen-0 kite (D183: no LOOP in either). Each copy block (D184: 64
-  // instructions) has one trial at the dial, and only a breached block has its per-instruction
+  // the three-cell body and of the gen-0 kite (D183: no LOOP in either). Each copy bin (D184; since
+  // D238 a segment: the runs between SEPs; was a 64-instruction block) has one trial at the dial,
+  // and only a breached bin has its per-instruction
   // chances, each a point or a structural error with equal odds. Was (D173, before D184): point
   // and structural each n x dial over all instruction copies. D191 (2026-12-05): the kite's
   // program is 67 instructions (its four SET threshold[fill] added), two blocks (64 + 3); D192
@@ -778,7 +782,9 @@ TEST_CASE("genome program 5: program mutation rates match the dial over many cop
   // three-cell body's is still one. One block: errors are tested given the breaches (n = breaches
   // x length), as before; two: the breaches against copies x blocks x dial and the errors against
   // their unconditional mean and variance (a block of b breached at p, then b chances at p).
-  // Was: REQUIRE(size <= 64) on both.
+  // Was: REQUIRE(size <= 64) on both. D238: neither program holds a SEP, so both are one segment
+  // (the kite's 86 instructions were two blocks, 64 + 22); the two-bin branch is kept for a
+  // program with SEPs. Was: CHECK(blockSizes.size() == (isKite ? 2u : 1u)).
   evolab::Genome general = threeCellGenome(evolab::gen0KiteGenome(evolab::nominalBoneLength(kCell)));
   REQUIRE(evolab::convertToProgramGenome(general).converted);
   evolab::Genome kite = evolab::gen0SpawnGenome(42, kCell, evolab::kEntropyRate);
@@ -786,12 +792,13 @@ TEST_CASE("genome program 5: program mutation rates match the dial over many cop
   for (float dial : {evolab::kEntropyRate, 0.1f}) {
     for (const evolab::Genome* g : {&general, &kite}) {
       const bool isKite = g == &kite;
-      const std::size_t kBlock = evolab::kAxonChannelCapacity;
+      const std::vector<std::size_t> starts = evolab::programSegmentStarts(g->program);
       std::vector<double> blockSizes;
-      for (std::size_t at = 0; at < g->program.size(); at += kBlock) {
-        blockSizes.push_back(static_cast<double>(std::min(kBlock, g->program.size() - at)));
+      for (std::size_t k = 0; k < starts.size(); ++k) {
+        const std::size_t end = k + 1 < starts.size() ? starts[k + 1] : g->program.size();
+        blockSizes.push_back(static_cast<double>(end - starts[k]));
       }
-      CHECK(blockSizes.size() == (isKite ? 2u : 1u));
+      CHECK(blockSizes.size() == 1u);
       constexpr int kCopies = 20000;
       evolab::GenomeCopyReport report;
       evolab::Rng rng(dial == evolab::kEntropyRate ? 11 : 12);
@@ -799,7 +806,7 @@ TEST_CASE("genome program 5: program mutation rates match the dial over many cop
         evolab::Genome c = *g;
         evolab::copyProgramWithEntropy(c, evolab::GenomeCopyRates(dial, dial), rng, &report);
       }
-      const double breaches = report.programBlocksBreached;
+      const double breaches = report.programSegmentsBreached;
       const double trials = static_cast<double>(kCopies) * static_cast<double>(blockSizes.size());
       const double breachSd = std::sqrt(trials * dial * (1.0 - dial));
       // Instruction chances: only in breached blocks, one per instruction (no LOOP: no run).
@@ -867,6 +874,7 @@ TEST_CASE("genome program 6: a mutated program still parses, its tree is found, 
   int drawn = 0;
   std::map<std::size_t, int> cells;
   evolab::Rng rng(2026);
+  // D238 (2026-12-11): one segment now (no SEP), breached in about 3% of copies.
   // D184: the kite's 70 instructions (45 before D181's setters, 63 before D191's threshold SETs,
   // 67 before D192's computer SETs) are two copy blocks (64 + 6), each breached in about 3% of
   // copies (the first then
@@ -913,6 +921,8 @@ TEST_CASE("genome program 6: a mutated program still parses, its tree is found, 
   // drawn at 64 + 15, the 79 instructions before D203). D203 (2026-12-06): 86 instructions, 64 + 22
   // (each GROW then its WIREs walks the head 7 more steps): 3% x 0.858 + 3% x (1 - 0.97^22) =
   // 4.0%, 4.23% drawn. Was: < 0.04 (bound raised with the program's length, not loosened at it).
+  // D238 (2026-12-11): the kite holds no SEP, so it is one segment of 86: 3% x (1 - 0.97^86) =
+  // 2.8% (the bound unchanged).
   CHECK(static_cast<double>(changed) / drawn < 0.045);
   CHECK(sameBody > 0);
   CHECK(otherBody > 0);
@@ -976,12 +986,13 @@ TEST_CASE("genome program 8: every genome file in data/genomes converts (report)
 
 namespace {
 
-// A 130-instruction program on the kite's recipes (D184's two full blocks and a short one): the
+// A 130-instruction program on the kite's recipes (D184's two full blocks and a short one; D238:
+// three segments, SEPs at 64 and 128, so the segments are where the blocks were): the
 // kite's own first 63 instructions (45 until D181 added its 18 setter instructions; D191's four
 // threshold SETs made the kite 67, D192's computer SETs 70, so it is cut at 63: the copy does not
 // read what it copies), then
-// fillers, with three LOOPs: one whose `}` is past the first block's end (63 -> 70; was 60 -> 70),
-// one inside the second block (80 -> 85), and one across the second block's end (126 -> 129).
+// fillers, with three LOOPs: one whose `}` is past the first segment's end (63 -> 70; was 60 -> 70),
+// one inside the second segment (80 -> 85), and one across the second segment's end (126 -> 129).
 evolab::Genome longProgramGenome(const evolab::Genome& kite) {
   evolab::Genome g = kite;
   b::Program& p = g.program;
@@ -989,7 +1000,9 @@ evolab::Genome longProgramGenome(const evolab::Genome& kite) {
   while (p.size() < 130) {
     const std::size_t i = p.size();
     b::Instruction in;
-    if (i == 63 || i == 80 || i == 126) {
+    if (i == 64 || i == 128) {
+      in = b::sep();  // D238: each opens a segment (was a filler: the block boundary)
+    } else if (i == 63 || i == 80 || i == 126) {
       in = b::loop(2);
     } else if (i == 70 || i == 85 || i == 129) {
       in = b::loopEnd();
@@ -1017,11 +1030,14 @@ int programEvents(const evolab::GenomeCopyReport& r) {
 
 }  // namespace
 
-TEST_CASE("genome program 9: the program is copied in 64-instruction blocks (D184): one trial a "
-          "block, errors only in a breached block and never across its boundary",
+TEST_CASE("genome program 9: the program is copied in segments (D184, D238): one trial a "
+          "segment, errors only in a breached segment and never across its boundary",
           "[genome-program][part][gate1]") {
-  const std::size_t kBlock = evolab::kAxonChannelCapacity;
-  REQUIRE(kBlock == 64);
+  // D238 (2026-12-11): the copy bins are the program's segments (the runs between SEPs), no
+  // longer 64-instruction blocks. The 130-instruction program carries SEPs at 64 and 128, so its
+  // segments are where its blocks were (64, 64, 2) and every check below reads as before; the
+  // kite (no SEP) is one segment (was two blocks, 64 + 22). Was: kBlock = kAxonChannelCapacity
+  // (64), blocks = ceil(len / 64).
   evolab::Genome kite = evolab::gen0SpawnGenome(42, kCell, evolab::kEntropyRate);
   REQUIRE(evolab::convertToProgramGenome(kite).converted);
   // D181: 45 + the setters' 18; D191: + 4 threshold SETs; D192: + 3 computer drive SETs (its
@@ -1033,15 +1049,17 @@ TEST_CASE("genome program 9: the program is copied in 64-instruction blocks (D18
   REQUIRE(kite.program.size() == 86);
   const evolab::Genome longer = longProgramGenome(kite);
   REQUIRE(longer.program.size() == 130);
+  REQUIRE(evolab::programSegmentStarts(kite.program) == std::vector<std::size_t>{0});
+  REQUIRE(evolab::programSegmentStarts(longer.program) == (std::vector<std::size_t>{0, 64, 128}));
   const float s = evolab::kEntropyRate;
   const evolab::GenomeCopyRates rates(s, s);
 
-  // 1. Breach share of copies, and errors per breached copy (73: two blocks, was 70 and 63 and
-  // one; 130: three).
+  // 1. Breach share of copies, and errors per breached copy (the kite: one segment, D238, was two
+  // blocks; 130: three).
   for (const evolab::Genome* g : {static_cast<const evolab::Genome*>(&kite), &longer}) {
     constexpr int kCopies = 20000;
     const std::size_t len = g->program.size();
-    const int blocks = static_cast<int>((len + kBlock - 1) / kBlock);
+    const int blocks = static_cast<int>(evolab::programSegmentStarts(g->program).size());
     int breachedCopies = 0;
     long events = 0;
     long eventsBreached = 0;
@@ -1051,7 +1069,7 @@ TEST_CASE("genome program 9: the program is copied in 64-instruction blocks (D18
       evolab::GenomeCopyReport r;
       evolab::copyProgramWithEntropy(c, rates, rng, &r);
       events += programEvents(r);
-      if (r.programBlocksBreached > 0) {
+      if (r.programSegmentsBreached > 0) {
         ++breachedCopies;
         eventsBreached += programEvents(r);
       } else {
@@ -1060,7 +1078,7 @@ TEST_CASE("genome program 9: the program is copied in 64-instruction blocks (D18
     }
     const double p = 1.0 - std::pow(1.0 - static_cast<double>(s), blocks);
     const double share = static_cast<double>(breachedCopies) / kCopies;
-    std::cout << "[genome program 9] " << len << " instructions (" << blocks << " blocks), "
+    std::cout << "[genome program 9] " << len << " instructions (" << blocks << " segments), "
               << kCopies << " copies at " << s << ": breached " << share << " (expected " << p
               << "); errors per breached copy " << static_cast<double>(eventsBreached) / breachedCopies
               << "; per copy " << static_cast<double>(events) / kCopies << "\n";
@@ -1068,8 +1086,8 @@ TEST_CASE("genome program 9: the program is copied in 64-instruction blocks (D18
     CHECK(events == eventsBreached);
   }
 
-  // 2. Block by block on the 130-instruction program: copy its 64- and 128-instruction prefixes
-  // on the same stream. Each block's draws come in order, so a prefix's copy is the copy of the
+  // 2. Segment by segment on the 130-instruction program (each "block" below is a segment, D238):
+  // copy its 64- and 128-instruction prefixes on the same stream. Each block's draws come in order, so a prefix's copy is the copy of the
   // whole program's blocks up to there: it is a prefix of the whole copy (a block's output depends
   // on its own block only: no error crosses a boundary), each block's breach and errors are the
   // differences of the reports, and an unbreached block's segment is its source, bit for bit.
@@ -1100,8 +1118,8 @@ TEST_CASE("genome program 9: the program is copied in 64-instruction blocks (D18
         }
         const b::Program segment = slice(out, at, out.size());
         const b::Program source = slice(longer.program, cuts[k], cuts[k + 1]);
-        const int wasBreached = reports[k].programBlocksBreached -
-                                (k > 0 ? reports[k - 1].programBlocksBreached : 0);
+        const int wasBreached = reports[k].programSegmentsBreached -
+                                (k > 0 ? reports[k - 1].programSegmentsBreached : 0);
         const int blockErrors = programEvents(reports[k]) - (k > 0 ? programEvents(reports[k - 1]) : 0);
         REQUIRE((wasBreached == 0 || wasBreached == 1));
         if (wasBreached == 0) {
@@ -1156,13 +1174,13 @@ TEST_CASE("genome program 9: the program is copied in 64-instruction blocks (D18
     evolab::GenomeCopyReport r;
     evolab::copyProgramWithEntropy(c, off, a, &r);
     CHECK(b::sameProgram(c.program, longer.program));
-    CHECK(r.programBlocksBreached == 0);
+    CHECK(r.programSegmentsBreached == 0);
     CHECK(a() == z());
   }
 }
 
-TEST_CASE("genome program 10: the founder's copies under the block rule (D184): how many still "
-          "build the kite (report)",
+TEST_CASE("genome program 10: the founder's copies under the segment rule (D184, D238): how many "
+          "still build the kite (report)",
           "[genome-program][part][gate1]") {
   evolab::Genome founder;
   std::string error;
@@ -1182,7 +1200,7 @@ TEST_CASE("genome program 10: the founder's copies under the block rule (D184): 
     evolab::GenomeCopyReport report;
     const evolab::Genome c = evolab::copyGenomeWithEntropy(
         founder, rng, evolab::worldCopyRates(evolab::kEntropyRate), {}, &report);
-    breached += report.programBlocksBreached > 0 ? 1 : 0;
+    breached += report.programSegmentsBreached > 0 ? 1 : 0;
     errors += programEvents(report);
     const bool programChanged = !b::sameProgram(c.program, founder.program);
     changed += programChanged ? 1 : 0;
@@ -1202,7 +1220,9 @@ TEST_CASE("genome program 10: the founder's copies under the block rule (D184): 
     unchangedNotKite += !kite && !programChanged ? 1 : 0;
   }
   std::cout << "[genome program 10] " << kCopies << " world copies of data/genomes/gen0-kite.json ("
-            << founder.program.size() << " instructions): program block breached in " << breached
+            << founder.program.size() << " instructions, "
+            << evolab::programSegmentStarts(founder.program).size()
+            << " segment(s)): program segment breached in " << breached
             << ", " << errors << " program errors (" << (breached > 0 ? static_cast<double>(errors) / breached : 0.0)
             << " per breached copy), program changed in " << changed << "; built " << built
             << ", the 4-cell 12-axon kite " << kites << " ("
@@ -1212,6 +1232,7 @@ TEST_CASE("genome program 10: the founder's copies under the block rule (D184): 
   for (const auto& [n, k] : cells) std::cout << " " << n << "x" << k;
   std::cout << ")\n";
   const double p = evolab::kEntropyRate;
+  CHECK(evolab::programSegmentStarts(founder.program).size() == 1u);  // D238: no SEP in the kite
   CHECK(std::fabs(breached - kCopies * p) < 5.0 * std::sqrt(kCopies * p * (1.0 - p)));
   CHECK(changed <= breached);
   CHECK(kites > 0);
@@ -1470,5 +1491,483 @@ TEST_CASE("genome program 12: the reorder tool rewrites a pre-D203 build section
     CHECK_FALSE(refused.reordered);
     CHECK(refused.why.find("loose") != std::string::npos);
     CHECK(b::sameProgram(g.program, before));
+  }
+}
+
+// --- D238 (Paul 2026-12-11): SEP, and segments as the copy bins -----------------------------
+
+namespace {
+
+// The program's segments (programSegmentStarts), each as its own program.
+std::vector<b::Program> segmentsOf(const b::Program& p) {
+  const std::vector<std::size_t> starts = evolab::programSegmentStarts(p);
+  std::vector<b::Program> out;
+  for (std::size_t k = 0; k < starts.size(); ++k) {
+    out.push_back(slice(p, starts[k], k + 1 < starts.size() ? starts[k + 1] : p.size()));
+  }
+  return out;
+}
+
+int sepCount(const b::Program& p) {
+  return static_cast<int>(
+      std::count_if(p.begin(), p.end(), [](const b::Instruction& in) { return in.op == b::Op::Sep; }));
+}
+
+b::Program withoutSeps(const b::Program& p) {
+  b::Program out;
+  for (const b::Instruction& in : p) {
+    if (in.op != b::Op::Sep) out.push_back(in);
+  }
+  return out;
+}
+
+// The gen-0 kite as a program genome (86 instructions, no SEP).
+evolab::Genome kiteProgramGenome() {
+  evolab::Genome kite = evolab::gen0SpawnGenome(42, kCell, evolab::kEntropyRate);
+  REQUIRE(evolab::convertToProgramGenome(kite).converted);
+  return kite;
+}
+
+// The kite given the SEP rule: a SEP before each of its 4 GROWs and its first LABEL (6 segments:
+// the PTR before the first GROW, the four GROWs' and the launch loop's to BIRTH).
+evolab::Genome sepKiteGenome() {
+  evolab::Genome g = kiteProgramGenome();
+  const evolab::SepConversion conv = evolab::addSeps(g);
+  REQUIRE(conv.converted);
+  REQUIRE(conv.added == 5u);
+  REQUIRE(conv.segments == 6u);
+  return g;
+}
+// The unique 13 (Paul 2026-12-11): ind1141 was heritably identical to ind986 and is replaced by ind493.
+
+const char* const kBreedfeed1Top13[] = {"584", "627", "535", "1034", "944", "761", "1020",
+                                        "986", "493", "1165", "1204", "1248", "1257"};
+
+std::string founderPath(const char* id, bool sep) {
+  return "data/genomes/library/stage3-breedfeed1-ind" + std::string(id) + (sep ? "-sep" : "") +
+         ".json";
+}
+
+}  // namespace
+
+TEST_CASE("genome program 13: D238: a program with no SEP is copied as one segment; an insertion "
+          "can write a SEP",
+          "[genome-program][part][gate1]") {
+  const evolab::Genome kite = kiteProgramGenome();
+  // A 200-instruction program with no SEP (was four 64-instruction blocks: 64, 64, 64, 8).
+  evolab::Genome longer = longProgramGenome(kite);
+  longer.program = withoutSeps(longer.program);
+  while (longer.program.size() < 200) longer.program.push_back(b::canonicalInstruction(b::ptr(1)));
+  for (const evolab::Genome* g : {&kite, static_cast<const evolab::Genome*>(&longer)}) {
+    REQUIRE(sepCount(g->program) == 0);
+    CHECK(evolab::programSegmentStarts(g->program) == std::vector<std::size_t>{0});
+    // Every trial trips at rate 1: one trial, so one breach.
+    evolab::Genome c = *g;
+    evolab::Rng rng(5);
+    evolab::GenomeCopyReport r;
+    evolab::copyProgramWithEntropy(c, evolab::GenomeCopyRates(1.0f, 1.0f), rng, &r);
+    CHECK(r.programSegmentsBreached == 1);
+  }
+  // At the world's dial the 200 instructions are breached in about 3% of copies (one trial; four
+  // blocks were 11.5%), and an unbreached copy is exact.
+  {
+    const float s = evolab::kEntropyRate;
+    constexpr int kCopies = 20000;
+    int breached = 0;
+    int inexact = 0;
+    evolab::Rng rng(1301);
+    for (int i = 0; i < kCopies; ++i) {
+      evolab::Genome c = longer;
+      evolab::GenomeCopyReport r;
+      evolab::copyProgramWithEntropy(c, evolab::GenomeCopyRates(s, s), rng, &r);
+      REQUIRE(r.programSegmentsBreached <= 1);
+      breached += r.programSegmentsBreached;
+      inexact += r.programSegmentsBreached == 0 && !b::sameProgram(c.program, longer.program) ? 1 : 0;
+    }
+    std::cout << "[genome program 13] 200 instructions, no SEP: breached in "
+              << static_cast<double>(breached) / kCopies << " of " << kCopies << " copies at " << s
+              << "\n";
+    CHECK(std::fabs(breached - kCopies * s) < 5.0 * std::sqrt(kCopies * s * (1.0 - s)));
+    CHECK(inexact == 0);
+  }
+  // SEP is one of the opcodes an insertion (and a point change of an opcode) draws: copies of the
+  // SEP-free kite at a high rate come out with SEPs.
+  {
+    int withSep = 0;
+    int insertions = 0;
+    evolab::Rng rng(1302);
+    for (int i = 0; i < 2000; ++i) {
+      evolab::Genome c = kite;
+      evolab::GenomeCopyReport r;
+      evolab::copyProgramWithEntropy(c, evolab::GenomeCopyRates(0.3f, 0.3f), rng, &r);
+      insertions += r.programInsertions;
+      withSep += sepCount(c.program) > 0 ? 1 : 0;
+    }
+    std::cout << "[genome program 13] 2000 copies of the kite at 0.3: " << insertions
+              << " insertions; " << withSep << " copies hold a SEP\n";
+    CHECK(withSep > 0);
+  }
+  // Insertion alone: every novel opcode is drawn from the other kOpCount - 1 operations, SEP among
+  // them (the insertion of a SEP before a PTR, the only instruction: one segment each draw).
+  {
+    std::map<b::Op, int> novel;
+    for (std::uint64_t seed = 1; seed <= 4000; ++seed) {
+      evolab::Genome c = kite;
+      c.program = {b::canonicalInstruction(b::ptr(1))};
+      evolab::Rng rng(seed);
+      evolab::GenomeCopyReport r;
+      evolab::copyProgramWithEntropy(c, evolab::GenomeCopyRates(1.0f, 1.0f), rng, &r);
+      if (r.programInsertions == 1 && c.program.size() == 2) ++novel[c.program[0].op];
+    }
+    CHECK(novel.count(b::Op::Ptr) == 0);
+    CHECK(novel[b::Op::Sep] > 0);
+    CHECK(novel.size() == static_cast<std::size_t>(b::kOpCount - 1));
+  }
+}
+
+TEST_CASE("genome program 14: D238: one breach trial per segment; a SEP is copied like any "
+          "instruction",
+          "[genome-program][part][gate1]") {
+  const evolab::Genome g = sepKiteGenome();
+  const std::size_t segments = evolab::programSegmentStarts(g.program).size();
+  REQUIRE(segments == 6u);
+  // Every trial trips at rate 1: one breach per segment.
+  {
+    evolab::Genome c = g;
+    evolab::Rng rng(7);
+    evolab::GenomeCopyReport r;
+    evolab::copyProgramWithEntropy(c, evolab::GenomeCopyRates(1.0f, 1.0f), rng, &r);
+    CHECK(r.programSegmentsBreached == 6);
+  }
+  // At the world's dial: breaches per copy ~ 6 x the dial (binomial, within 5 sd), at most 6.
+  {
+    const float s = evolab::kEntropyRate;
+    constexpr int kCopies = 20000;
+    long breaches = 0;
+    int inexact = 0;
+    evolab::Rng rng(1401);
+    for (int i = 0; i < kCopies; ++i) {
+      evolab::Genome c = g;
+      evolab::GenomeCopyReport r;
+      evolab::copyProgramWithEntropy(c, evolab::GenomeCopyRates(s, s), rng, &r);
+      REQUIRE(r.programSegmentsBreached <= 6);
+      breaches += r.programSegmentsBreached;
+      inexact += r.programSegmentsBreached == 0 && !b::sameProgram(c.program, g.program) ? 1 : 0;
+    }
+    const double trials = static_cast<double>(kCopies) * 6.0;
+    std::cout << "[genome program 14] " << g.program.size() << " instructions, 6 segments: "
+              << breaches << " breaches in " << kCopies << " copies (expected " << trials * s
+              << ")\n";
+    CHECK(std::fabs(static_cast<double>(breaches) - trials * s) <
+          5.0 * std::sqrt(trials * s * (1.0 - s)));
+    CHECK(inexact == 0);
+  }
+  // A SEP is deleted, duplicated or inserted like any instruction: high-rate copies come out with
+  // fewer and with more SEPs.
+  {
+    int fewer = 0;
+    int more = 0;
+    evolab::Rng rng(1402);
+    for (int i = 0; i < 2000; ++i) {
+      evolab::Genome c = g;
+      evolab::copyProgramWithEntropy(c, evolab::GenomeCopyRates(0.3f, 0.3f), rng);
+      fewer += sepCount(c.program) < 5 ? 1 : 0;
+      more += sepCount(c.program) > 5 ? 1 : 0;
+    }
+    std::cout << "[genome program 14] 2000 copies at 0.3: fewer SEPs in " << fewer << ", more in "
+              << more << "\n";
+    CHECK(fewer > 0);
+    CHECK(more > 0);
+  }
+}
+
+TEST_CASE("genome program 15: D238: a breached segment's errors stay inside it; every other segment "
+          "is copied byte for byte",
+          "[genome-program][part][gate1]") {
+  const evolab::Genome g = sepKiteGenome();
+  const std::vector<std::size_t> starts = evolab::programSegmentStarts(g.program);
+  const std::vector<b::Program> source = segmentsOf(g.program);
+  REQUIRE(source.size() == 6u);
+  // On one seed the copy of each prefix that ends at a segment start is the copy of those segments
+  // (their draws come first, in order): so each segment's copy is the difference of two prefix
+  // copies, and its breach the difference of their reports.
+  const float s = 0.1f;
+  int singleBreachChanged = 0;
+  int checkedSegments = 0;
+  for (std::uint64_t seed = 1; seed <= 1500; ++seed) {
+    std::vector<b::Program> outs;
+    std::vector<evolab::GenomeCopyReport> reports;
+    for (std::size_t k = 1; k <= starts.size(); ++k) {
+      evolab::Genome c = g;
+      c.program = slice(g.program, 0, k < starts.size() ? starts[k] : g.program.size());
+      evolab::Rng rng(seed);
+      evolab::GenomeCopyReport r;
+      evolab::copyProgramWithEntropy(c, evolab::GenomeCopyRates(s, s), rng, &r);
+      outs.push_back(c.program);
+      reports.push_back(r);
+    }
+    int breachedSegments = 0;
+    std::size_t at = 0;
+    for (std::size_t k = 0; k < starts.size(); ++k) {
+      const b::Program& out = outs[k];
+      REQUIRE(out.size() >= at);
+      if (k > 0) REQUIRE(b::sameProgram(slice(out, 0, at), outs[k - 1]));  // prefix property
+      const b::Program piece = slice(out, at, out.size());
+      const int breached = reports[k].programSegmentsBreached -
+                           (k > 0 ? reports[k - 1].programSegmentsBreached : 0);
+      REQUIRE((breached == 0 || breached == 1));
+      if (breached == 0) {
+        CHECK(b::sameProgram(piece, source[k]));  // byte for byte (values compared by their bits)
+        ++checkedSegments;
+      }
+      breachedSegments += breached;
+      at = out.size();
+    }
+    if (breachedSegments == 1 && !b::sameProgram(outs.back(), g.program)) ++singleBreachChanged;
+  }
+  // One seeded case, end to end: the first seed whose copy breaches exactly one segment and changes
+  // it. The whole copy is the source with that one segment replaced.
+  bool found = false;
+  for (std::uint64_t seed = 1; seed <= 1500 && !found; ++seed) {
+    evolab::Genome c = g;
+    evolab::Rng rng(seed);
+    evolab::GenomeCopyReport r;
+    evolab::copyProgramWithEntropy(c, evolab::GenomeCopyRates(s, s), rng, &r);
+    if (r.programSegmentsBreached != 1 || b::sameProgram(c.program, g.program)) continue;
+    for (std::size_t k = 0; k < source.size() && !found; ++k) {
+      const std::size_t end = k + 1 < starts.size() ? starts[k + 1] : g.program.size();
+      const std::size_t tail = g.program.size() - end;
+      if (c.program.size() < starts[k] + tail) continue;
+      const bool headSame = b::sameProgram(slice(c.program, 0, starts[k]), slice(g.program, 0, starts[k]));
+      const bool tailSame = b::sameProgram(slice(c.program, c.program.size() - tail, c.program.size()),
+                                           slice(g.program, end, g.program.size()));
+      if (headSame && tailSame) {
+        found = true;
+        std::cout << "[genome program 15] seed " << seed << ": segment " << k << " ("
+                  << source[k].size() << " instructions) breached, copied as "
+                  << c.program.size() - starts[k] - tail << "; the other "
+                  << g.program.size() - source[k].size() << " instructions verbatim\n";
+      }
+    }
+    CHECK(found);
+  }
+  std::cout << "[genome program 15] 1500 seeds at " << s << ": " << checkedSegments
+            << " unbreached segments copied verbatim; " << singleBreachChanged
+            << " copies with exactly one segment breached and changed\n";
+  CHECK(found);
+  CHECK(singleBreachChanged > 0);
+}
+
+TEST_CASE("genome program 16: D238: the SEP conversion rule puts a SEP before each GROW and before "
+          "the first LABEL",
+          "[genome-program][part][gate1]") {
+  // A founder: ind1034 (4 GROWs, then the launch loop's LABEL).
+  {
+    evolab::Genome g;
+    std::string error;
+    REQUIRE(evolab::loadGenomeFile(dataPath(founderPath("1034", false)), g, &error, false));
+    const b::Program old = g.program;
+    REQUIRE(sepCount(old) == 0);
+    const int grows = static_cast<int>(std::count_if(
+        old.begin(), old.end(), [](const b::Instruction& in) { return in.op == b::Op::Grow; }));
+    const evolab::SepConversion conv = evolab::addSeps(g);
+    REQUIRE(conv.converted);
+    CHECK(conv.added == static_cast<std::size_t>(grows + 1));
+    CHECK(conv.newLength == old.size() + conv.added);
+    CHECK(sepCount(g.program) == grows + 1);
+    CHECK(b::sameProgram(withoutSeps(g.program), old));  // nothing else changed
+    bool labelSeen = false;
+    for (std::size_t i = 0; i < g.program.size(); ++i) {
+      const b::Op op = g.program[i].op;
+      const bool firstLabel = op == b::Op::Label && !labelSeen;
+      labelSeen = labelSeen || op == b::Op::Label;
+      if (op == b::Op::Grow || firstLabel) {
+        REQUIRE(i > 0);
+        CHECK(g.program[i - 1].op == b::Op::Sep);
+      }
+      if (op == b::Op::Sep) {
+        REQUIRE(i + 1 < g.program.size());
+        CHECK((g.program[i + 1].op == b::Op::Grow || g.program[i + 1].op == b::Op::Label));
+        CHECK(g.program[i].line == 0);  // a SEP carries no report line
+      }
+    }
+    for (std::size_t i = 0; i < old.size(); ++i) {
+      CHECK(b::sameInstruction(g.program[static_cast<std::size_t>(conv.newIndexOf[i])], old[i]));
+    }
+    CHECK(conv.segments == static_cast<std::size_t>(grows + 2));  // the PTR before the first GROW
+    // Applied twice, the rule adds nothing.
+    const b::Program once = g.program;
+    const evolab::SepConversion again = evolab::addSeps(g);
+    REQUIRE(again.converted);
+    CHECK(again.added == 0u);
+    CHECK(b::sameProgram(g.program, once));
+  }
+  // A DO keeps what it guards (the SEP goes before the DO); a GROW after the first LABEL gets one;
+  // a second LABEL does not; a GROW at the start gets one at index 0.
+  {
+    evolab::Genome g = kiteProgramGenome();
+    g.program = {b::grow(1, 0),
+                 b::to(),
+                 b::is(b::TestMode::If, evolab::SocketType::Junction),
+                 b::doNext(),
+                 b::grow(2, 0),
+                 b::label(1),
+                 b::grow(3, 0),
+                 b::label(2),
+                 b::jmp(b::complementTemplate(2)),
+                 b::birth()};
+    for (b::Instruction& in : g.program) in = b::canonicalInstruction(in);
+    const evolab::SepConversion conv = evolab::addSeps(g);
+    REQUIRE(conv.converted);
+    const std::vector<b::Op> want = {b::Op::Sep,  b::Op::Grow,  b::Op::To,   b::Op::Is,
+                                     b::Op::Sep,  b::Op::Do,    b::Op::Grow, b::Op::Sep,
+                                     b::Op::Label, b::Op::Sep,  b::Op::Grow, b::Op::Label,
+                                     b::Op::Jmp,  b::Op::Birth};
+    std::vector<b::Op> got;
+    for (const b::Instruction& in : g.program) got.push_back(in.op);
+    CHECK(got == want);
+    CHECK(conv.added == 4u);
+  }
+  // An empty program is refused.
+  {
+    evolab::Genome g = kiteProgramGenome();
+    g.program.clear();
+    CHECK_FALSE(evolab::addSeps(g).converted);
+  }
+  // The 13 converted founder files are the rule's output (written by evo-lab --add-seps), and the
+  // second founder set lists them.
+  for (const char* id : kBreedfeed1Top13) {
+    evolab::Genome g;
+    evolab::Genome converted;
+    std::string error;
+    REQUIRE(evolab::loadGenomeFile(dataPath(founderPath(id, false)), g, &error, false));
+    REQUIRE(evolab::loadGenomeFile(dataPath(founderPath(id, true)), converted, &error, false));
+    REQUIRE(evolab::addSeps(g).converted);
+    INFO("ind" << id);
+    CHECK(b::sameProgram(g.program, converted.program));
+    CHECK(evolab::genomeToJson(g) == evolab::genomeToJson(converted));
+  }
+  {
+    std::ifstream set(dataPath("data/genomes/founders/breedfeed1-top13-sep.json"));
+    REQUIRE(set);
+    std::ostringstream text;
+    text << set.rdbuf();
+    for (const char* id : kBreedfeed1Top13) {
+      const std::string member = "../library/stage3-breedfeed1-ind" + std::string(id) + "-sep.json";
+      CHECK(text.str().find("\"" + member + "\"") != std::string::npos);
+    }
+  }
+}
+
+TEST_CASE("genome program 17: D238: a converted genome builds the same body (cells, axons, adult "
+          "values) as its original",
+          "[genome-program][part][gate1]") {
+  for (const char* id : kBreedfeed1Top13) {
+    INFO("ind" << id);
+    evolab::Genome g;
+    evolab::Genome converted;
+    std::string error;
+    REQUIRE(evolab::loadGenomeFile(dataPath(founderPath(id, false)), g, &error, false));
+    REQUIRE(evolab::loadGenomeFile(dataPath(founderPath(id, true)), converted, &error, false));
+    const int seps = sepCount(converted.program);
+    REQUIRE(seps > 0);
+    evolab::Organism x;
+    evolab::Organism y;
+    x.id = y.id = 1;
+    x.alive = y.alive = true;
+    x.handedness = g.organism.handedness;
+    y.handedness = converted.organism.handedness;
+    const b::AsIfBornBuild bx = b::buildAsIfBorn(x, g, 0.0f, 0.0f, 0.0f, true, evolab::kEntropyRate);
+    const b::AsIfBornBuild by =
+        b::buildAsIfBorn(y, converted, 0.0f, 0.0f, 0.0f, true, evolab::kEntropyRate);
+    REQUIRE(bx.built);
+    REQUIRE(by.built);
+    CHECK(by.executed == bx.executed + seps);  // each SEP executed once (no loop holds one)
+    CHECK(by.fizzled == bx.fizzled);            // a SEP never fizzles
+    CHECK(by.endowed == bx.endowed);            // as if born nothing is paid: same endowment
+    REQUIRE(x.nodes.size() == y.nodes.size());
+    for (std::size_t i = 0; i < x.nodes.size(); ++i) {
+      const evolab::SkeletonNode& p = x.nodes[i];
+      const evolab::SkeletonNode& q = y.nodes[i];
+      CHECK(p.id == q.id);
+      CHECK(p.neuron == q.neuron);
+      CHECK(std::memcmp(&p.worldX, &q.worldX, sizeof(float)) == 0);
+      CHECK(std::memcmp(&p.worldY, &q.worldY, sizeof(float)) == 0);
+      CHECK(std::memcmp(&p.worldZ, &q.worldZ, sizeof(float)) == 0);
+      CHECK(p.store.size() == q.store.size());
+      CHECK(p.socketTypes == q.socketTypes);
+    }
+    CHECK(x.neuralAxons.size() == y.neuralAxons.size());
+    // Every gene the body holds (adult values as built: SetterRead::Body), the program aside.
+    evolab::Genome ex = evolab::extractGenome(x, {}, evolab::SetterRead::Body);
+    evolab::Genome ey = evolab::extractGenome(y, {}, evolab::SetterRead::Body);
+    ex.program.clear();
+    ey.program.clear();
+    CHECK(evolab::genomeToJson(ex) == evolab::genomeToJson(ey));
+    // And the program's dry run grows the same tree.
+    const std::vector<evolab::ProgramGrowth> gx = evolab::programGrowths(g);
+    const std::vector<evolab::ProgramGrowth> gy = evolab::programGrowths(converted);
+    REQUIRE(gx.size() == gy.size());
+    for (std::size_t i = 0; i < gx.size(); ++i) {
+      CHECK(gx[i].locusId == gy[i].locusId);
+      CHECK(gx[i].parentId == gy[i].parentId);
+    }
+  }
+}
+
+TEST_CASE("genome program 18: D238: format /8: a /8 file round-trips bit-exact; a /7 file holding a "
+          "SEP is refused, naming the version; a /7 file without one still loads",
+          "[genome-program][part][gate1]") {
+  const auto readAll = [](const std::string& path) {
+    std::ifstream in(path, std::ios::binary);
+    std::ostringstream text;
+    text << in.rdbuf();
+    return text.str();
+  };
+  // The file without its note line (free text the reader ignores; genomeToJson(g) writes none).
+  const auto withoutNote = [](std::string text) {
+    const std::size_t at = text.find("\n  \"note\": ");
+    if (at != std::string::npos) text.erase(at, text.find('\n', at + 1) - at);
+    return text;
+  };
+  const auto replacedAll = [](std::string text, const std::string& from, const std::string& to) {
+    for (std::size_t at = text.find(from); at != std::string::npos; at = text.find(from, at + to.size())) {
+      text.replace(at, from.size(), to);
+    }
+    return text;
+  };
+  for (const char* id : kBreedfeed1Top13) {
+    INFO("ind" << id);
+    // A /8 file (the SEP copy): loads, and writes back exactly as it is on disk.
+    const std::string v8 = readAll(dataPath(founderPath(id, true)));
+    REQUIRE(v8.find("\"format\": \"evolab.genome/8\"") != std::string::npos);
+    REQUIRE(v8.find("\"SEP") != std::string::npos);
+    evolab::Genome g;
+    std::string error;
+    REQUIRE(evolab::genomeFromJson(v8, g, &error, false));
+    CHECK(evolab::genomeToJson(g) == withoutNote(v8));
+    evolab::Genome back;
+    REQUIRE(evolab::genomeFromJson(evolab::genomeToJson(g), back, &error, false));
+    CHECK(evolab::genomeToJson(back) == evolab::genomeToJson(g));
+    // The same file labelled /7: refused, the message naming both versions.
+    const std::string v7sep =
+        replacedAll(v8, "\"format\": \"evolab.genome/8\"", "\"format\": \"evolab.genome/7\"");
+    evolab::Genome refused;
+    error.clear();
+    CHECK_FALSE(evolab::genomeFromJson(v7sep, refused, &error, false));
+    INFO(error);
+    CHECK(error.find("SEP needs genome format /8; this file is /7") != std::string::npos);
+    CHECK(error.find("genome.program[") != std::string::npos);
+    // A /7 file without a SEP (the original): loads as before, and is written back as /8 with
+    // nothing else changed.
+    const std::string v7 = readAll(dataPath(founderPath(id, false)));
+    REQUIRE(v7.find("\"format\": \"evolab.genome/7\"") != std::string::npos);
+    REQUIRE(v7.find("\"SEP") == std::string::npos);
+    evolab::Genome old;
+    error.clear();
+    REQUIRE(evolab::genomeFromJson(v7, old, &error, false));
+    CHECK(evolab::genomeToJson(old) ==
+          replacedAll(withoutNote(v7), "\"format\": \"evolab.genome/7\"",
+                      "\"format\": \"evolab.genome/8\""));
   }
 }

@@ -54,6 +54,59 @@ inline constexpr std::uint64_t kDrawnRoomSeedMax = 128;  // drawn from 1..128
 // `searchSeed` of their own (portable: nsga2::Rng, not a generation's stream).
 std::vector<std::uint64_t> drawRoomSeeds(int count, std::uint64_t searchSeed);
 
+// Stage 3's feeding (the patch-fed breeding test, Paul 2026-12-10): the parent wears the feed bag
+// (Bag, the default: every stage-3 run before the option, unchanged) or is fed by a food patch
+// (Patch): no bag; the stage-2 test-A patch (FoodPatch.hpp: Stage1Params::patch's distance and
+// radius, straight ahead of the mouth at spawn, placed from the parent's pose and the room seed)
+// lays one string a tick for the whole run (the run length, and a child's horizon after it, as
+// the bag feeds through both). Either way the child is not fed; what it eats is physics. A test
+// parameter (evo-lab-search --feed bag|patch), recorded in state.txt and the results.
+enum class ReproFeed : char { Bag = 'b', Patch = 'p' };
+inline const char* reproFeedName(ReproFeed feed) {
+  return feed == ReproFeed::Patch ? "patch" : "bag";
+}
+
+// The feeding accounts of one stage-3 run (reports, never an objective), read from what any
+// observer of the room could measure: the bites (ledgerFromField, the world ledger's field
+// intake, D55) and where the mouths were.
+struct ReproFeedAccount {
+  ReproFeed feed = ReproFeed::Bag;
+  bool bagAttached = false;  // the feed bag fed the parent
+  // The patch (Patch only).
+  bool patchPlaced = false;
+  float patchCentreX = 0.0f;
+  float patchCentreZ = 0.0f;
+  float patchForward = 0.0f;   // the parent's forward axis at spawn (world yaw)
+  double patchGapStart = 0.0;  // the parent's mouth at spawn to the patch's edge
+  double patchGapMin = 0.0;
+  std::uint64_t stringsLaid = 0;  // over the whole run
+  double patchLaid = 0.0;
+  // The parent, over the run length (the ticks its homeostasis is scored on).
+  std::uint64_t runTicks = 0;
+  double parentIntake = 0.0;     // its bites (units), a tick a split renamed it not counted
+  double parentPatchEaten = 0.0; // of them, taken from the patch (FoodPatch::eaten's rule)
+  std::uint64_t parentAtPatchTicks = 0;  // ticks its mouth was in the patch's zone (the disk
+                                         // widened by one world cell, FoodPatch::zoneRadius)
+  double intakePerTick() const {
+    return runTicks > 0 ? parentIntake / static_cast<double>(runTicks) : 0.0;
+  }
+  double patchEatenPerTick() const {
+    return runTicks > 0 ? parentPatchEaten / static_cast<double>(runTicks) : 0.0;
+  }
+  double atPatchShare() const {
+    return runTicks > 0 ? static_cast<double>(parentAtPatchTicks) / static_cast<double>(runTicks)
+                        : 0.0;
+  }
+  // The first child (ReproRecorder's), from its birth to the run's end.
+  std::uint64_t childTicks = 0;
+  double childIntake = 0.0;      // its bites (units)
+  double childPatchEaten = 0.0;  // of them, from the patch (the zone's loss in the bodies' phase
+                                 // beyond what the parent was credited, at most its bites)
+  std::uint64_t childAtPatchTicks = 0;
+  std::int64_t childFirstPatchEatTick = -1;  // ticks after its birth (-1: never)
+  bool childAtePatch() const { return childPatchEaten > 0.0; }
+};
+
 struct Stage1Params {
   std::uint64_t life1Ticks = 3ull * kTicksPerDay;
   std::uint64_t life2Ticks = 4ull * kTicksPerDay;
@@ -100,6 +153,7 @@ struct Stage1Params {
   std::uint64_t behaviourTicks = kTicksPerDay;  // stage 2: the behaviour run's horizon (1 day)
   std::uint64_t reproTicks = 3ull * kTicksPerDay;    // stage 3: the run's length (3 days)
   std::uint64_t childHorizonTicks = kTicksPerDay;    // stage 3: the child's horizon (D151; 1 day)
+  ReproFeed reproFeed = ReproFeed::Bag;  // stage 3: how the parent is fed (2026-12-10)
 };
 
 // A rate as it names a column or a file ("0.03"; %g: distinct for the rates a search takes).
@@ -136,6 +190,7 @@ struct Stage1Room {
   BehaviourScore behaviour;  // stage 2 only
   ReproOutcome repro;        // stage 3 only: the reproduction run's breakdown
   RegulationScore parent;    // stage 3 only: the parent's homeostasis on that run
+  ReproFeedAccount feed;     // stage 3 only: the feeding accounts of that run
   // The laws over both runs (every tick): world ledger drift and cell ledger imbalances.
   std::uint64_t auditBadTicks = 0;
   std::uint64_t ledgerBadCellTicks = 0;

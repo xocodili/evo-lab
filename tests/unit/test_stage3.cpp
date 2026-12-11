@@ -36,7 +36,14 @@
 //             its gene), matched one to one by what the bud built; a copy that lost the computer's
 //             GROW and the loop is still measured on 62 steps; a cell grown elsewhere and a
 //             duplicated WIRE earn nothing; the readiness is capped at the parent's checks
+//   stage3 9  the patch-fed breeding test (2026-12-10): with --feed patch no bag is attached,
+//             the stage-2 test-A patch lies 4 units straight ahead of the parent's mouth at
+//             spawn (from the room seed), one string a tick for the whole run, budding not
+//             blocked, the parent's intake and time at the patch accounted, deterministic; the
+//             bag (default) gives the result it gave before the option (a pinned short run);
+//             the search records the feed in state.txt and refuses a resume with another feed
 
+#include "harness/CleanRoom.hpp"
 #include "harness/GeneCatalog.hpp"
 #include "harness/LifeObjectives.hpp"
 #include "harness/SeedSearch.hpp"
@@ -46,6 +53,7 @@
 #include "sim/Genome.hpp"
 #include "sim/GenomeIO.hpp"
 #include "sim/NeuralAxon.hpp"
+#include "sim/NeuronStem.hpp"
 #include "sim/Organism.hpp"
 #include "sim/StemPhysics.hpp"
 
@@ -61,6 +69,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -1077,4 +1086,154 @@ TEST_CASE("stage3 8: D211 amended (2026-12-08): plan progress is measured agains
     CHECK(s2.cells == 2);
     CHECK(s2.axonGrowth == 2.0);
   }
+}
+
+TEST_CASE("stage3 9: patch-fed stage 3: no bag, the test-A patch ahead of the parent's mouth from "
+          "the room seed, budding on; the bag mode gives its result from before the option",
+          "[part][gate1]") {
+  // The bag (default): ind368 in room 77, 3,000 ticks, child horizon 600. Pinned from the tree
+  // before the option (2026-12-10, the D234 physics): a sac from tick 1, a placenta at 1,713.
+  {
+    const evolab::Genome ind368 = loadLibrary("stage3-breeder7-ind368.json");
+    h::Stage1Params p;
+    p.stage = 3;
+    p.reproTicks = 3000;
+    p.childHorizonTicks = 600;
+    CHECK(p.reproFeed == h::ReproFeed::Bag);
+    const h::ReproRun r = h::runReproduction(ind368, p, 77, 0.03f);
+    CHECK(r.outcome.progress.score == 0.047267343397328271);
+    // 2026-12-11 (D239): ind368 vents, and its vents' recoil moves it: re-pinned from
+    // 0.99885534344672799 (the parent's score) and 699 (the placenta's store) on the same tree
+    // with the recoil; every other value here is unchanged.
+    CHECK(r.parent.score == 0.99662788166837157);
+    CHECK(r.outcome.progress.planAchieved == 5.1048730869114536);
+    CHECK(r.outcome.end.budsStarted == 1);
+    CHECK(r.outcome.firstSacTick == 1);
+    CHECK(r.outcome.firstPlacentaTick == 1713);
+    CHECK(r.outcome.end.instructions == 7);
+    CHECK(r.outcome.end.instructionWaits == 1146);
+    CHECK(r.outcome.end.placentaStore == 703);
+    CHECK(r.outcome.maxCellsBuilt == 2);
+    CHECK(r.sacByteTicks == 15641342);
+    CHECK(r.ticksRun == 3000);
+    CHECK(r.run.bodyAliveAtEnd);
+    CHECK(r.feed.feed == h::ReproFeed::Bag);
+    CHECK(r.feed.bagAttached);
+    CHECK_FALSE(r.feed.patchPlaced);
+    CHECK(r.feed.stringsLaid == 0);
+    CHECK(r.feed.runTicks == 3000);
+    CHECK(r.feed.parentIntake > 0.0);
+    CHECK(r.feed.parentAtPatchTicks == 0);
+  }
+  // The patch: ind622 (search A's groover), two rooms, 600 ticks.
+  const evolab::Genome ind622 = loadLibrary("stage2-groove1-ind622.json");
+  h::Stage1Params p;
+  p.stage = 3;
+  p.reproFeed = h::ReproFeed::Patch;
+  p.reproTicks = 600;
+  p.childHorizonTicks = 600;
+  std::vector<std::pair<float, float>> centres;
+  for (const std::uint64_t room : {77ull, 15ull}) {
+    INFO("room " << room);
+    const h::ReproRun r = h::runReproduction(ind622, p, room, 0.03f);
+    // No bag; the patch placed and laid one string a tick for the whole run.
+    CHECK(r.feed.feed == h::ReproFeed::Patch);
+    CHECK_FALSE(r.feed.bagAttached);
+    REQUIRE(r.feed.patchPlaced);
+    CHECK(r.feed.stringsLaid == r.ticksRun);
+    // Where: the parent's pose at spawn in the same room (an independent build), test A: the
+    // patch's centre 4 units from the mouth along actuator -> mouth.
+    h::CleanRoom same(room, p.terrainFor(room), 0.03f);
+    const std::uint32_t id = same.seedGenome(ind622, room);
+    REQUIRE(id != 0);
+    const evolab::Organism& body = *same.population.findById(id);
+    const evolab::SkeletonNode* mouth =
+        evolab::findNeuronNode(body, evolab::NeuronType::Mouth, true);
+    const evolab::SkeletonNode* actuator =
+        evolab::findNeuronNode(body, evolab::NeuronType::Actuator, true);
+    REQUIRE(mouth != nullptr);
+    REQUIRE(actuator != nullptr);
+    const double fx = mouth->worldX - actuator->worldX;
+    const double fz = mouth->worldZ - actuator->worldZ;
+    const double fl = std::hypot(fx, fz);
+    CHECK(std::abs(r.feed.patchCentreX - (mouth->worldX + 4.0 * fx / fl)) < 1.0e-4);
+    CHECK(std::abs(r.feed.patchCentreZ - (mouth->worldZ + 4.0 * fz / fl)) < 1.0e-4);
+    CHECK(std::abs(r.feed.patchGapStart - (4.0 - 1.2)) < 1.0e-4);
+    centres.emplace_back(r.feed.patchCentreX, r.feed.patchCentreZ);
+    // Budding is not blocked: the bud-off fixture forced nothing, and the parent's sac filled.
+    CHECK(r.run.budDrivesForced == 0);
+    CHECK(static_cast<int>(r.outcome.progress.stage) >= static_cast<int>(h::ReproStage::Sac));
+    // The accounts: the parent ate (the groover swims to the patch), all of it counted over the
+    // run length; its time at the patch is a share of the ticks.
+    CHECK(r.feed.runTicks == p.reproTicks);
+    CHECK(r.feed.parentIntake > 0.0);
+    CHECK(r.feed.parentPatchEaten <= r.feed.parentIntake);
+    CHECK(r.feed.parentAtPatchTicks > 0);
+    CHECK(r.feed.atPatchShare() <= 1.0);
+    // The laws hold; deterministic.
+    CHECK(r.run.auditBadTicks == 0);
+    CHECK(r.run.ledgerBadCellTicks == 0);
+    const h::ReproRun again = h::runReproduction(ind622, p, room, 0.03f);
+    CHECK(again.outcome.progress.score == r.outcome.progress.score);
+    CHECK(again.parent.score == r.parent.score);
+    CHECK(again.feed.parentIntake == r.feed.parentIntake);
+    CHECK(again.feed.parentAtPatchTicks == r.feed.parentAtPatchTicks);
+  }
+  // Another room, another place (the spawn heading is drawn from the room seed).
+  CHECK(centres[0] != centres[1]);
+
+  // The search records the feed (and the patch) and refuses a resume with another feed.
+  const evolab::Genome seed = withBudSiteDrives(loadInd646(), 63);
+  h::SearchSpace space;
+  std::string error;
+  {
+    evolab::Genome c = seed;
+    REQUIRE(h::searchSpaceFromJson(
+        h::geneListToJson(h::catalogGenes(c, 3), "test", "stage-3 test", 0.03f, 3), seed, space,
+        &error));
+  }
+  h::SearchOptions o;
+  o.population = 2;
+  o.generations = 1;
+  o.threads = 2;
+  o.seed = 3;
+  o.stage1.stage = 3;
+  o.stage1.reproFeed = h::ReproFeed::Patch;
+  o.stage1.roomSeeds = {42};
+  o.stage1.entropyRates = {0.03f};
+  o.stage1.reproTicks = 60;
+  o.stage1.childHorizonTicks = 60;
+  const fs::path root = fs::path("stage3_feed_test");
+  fs::remove_all(root);
+  o.outDir = (root / "a").string();
+  INFO(error);
+  REQUIRE(h::runSeedSearch(seed, space, o, &error));
+  const fs::path dir = root / "a" / "gen-0001";
+  const std::string state = readText(dir / "state.txt");
+  CHECK(state.find("feed patch\n") != std::string::npos);
+  CHECK(state.find("patch_distance 4\n") != std::string::npos);
+  CHECK(state.find("patch_radius 1.20000005\n") != std::string::npos);
+  const std::string csv = readText(dir / "population.csv");
+  for (const char* column : {"s42_e0.03_r_feed,", "s42_e0.03_r_parent_intake_per_tick,",
+                             "s42_e0.03_r_parent_at_patch_share,", "s42_e0.03_r_child_ate_patch,"}) {
+    INFO(column);
+    CHECK(csv.find(column) != std::string::npos);
+  }
+  CHECK(csv.find(",patch,") != std::string::npos);
+  h::SearchOptions bag = o;
+  bag.stage1.reproFeed = h::ReproFeed::Bag;
+  bag.generations = 2;
+  bag.outDir = (root / "b").string();
+  bag.resumeDir = dir.string();
+  CHECK_FALSE(h::runSeedSearch(seed, space, bag, &error));
+  CHECK(error.find("feed") != std::string::npos);
+  // A bag search records the bag.
+  h::SearchOptions bagFresh = o;
+  bagFresh.stage1.reproFeed = h::ReproFeed::Bag;
+  bagFresh.outDir = (root / "c").string();
+  REQUIRE(h::runSeedSearch(seed, space, bagFresh, &error));
+  const std::string bagState = readText(root / "c" / "gen-0001" / "state.txt");
+  CHECK(bagState.find("feed bag\n") != std::string::npos);
+  CHECK(bagState.find("patch_distance") == std::string::npos);
+  fs::remove_all(root);
 }

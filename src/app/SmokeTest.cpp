@@ -1,5 +1,7 @@
 #include "app/SmokeTest.hpp"
 
+#include "app/PopulationSeed.hpp"
+
 #include "harness/FeedbagHarness.hpp"
 
 #include "sim/BarrenWorld.hpp"
@@ -24,26 +26,6 @@ namespace evolab {
 
 namespace {
 
-void seedPopulation(CellPopulation& cells, const SimConfig& config, const BarrenWorld& world,
-                    float cellSize, float heightScale, const Genome* genome) {
-  if (genome != nullptr) {
-    cells.seedGenomes(world, cellSize, heightScale, config.camperCount, *genome);
-    return;
-  }
-  switch (config.archetype) {
-    case SeedArchetype::StemCell:
-      cells.seedStemCells(world, cellSize, heightScale, config.camperCount, config.seed);
-      break;
-    case SeedArchetype::Actuator:
-      cells.seedActuatorOrganisms(world, cellSize, heightScale, config.camperCount, config.seed);
-      break;
-    case SeedArchetype::Camper:
-    default:
-      cells.seedCampers(world, cellSize, heightScale, config.camperCount, config.seed);
-      break;
-  }
-}
-
 // The smoke's world (QA 2026-11-29 minor 19: the checksum covers the world state, not only the
 // terrain): the debug session's world for the flags (its terrain, tide, sunfall, seeded
 // population), run `frames` ticks; its state hash (tests/support/WorldStateHash: every
@@ -58,7 +40,7 @@ std::uint64_t smokeWorldStateHash(const CliArgs& args) {
   energonConfig.maxBlobs = std::max(4000, config.camperCount * 100);
   EnergonField energon(config.seed, energonConfig);
   CellPopulation cells;
-  seedPopulation(cells, config, world, kWorldCellSize, kTerrainHeightScale, nullptr);
+  seedPopulation(cells, config, world, kWorldCellSize, kTerrainHeightScale, SeedSource{});
   for (int frame = 0; frame < args.frames; ++frame) {
     world.tick();
     const float sun = dayCycle.sunIntensity(world.tickCount());
@@ -131,19 +113,11 @@ int runHeadlessDebugSession(const CliArgs& args) {
   EnergonField energon(config.seed, energonConfig);
   CellPopulation cells;
 
-  Genome loaded;
-  const bool fromGenome = !args.genomePath.empty();
-  if (fromGenome) {
-    std::string error;
-    if (!loadGenomeFile(args.genomePath, loaded, &error)) {
-      std::cerr << "genome load failed: " << error << '\n';
-      return 1;
-    }
-    std::cout << "genome: " << args.genomePath << " (" << loaded.morphology.loci.size()
-              << " loci, " << loaded.axons.size() << " axons)\n";
+  SeedSource source;
+  if (!loadSeedSource(args, source)) {
+    return 1;
   }
-  seedPopulation(cells, config, world, kWorldCellSize, kTerrainHeightScale,
-                 fromGenome ? &loaded : nullptr);
+  seedPopulation(cells, config, world, kWorldCellSize, kTerrainHeightScale, source);
   // Debug sessions always run one harness-fed camper so the log has a well-fed reference.
   harness::FeedbagHarness feedbag;
   const std::uint32_t fedId = feedbag.attachFirstCamper(cells);
@@ -175,6 +149,13 @@ int runHeadlessDebugSession(const CliArgs& args) {
       std::cout.flush();
       nextProgress += progressInterval;
     }
+  }
+
+  {
+    const CellPopulationStats stats = cells.stats();
+    std::cout << "end: tick=" << world.tickCount() << " pop=" << stats.organisms
+              << " camp=" << stats.camperOrganisms
+              << " degraded=" << stats.degradedCamperOrganisms << '\n';
   }
 
   if (!args.saveGenomesDir.empty()) {
@@ -260,6 +241,19 @@ int reorderBuild(const CliArgs& args) {
     std::cout << ' ' << i << "->" << r.newIndexOf[i];
   }
   std::cout << '\n';
+  return 0;
+}
+
+int addSepsToGenome(const CliArgs& args) {
+  std::string error;
+  SepConversion r;
+  if (!addSepsGenomeFile(args.addSepsIn, args.addSepsOut, &error, &r)) {
+    std::cerr << "add SEPs failed: " << error << '\n';
+    return 1;
+  }
+  std::cout << "SEPs added: " << args.addSepsIn << " -> " << args.addSepsOut << "\nSEPs "
+            << r.added << ", instructions " << r.oldLength << " -> " << r.newLength << ", segments "
+            << r.segments << '\n';
   return 0;
 }
 

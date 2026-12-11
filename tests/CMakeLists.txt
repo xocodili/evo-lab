@@ -46,6 +46,7 @@ add_executable(evo-lab-tests
   unit/test_wiring_rent.cpp
   unit/test_socket_types.cpp
   unit/test_energon_ligation.cpp
+  unit/test_sunfall.cpp
   unit/test_gen0_kite.cpp
   unit/test_local_frames.cpp
   unit/test_socket_count.cpp
@@ -73,13 +74,15 @@ add_executable(evo-lab-tests
   unit/test_build_program.cpp
   unit/test_genome_program.cpp
   unit/test_program_world.cpp
+  unit/test_founder_set.cpp
+  unit/test_panel.cpp
 )
 
 target_include_directories(evo-lab-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 # The repository root, for data files the tests read (data/genomes/gen0-kite.json).
 target_compile_definitions(evo-lab-tests PRIVATE EVOLAB_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
 
-target_link_libraries(evo-lab-tests PRIVATE evolab_harness evolab_sim evolab_game engine::core Catch2::Catch2WithMain)
+target_link_libraries(evo-lab-tests PRIVATE evolab_panel evolab_harness evolab_sim evolab_game engine::core Catch2::Catch2WithMain)
 
 if(WIN32)
   target_link_libraries(evo-lab-tests PRIVATE opengl32 imm32 version setupapi winmm)

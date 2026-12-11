@@ -164,6 +164,11 @@ bool isCell(const SkeletonNode& node) {
   return node.alive;
 }
 
+// D236: a cell that pushes this tick: a live cell, or a dying one (by its frozen drives).
+bool isSender(const SkeletonNode& node) {
+  return node.alive || node.deathStage == CellDeathStage::Dying;
+}
+
 float clamp01f(float v) { return std::clamp(v, 0.0f, 1.0f); }
 
 float jitterSigned(float value, float entropyRate, Rng& rng) {
@@ -328,212 +333,22 @@ void axonReleasePoint(const Organism& organism, const NeuralAxon& axon, float& x
   y = 0.0f;
 }
 
-// Death recycling (D35): every dying cell's last act, all at once. Each passes its store over
-// every connected axon (either direction) whose other end is a live cell that is not dying too:
-// at most the axon's bandwidth, at most the receiver's room, never more than it holds. The
-// share is a progressive fill from the same start-of-phase stores: every axon's flow rises in
-// proportion to its bandwidth until its own bandwidth, its sender's store or its receiver's
-// room runs out, and the others keep rising; so no neighbour gets first claim and only what
-// truly cannot be passed is left for the field. Each passed byte pays the hop loss as entropy.
-void recycleDyingStores(Organism& organism, const std::vector<SkeletonNode*>& dying,
-                        float entropyRate, Rng& rng) {
-  const auto isDying = [&](const SkeletonNode* node) {
-    return std::find(dying.begin(), dying.end(), node) != dying.end();
-  };
-  const std::size_t axonCount = organism.neuralAxons.size();
-  std::vector<SkeletonNode*> fromOf(axonCount, nullptr);
-  std::vector<SkeletonNode*> toOf(axonCount, nullptr);
-  std::vector<double> bandwidthOf(axonCount, 0.0);
-  std::vector<SkeletonNode*> senders;
-  std::vector<SkeletonNode*> receivers;
-  for (std::size_t k = 0; k < axonCount; ++k) {
-    SkeletonNode* src = nullptr;
-    SkeletonNode* dst = nullptr;
-    if (!axonConnected(organism, organism.neuralAxons[k], src, dst)) {
-      continue;
-    }
-    const bool srcDying = isDying(src);
-    const bool dstDying = isDying(dst);
-    if (srcDying == dstDying) {
-      continue;  // no death on this axon, or both ends dying (no live receiver)
-    }
-    SkeletonNode* from = srcDying ? src : dst;
-    SkeletonNode* to = srcDying ? dst : src;
-    if (from->store.empty()) {
-      continue;
-    }
-    fromOf[k] = from;
-    toOf[k] = to;
-    bandwidthOf[k] = static_cast<double>(axonFeedBandwidth(organism.neuralAxons[k]));
-    if (std::find(senders.begin(), senders.end(), from) == senders.end()) {
-      senders.push_back(from);
-    }
-    if (std::find(receivers.begin(), receivers.end(), to) == receivers.end()) {
-      receivers.push_back(to);
-    }
-  }
-  if (senders.empty()) {
-    return;
-  }
-
-  // Limits at each end (start-of-phase): what a sender holds, a receiver's room.
-  std::vector<double> senderLeft(senders.size());
-  for (std::size_t i = 0; i < senders.size(); ++i) {
-    senderLeft[i] = static_cast<double>(senders[i]->store.size());
-  }
-  std::vector<double> receiverLeft(receivers.size());
-  for (std::size_t i = 0; i < receivers.size(); ++i) {
-    const std::size_t cap = cellCapacity(organism, *receivers[i]);
-    const std::size_t held = receivers[i]->store.size();
-    receiverLeft[i] = static_cast<double>(cap > held ? cap - held : 0);
-  }
-  const auto senderIndex = [&](std::size_t k) {
-    return static_cast<std::size_t>(std::find(senders.begin(), senders.end(), fromOf[k]) -
-                                    senders.begin());
-  };
-  const auto receiverIndex = [&](std::size_t k) {
-    return static_cast<std::size_t>(std::find(receivers.begin(), receivers.end(), toOf[k]) -
-                                    receivers.begin());
-  };
-
-  // Progressive fill: all active axons rise together (flow = level x bandwidth) until a limit
-  // binds; the axons on that limit stop, the rest continue. At most one round per limit.
-  constexpr double kEps = 1.0e-9;
-  std::vector<double> want(axonCount, 0.0);
-  std::vector<bool> active(axonCount, false);
-  for (std::size_t k = 0; k < axonCount; ++k) {
-    active[k] = fromOf[k] != nullptr;
-  }
-  for (std::size_t round = 0; round <= axonCount + senders.size() + receivers.size(); ++round) {
-    std::vector<double> senderRate(senders.size(), 0.0);
-    std::vector<double> receiverRate(receivers.size(), 0.0);
-    bool anyActive = false;
-    for (std::size_t k = 0; k < axonCount; ++k) {
-      if (!active[k]) {
-        continue;
-      }
-      anyActive = true;
-      senderRate[senderIndex(k)] += bandwidthOf[k];
-      receiverRate[receiverIndex(k)] += bandwidthOf[k];
-    }
-    if (!anyActive) {
-      break;
-    }
-    double step = 1.0e300;
-    for (std::size_t k = 0; k < axonCount; ++k) {
-      if (active[k]) {
-        step = std::min(step, (bandwidthOf[k] - want[k]) / bandwidthOf[k]);
-      }
-    }
-    for (std::size_t i = 0; i < senders.size(); ++i) {
-      if (senderRate[i] > 0.0) {
-        step = std::min(step, senderLeft[i] / senderRate[i]);
-      }
-    }
-    for (std::size_t i = 0; i < receivers.size(); ++i) {
-      if (receiverRate[i] > 0.0) {
-        step = std::min(step, receiverLeft[i] / receiverRate[i]);
-      }
-    }
-    step = std::max(0.0, step);
-    for (std::size_t k = 0; k < axonCount; ++k) {
-      if (active[k]) {
-        const double add = step * bandwidthOf[k];
-        want[k] += add;
-        senderLeft[senderIndex(k)] -= add;
-        receiverLeft[receiverIndex(k)] -= add;
-      }
-    }
-    for (std::size_t k = 0; k < axonCount; ++k) {
-      if (active[k] && (want[k] >= bandwidthOf[k] - kEps || senderLeft[senderIndex(k)] <= kEps ||
-                        receiverLeft[receiverIndex(k)] <= kEps)) {
-        active[k] = false;
-      }
-    }
-  }
-
-  // Whole bytes: each axon carries the floor of its share; each sender's leftover whole bytes go
-  // to its axons with the largest fractional shares (ties by axon order), within each axon's
-  // bandwidth and each receiver's remaining room.
-  std::vector<std::size_t> carry(axonCount, 0);
-  std::vector<std::size_t> roomLeft(receivers.size());
-  for (std::size_t i = 0; i < receivers.size(); ++i) {
-    const std::size_t cap = cellCapacity(organism, *receivers[i]);
-    const std::size_t held = receivers[i]->store.size();
-    roomLeft[i] = cap > held ? cap - held : 0;
-  }
-  for (std::size_t k = 0; k < axonCount; ++k) {
-    if (fromOf[k] != nullptr) {
-      carry[k] = static_cast<std::size_t>(std::floor(want[k] + kEps));
-      roomLeft[receiverIndex(k)] -= std::min(roomLeft[receiverIndex(k)], carry[k]);
-    }
-  }
-  for (std::size_t i = 0; i < senders.size(); ++i) {
-    double share = 0.0;
-    std::size_t floors = 0;
-    std::vector<std::size_t> mine;
-    for (std::size_t k = 0; k < axonCount; ++k) {
-      if (fromOf[k] == senders[i]) {
-        share += want[k];
-        floors += carry[k];
-        mine.push_back(k);
-      }
-    }
-    const std::size_t target =
-        std::min(senders[i]->store.size(), static_cast<std::size_t>(std::floor(share + kEps)));
-    std::size_t extras = target > floors ? target - floors : 0;
-    std::stable_sort(mine.begin(), mine.end(), [&](std::size_t a, std::size_t b) {
-      return want[a] - std::floor(want[a] + kEps) > want[b] - std::floor(want[b] + kEps);
-    });
-    for (std::size_t k : mine) {
-      if (extras == 0) {
-        break;
-      }
-      const std::size_t r = receiverIndex(k);
-      if (roomLeft[r] > 0 && static_cast<double>(carry[k] + 1) <= bandwidthOf[k]) {
-        ++carry[k];
-        --roomLeft[r];
-        --extras;
-      }
-    }
-  }
-
-  // Take every payload first (from start-of-phase stores), then deliver.
-  std::vector<std::vector<std::uint8_t>> payloads(axonCount);
-  for (std::size_t k = 0; k < axonCount; ++k) {
-    if (fromOf[k] == nullptr || carry[k] == 0) {
-      continue;
-    }
-    SkeletonNode& from = *fromOf[k];
-    const std::size_t carried = std::min(carry[k], from.store.size());
-    for (std::size_t i = 0; i < carried; ++i) {
-      payloads[k].push_back(from.store.back());
-      from.store.pop_back();
-    }
-    from.ledgerAxonOut += carried;
-  }
-  for (std::size_t k = 0; k < axonCount; ++k) {
-    const auto carried = static_cast<std::uint32_t>(payloads[k].size());
-    if (carried == 0) {
-      continue;
-    }
-    SkeletonNode& to = *toOf[k];
-    // The hop loss of this wire's length (D86).
-    const float eta = 1.0f - hopLossRate(axonBoneLength(organism.neuralAxons[k]), entropyRate);
-    const std::uint32_t delivered = std::min<std::uint32_t>(
-        carried, rng.roundStochastic(static_cast<float>(carried) * eta));
-    organism.ledgerEntropy += carried - delivered;
-    // D157: bytes beyond the receiver's tank grow it and pay its price from themselves.
-    const std::uint32_t tankPrice = landInStore(to, cellCapacity(organism, to), delivered);
-    for (std::uint32_t i = tankPrice; i < delivered; ++i) {
-      to.store.push_back(energonHopCoolByte(payloads[k][i], eta));
-    }
-    to.ledgerAxonIn += delivered;
-    to.conveyInBytesTotal += delivered;
-  }
-}
+// (D35's one-tick death recycling, recycleDyingStores, was removed by D236, 2026-12-11: a dying
+// cell now pushes its store out over ticks by the ordinary push, stem::push.)
 
 }  // namespace
+
+std::uint64_t releaseStoreToField(Organism& organism, SkeletonNode& node, EnergonField& field,
+                                  Rng& rng) {
+  const std::uint64_t rest = node.store.size();
+  if (rest == 0) {
+    return 0;
+  }
+  node.store.clear();
+  node.ledgerReleased += rest;
+  releaseUnitsToField(organism, node, field, rest, rng);
+  return rest;
+}
 
 // --- Genes ----------------------------------------------------------------------------------
 
@@ -1198,6 +1013,20 @@ void push(Organism& organism, std::uint64_t simTick, float entropyRate, Rng& rng
     node.lastTemplate = -1;
     node.lastMatch = 0.0f;
     node.valveBitsFlipped = 0;
+    if (node.deathStage == CellDeathStage::Dying) {
+      // D236: a dying cell pushes by the drives it had when it began dying (frozen; it reads
+      // nothing and pays no price of change).
+      node.lastTemplate = node.dyingTemplate;
+      if (node.dyingTemplate >= 0 &&
+          static_cast<std::size_t>(node.dyingTemplate) < node.energyRegister.templates.size()) {
+        const RegisterTemplate& t =
+            node.energyRegister.templates[static_cast<std::size_t>(node.dyingTemplate)];
+        for (std::size_t s = 0; s < routing[i].size() && s < t.drive.size(); ++s) {
+          routing[i][s] = valveDrive(t.drive[s]);
+        }
+      }
+      continue;
+    }
     if (!isCell(node)) {
       continue;
     }
@@ -1246,7 +1075,10 @@ void push(Organism& organism, std::uint64_t simTick, float entropyRate, Rng& rng
   std::vector<AxonGrowthPlan> growth(axonCount);
   bool anyGrowing = false;
   for (std::size_t k = 0; k < axonCount; ++k) {
-    if (axonGrowing(organism.neuralAxons[k])) {
+    // D236: only a live cell builds (a dying one pushes, it does not grow its axons).
+    const SkeletonNode* grower = organism.findNode(organism.neuralAxons[k].srcNodeId);
+    if (axonGrowing(organism.neuralAxons[k]) && !organism.neuralAxons[k].withdrawing &&
+        grower != nullptr && isCell(*grower)) {
       growth[k] = planAxonGrowth(organism, organism.neuralAxons[k], kWorldCellSize);
       anyGrowing = anyGrowing || growth[k].growing;
     }
@@ -1274,11 +1106,23 @@ void push(Organism& organism, std::uint64_t simTick, float entropyRate, Rng& rng
         owner != nullptr && axon.srcSocket < outboundAt[indexOf(owner)].size()) {
       outboundAt[indexOf(owner)][axon.srcSocket] = true;
     }
+    if (axon.withdrawing) {
+      continue;  // D236: a cord being withdrawn carries nothing
+    }
     SkeletonNode* src = nullptr;
     SkeletonNode* dst = nullptr;
-    if (axonConnected(organism, axon, src, dst)) {
-      joined[k] = true;
-      axon.everJoined = true;  // D220
+    const bool connected = axonConnected(organism, axon, src, dst);
+    // D236: a dying cell keeps pushing along its capped axons into live cells (its drives frozen).
+    const bool dyingSender =
+        !connected && axon.uncappedNodeId == 0 &&
+        (src = organism.findNode(axon.srcNodeId)) != nullptr &&
+        src->deathStage == CellDeathStage::Dying &&
+        (dst = organism.findNode(axon.dstNodeId)) != nullptr && isCell(*dst);
+    if (connected || dyingSender) {
+      if (connected) {
+        joined[k] = true;
+        axon.everJoined = true;  // D220
+      }
       if (axon.srcSocket >= routing[indexOf(src)].size()) {
         continue;
       }
@@ -1294,7 +1138,7 @@ void push(Organism& organism, std::uint64_t simTick, float entropyRate, Rng& rng
     // A loose axon is an open pipe (D101, D102): an outbound axon of a live cell, open at its far
     // end, carries the drive on its socket x its bandwidth and bleeds it into the water at its tip.
     src = organism.findNode(axon.srcNodeId);
-    if (src == nullptr || !isCell(*src) || axon.uncappedNodeId == 0 ||
+    if (src == nullptr || !isSender(*src) || axon.uncappedNodeId == 0 ||
         axon.uncappedNodeId != axon.dstNodeId || axon.srcSocket >= routing[indexOf(src)].size()) {
       continue;
     }
@@ -1329,7 +1173,7 @@ void push(Organism& organism, std::uint64_t simTick, float entropyRate, Rng& rng
   };
   for (std::size_t i = 0; i < nodeCount; ++i) {
     SkeletonNode& node = organism.nodes[i];
-    if (!isCell(node)) {
+    if (!isSender(node)) {
       continue;
     }
     for (std::size_t si = 0; si < routing[i].size(); ++si) {
@@ -1586,6 +1430,9 @@ void push(Organism& organism, std::uint64_t simTick, float entropyRate, Rng& rng
     sacDue[i] = upkeepRng.roundStochastic(
         static_cast<float>(fraction) * placentaUpkeepPerTick(factory, entropyRate));
   }
+  for (SkeletonNode& node : organism.nodes) {
+    node.dyingMovedBytes = 0;
+  }
   std::vector<std::vector<std::uint8_t>> payloads(flows.size());
   for (std::size_t f = 0; f < flows.size(); ++f) {
     Flow& flow = flows[f];
@@ -1610,6 +1457,9 @@ void push(Organism& organism, std::uint64_t simTick, float entropyRate, Rng& rng
       flow.from->store.pop_back();
     }
     flow.from->ledgerAxonOut += carried;
+    if (flow.from->deathStage == CellDeathStage::Dying) {
+      flow.from->dyingMovedBytes += carried + flow.grow;  // D236
+    }
     if (flow.axon < axonCount) {
       // What the sender pushed into the socket and that left it: the growth it paid and what
       // flowed on (D206; the fibre's drive and its feed weight's use read it, as before growth).
@@ -1697,7 +1547,8 @@ void push(Organism& organism, std::uint64_t simTick, float entropyRate, Rng& rng
   //    sockets in order, then by key), so its tape's cycle does not depend on the flow list. A
   //    vent: no wire, no hop; the dial's share (kEntropyRate) is entropy and the rest leaves at
   //    the socket as tape. An open axon: its length's hop loss is entropy, then the dial's share
-  //    of what reaches the tip, and the rest leaves there as tape (no pump, no thrust). A
+  //    of what reaches the tip, and the rest leaves there as tape (no pump, no thrust; its pellets'
+  //    recoil, D239, at release). A
   //    flagellum: every unit is work, entropy; the emission phase gives the stroke its thrust.
   std::sort(emitting.begin(), emitting.end(), [&](std::size_t a, std::size_t b) {
     if (flows[a].from->id != flows[b].from->id) {
@@ -1842,6 +1693,14 @@ void push(Organism& organism, std::uint64_t simTick, float entropyRate, Rng& rng
     NeuralAxon& axon = organism.neuralAxons[k];
     updateFeedWeight(axon, axon.lastCarriedBytes, bandwidthOf[k], organism.forgetTicks);
   }
+
+  // 9. D236 (Paul 2026-12-11): a dying cell whose push moved nothing this tick is dead: the
+  //    deletion pass sends what it still holds and its structure into the water and removes it.
+  for (SkeletonNode& node : organism.nodes) {
+    if (node.deathStage == CellDeathStage::Dying && node.dyingMovedBytes == 0) {
+      node.deathStage = CellDeathStage::Dead;
+    }
+  }
 }
 
 void updateFeedWeight(NeuralAxon& axon, std::uint32_t carried, int bandwidth, float forgetTicks) {
@@ -1865,6 +1724,10 @@ namespace {
 // live end (dead tissue, costs nothing).
 std::uint32_t axonRentPayerId(const Organism& organism, const NeuralAxon& axon, bool& free) {
   free = false;
+  if (axon.withdrawing) {
+    free = true;  // D236: a cord being withdrawn pays no rent
+    return 0;
+  }
   if (axon.uncappedNodeId == 0) {
     return axon.srcNodeId;
   }
@@ -2017,11 +1880,19 @@ void payUpkeep(Organism& organism, EnergonField& field, float entropyRate, Rng& 
                            : 0;
   }
   for (NeuralAxon& axon : organism.neuralAxons) {
+    // D236: whether an axon withers is judged afresh every tick (Paul 2026-12-11: withering is
+    // driven by income, and it can be reversed): marked here when its rent is unpaid past grace,
+    // acted on by the deletion pass (pruneAxons) this tick.
+    axon.transitArrearsTicks = 0;
     bool free = false;
     SkeletonNode* payer = organism.findNode(axonRentPayerId(organism, axon, free));
     if (free) {
       // An open axon with no live end: a bone of dead tissue (both its cells died). It carries
       // nothing and costs nothing; it is deleted with its cells at the end of the tick (D55).
+      continue;
+    }
+    if (payer != nullptr && payer->deathStage == CellDeathStage::Dying) {
+      // D236: an axon of a dying cell pays nothing; it goes into the water with its cell.
       continue;
     }
     if (payer == nullptr || !isCell(*payer)) {
@@ -2148,15 +2019,41 @@ void killCells(Organism& organism, const std::vector<std::uint32_t>& nodeIds, En
   if (dying.empty()) {
     return;
   }
-  // Last act, before any axon is detached: pass the store to live neighbours (D35).
-  recycleDyingStores(organism, dying, entropyRate, rng);
+  // D236 (Paul 2026-12-11; supersedes D35's one-tick recycling and the burst into the field): the
+  // cell begins dying. It keeps its store and its body place; from the next push it pushes its store
+  // out by the drives of the template that won its last push (frozen), until a push moves nothing
+  // (stem::push), and the deletion pass then removes it. Its light goes out now (D66).
   for (SkeletonNode* node : dying) {
-    // What could not be passed bursts into the field.
-    const std::uint64_t units = node->store.size();
-    node->store.clear();
-    node->ledgerReleased += units;
-    releaseUnitsToField(organism, *node, field, units, rng);
-    transitionAxonsOnNeuronDeath(organism, *node);
+    node->dyingTemplate = node->lastTemplate;
+    node->dyingMovedBytes = 0;
+    node->deathStage = CellDeathStage::Dying;
+  }
+  for (SkeletonNode* node : dying) {
+    for (NeuralAxon& axon : organism.neuralAxons) {
+      if (axon.srcNodeId == node->id) {
+        silenceAxonFromDeadCell(axon);
+      }
+    }
+    // Every capped axon INTO the dying cell opens at it (D220: joined, so it bleeds; its maker
+    // keeps paying its rent or it withers, D236). The cord of a gestating bud stays capped: its
+    // placenta is withdrawn up it (releaseBud). Its own capped axons into live cells stay capped:
+    // it pushes along them while it dies, and they go into the water with it.
+    for (NeuralAxon& axon : organism.neuralAxons) {
+      if (axon.dstNodeId != node->id || axon.uncappedNodeId != 0 || axon.withdrawing) {
+        continue;
+      }
+      const bool budCord = axon.cord && std::any_of(organism.buds.begin(), organism.buds.end(),
+                                                    [&](const BudState& bud) {
+                                                      return bud.cordAxonId == axon.id;
+                                                    });
+      if (budCord) {
+        continue;
+      }
+      axon.uncappedNodeId = node->id;
+      axon.everJoined = true;
+      axon.uncappedWorldX = node->worldX;
+      axon.uncappedWorldZ = node->worldZ;
+    }
     node->alive = false;
     node->neuron = NeuronType::None;
     node->ateThisTick = false;
@@ -2191,6 +2088,7 @@ bool settleOrganismDeath(Organism& organism, EnergonField& field, float entropyR
   for (NeuralAxon& axon : organism.neuralAxons) {
     releaseAxonStructure(organism, axon, field, entropyRate, rng);
   }
+  organism.withdrawals.clear();  // D236: a withdrawn placenta's mass went with the rest
   organism.alive = false;
   return true;
 }
@@ -2297,18 +2195,269 @@ std::int64_t organismLedgerDrift(const Organism& organism) {
          static_cast<std::int64_t>(organism.ledgerFromField);
 }
 
+namespace {
+
+// D236: `units` arrive in `to`'s store along a wire of `length` (the ordinary landing: the hop
+// loss is entropy, stochastic rounding on `rng`; bytes beyond its tank grow it, landInStore).
+// `bytes` holds the arriving bytes' values when they were bytes (a store), else is empty (structure
+// taken apart: neutral bytes). Booked as axon in. Returns the units that landed (after the loss).
+std::uint32_t landRefund(Organism& organism, SkeletonNode& to, std::uint32_t units,
+                         const std::vector<std::uint8_t>& bytes, float length, float entropyRate,
+                         Rng& rng) {
+  if (units == 0) {
+    return 0;
+  }
+  const float eta = 1.0f - hopLossRate(length, entropyRate);
+  const std::uint32_t delivered =
+      std::min<std::uint32_t>(units, rng.roundStochastic(static_cast<float>(units) * eta));
+  organism.ledgerEntropy += units - delivered;
+  const std::uint32_t tankPrice = landInStore(to, cellCapacity(organism, to), delivered);
+  for (std::uint32_t i = tankPrice; i < delivered; ++i) {
+    const std::uint8_t byte = i < bytes.size() ? bytes[i] : kNeuronConfidenceNeutral;
+    to.store.push_back(energonHopCoolByte(byte, eta));
+  }
+  to.ledgerAxonIn += delivered;
+  to.conveyInBytesTotal += delivered;
+  organism.retractRefundTotal += delivered;
+  organism.lastRetractRefund += delivered;
+  return delivered;
+}
+
+// The room left in a cell's store (its capacity less what it holds).
+std::uint32_t storeRoom(const Organism& organism, const SkeletonNode& node) {
+  const std::size_t cap = cellCapacity(organism, node);
+  return static_cast<std::uint32_t>(cap > node.store.size() ? cap - node.store.size() : 0);
+}
+
+// D236: the bytes a retracting axon can move a tick, kAxonRetractSpeedup x its own bandwidth.
+std::uint32_t retractBudget(const NeuralAxon& axon) {
+  return static_cast<std::uint32_t>(
+      std::floor(kAxonRetractSpeedup * static_cast<float>(axonFeedBandwidth(axon))));
+}
+
+// D236: an axon taken apart shortens to what its structure still pays for (growth backwards: the
+// build price's inverse, axonLengthAtPrice), never lengthening, never below 0.
+void shrinkToStructure(NeuralAxon& axon) {
+  if (axon.boneRestLength < 0.0f) {
+    return;
+  }
+  const float paidFor = std::max(
+      0.0f, axonLengthAtPrice(axon, static_cast<double>(axon.structuralMass)));
+  axon.boneRestLength = std::min(axon.boneRestLength, paidFor);
+}
+
+// D236: open an axon's far end where it is (its far cell, live or not, or a free tip it already
+// had): it becomes a free stick on its source, open at an id no cell of the body has, as a loose
+// axon is, so it can grow again and re-dock (D205-D207) if its maker pays for it.
+void detachFarEnd(Organism& organism, NeuralAxon& axon) {
+  if (axon.uncappedNodeId != 0 && axon.uncappedNodeId == axon.dstNodeId &&
+      organism.findNode(axon.dstNodeId) == nullptr) {
+    return;  // already a free stick
+  }
+  float x = axon.uncappedWorldX;
+  float z = axon.uncappedWorldZ;
+  if (const SkeletonNode* far = organism.findNode(axon.dstNodeId); far != nullptr) {
+    x = far->worldX;
+    z = far->worldZ;
+  }
+  if (axon.uncappedNodeId == 0) {
+    axon.everJoined = true;  // D220: it was joined at both ends until now
+  }
+  const std::uint32_t openId = organism.freshNodeId();
+  axon.dstNodeId = openId;
+  axon.uncappedNodeId = openId;
+  axon.uncappedNeuronTypeRaw = 0;
+  axon.dstSocket = kNoSocket;
+  axon.boneMuscle = false;
+  axon.uncappedWorldX = x;
+  axon.uncappedWorldZ = z;
+}
+
+}  // namespace
+
 int pruneAxons(Organism& organism, EnergonField& field, float entropyRate, Rng& rng) {
-  int pruned = 0;
-  for (NeuralAxon& axon : organism.neuralAxons) {
-    if (axonMarkedForPruning(axon)) {
-      releaseAxonStructure(organism, axon, field, entropyRate, rng);
-      ++pruned;
+  // D236 (Paul 2026-12-11; supersedes D95/D133's prune into the water): an axon whose rent went
+  // unpaid past grace this tick (marked by payUpkeep) withers. Its far end detaches; this tick it
+  // refunds to its maker (its source, the cell that grew it) up to kAxonRetractSpeedup x its own
+  // bandwidth (axonFeedBandwidth): first what it holds in transit (nothing between phases: the
+  // push moves bytes store to store, D11), then its structural mass; the bytes land in the maker's
+  // store by the ordinary landing (the hop loss of its length is entropy; at most the maker's room).
+  // Its rest length shrinks to what its remaining structure pays for; at 0 structure it is deleted.
+  // Re-judged every tick: the tick its maker pays again it stops, keeping its length, and it may
+  // grow again (D206, D207: it is marked growing toward its reach) and re-dock (D205).
+  // Not affected (today's prune: its structure into the water, the axon deleted): a never-joined
+  // growing cone; and an axon whose maker is dead or dying (no refund: the maker cannot take it).
+  int removed = 0;
+  std::vector<bool> erase(organism.neuralAxons.size(), false);
+  bool changed = false;
+  for (std::size_t k = 0; k < organism.neuralAxons.size(); ++k) {
+    NeuralAxon& axon = organism.neuralAxons[k];
+    axon.lastRetractedBytes = 0;
+    if (axon.withdrawing || !axonMarkedForPruning(axon)) {
+      continue;
     }
+    axon.transitArrearsTicks = 0;
+    SkeletonNode* maker = organism.findNode(axon.srcNodeId);
+    const bool cone = !axon.everJoined && axon.growing;
+    if (cone || maker == nullptr || !isCell(*maker)) {
+      releaseAxonStructure(organism, axon, field, entropyRate, rng);
+      erase[k] = true;
+      ++removed;
+      continue;
+    }
+    changed = true;
+    detachFarEnd(organism, axon);
+    const float length = axonBoneLength(axon);
+    const std::uint32_t take = std::min({retractBudget(axon), axon.structuralMass,
+                                         storeRoom(organism, *maker)});
+    axon.structuralMass -= take;
+    axon.lastRetractedBytes = take;
+    Rng refundRng = rng.fork((1ULL << 58) | axon.id);
+    landRefund(organism, *maker, take, {}, length, entropyRate, refundRng);
+    if (axon.structuralMass == 0) {
+      erase[k] = true;
+      ++removed;
+      continue;
+    }
+    // It keeps its reach (its gene) and is growing again toward it, should its maker pay.
+    if (axon.boneReach < 0.0f) {
+      axon.boneReach = axonBoneLength(axon);
+    }
+    axon.growing = true;
+    shrinkToStructure(axon);
   }
-  if (pruned > 0) {
-    organism.pruneNeuralAxons();
+  if (removed > 0) {
+    std::size_t k = 0;
+    organism.neuralAxons.erase(std::remove_if(organism.neuralAxons.begin(),
+                                              organism.neuralAxons.end(),
+                                              [&](const NeuralAxon&) { return erase[k++]; }),
+                               organism.neuralAxons.end());
   }
-  return pruned;
+  if (removed > 0 || changed) {
+    organism.kinematicsSkeletonScratchValid_ = false;
+    updateFreeBoneTips(organism);
+  }
+  return removed;
+}
+
+int withdrawPlacentas(Organism& organism, EnergonField& field, float entropyRate, Rng& rng) {
+  int finished = 0;
+  for (std::size_t w = organism.withdrawals.size(); w-- > 0;) {
+    const PlacentaWithdrawal job = organism.withdrawals[w];
+    SkeletonNode* hub = organism.findNode(job.hubNodeId);
+    SkeletonNode* placenta = organism.findNode(job.placentaNodeId);
+    NeuralAxon* cord = organism.findNeuralAxonById(job.cordAxonId);
+    // What is still held on the placenta's side: the placenta's store and structure, every axon on
+    // it but the cord (its joins, folded in at release; none is expected).
+    const auto onPlacenta = [&](const NeuralAxon& axon) {
+      return axon.id != job.cordAxonId && placenta != nullptr &&
+             (axon.srcNodeId == placenta->id || axon.dstNodeId == placenta->id);
+    };
+    bool done = false;
+    if (hub == nullptr || !isCell(*hub)) {
+      // The hub is dead or dying: nothing is refunded, everything goes into the water.
+      if (placenta != nullptr) {
+        const std::uint64_t rest = placenta->store.size();
+        placenta->store.clear();
+        placenta->ledgerReleased += rest;
+        releaseUnitsToField(organism, *placenta, field, rest, rng);
+        for (NeuralAxon& axon : organism.neuralAxons) {
+          if (onPlacenta(axon)) {
+            releaseAxonStructure(organism, axon, field, entropyRate, rng);
+          }
+        }
+        releaseNodeStructure(organism, *placenta, field, entropyRate, rng);
+      }
+      if (cord != nullptr) {
+        releaseAxonStructure(organism, *cord, field, entropyRate, rng);
+      }
+      done = true;
+    } else {
+      std::uint32_t budget = cord != nullptr ? retractBudget(*cord) : 0;
+      const float length = cord != nullptr ? axonBoneLength(*cord) : 0.0f;
+      Rng jobRng = rng.fork((1ULL << 57) | job.cordAxonId);
+      std::uint32_t room = storeRoom(organism, *hub);
+      if (placenta != nullptr) {
+        // Its store first, byte for byte (the bytes ride up the cord).
+        const std::uint32_t fromStore = std::min<std::uint32_t>(
+            {budget, room, static_cast<std::uint32_t>(placenta->store.size())});
+        std::vector<std::uint8_t> bytes;
+        bytes.reserve(fromStore);
+        for (std::uint32_t i = 0; i < fromStore; ++i) {
+          bytes.push_back(placenta->store.back());
+          placenta->store.pop_back();
+        }
+        placenta->ledgerAxonOut += fromStore;
+        budget -= fromStore;
+        room -= fromStore;
+        const std::uint32_t landedStore =
+            landRefund(organism, *hub, fromStore, bytes, length, entropyRate, jobRng);
+        organism.withdrawRefundTotal += landedStore;
+        // Then its structure (its own tissue, its tank and the joins folded into it).
+        const std::uint32_t fromStructure =
+            std::min<std::uint32_t>({budget, room, placenta->structuralMass});
+        placenta->structuralMass -= fromStructure;
+        placenta->ledgerStructureOut += fromStructure;
+        budget -= fromStructure;
+        room -= fromStructure;
+        organism.withdrawRefundTotal +=
+            landRefund(organism, *hub, fromStructure, {}, length, entropyRate, jobRng);
+        const bool joinsLeft =
+            std::any_of(organism.neuralAxons.begin(), organism.neuralAxons.end(), onPlacenta);
+        if (placenta->store.empty() && placenta->structuralMass == 0 && !joinsLeft) {
+          // Nothing is left of it: the cord is a free stick on the hub, withdrawn on.
+          const std::uint32_t placentaId = placenta->id;
+          if (cord != nullptr) {
+            detachFarEnd(organism, *cord);
+          }
+          organism.nodes.erase(std::remove_if(organism.nodes.begin(), organism.nodes.end(),
+                                              [&](const SkeletonNode& node) {
+                                                return node.id == placentaId;
+                                              }),
+                               organism.nodes.end());
+          hub = organism.findNode(job.hubNodeId);
+          cord = organism.findNeuralAxonById(job.cordAxonId);
+          placenta = nullptr;
+          organism.kinematicStateStale_ = true;
+        }
+      }
+      if (placenta == nullptr && cord != nullptr && hub != nullptr) {
+        // Then the cord's own structure; it shortens with it.
+        const std::uint32_t fromCord = std::min<std::uint32_t>({budget, room, cord->structuralMass});
+        cord->structuralMass -= fromCord;
+        cord->lastRetractedBytes = fromCord;
+        organism.withdrawRefundTotal +=
+            landRefund(organism, *hub, fromCord, {}, length, entropyRate, jobRng);
+        shrinkToStructure(*cord);
+        done = cord->structuralMass == 0;
+      } else if (placenta == nullptr && cord == nullptr) {
+        done = true;
+      }
+    }
+    if (done) {
+      const std::uint32_t placentaId = job.placentaNodeId;
+      organism.neuralAxons.erase(
+          std::remove_if(organism.neuralAxons.begin(), organism.neuralAxons.end(),
+                         [&](const NeuralAxon& axon) {
+                           return axon.id == job.cordAxonId || axon.srcNodeId == placentaId ||
+                                  axon.dstNodeId == placentaId;
+                         }),
+          organism.neuralAxons.end());
+      organism.nodes.erase(std::remove_if(organism.nodes.begin(), organism.nodes.end(),
+                                          [&](const SkeletonNode& node) {
+                                            return node.id == placentaId;
+                                          }),
+                           organism.nodes.end());
+      organism.withdrawals.erase(organism.withdrawals.begin() + static_cast<std::ptrdiff_t>(w));
+      organism.kinematicStateStale_ = true;
+      ++finished;
+    }
+    organism.kinematicsSkeletonScratchValid_ = false;
+  }
+  if (!organism.withdrawals.empty() || finished > 0) {
+    updateFreeBoneTips(organism);
+  }
+  return finished;
 }
 
 DisposalReport disposeDeadCells(Organism& organism, EnergonField& field, float entropyRate,
@@ -2316,7 +2465,10 @@ DisposalReport disposeDeadCells(Organism& organism, EnergonField& field, float e
   DisposalReport report;
   std::vector<std::uint32_t> dead;
   for (const SkeletonNode& node : organism.nodes) {
-    if (!node.alive) {
+    // D236: a dying cell is still pushing, and a withdrawn placenta goes back up its cord
+    // (withdrawPlacentas): neither is removed here.
+    if (!node.alive && node.deathStage != CellDeathStage::Dying &&
+        node.deathStage != CellDeathStage::Withdrawn) {
       dead.push_back(node.id);
     }
   }
@@ -2325,6 +2477,13 @@ DisposalReport disposeDeadCells(Organism& organism, EnergonField& field, float e
   }
   const auto isDead = [&](std::uint32_t id) {
     return std::find(dead.begin(), dead.end(), id) != dead.end();
+  };
+  // D236: a cell that died its staged death takes its own axons into the water with it (its maker
+  // is gone: nothing is refunded), whatever their far end. Only a cell set dead outside that path (a
+  // graft's placeholder, a test) leaves its axons with a live far end as free sticks, as before.
+  const auto diedStaged = [&](std::uint32_t id) {
+    const SkeletonNode* node = organism.findNode(id);
+    return node != nullptr && isDead(id) && node->deathStage == CellDeathStage::Dead;
   };
   // A removed cell's bud sacs decay with it (push v2).
   for (std::size_t i = organism.sacs.size(); i-- > 0;) {
@@ -2345,7 +2504,7 @@ DisposalReport disposeDeadCells(Organism& organism, EnergonField& field, float e
     if (!srcDead && !dstDead) {
       continue;
     }
-    const std::uint32_t liveEnd = axonLiveEndNodeId(organism, axon);
+    const std::uint32_t liveEnd = diedStaged(axon.srcNodeId) ? 0 : axonLiveEndNodeId(organism, axon);
     if (liveEnd != 0) {
       if (axon.uncappedNodeId == 0) {
         // Opened at death by transitionAxonsOnNeuronDeath; this only guards a cell marked dead
@@ -2377,7 +2536,8 @@ DisposalReport disposeDeadCells(Organism& organism, EnergonField& field, float e
   }
   for (std::size_t i = 0; i < dead.size(); ++i) {
     SkeletonNode* node = organism.findNode(dead[i]);
-    // Its store went at death (D35 recycling, then the field); a dead cell holds none.
+    // What its store still holds goes to the field (D236: a dying cell's last push moved nothing;
+    // a cell set dead otherwise, a graft's placeholder, holds none).
     if (!node->store.empty()) {
       const std::uint64_t rest = node->store.size();
       node->store.clear();
@@ -2472,22 +2632,69 @@ void injectTapeAt(float x, float y, float z, float yaw, EnergonField& field,
 
 // `units` as the bytes every hot release packs (hot bytes, 255, and one partial byte, carrying
 // unitsToFieldValue exactly, as releaseUnitsToFieldAt), laid as compact pellets from (x, z) along
-// `yaw` (injectTapeAt). A sac's leak (D70, D118) and a broken bone's holdings (D124).
-void releaseUnitsAsPelletsAt(Organism& organism, float x, float y, float z, float yaw,
-                             EnergonField& field, std::uint64_t units, Rng& rng) {
+// `yaw` (injectTapeAt). A sac's leak (D70, D118) and a broken bone's holdings (D124). Returns the
+// bytes laid (a sac leak's recoil counts them, D239).
+std::size_t releaseUnitsAsPelletsAt(Organism& organism, float x, float y, float z, float yaw,
+                                    EnergonField& field, std::uint64_t units, Rng& rng) {
   if (units == 0) {
-    return;
+    return 0;
   }
-  injectTapeAt(x, y, z, yaw, field, hotBytesOfUnits(units, rng), true);
+  const std::vector<std::uint8_t> bytes = hotBytesOfUnits(units, rng);
+  injectTapeAt(x, y, z, yaw, field, bytes, true);
   organism.ledgerReleasedToField += units;
+  return bytes.size();
+}
+
+// The recoil of an emission's pellets (D239, Paul 2026-12-11): the force that extruded `bytes`
+// bytes into the water as pellets from (parcel.x, parcel.z) along parcel.yaw is taken by the
+// emitting cell (parcel.nodeId), equal and opposite, queued for the next body step like a
+// stroke's thrust (ventTapeRecoil). Only while the point the pellets leave from is wet (as the
+// flagellum, D97 (3)), and not with the harness's locomotion off. No cost and no wake: the
+// pellets just placed are the reaction partner; the ledger is unchanged. Returns the force queued.
+float queueEmissionRecoil(Organism& organism, const BarrenWorld& world,
+                          const EmissionParcel& parcel, std::size_t bytes) {
+  if (organism.disableNurseryLocomotion || !world.isWetWorld(parcel.x, parcel.z, kWorldCellSize)) {
+    return 0.0f;
+  }
+  const float recoil = ventTapeRecoil(bytes);
+  if (recoil > 0.0f) {
+    organism.queuedImpulses.push_back(
+        {parcel.nodeId, -std::sin(parcel.yaw) * recoil, -std::cos(parcel.yaw) * recoil});
+  }
+  return recoil;
 }
 
 }  // namespace
+
+float ventTapeRecoil(std::size_t tapeBytes) {
+  // D239. Overdamped (D159): a thing of drag k moved a distance d in one tick takes a force d x k
+  // (velocity = force / drag), in the units of a stroke's impulse (the body step moves a body of
+  // n wet cells by force / (n x kCellWaterDrag)). A pellet is kEnergonSegmentUnitFactor of a cell
+  // long, so a full one (kEnergonMaxBytesPerBlob bytes) drags kCellWaterDrag x that factor, and a
+  // pellet of b bytes b / kEnergonMaxBytesPerBlob of it (less matter). Each is extruded one byte
+  // pitch (kWorldCellSize x kEnergonSegmentUnitFactor), the pellets as injectTapeAt cuts them.
+  const float pitch = kWorldCellSize * kEnergonSegmentUnitFactor;
+  const float fullPelletDrag = kCellWaterDrag * kEnergonSegmentUnitFactor;
+  float recoil = 0.0f;
+  std::size_t offset = 0;
+  while (offset < tapeBytes) {
+    const std::size_t chunk =
+        std::min<std::size_t>(tapeBytes - offset, static_cast<std::size_t>(kEnergonMaxBytesPerBlob));
+    const float drag = fullPelletDrag * static_cast<float>(chunk) /
+                       static_cast<float>(kEnergonMaxBytesPerBlob);
+    recoil += pitch * drag;
+    offset += chunk;
+  }
+  return recoil;
+}
 
 void releaseEmissions(Organism& organism, const BarrenWorld& world, EnergonField& field,
                       Rng& rng) {
   organism.lastFlagellumUnits = 0;
   organism.lastThrustImpulse = 0.0f;
+  organism.lastVentRecoil = 0.0f;
+  organism.lastBleedRecoil = 0.0f;
+  organism.lastSacLeakRecoil = 0.0f;
   organism.lastVentedUnits = 0;
   organism.lastBledUnits = 0;
   organism.lastWakeParcelStrings = 0;
@@ -2508,19 +2715,30 @@ void releaseEmissions(Organism& organism, const BarrenWorld& world, EnergonField
         // The bytes every hot release packs (hot bytes, 255, and one partial byte, carrying the
         // units' value, unitsToFieldValue), laid as pellets from the socket outward (Paul
         // 2026-11-29: the shape only; the values and rates are unchanged).
-        releaseUnitsAsPelletsAt(organism, parcel.x, parcel.y, parcel.z, parcel.yaw, field,
-                                parcel.units, rng);
+        // Its recoil (D239, Paul 2026-12-11: sac leaks too) on the sac's cell, away from the
+        // socket the leak leaves at.
+        const std::size_t bytes = releaseUnitsAsPelletsAt(organism, parcel.x, parcel.y, parcel.z,
+                                                          parcel.yaw, field, parcel.units, rng);
+        organism.lastSacLeakRecoil += queueEmissionRecoil(organism, world, parcel, bytes);
         break;
       }
       case EmissionKind::Tape:
-      case EmissionKind::Bleed:
+      case EmissionKind::Bleed: {
         // The tape carries the units' value exactly (layTape).
         // A vent's tape and an open axon's bleed leave as compact pellets (Paul 2026-11-29).
         injectTapeAt(parcel.x, parcel.y, parcel.z, parcel.yaw, field, parcel.tape, true);
         organism.ledgerReleasedToField += parcel.units;
         (parcel.kind == EmissionKind::Tape ? organism.lastVentedUnits : organism.lastBledUnits) +=
             parcel.units;
+        // Their recoil (D239, Paul 2026-12-11: Newton for vents, then for bleeds). A vent's on its
+        // cell, away from the socket; an open axon's on its sender (the axon's live end), away
+        // from the tip along the axon (parcel.yaw points from the sender to the tip, and the
+        // pellets lie outward from the tip along it).
+        const float recoil = queueEmissionRecoil(organism, world, parcel, parcel.tape.size());
+        (parcel.kind == EmissionKind::Tape ? organism.lastVentRecoil : organism.lastBleedRecoil) +=
+            recoil;
         break;
+      }
       case EmissionKind::Flagellum: {
         // The stroke (D74): its units were spent as work (entropy, at the push). While its socket
         // is wet (D97 (3): thrust only from a wet socket; the socket's own point, where the stroke
@@ -2559,7 +2777,7 @@ void releaseEmissions(Organism& organism, const BarrenWorld& world, EnergonField
   }
 }
 
-// --- Shearing (D124, 2026-11-29; on the bundle, D204, 2026-12-06) -----------------------------
+// --- Shearing (D124, 2026-11-29; on the bundle, D204, 2026-12-06; yield, D234, 2026-12-10) -----
 
 namespace {
 
@@ -2636,17 +2854,19 @@ ShearReport shearBones(Organism& organism, EnergonField& field, float entropyRat
   if (count == 0) {
     return report;
   }
-  // Every strain from the same pose, then one draw per bundle on the bundle's own stream, keyed by
-  // its pair of cells (no draw depends on list order, D105). A break takes one fibre of the bundle
-  // (its seated axons, by id), chosen uniformly on the same stream.
+  // Every strain from the same pose, then one draw per bundle past its yield on the bundle's own
+  // stream, keyed by its pair of cells (no draw depends on list order, D105): chance
+  // entropyRate x (strain - kBoneYieldStrain) / its seated fibres (D234: it flexes up to its yield,
+  // and its fibres share the load). A break takes one fibre of the bundle (its seated axons, by
+  // id), chosen uniformly on the same stream (D204).
   std::vector<bool> broken(count, false);
   std::vector<std::pair<std::size_t, Rng>> breaks;  // the broken fibre and its bundle's stream
   const std::vector<SkeletonLink> pairs = organism.bonePairs();
   std::vector<std::size_t> fibres;
   for (const SkeletonLink& link : pairs) {
-    const float strain = bundleStrain(organism, link);
-    if (!(strain > 0.0f)) {
-      continue;
+    const float excess = bundleStrain(organism, link) - kBoneYieldStrain;
+    if (!(excess > 0.0f)) {
+      continue;  // within its yield: it flexes, no draw
     }
     fibres.clear();
     for (std::size_t k = 0; k < count; ++k) {
@@ -2661,7 +2881,7 @@ ShearReport shearBones(Organism& organism, EnergonField& field, float entropyRat
     const std::uint32_t lo = std::min(link.parentNodeId, link.childNodeId);
     const std::uint32_t hi = std::max(link.parentNodeId, link.childNodeId);
     Rng stream = base.fork(engine::core::random::derive(lo, hi));
-    if (!stream.chance(entropyRate * strain)) {
+    if (!stream.chance(entropyRate * excess / static_cast<float>(fibres.size()))) {
       continue;
     }
     std::sort(fibres.begin(), fibres.end(), [&](std::size_t a, std::size_t b) {

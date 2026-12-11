@@ -2,6 +2,8 @@
 
 #include "sim/GenomeIO.hpp"
 
+#include "build_stamp.hpp"  // generated (cmake/BuildStamp.cmake)
+
 #include "engine/core/random/Random.hpp"
 
 #include <algorithm>
@@ -14,6 +16,7 @@
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <iostream>
 #include <map>
 #include <mutex>
 #include <ostream>
@@ -235,6 +238,13 @@ std::vector<std::pair<std::string, std::string>> searchSettings(const Genome& se
     // D182: the reproduction run's length, the child's horizon (D151) and the objectives.
     out.push_back({"ticks_repro", std::to_string(o.stage1.reproTicks)});
     out.push_back({"child_horizon", std::to_string(o.stage1.childHorizonTicks)});
+    // 2026-12-10: how the parent is fed (a state written before the option fed it by the bag,
+    // readPopulation); patch-fed, the patch's distance and radius (it lies straight ahead, test A).
+    out.push_back({"feed", reproFeedName(o.stage1.reproFeed)});
+    if (o.stage1.reproFeed == ReproFeed::Patch) {
+      out.push_back({"patch_distance", exactFloatText(o.stage1.patch.distance)});
+      out.push_back({"patch_radius", exactFloatText(o.stage1.patch.radius)});
+    }
     out.push_back({"objectives", "repro_progress,homeostasis"});
   }
   return out;
@@ -308,7 +318,11 @@ const std::vector<const char*>& reproColumns() {
       "stage", "fraction", "value", "stage_tick", "sac_tick", "placenta_tick", "launch_tick",
       "buds", "grows", "grows_fizzled", "instructions", "waits", "cells_max", "cells_planned",
       "births", "colonies", "births_unviable", "resorbed", "birth_tick", "child_age",
-      "child_survived", "child_alive", "parent_alive"};
+      "child_survived", "child_alive", "parent_alive",
+      // 2026-12-10: the feeding accounts (ReproFeedAccount; patch columns 0 when bag-fed).
+      "feed", "parent_intake_per_tick", "parent_patch_eaten_per_tick", "parent_at_patch_share",
+      "patch_gap_min", "child_intake", "child_patch_eaten", "child_ate_patch",
+      "child_at_patch_ticks"};
   return columns;
 }
 // "name v, name v, ..." for the log and the front genomes' notes.
@@ -424,6 +438,11 @@ struct Layout {
                std::to_string(t.resorbed) + "," + std::to_string(r.birthTick) + "," +
                std::to_string(r.childAge) + "," + (r.childSurvived ? "1" : "0") + "," +
                (r.childAliveAtEnd ? "1" : "0") + "," + (r.parentAliveAtEnd ? "1" : "0");
+        const ReproFeedAccount& f = room.feed;
+        out += "," + std::string(reproFeedName(f.feed)) + "," + num(f.intakePerTick()) + "," +
+               num(f.patchEatenPerTick()) + "," + num(f.atPatchShare()) + "," +
+               num(f.patchGapMin) + "," + num(f.childIntake) + "," + num(f.childPatchEaten) +
+               "," + (f.childAtePatch() ? "1" : "0") + "," + std::to_string(f.childAtPatchTicks);
       } else if (stage == 2) {
         out += "," + num(room.behaviour.eatenShare) + "," + num(room.behaviour.approach) + "," +
                num(room.life2.score);
@@ -582,6 +601,9 @@ bool readPopulation(const std::string& dir, const Layout& layout,
       }
       if (it == recorded.end() && key == "fresh_rooms" && value == "0") {
         continue;  // D226: a state written before fresh rooms had fixed rooms
+      }
+      if (it == recorded.end() && key == "feed" && value == "bag") {
+        continue;  // 2026-12-10: a stage-3 state written before the option fed the parent by the bag
       }
       if (it == recorded.end()) {
         mismatches += "\n  " + key + ": not recorded (flags: " + value + ")";
@@ -812,6 +834,12 @@ bool runSeedSearch(const Genome& seed, const SearchSpace& space, const SearchOpt
       // resume does not compare it.
       state << "room_seeds " << roomList() << '\n';
     }
+    // The build stamp (Paul 2026-12-11; cmake/BuildStamp.cmake): the code that wrote this
+    // generation. Not a setting, so a resume does not compare it.
+    state << "build_commit " << stamp::kCommit << "\nbuild_dirty " << stamp::kDirty
+          << "\nbuild_source_hash " << stamp::kSourceHash << "\nbuild_platform "
+          << stamp::kPlatform << "\nbuild_compiler " << stamp::kCompiler << "\nbuild_type "
+          << stamp::kBuildType << '\n';
     if (log != nullptr) {
       std::vector<double> best(objectiveNames(o.stage1.stage).size(), 0.0);
       int flaggedNow = 0;
@@ -905,6 +933,29 @@ bool runSeedSearch(const Genome& seed, const SearchSpace& space, const SearchOpt
       if (!sameArchitecture(seedArchitecture, r.genome, &why)) {
         return fail("resume refused: individual " + std::to_string(r.x.id) + " in " +
                     o.resumeDir + " does not have the seed's architecture (" + why + ")");
+      }
+    }
+    // QA qa6 m7: a resume across builds is not refused (the settings decide that), but it is said:
+    // the generations before and after it were scored by different code. A state written before
+    // the stamp (2026-12-11) has no build line: "unknown". No behaviour change.
+    {
+      std::ifstream state(o.resumeDir + "/state.txt");
+      std::string line, recordedBuild = "unknown";
+      while (std::getline(state, line)) {
+        if (line.rfind("build_source_hash ", 0) == 0) {
+          recordedBuild = line.substr(18);
+        }
+      }
+      if (recordedBuild != stamp::kSourceHash) {
+        const std::string warning =
+            "WARNING: resuming across builds: " + o.resumeDir + " was written by build " +
+            recordedBuild + ", this is build " + std::string(stamp::kSourceHash) +
+            " (the generations after this one are scored by other code)\n";
+        if (log != nullptr) {
+          *log << warning;
+        } else {
+          std::cerr << warning;
+        }
       }
     }
     // The population as it was written (its order and ranks are what the next generation's

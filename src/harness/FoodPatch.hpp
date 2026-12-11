@@ -87,6 +87,17 @@ public:
   std::uint64_t ticks = 0;
   // The value eaten from the patch (the per-tick credits), never above laidValue.
   double eaten() const;
+  // Whether a point lies in the patch's zone (its disk widened by one world cell).
+  bool inZone(float x, float z) const;
+
+  // A second body to account for (stage 3's patch-fed run, 2026-12-10: the parent's child), by
+  // its lineage id; 0: none (every stage-2 run; then nothing below moves). Its tick's credit is
+  // the smaller of its bites that tick and the zone's loss beyond the first body's credit (never
+  // below 0), so a string counts for one body only.
+  std::uint32_t secondLineage = 0;
+  double secondIntake = 0.0;   // its bites while accounted (units)
+  double secondEaten = 0.0;    // its credits
+  std::int64_t secondFirstEatTick = -1;
 
 private:
   bool placed_ = false;
@@ -95,6 +106,8 @@ private:
   double zoneBefore_ = 0.0;
   std::uint64_t ledgerBefore_ = 0;
   std::uint32_t bodyIdBefore_ = 0;
+  std::uint64_t secondLedgerBefore_ = 0;
+  std::uint32_t secondIdBefore_ = 0;
   double uniform();
 };
 

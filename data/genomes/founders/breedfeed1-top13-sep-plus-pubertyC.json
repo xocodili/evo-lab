@@ -1,0 +1,20 @@
+{
+  "name": "breedfeed1-top13-sep-plus-pubertyC",
+  "note": "breedfeed1-top13-sep plus ind1034's puberty variant C (2026-12-11, Paul: 'add it to the list of founders'): the computer's T1 ('hungry') equals T0 except it expects its own fill low and drives its bud site at 0, so a body feeds itself and buds only when full (switches both ways at computer fill level 39). Scratchpad puberty/, AGENT-NOTES-puberty.md. 14 members, all distinct.",
+  "members": [
+    "../library/stage3-breedfeed1-ind584-sep.json",
+    "../library/stage3-breedfeed1-ind627-sep.json",
+    "../library/stage3-breedfeed1-ind535-sep.json",
+    "../library/stage3-breedfeed1-ind1034-sep.json",
+    "../library/stage3-breedfeed1-ind944-sep.json",
+    "../library/stage3-breedfeed1-ind761-sep.json",
+    "../library/stage3-breedfeed1-ind1020-sep.json",
+    "../library/stage3-breedfeed1-ind986-sep.json",
+    "../library/stage3-breedfeed1-ind493-sep.json",
+    "../library/stage3-breedfeed1-ind1165-sep.json",
+    "../library/stage3-breedfeed1-ind1204-sep.json",
+    "../library/stage3-breedfeed1-ind1248-sep.json",
+    "../library/stage3-breedfeed1-ind1257-sep.json",
+    "../library/stage3-breedfeed1-ind1034-sep-pubertyC.json"
+  ]
+}

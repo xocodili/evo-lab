@@ -474,8 +474,19 @@ TEST_CASE("kite 3: bones of one body never touch each other; they still collide 
     }
   }
   CHECK(crossingBones == 1);  // M-A across P-C
-  // At rest no responding pair overlaps: the body's own step has nothing to correct.
-  CHECK(kin::projectPreparedBodyCollision(std::span(o.nodes), scratch) == 0);
+  // At rest no responding pair overlaps: the body's own step has nothing to correct beyond float
+  // rounding. (2026-12-11, D239: measured over ticks 1-200 of this room, a responding pair touches
+  // by 1e-7 to 2e-6 on about half the ticks, before the vents' recoil as after it (97 and 93 of
+  // 200); tick 50 was clean before and touches by 9.5e-7 with the recoil. So the check is the
+  // overlap's depth against rounding, not the projection's pair count.)
+  float deepest = 0.0f;
+  for (const auto& [i, k] : scratch.pairs) {
+    const col::Collider& a = scratch.colliders[i];
+    const col::Collider& b = scratch.colliders[k];
+    const col::CoreSeparation sep = col::coreSeparation(a.kind, a.p0, a.p1, b.kind, b.p0, b.p1);
+    deepest = std::max(deepest, a.radius + b.radius - sep.distance);
+  }
+  CHECK(deepest < 1.0e-5f);
 
   // Still solid against cells: each bone responds to the two kite cells that are not its ends
   // (the 12 pairs above) and to every cell of another body. (No cell of another body can touch a

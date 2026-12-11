@@ -1,7 +1,9 @@
 #include "harness/Stage3.hpp"
 
+#include "harness/FoodPatch.hpp"
 #include "sim/BuildProgram.hpp"
 #include "sim/CellPopulation.hpp"
+#include "sim/NeuronStem.hpp"
 #include "sim/Organism.hpp"
 #include "sim/OrganismParthenogenesis.hpp"
 
@@ -21,6 +23,8 @@ ReproRun runReproduction(const Genome& genome, const Stage1Params& params, std::
   room.blockBudding = false;  // D182: stage 3 never blocks budding
   ReproRun out;
   LifeRun& run = out.run;
+  ReproFeedAccount& feed = out.feed;
+  feed.feed = params.reproFeed;
   run.roomSeed = roomSeed;
   run.terrainSeed = params.terrainFor(roomSeed);
   run.entropyRate = entropyRate;
@@ -28,10 +32,53 @@ ReproRun runReproduction(const Genome& genome, const Stage1Params& params, std::
   if (run.organismId == 0) {
     return out;
   }
-  room.feedbag.attach(run.organismId);  // fed every tick (life 1); the child is not fed
+  // The parent's food (2026-12-10): the feed bag at its mouth every tick (life 1), or the
+  // stage-2 test-A patch ahead of its mouth (no bag). The child is not fed either way.
+  FoodPatch patch;
+  if (params.reproFeed == ReproFeed::Patch) {
+    PatchParams where = params.patch;
+    where.test = BehaviourTest::FirstSteps;  // straight ahead, as stage-2 test A places it
+    patch.place(*room.population.findById(run.organismId), roomSeed, where);
+    room.patch = &patch;
+    feed.patchPlaced = patch.placed();
+    feed.patchCentreX = patch.centreX;
+    feed.patchCentreZ = patch.centreZ;
+    feed.patchForward = patch.forward;
+    feed.patchGapStart = patch.gapStart;
+  } else {
+    room.feedbag.attach(run.organismId);  // fed every tick (life 1)
+  }
+  feed.bagAttached = room.feedbag.feeds(run.organismId);
   run.cells = CellRecorder(run.organismId);
   run.cells.baseline(room.population);
   ReproRecorder repro(run.organismId, params.childHorizonTicks);
+  // The bites of a tracked body between two ticks (its ledgerFromField, D55); a tick a split
+  // renamed it (D129: the ledger is then another organism's) is not counted.
+  struct Bites {
+    std::uint32_t id = 0;
+    std::uint64_t ledger = 0;
+    double take(const Organism* body) {
+      double bit = 0.0;
+      if (body != nullptr && id != 0 && body->id == id && body->ledgerFromField >= ledger) {
+        bit = static_cast<double>(body->ledgerFromField - ledger);
+      }
+      id = body != nullptr ? body->id : 0;
+      ledger = body != nullptr ? body->ledgerFromField : 0;
+      return bit;
+    }
+  };
+  Bites parentBites;
+  parentBites.take(room.population.findByLineage(run.organismId));
+  Bites childBites;
+  std::uint32_t childLineage = 0;
+  std::uint64_t childBornTick = 0;
+  const auto mouthAtPatch = [&](const Organism* body) {
+    if (body == nullptr || !body->alive || !patch.placed()) {
+      return false;
+    }
+    const SkeletonNode* mouth = findNeuronNode(*body, NeuronType::Mouth, true);
+    return mouth != nullptr && patch.inZone(mouth->worldX, mouth->worldZ);
+  };
   // The run length; a child born within it is followed for its horizon (D151).
   std::uint64_t horizon = params.reproTicks;
   bool extended = false;
@@ -39,16 +86,44 @@ ReproRun runReproduction(const Genome& genome, const Stage1Params& params, std::
     room.step();
     const std::uint64_t tick = room.world.tickCount();
     repro.sample(room.population, tick, room.world.entropyRate());
+    const Organism* parent = room.population.findByLineage(run.organismId);
+    const double parentBit = parentBites.take(parent);
     if (t < params.reproTicks) {
       run.cells.sample(room.population, tick, room.world.entropyRate());
       run.lastTick = tick;
+      ++feed.runTicks;
+      feed.parentIntake += parentBit;
+      feed.parentAtPatchTicks += mouthAtPatch(parent) ? 1 : 0;
+      feed.parentPatchEaten = patch.eaten();
+    }
+    if (childLineage != 0) {
+      const Organism* child = room.population.findByLineage(childLineage);
+      ++feed.childTicks;
+      feed.childIntake += childBites.take(child);
+      feed.childAtPatchTicks += mouthAtPatch(child) ? 1 : 0;
+    } else if (repro.childId() != 0) {
+      // The child, from the tick after its birth (its bites from then on; the patch accounts it
+      // as the second body).
+      childLineage = repro.childId();
+      childBornTick = tick;
+      childBites.take(room.population.findByLineage(childLineage));
+      patch.secondLineage = childLineage;
     }
     if (!extended && repro.childId() != 0) {
       horizon = std::max(params.reproTicks, t + 1 + params.childHorizonTicks);
       extended = true;
     }
   }
+  room.patch = nullptr;
   out.ticksRun = horizon;
+  feed.stringsLaid = patch.stringsLaid;
+  feed.patchLaid = patch.laidValue;
+  feed.patchGapMin = patch.gapMin;
+  feed.childPatchEaten = patch.secondEaten;
+  feed.childFirstPatchEatTick =
+      patch.secondFirstEatTick < 0
+          ? -1
+          : patch.secondFirstEatTick - static_cast<std::int64_t>(childBornTick);
   run.ticks = room.auditTicks;
   run.auditBadTicks = room.auditBadTicks;
   run.auditWorst = room.auditWorst;
@@ -122,6 +197,7 @@ const char* opLabel(build::Op op) {
     case build::Op::Rx: return "RX";
     case build::Op::Label: return "LABEL";
     case build::Op::LoopEnd: return "}";
+    case build::Op::Sep: return "SEP";
   }
   return "?";
 }

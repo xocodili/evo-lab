@@ -124,6 +124,11 @@ void FoodPatch::beforeBodies(const CellPopulation& population, const EnergonFiel
   const Organism* body = population.findByLineage(organismId);
   bodyIdBefore_ = body != nullptr ? body->id : 0;
   ledgerBefore_ = body != nullptr ? body->ledgerFromField : 0;
+  if (secondLineage != 0) {
+    const Organism* second = population.findByLineage(secondLineage);
+    secondIdBefore_ = second != nullptr ? second->id : 0;
+    secondLedgerBefore_ = second != nullptr ? second->ledgerFromField : 0;
+  }
 }
 
 void FoodPatch::afterBodies(const CellPopulation& population, const EnergonField& field,
@@ -147,12 +152,32 @@ void FoodPatch::afterBodies(const CellPopulation& population, const EnergonField
   if (firstEatTick < 0 && credit > 0.0) {
     firstEatTick = static_cast<std::int64_t>(tick);
   }
+  if (secondLineage != 0) {
+    const Organism* second = population.findByLineage(secondLineage);
+    double secondBit = 0.0;
+    if (second != nullptr && second->id == secondIdBefore_ && secondIdBefore_ != 0 &&
+        second->ledgerFromField >= secondLedgerBefore_) {
+      secondBit = static_cast<double>(second->ledgerFromField - secondLedgerBefore_);
+    }
+    secondIntake += secondBit;
+    const double secondCredit = std::min(secondBit, std::max(0.0, drop - credit));
+    secondEaten += secondCredit;
+    if (secondFirstEatTick < 0 && secondCredit > 0.0) {
+      secondFirstEatTick = static_cast<std::int64_t>(tick);
+    }
+  }
   if (body != nullptr && body->alive) {
     if (const SkeletonNode* mouth = findNeuronNode(*body, NeuronType::Mouth, true)) {
       gapEnd = gapOf(*mouth, centreX, centreZ, params.radius);
       gapMin = std::min(gapMin, gapEnd);
     }
   }
+}
+
+bool FoodPatch::inZone(float x, float z) const {
+  const double dx = static_cast<double>(x) - centreX;
+  const double dz = static_cast<double>(z) - centreZ;
+  return placed_ && dx * dx + dz * dz <= static_cast<double>(zoneRadius) * zoneRadius;
 }
 
 double FoodPatch::eaten() const {

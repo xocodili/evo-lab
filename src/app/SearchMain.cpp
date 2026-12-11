@@ -5,7 +5,7 @@
 //                  [--supply X] [--ticks1 N] [--ticks2 N] [--feed-on N] [--feed-off N]
 //                  [--seeds N | --rooms S1,S2,... | --fresh-rooms N] [--entropy-rates X1,X2,... | --entropy-rate X]
 //                  [--stage 1|2|3] [--behaviour A|B] [--patch-distance X] [--patch-radius X]
-//                  [--ticks-behaviour N] [--ticks-repro N] [--child-horizon N]
+//                  [--ticks-behaviour N] [--ticks-repro N] [--child-horizon N] [--feed bag|patch]
 //                  [--seed-pool PATH[,PATH...]]
 //   evo-lab-search --write-gene-list PATH [--genome PATH] [--stage N]   the draft gene list, then exit
 //   evo-lab-search --measure [--genome PATH] [--csv PREFIX] [--seed S] [--seeds N] [--rooms ...]
@@ -92,6 +92,12 @@ void printUsage() {
          "                      a child born within it is followed for the child horizon\n"
          "  --child-horizon N   stage 3: ticks a child must live after its birth (default 1800\n"
          "                      = 1 day, D151)\n"
+         "  --feed bag|patch    stage 3: how the parent is fed: bag (default) the feed bag at\n"
+         "                      its mouth every tick; patch no bag, the stage-2 test-A patch\n"
+         "                      (--patch-distance, --patch-radius) straight ahead of its mouth\n"
+         "                      at spawn, one string a tick for the whole run. The child is not\n"
+         "                      fed either way. Recorded in state.txt (a resume with another\n"
+         "                      feed is refused)\n"
          "  --seed-pool P1,P2,...  genomes for the first population's diversity (D214): the first\n"
          "                      population is the seed, then one member per pool genome (the\n"
          "                      seed's architecture carrying the pool genome's value of every\n"
@@ -123,6 +129,7 @@ int main(int argc, char** argv) {
   bool entropyRatesGiven = false;
   std::vector<std::string> seedPoolPaths;  // D214
   bool seedsGiven = false;  // --seeds (D226: excludes --fresh-rooms)
+  bool feedGiven = false;   // --feed (stage 3 only)
   try {
     for (int i = 1; i < argc; ++i) {
       const std::string arg = argv[i];
@@ -262,6 +269,16 @@ int main(int argc, char** argv) {
         }
       } else if (arg == "--ticks-behaviour") {
         options.stage1.behaviourTicks = std::stoull(value());
+      } else if (arg == "--feed") {
+        const std::string v = value();
+        if (v == "bag") {
+          options.stage1.reproFeed = h::ReproFeed::Bag;
+        } else if (v == "patch") {
+          options.stage1.reproFeed = h::ReproFeed::Patch;
+        } else {
+          throw std::runtime_error("--feed must be bag or patch");
+        }
+        feedGiven = true;
       } else if (arg == "--ticks-repro") {
         options.stage1.reproTicks = std::stoull(value());
         if (options.stage1.reproTicks == 0) {
@@ -305,6 +322,10 @@ int main(int argc, char** argv) {
   } catch (const std::exception& e) {
     std::cerr << "evo-lab-search: " << e.what() << '\n';
     printUsage();
+    return 2;
+  }
+  if (feedGiven && options.stage1.stage != 3) {
+    std::cerr << "evo-lab-search: --feed is a stage-3 option (--stage 3)\n";
     return 2;
   }
   // D135: the rooms, resolved once (drawn from --seed unless --rooms gave them). D226: fresh rooms
@@ -390,8 +411,10 @@ int main(int argc, char** argv) {
       const std::string at = "room " + std::to_string(r.roomSeed) + " at entropy rate " +
                              h::entropyRateLabel(r.entropyRate);
       if (options.stage1.stage == 3) {
+        const h::ReproFeedAccount& f = r.feed;
         std::cout << "=== " << at << "\nreproduction (" << options.stage1.reproTicks
-                  << " ticks fed, budding on, child horizon " << options.stage1.childHorizonTicks
+                  << " ticks, fed by the " << h::reproFeedName(f.feed)
+                  << ", budding on, child horizon " << options.stage1.childHorizonTicks
                   << "): " << h::formatReproOutcome(r.repro) << "parent on the same run:\n"
                   << h::formatRegulation(r.parent) << at << ": progress "
                   << r.repro.progress.score << " (furthest " << h::reproStageName(r.repro.progress.stage)
@@ -401,7 +424,30 @@ int main(int argc, char** argv) {
                                                                      : std::string("died"))
                   << "), homeostasis " << r.parent.score << "; audit drift on "
                   << r.auditBadTicks << " ticks, cell ledgers off on " << r.ledgerBadCellTicks
-                  << " cell-ticks\n";
+                  << " cell-ticks\n"
+                  << at << ": feed " << h::reproFeedName(f.feed) << " (bag on the parent "
+                  << (f.bagAttached ? "yes" : "no");
+        if (f.patchPlaced) {
+          std::cout << "; patch at (" << f.patchCentreX << ", " << f.patchCentreZ << "), gap "
+                    << f.patchGapStart << " -> min " << f.patchGapMin << ", " << f.stringsLaid
+                    << " strings laid (" << f.patchLaid << " units)";
+        }
+        std::cout << "); parent intake " << f.intakePerTick() << " a tick over "
+                  << f.runTicks << " ticks (" << f.parentIntake << " units; from the patch "
+                  << f.patchEatenPerTick() << " a tick), mouth at the patch "
+                  << f.atPatchShare() << " of ticks; child "
+                  << (r.repro.birthTick == 0
+                          ? std::string("none")
+                          : "intake " + std::to_string(f.childIntake) + " over " +
+                                std::to_string(f.childTicks) + " ticks, from the patch " +
+                                std::to_string(f.childPatchEaten) +
+                                (f.childAtePatch() ? " (ATE from the patch, first at age " +
+                                                         std::to_string(f.childFirstPatchEatTick) +
+                                                         ")"
+                                                   : " (did not eat from the patch)") +
+                                ", mouth at the patch " + std::to_string(f.childAtPatchTicks) +
+                                " ticks")
+                  << "\n";
         continue;
       }
       if (options.stage1.stage == 2) {
@@ -453,7 +499,50 @@ int main(int argc, char** argv) {
                   << r.repro.progress.planAxonGrowth << " of " << r.repro.progress.planAxons
                   << ", readiness " << r.repro.progress.readiness << " of "
                   << r.repro.progress.launchChecks << ", child health "
-                  << r.repro.progress.childHealth << "), homeostasis " << r.parent.score << "\n";
+                  << r.repro.progress.childHealth << "), homeostasis " << r.parent.score
+                  << "; births " << r.repro.end.births << ", child healthy at the horizon "
+                  << (r.repro.birthTick == 0 ? "-" : r.repro.childSurvived ? "yes" : "no")
+                  << ", parent alive " << (r.repro.parentAliveAtEnd ? "yes" : "no") << ", feed "
+                  << h::reproFeedName(r.feed.feed) << ", intake " << r.feed.intakePerTick()
+                  << " a tick, at the patch " << r.feed.atPatchShare() << ", child ate from the patch "
+                  << (r.repro.birthTick == 0 ? "-" : r.feed.childAtePatch() ? "yes" : "no")
+                  << "\n";
+      }
+      if (!csvPrefix.empty()) {
+        // 2026-12-10: one row per room and rate (the per-tick series are the _repro and _parent
+        // CSVs).
+        const std::string path = csvPrefix + "_rooms.csv";
+        std::ofstream rooms(path, std::ios::trunc);
+        rooms << "room,rate,feed,birth_score,furthest_stage,furthest_stage_name,stage_tick,"
+                 "buds,births,birth_tick,child_healthy_at_horizon,child_age,child_alive,"
+                 "parent_alive,homeostasis,parent_intake_per_tick,parent_intake,"
+                 "parent_patch_eaten_per_tick,parent_at_patch_share,run_ticks,bag_attached,"
+                 "patch_x,patch_z,patch_gap_start,patch_gap_min,strings_laid,patch_laid,"
+                 "child_ticks,child_intake,child_patch_eaten,child_ate_patch,"
+                 "child_first_patch_eat_age,child_at_patch_ticks,audit_bad_ticks,"
+                 "ledger_bad_cell_ticks\n";
+        rooms.precision(9);
+        for (const h::Stage1Room& r : e.rooms) {
+          const h::ReproFeedAccount& f = r.feed;
+          rooms << r.roomSeed << ',' << h::entropyRateLabel(r.entropyRate) << ','
+                << h::reproFeedName(f.feed) << ',' << r.repro.progress.score << ','
+                << static_cast<int>(r.repro.progress.stage) << ','
+                << '"' << h::reproStageName(r.repro.progress.stage) << '"' << ','
+                << r.repro.progress.tick
+                << ',' << r.repro.end.budsStarted << ',' << r.repro.end.births << ','
+                << r.repro.birthTick << ',' << (r.repro.childSurvived ? 1 : 0) << ','
+                << r.repro.childAge << ',' << (r.repro.childAliveAtEnd ? 1 : 0) << ','
+                << (r.repro.parentAliveAtEnd ? 1 : 0) << ',' << r.parent.score << ','
+                << f.intakePerTick() << ',' << f.parentIntake << ',' << f.patchEatenPerTick()
+                << ',' << f.atPatchShare() << ',' << f.runTicks << ',' << (f.bagAttached ? 1 : 0)
+                << ',' << f.patchCentreX << ',' << f.patchCentreZ << ',' << f.patchGapStart << ','
+                << f.patchGapMin << ',' << f.stringsLaid << ',' << f.patchLaid << ','
+                << f.childTicks << ',' << f.childIntake << ',' << f.childPatchEaten << ','
+                << (f.childAtePatch() ? 1 : 0) << ',' << f.childFirstPatchEatTick << ','
+                << f.childAtPatchTicks << ',' << r.auditBadTicks << ',' << r.ledgerBadCellTicks
+                << '\n';
+        }
+        std::cout << "rooms CSV: " << path << '\n';
       }
       std::cout << "objectives: repro progress " << e.progress
                 << " (mean over rooms x rates, D197; lowest in room " << e.rooms[e.progressWorstRoom].roomSeed << " at "

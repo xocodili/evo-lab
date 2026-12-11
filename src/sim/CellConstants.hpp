@@ -87,6 +87,19 @@ inline constexpr float kBoneColliderRadius = 0.06f;
 inline constexpr float kContractionMax = 1.0f / 3.0f;
 inline constexpr float kContractionSigmoidCentre = 0.5f;
 inline constexpr float kContractionSigmoidSteepness = 10.0f;
+// Bone yield strain (D234, approved by Paul 2026-12-10; stem::shearBones). A bundle (the bones
+// between one pair of cells) stretched up to this strain flexes and never shears; past it, it
+// breaks with chance kEntropyRate x (strain - kBoneYieldStrain) / its seated fibres a tick (D124,
+// D204, D234). 0.09 is the tensile yield strain of fibrocartilage (meniscus 0.09 +- 0.01;
+// PMC4844065); skeletal muscle's eccentric-injury threshold is 12-20% (Tsuang et al. 2007,
+// PMC2014739). Strain is dimensionless, so the number transfers. World physics, not genes.
+inline constexpr float kBoneYieldStrain = 0.09f;
+// Retraction speed (D236, approved by Paul 2026-12-11; stem::pruneAxons, the placenta's
+// withdrawal): a withering axon (its rent unpaid past grace) refunds to its maker up to this x its
+// own bandwidth (axonFeedBandwidth, as the push uses it) bytes a tick, and a withdrawn placenta's
+// mass rides back to its hub at this x its cord's bandwidth: "3x the fastest an axon can grow"
+// (growth a tick is at most the axon's bandwidth, D206/D207). World physics, not genes.
+inline constexpr float kAxonRetractSpeedup = 3.0f;
 inline constexpr std::uint32_t kComputerHubStoreMaxBytes = kStemCellStorageMaxBytes;
 inline constexpr std::uint8_t kSignalTagReservedMin = 0xA0u;
 // Perceptor focus cone (radians): total width ≈ 90°.

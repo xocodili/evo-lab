@@ -1,0 +1,19 @@
+{
+  "name": "breedfeed1-top13",
+  "note": "Patch-fed breeding search breedfeed1: the 7 genomes saved from generations 7-15 plus the rest of the generation-15 front (2026-12-11). Amended 2026-12-11 (Paul: a unique 13): ind1141 was heritably identical to ind986 (same panel canonical hash d48e34f69c20b95d) and is replaced by ind493 (breedfeed1 generations 6-8; a 3-day child in 4 of 12 fresh rooms, the parent alive in 10 of 12). All 13 members have distinct canonical hashes.",
+  "members": [
+    "../library/stage3-breedfeed1-ind584.json",
+    "../library/stage3-breedfeed1-ind627.json",
+    "../library/stage3-breedfeed1-ind535.json",
+    "../library/stage3-breedfeed1-ind1034.json",
+    "../library/stage3-breedfeed1-ind944.json",
+    "../library/stage3-breedfeed1-ind761.json",
+    "../library/stage3-breedfeed1-ind1020.json",
+    "../library/stage3-breedfeed1-ind986.json",
+    "../library/stage3-breedfeed1-ind493.json",
+    "../library/stage3-breedfeed1-ind1165.json",
+    "../library/stage3-breedfeed1-ind1204.json",
+    "../library/stage3-breedfeed1-ind1248.json",
+    "../library/stage3-breedfeed1-ind1257.json"
+  ]
+}

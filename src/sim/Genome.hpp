@@ -557,8 +557,14 @@ enum class Op : std::uint8_t {
   // Structure (instructions of the program, executed like the others).
   Label,    // LABEL t (a no-op when executed)
   LoopEnd,  // } closing the innermost open LOOP
+  // D238 (Paul 2026-12-11; design claude/design/recombination-v1.md): SEP, the segment delimiter.
+  // No arguments; executed, it does nothing but pay the instruction price (as LABEL does) and the
+  // head moves on. It is not a LABEL: no jump targets it. Under copying the program's segments
+  // (the runs a SEP opens, copyProgramWithEntropy) are the copy bins, and SEP is copied, mutated,
+  // duplicated, deleted and inserted like any other instruction.
+  Sep,
 };
-inline constexpr int kOpCount = static_cast<int>(Op::LoopEnd) + 1;
+inline constexpr int kOpCount = static_cast<int>(Op::Sep) + 1;
 
 enum class TestMode : std::uint8_t { If, And, Or };
 inline constexpr int kTestModeCount = 3;
@@ -686,8 +692,9 @@ struct GenomeCopyRates {
   GenomeCopyRates(float jitterRate, float structuralRate)
       : jitter(jitterRate), structural(structuralRate) {}
   float jitter;      // multiplicative ±rate; additive ±rate for signed genes
-  // The structural rate: per 64-instruction block of the program, its one trial, and in a breached
-  // block per instruction its point change or duplication / deletion / insertion (D184); per template, per socket and per socket count of the recipes; one
+  // The structural rate: per segment of the program (D238: the runs between SEPs), its one trial,
+  // and in a breached segment per instruction its point change or duplication / deletion /
+  // insertion (D184); per template, per socket and per socket count of the recipes; one
   // handedness flip and one shift of the cord's exit socket per copy. Since D180 (2026-12-04) it no
   // longer duplicates, deletes or inserts loci or axon genes, reverses axons, transposes build
   // steps or migrates bonds: structure comes from the program mutating.
@@ -815,9 +822,9 @@ struct GenomeCopyReport {
   int programDuplications = 0;
   int programDeletions = 0;
   int programInsertions = 0;
-  // The program's copy blocks whose one trial tripped (D184; a breached block may still copy
-  // exactly).
-  int programBlocksBreached = 0;
+  // The program's segments whose one trial tripped (D184, D238: segments since D238; a breached
+  // segment may still copy exactly).
+  int programSegmentsBreached = 0;
 };
 // D180 (Paul 2026-12-04): structural change comes only from the program mutating. The copy no
 // longer duplicates, deletes or inserts loci, duplicates, deletes or reverses axon genes,
@@ -848,16 +855,24 @@ Genome copyGenomeWithEntropy(const Genome& source, Rng& rng, const GenomeCopyRat
 // when it fires, deletion (never the last template), duplication, insertion of a novel template
 // (its pattern bits redrawn) or copy (gene conversion). Rule in Genome.cpp. No draws at rate 0.
 void applyRegisterStructuralErrors(EnergyRegister& reg, float rate, Rng& rng);
-// The program's copy errors (D173, D184; exposed for tests; the copy calls it last), at the
+// The program's segments (D238, Paul 2026-12-11): the start index of each, in order. Each SEP
+// opens a segment that runs to the next SEP (or the end); the instructions before the first SEP,
+// if any, are the first segment. A program with no SEP is one segment; an empty program has none.
+// No segment is empty. No draws.
+std::vector<std::size_t> programSegmentStarts(const build::Program& program);
+// The program's copy errors (D173, D184, D238; exposed for tests; the copy calls it last), at the
 // entropy rate (rates.structural for each trial, rates.jitter for a real value's jitter).
-// Blocks (D184, Paul 2026-12-04: like telomeres, a shield that holds until it frays): the source
-// program is split into consecutive blocks of 64 instructions (kAxonChannelCapacity, the world's
-// 64, D110; the last block may be shorter). Each block has one trial; untripped, it copies exactly.
-// A tripped block is breached: each of its instructions has one chance; when it fires, a point
-// mutation (1) or a structural error (2), with equal odds. Every error stays inside its block: a
-// run is cut at the block's end, an insertion or duplication is written at its position. Draws,
-// in program order: a block's trial; in a breached block, per instruction its chance, then the
-// point-or-structure coin and the operator's own draws.
+// Segments are the copy bins (D238, Paul 2026-12-11, replacing D184's fixed 64-instruction blocks;
+// D184, Paul 2026-12-04: like telomeres, a shield that holds until it frays): the source program
+// is split into its segments (programSegmentStarts). Each segment has one trial; untripped, it
+// copies exactly. A tripped segment is breached: each of its instructions (its SEP included) has
+// one chance; when it fires, a point mutation (1) or a structural error (2), with equal odds.
+// Every error stays inside its segment: a run is cut at the segment's end, an insertion or
+// duplication is written at its position. A SEP is copied and mutated like any instruction (it
+// can be deleted, duplicated, inserted, or made by a point change of an opcode), so the next
+// copy's segments are the child's. Draws, in program order: a segment's trial; in a breached
+// segment, per instruction its chance, then the point-or-structure coin and the operator's own
+// draws.
 //   1. point mutation: one of the instruction's sites, drawn
 //      with equal odds, changes: the opcode (any other of the kOpCount, the instruction then made
 //      canonical: the new operation keeps the arguments it shares with the old one), a test's
@@ -870,7 +885,7 @@ void applyRegisterStructuralErrors(EnergyRegister& reg, float rate, Rng& rng);
 //      bounds, settableGenes-style; a length multiplicatively; ADD's step additively);
 //   2. structure: the op is drawn with the locus and axon mix (drawStructuralOp: deletion,
 //      duplication, insertion) and acts on a run: the instruction, or a LOOP with its body through
-//      its matching `}` if that is in the same block (else the LOOP alone). Deletion removes the run; duplication writes it twice; insertion writes a
+//      its matching `}` if that is in the same segment (else the LOOP alone). Deletion removes the run; duplication writes it twice; insertion writes a
 //      novel instruction before it (a copy of the instruction with its opcode redrawn, as the
 //      template stack inserts a novel template) and then the instruction itself.
 // Real values are held to 6 decimals (D121). No draws at rate 0 or with no program.
