@@ -39,7 +39,7 @@ area of the radius in grid cells, not with the number of blobs in it.
   `energonInformationValue(byte) * weight(blob)` to the grid cell containing that point.
   Deposits on dry terrain (`!world.isWetWorld`) were skipped.
 - **Eligibility and weights:** only blobs that are grounded, on wet terrain and still have bytes.
-  - Sunfall and cornucopia: weight 1.0.
+  - World food and cornucopia: weight 1.0.
   - Fragment: weight 0.85.
   - Cloaca in the distress band: weight 0.12.
   - Cloaca in the baseline band: weight 0.05.

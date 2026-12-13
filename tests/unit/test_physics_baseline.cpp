@@ -9,6 +9,7 @@
 #include "sim/Energon.hpp"
 #include "sim/SimConfig.hpp"
 #include "sim/StemPhysics.hpp"
+#include "sim/StemPhysicsConstants.hpp"
 #include "sim/WorldConstants.hpp"
 
 #include <cmath>
@@ -47,15 +48,15 @@ struct Tank {
   }
   static evolab::EnergonConfig makeEnergon(float supply, int campers) {
     evolab::EnergonConfig e;
-    e.supply = supply;  // D141: value units a tick at full sun
-    e.maxBlobs = std::max(4000, campers * 100);
+    e.supply = supply;  // D141: the vents' flux, value units a tick
+    e.maxBytes = evolab::energonByteCap(std::max(4000, campers * 100));
     return e;
   }
 
   void step() {
     world.tick();
     const float sun = dayCycle.sunIntensity(world.tickCount());
-    energon.tick(world, sun, evolab::kWorldCellSize, evolab::kTerrainHeightScale);
+    energon.tick(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale);
     cells.tick(world, energon, evolab::kWorldCellSize, evolab::kTerrainHeightScale, sun);
   }
 };
@@ -71,7 +72,7 @@ std::string readSource(const char* relative) {
 
 TEST_CASE("I1/I3: every cell's energy ledger balances every tick (no teleports)",
           "[invariant][ledger][law][gate3]") {
-  Tank tank(7, 12, evolab::kSunfallSupplySeed);
+  Tank tank(7, 12, evolab::kSupplySeed);
   int imbalanced = 0;
   bool reported = false;
   for (int t = 0; t < 2400; ++t) {
@@ -234,16 +235,18 @@ TEST_CASE("I2/I6: the stem core reads no oracle and never branches on cell type"
   REQUIRE(typedLines == 0);
 }
 
-TEST_CASE("Indifferent sun: rain does not depend on how many organisms are alive or how full "
-          "the field is",
-          "[invariant][sun][law][gate1]") {
-  // D8, D141: EnergonField::tick takes no population at all (the population-scaled rain and its
-  // fullness gate were removed), so the population cannot reach the sun. What is left to check:
-  // a field already holding many strings gets the same sunfall as an empty one.
+TEST_CASE("Indifferent vents: the vents' flux does not depend on how many organisms are alive or "
+          "how full the field is",
+          "[invariant][supply][law][gate1]") {
+  // D8, D141: EnergonField::tick takes no population at all, so the population cannot reach the
+  // vents. What is left to check: a field already holding many strings gets the same flux as an
+  // empty one. The same world opens the same vents in both every tick; each open vent extrudes the
+  // supply's share, supply / open / kMeanFieldByteValue bytes, its fraction by stochastic
+  // rounding (so a tick's bytes lie between open x whole and open x (whole + 1)).
   evolab::SimConfig config;
   evolab::BarrenWorld world(config.seed, config.resolution, evolab::makeTideFromConfig(config));
   evolab::EnergonConfig e;
-  e.supply = 6.0f * evolab::kSunfallMeanBlobValue;  // the old 6 strings a tick at full sun
+  e.maxBytes = evolab::energonByteCap(100000);  // no eviction
   evolab::EnergonField empty(3, e);
   evolab::EnergonField full(3, e);
   for (int k = 0; k < 2000; ++k) {
@@ -257,39 +260,46 @@ TEST_CASE("Indifferent sun: rain does not depend on how many organisms are alive
     blob.onWet = true;
     full.injectBlob(blob);
   }
+  int ticksOpen = 0;
   for (int t = 0; t < 50; ++t) {
     world.tick();
-    empty.tick(world, 1.0f, evolab::kWorldCellSize, evolab::kTerrainHeightScale);
-    full.tick(world, 1.0f, evolab::kWorldCellSize, evolab::kTerrainHeightScale);
+    empty.tick(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale);
+    full.tick(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale);
+    const evolab::EnergonVentTelemetry& a = empty.ventTelemetry();
+    const evolab::EnergonVentTelemetry& b = full.ventTelemetry();
+    REQUIRE(a.openLast == b.openLast);
+    if (a.openLast == 0) {
+      continue;
+    }
+    ++ticksOpen;
+    const float perVent = e.supply / static_cast<float>(a.openLast) / evolab::kMeanFieldByteValue;
+    const int whole = static_cast<int>(perVent);
+    for (const evolab::EnergonVentTelemetry* v : {&a, &b}) {
+      CHECK(v->bytesLast >= a.openLast * whole);
+      CHECK(v->bytesLast <= a.openLast * (whole + 1));
+    }
   }
-  REQUIRE(empty.cumulativeSunfallSpawns() == 300);  // 6 a tick exactly: no fraction to draw
-  REQUIRE(empty.cumulativeSunfallSpawns() == full.cumulativeSunfallSpawns());
-  REQUIRE(empty.valueLedger().sunfallIn == full.valueLedger().sunfallIn);
+  REQUIRE(ticksOpen > 0);
+  CHECK(empty.ventTelemetry().ticksNoneOpen == full.ventTelemetry().ticksNoneOpen);
+  CHECK(empty.ventTelemetry().fluxLost == full.ventTelemetry().fluxLost);
 }
 
-TEST_CASE("Supply (D141): sunfall delivers supply x sun in value, and two worlds with different "
-          "supplies run side by side in one process",
-          "[invariant][sun][law][gate1]") {
-  // The seed is today's delivery: 10 strings a tick at full sun of the generator's mean value.
-  STATIC_REQUIRE(evolab::kSunfallSupplySeed == 10.0f * evolab::kSunfallMeanBlobValue);
-  CHECK(evolab::EnergonConfig{}.supply == evolab::kSunfallSupplySeed);
-  CHECK(evolab::SimConfig{}.supply == evolab::kSunfallSupplySeed);
-  CHECK(evolab::expectedSunfallBlobsPerTick(evolab::kSunfallSupplySeed, 1.0f) == 10.0f);
-  CHECK(evolab::expectedSunfallBlobsPerTick(evolab::kSunfallSupplySeed, 0.5f) == 5.0f);
-  CHECK(evolab::expectedSunfallBlobsPerTick(0.0f, 1.0f) == 0.0f);
-  CHECK(evolab::expectedSunfallBlobsPerTick(evolab::kSunfallSupplySeed, 0.0f) == 0.0f);
+TEST_CASE("Supply (D141): the vents deliver the supply in value each tick a vent is open, and two "
+          "worlds with different supplies run side by side in one process",
+          "[invariant][supply][law][gate1]") {
+  // The seed: 408,000 / pi value units a tick, in the simulation's float pi.
+  STATIC_REQUIRE(evolab::kSupplySeed == 408000.0f / (0.5f * evolab::kTwoPi));
+  CHECK(evolab::EnergonConfig{}.supply == evolab::kSupplySeed);
+  CHECK(evolab::SimConfig{}.supply == evolab::kSupplySeed);
 
-  // A world: its own terrain, clock and field (no organisms: the field is all that is measured).
-  struct SunWorld {
+  // A world: its own terrain and field (no organisms: the field is all that is measured).
+  struct SupplyWorld {
     evolab::SimConfig config;
     evolab::BarrenWorld world;
-    evolab::DayCycle dayCycle;
     evolab::EnergonField energon;
-    double sunSum = 0.0;
-    explicit SunWorld(float supply)
+    explicit SupplyWorld(float supply)
         : config(withSupply(supply)),
           world(config.seed, config.resolution, evolab::makeTideFromConfig(config)),
-          dayCycle(static_cast<float>(evolab::kTicksPerDay)),
           energon(config.seed, energonFor(config)) {}
     static evolab::SimConfig withSupply(float supply) {
       evolab::SimConfig c;
@@ -299,67 +309,50 @@ TEST_CASE("Supply (D141): sunfall delivers supply x sun in value, and two worlds
     static evolab::EnergonConfig energonFor(const evolab::SimConfig& c) {
       evolab::EnergonConfig e;
       e.supply = c.supply;
-      e.maxBlobs = 100000;  // no eviction: the ledger counts what fell
+      // No eviction: the ledger counts what the vents gave.
+      e.maxBytes = evolab::energonByteCap(100000);
       return e;
     }
-    void step(bool fullSun) {
+    void step() {
       world.tick();
-      const float sun = fullSun ? 1.0f : dayCycle.sunIntensity(world.tickCount());
-      sunSum += sun;
-      energon.tick(world, sun, evolab::kWorldCellSize, evolab::kTerrainHeightScale);
+      energon.tick(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale);
     }
   };
 
   constexpr int kTicks = 300;
-  const float seed = evolab::kSunfallSupplySeed;
-  SECTION("full sun: the string count follows the supply, the value is supply x ticks") {
-    SunWorld half(0.5f * seed);
-    SunWorld base(seed);
-    SunWorld twice(2.0f * seed);
-    SunWorld none(0.0f);
-    for (int t = 0; t < kTicks; ++t) {  // side by side, interleaved, one process
-      half.step(true);
-      base.step(true);
-      twice.step(true);
-      none.step(true);
-    }
-    // Integer expectations draw no fraction: the counts are exact.
-    CHECK(half.energon.cumulativeSunfallSpawns() == 5u * kTicks);
-    CHECK(base.energon.cumulativeSunfallSpawns() == 10u * kTicks);
-    CHECK(twice.energon.cumulativeSunfallSpawns() == 20u * kTicks);
-    CHECK(none.energon.cumulativeSunfallSpawns() == 0u);
-    CHECK(none.energon.valueLedger().sunfallIn == 0u);
-    // The value delivered is the supply's (each string's bytes uniform on 0..255: 3,000 to 6,000
-    // strings of 32 bytes; the mean is within 1 % at many standard errors).
-    for (const SunWorld* w : {&half, &base, &twice}) {
-      const double perTick = static_cast<double>(w->energon.valueLedger().sunfallIn) / kTicks;
-      INFO("supply " << w->config.supply << ", delivered " << perTick << " a tick");
-      CHECK(std::abs(perTick / w->config.supply - 1.0) < 0.01);
-    }
-    // No global: a world run alone ends exactly as its twin run beside the others.
-    SunWorld alone(seed);
-    for (int t = 0; t < kTicks; ++t) {
-      alone.step(true);
-    }
-    CHECK(alone.energon.valueLedger().sunfallIn == base.energon.valueLedger().sunfallIn);
-    CHECK(alone.energon.cumulativeSunfallSpawns() == base.energon.cumulativeSunfallSpawns());
-    CHECK(alone.energon.blobs().size() == base.energon.blobs().size());
+  const float seed = evolab::kSupplySeed;
+  SupplyWorld half(0.5f * seed);
+  SupplyWorld base(seed);
+  SupplyWorld twice(2.0f * seed);
+  SupplyWorld none(0.0f);
+  for (int t = 0; t < kTicks; ++t) {  // side by side, interleaved, one process
+    half.step();
+    base.step();
+    twice.step();
+    none.step();
   }
-  SECTION("diurnal sun: a tick at sun s delivers supply x s in expectation") {
-    SunWorld base(seed);
-    SunWorld twice(2.0f * seed);
-    for (std::uint32_t t = 0; t < evolab::kTicksPerDay; ++t) {
-      base.step(false);
-      twice.step(false);
-    }
-    for (const SunWorld* w : {&base, &twice}) {
-      const double expected = static_cast<double>(w->config.supply) * w->sunSum;
-      const double delivered = static_cast<double>(w->energon.valueLedger().sunfallIn);
-      INFO("supply " << w->config.supply << ": expected " << expected << ", delivered "
-                     << delivered);
-      CHECK(std::abs(delivered / expected - 1.0) < 0.03);
-    }
+  CHECK(none.energon.valueLedger().ventIn == 0u);
+  CHECK(none.energon.ventTelemetry().bytesOut == 0u);
+  // The value delivered is the supply's on every tick a vent was open (bytes uniform on 0..255:
+  // about 150,000 to 600,000 bytes; the mean is within 1 % at many standard errors). The ledger
+  // books exactly what the vents extruded.
+  for (const SupplyWorld* w : {&half, &base, &twice}) {
+    const evolab::EnergonVentTelemetry& v = w->energon.ventTelemetry();
+    CHECK(w->energon.valueLedger().ventIn == v.valueOut);
+    const double openTicks = static_cast<double>(v.ticks - v.ticksNoneOpen);
+    REQUIRE(openTicks > 0.0);
+    const double perTick = static_cast<double>(v.valueOut) / openTicks;
+    INFO("supply " << w->config.supply << ", delivered " << perTick << " an open tick");
+    CHECK(std::abs(perTick / w->config.supply - 1.0) < 0.01);
   }
+  // No global: a world run alone ends exactly as its twin run beside the others.
+  SupplyWorld alone(seed);
+  for (int t = 0; t < kTicks; ++t) {
+    alone.step();
+  }
+  CHECK(alone.energon.valueLedger().ventIn == base.energon.valueLedger().ventIn);
+  CHECK(alone.energon.ventTelemetry().bytesOut == base.energon.ventTelemetry().bytesOut);
+  CHECK(alone.energon.blobs().size() == base.energon.blobs().size());
 }
 
 // Baseline measurement (hidden; run explicitly): survival and births against the supply dial.
@@ -371,9 +364,9 @@ TEST_CASE("Baseline measurement: survival against food supply", "[.baseline][par
   const int seeds = seedsEnv != nullptr ? std::atoi(seedsEnv) : 3;
   const int campers = 60;
   std::cout << "supply,seed,day,alive,intactCampers,offspringAlive,meanRichestCell,meanIngested,meanStore,ledgerBad\n";
-  // The old blob rates 5, 10, 20 and 40 a tick at full sun, as supplies (D141).
-  for (float supply : {0.5f * evolab::kSunfallSupplySeed, evolab::kSunfallSupplySeed,
-                       2.0f * evolab::kSunfallSupplySeed, 4.0f * evolab::kSunfallSupplySeed}) {
+  // Half, one, two and four times the seed supply (D141).
+  for (float supply : {0.5f * evolab::kSupplySeed, evolab::kSupplySeed,
+                       2.0f * evolab::kSupplySeed, 4.0f * evolab::kSupplySeed}) {
     for (int s = 0; s < seeds; ++s) {
       Tank tank(static_cast<std::uint64_t>(1000 + s), campers, supply);
       std::uint32_t maxId = 0;

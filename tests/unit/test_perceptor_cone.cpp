@@ -59,7 +59,7 @@ evolab::TideConfig stillWater() {
   return tide;
 }
 
-evolab::EnergonConfig noSunfall() {
+evolab::EnergonConfig noSupply() {
   evolab::EnergonConfig config;
   config.supply = 0.0f;
   return config;
@@ -112,7 +112,7 @@ struct Room {
 
   Room()
       : world(config.seed, config.resolution, evolab::Tide(stillWater())),
-        energon(42, noSunfall()) {
+        energon(42, noSupply()) {
     REQUIRE(seedOpenWaterCamper(population, world));
     camperId = population.organisms().front().id;
     camper().disableTideAdvection = true;
@@ -124,9 +124,9 @@ struct Room {
 // A field holding exactly the given food points, ready for spatial queries.
 std::unique_ptr<evolab::EnergonField> fieldWith(const evolab::BarrenWorld& world,
                                                 std::initializer_list<std::pair<float, float>> at) {
-  auto field = std::make_unique<evolab::EnergonField>(42, noSunfall());
+  auto field = std::make_unique<evolab::EnergonField>(42, noSupply());
   for (const auto& [x, z] : at) {
-    field->injectBlob(evolab::makeWetSunfallBlob(x, z, evolab::kChompFieldBytes, kFoodByte));
+    field->injectBlob(evolab::makeWetFeedBlob(x, z, evolab::kChompFieldBytes, kFoodByte));
   }
   field->prepareSpatialQueries(kCell, halfExtentOf(world), world);
   return field;
@@ -439,7 +439,7 @@ TEST_CASE("perceptor 3: every sense pays the same price per area, as upkeep, led
     // Food in the perceptor's cone.
     const float axis = campLocomotionBodyYaw(o) + senseConeLinkTurn(p);
     const float d = 0.6f * capacity::senseConeRange(p, kCell);
-    room.energon.injectBlob(makeWetSunfallBlob(p.worldX + std::sin(axis) * d,
+    room.energon.injectBlob(makeWetFeedBlob(p.worldX + std::sin(axis) * d,
                                                p.worldZ + std::cos(axis) * d, kChompFieldBytes,
                                                kFoodByte));
     int drifting = 0;
@@ -448,7 +448,7 @@ TEST_CASE("perceptor 3: every sense pays the same price per area, as upkeep, led
     int ticks = 0;
     for (int t = 0; t < 300 && room.camper().alive; ++t) {
       room.world.tick();
-      room.energon.tick(room.world, 1.0f, kCell, kHeight);
+      room.energon.tick(room.world, kCell, kHeight);
       room.population.tick(room.world, room.energon, kCell, kHeight, 1.0f);
       const Organism* c = room.population.findById(room.camperId);
       if (c == nullptr) {

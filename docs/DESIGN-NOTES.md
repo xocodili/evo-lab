@@ -33,7 +33,7 @@ There are **only four** neuron types. Do not conflate **Mouth** with a separate 
 
 | Char | Type | Role |
 |------|------|------|
-| **P** | Perceptor | **Focus/attention.** Scans the environment within a focus region (direction + width). Detects **Energon** blobs (sunfall strings, signal trails). Costs energy to perceive. **Tide sense (planned):** expose **Δwater level** (and optionally local flow vector) as a sensory channel — organisms track *rate of change*, not only instantaneous wetness; closer to biological proprioception of environmental dynamics. |
+| **P** | Perceptor | **Focus/attention.** Scans the environment within a focus region (direction + width). Detects **Energon** blobs (vent strings, signal trails). Costs energy to perceive. **Tide sense (planned):** expose **Δwater level** (and optionally local flow vector) as a sensory channel — organisms track *rate of change*, not only instantaneous wetness; closer to biological proprioception of environmental dynamics. |
 | **M** | Mouth | **Ingestion.** On overlap with Energon, bites off `mouth_width` bytes (phenotype from genome) and passes raw bytes down-chain. |
 | **C** | Computer | **Digestion, storage, signaling.** Primary **mitochondrial store** (largest internal energy reservoir). Absorbs bytes from M; converts to storable energy; 8-register pattern match; when **full/satiated**, may **expel** excess as a short **signal blob** (v1: fixed blue byte-string). Landauer erase costs deferred to v2. |
 | **A** | Actuator | **Movement** (direction/speed on XZ). Draws movement cost from chain energy (ultimately C’s store). Can receive axonal energy refunds under starvation (v2). |
@@ -187,7 +187,7 @@ Surplus scales refresh at three tick points: post-digest, pre-computer, pre-conv
 
 | Compartment | Role |
 |-------------|------|
-| **Field** | Abiotic energon (sunfall, signal fragments, waste) |
+| **Field** | Abiotic energon (vent strings, signal fragments, waste) |
 | **`node.store`** | Per-neuron wallet (P, M, A) |
 | **`bodyStorage`** | **C hub** — digest target + dispatch source |
 | **Neural axon (feed)** | Directed byte pipe; bandwidth ∝ `trustFeed × η_energy` |
@@ -361,7 +361,7 @@ bites_per_tick × 8  ≥  6   (idle)  →  need 0.75 bites/tick at full contact
 bites_per_tick × 8  ≥  8   (crawl) →  need 1.0 bite/tick  (feedbag equilibrium)
 ```
 
-**Verdict (shipped 2026-08-27):** **8 net B/chew** makes single-M **feedbag** survival feasible when food contact is sustained (~1 bite/tick covers full crawl). Foraging tank still depends on sunfall density and satiation brakes.
+**Verdict (shipped 2026-08-27):** **8 net B/chew** makes single-M **feedbag** survival feasible when food contact is sustained (~1 bite/tick covers full crawl). Foraging tank still depends on food density and satiation brakes.
 
 **Sweet spots (design levers):**
 
@@ -454,31 +454,26 @@ Constants: `kWaterBandBenthicMaxDepth`, `kWaterBandShallowMaxDepth`, `kWaterBand
 
 **Organisms (post–Phase 0):** Aquatic **campers** — swim where wet. Stranded on land when exposed: stress/dormancy/death (tune). Kinematic FK on XZ with **water-column placement** for Y. **No land survival** until transitional morphologies are designed.
 
-**Energon (post–Phase 0):** The unified **information–energy** substrate (technical name). Sunfall strings and fragments are food, not campers — they eat nothing, but they get eaten. See §3.5.
+**Energon (post–Phase 0):** The unified **information–energy** substrate (technical name). Vent strings and fragments are food, not campers — they eat nothing, but they get eaten. See §3.5.
 
 **Defer:** multi-basin independent water levels; Navier–Stokes; arbitrary file drops.
 
 ### 3.5 Energon — information–energy substrate
 
-**Energon** is any byte-string entity in the world: sunlight rain, uneaten fragments, or Computer expulsions. One primitive, multiple origins.
+**Energon** is any byte-string entity in the world: sea-vent strings, uneaten fragments, or Computer expulsions. One primitive, multiple origins.
 
 #### Origins
 
 | Source | When | Typical size | Notes |
 |--------|------|--------------|-------|
-| **Sunfall** | Day phase of cycle | Random 1–8 bytes | Spawns at sky; falls on land and sea; **active only in wet cells** (or rots on land) |
-| **Cloaca vent** | C hub (routine / mate / distress) | 1–3 bytes by band | **RGB semantic triplet** — see below; not sunfall |
+| **Sea vent** | While water covers the vent (day and night) | Grows to 64 bytes, bytes uniform 0..255 | Every strict local minimum of the heightmap; a constant flux (the supply dial, D141) shared among the open vents; a full string breaks off and drifts (D244) |
+| **Cloaca vent** | C hub (routine / mate / distress) | 1–3 bytes by band | **RGB semantic triplet** — see below; not a sea vent |
 | **Corpse release** | Neuron death / kill cascade | All remaining wallet bytes | Uncontrolled — distinct from voluntary cloaca signals |
 | **Decay** | TTL exhausted | — | Uneaten Energon **dissolves** (entropy); prevents memory blow-up |
 
 #### Day/night
 
-```text
-day_phase ∈ [0, 1)
-sunfall_rate ∝ max(0, sin(day_phase))   // rain during day, dark at night
-```
-
-Strings may land half on shore, half in water—fine. Only wet Energon is food for aquatic life.
+The vents' flux is constant day and night; light drives the senses only. Strings may drift half on shore, half in water—fine. Only wet Energon is food for aquatic life.
 
 #### Entity model (sim)
 
@@ -486,7 +481,7 @@ Strings may land half on shore, half in water—fine. Only wet Energon is food f
 struct EnergonBlob {
   uint64_t data;           // up to 8 bytes per bite; carcass-like blobs hold more total
   uint16_t remaining;      // bytes left in this blob
-  uint8_t  origin;         // Sunfall | Signal | Fragment | Waste
+  uint8_t  origin;         // Vent | Signal | Fragment | Waste | Cloaca | Feed
   float x, y, z;
   float ttl;               // decay timer — mandatory
 };
@@ -498,7 +493,7 @@ struct EnergonBlob {
 
 - `mouth_width` from phenotype (e.g. count of M in sequence, capped 1–8).
 - Each tick: bite `min(mouth_width, blob.remaining)`.
-- Simple organisms (1×M) nibble single bytes off long sunfall strings; complex (multiple M) take larger bites **without** authoring “top/bottom feeder” roles.
+- Simple organisms (1×M) nibble single bytes off long vent strings; complex (multiple M) take larger bites **without** authoring “top/bottom feeder” roles.
 
 #### Signaling — RGB cloaca triplet (circumstance + bit cost)
 
@@ -552,7 +547,7 @@ cooldown       not recently mated
 
 | Element | Look |
 |---------|------|
-| **Sunfall strings** | Bright warm tones (white/yellow); **length ∝ byte count** |
+| **Vent strings** | Coloured by the mean worth of their bytes; **length ∝ byte count** |
 | **Green cloaca** | Status-quo vent — low emissive, easy to ignore |
 | **Blue cloaca** | Distress ping — cold/cyan, short TTL |
 | **Red cloaca** | Mate solicitation — siren, costly, rare |
@@ -561,7 +556,7 @@ cooldown       not recently mated
 | **Landfall** | Strings visible on terrain but grey/dim; dissolve quickly if dry |
 | **Wet Energon** | Full saturation; slight emissive glow underwater |
 
-Camera should allow seeing rain at oblique orbit; zoom in to watch organisms swarm a large string.
+Camera should allow seeing the vents at oblique orbit; zoom in to watch organisms swarm a large string.
 
 ### 3.1.1 Phase 0 Earth — startup experience
 
@@ -601,7 +596,7 @@ Geography is **where you can swim** once life exists—derived from 3D data, not
 
 1. Update `water_level(t)` and **day/night phase**
 2. Refresh wetness / stranding checks
-3. **Spawn sunfall Energon** (day rate); apply gravity/fall
+3. **Vents extrude Energon** (constant flux)
 4. Physics step (Box2D) — organisms + blob drift
 5. **Energon decay** (TTL); despawn expired
 6. Perceptor scans within **focus** (paid energy)
@@ -614,7 +609,7 @@ Geography is **where you can swim** once life exists—derived from 3D data, not
 
 **Current implementation (Phase 2.x — CAMP camper default):**
 
-1. World tick + day cycle + energon tick (sunfall with chaos jitter on spawn params)
+1. World tick + day cycle + energon tick (the open vents extrude the supply)
 2. Per organism: **perceive** (P scans focus cone) → **feed** (M interoception bite gate) → **neuron pre-advect hooks** (M fuel signals) → **advect** → metabolise → viability → purge → transfer → signal → prune → colony → remove dead
 3. Render terrain, water, energon, organisms (bone + neural line + inspector in `game/`)
 
@@ -744,7 +739,7 @@ Advect → stroke toward heading → increased proximity if mate focus wins comp
 | API | Purpose |
 |-----|---------|
 | `chaosSpawnRng(worldSeed, salt)` | Deterministic RNG per spawn class (stem / star-mouth / camper / energon) |
-| `chaosJitterFloat(baseline, rng)` | ±3% on floats (bone length, η, sky height, fall speed, …) |
+| `chaosJitterFloat(baseline, rng)` | ±3% on floats (bone length, η, …) |
 | `chaosJitterTrust(baseline, rng)` | ±3% on trust, clamped to `[kTrustMin, kTrustMax]` |
 | `chaosJitterHeading(heading, rng)` | ±3% of one revolution (additive micro-jitter) |
 | `chaosSpawnHeading(rng)` | Macro-random heading ∈ [0, 2π) |
@@ -773,7 +768,6 @@ Do **not** jitter the same parameter twice (e.g. bone `restLength` pre- and post
 | **Organism** | `heading` (micro, after macro random) |
 | **Spawn site** | surface Y offset above terrain/water |
 | **Initial storage** | 1–3 day byte budget |
-| **Energon sunfall** | byte count, sky Y, fall speed, grounded segment heading |
 
 **Still macro-random (by design):** wet XZ placement, energon byte-count bias distribution, world seed. Large dice first; jitter second.
 
@@ -804,7 +798,7 @@ Default self-determining mode: **who lives and breeds is the fitness signal.**
 
 **Persist per specimen (minimal):** world seed, epoch id, cohort tag (`elite` \| `brink`), organism id, survival ticks, fuel snapshot, CAMP intact flag, developmental string / twin-string genotype (Phase 3), axon trust snapshot, computer register bytes.
 
-**Storage sketch:** `epochs/<worldSeed>/<epochIndex>/elite/*.json` + `brink/*.json` + `epoch_meta.json` (tick count, population curve, rain config).
+**Storage sketch:** `epochs/<worldSeed>/<epochIndex>/elite/*.json` + `brink/*.json` + `epoch_meta.json` (tick count, population curve, supply config).
 
 **Reload policy (future):** Next epoch seeds from elite-biased batch + ε-random + optional brink controls (negative benchmark); never auto-resurrect brink without author intent.
 
@@ -991,9 +985,9 @@ No `PMCA` genetics in engine. No OS calls in game.
 
 Lake vs ocean tagging (enclosed basins), shoreline refinement, optional terrain LOD, save/load seed.
 
-### Phase 1.5 — Energon rain (abiotic)
+### Phase 1.5 — Abiotic energon
 
-Day/night cycle; sunfall byte-strings (1–8 bytes); fall on land/sea; **TTL decay**; visual rain (size ∝ length); wet-only active food. **No organisms yet.**
+Day/night cycle; abiotic byte-strings; **decay**; drawn strings (size ∝ length); wet-only active food. **No organisms yet.** (The source today is the sea vents, D244.)
 
 ### Phase 2 — Life shell (in progress)
 
@@ -1007,7 +1001,7 @@ Day/night cycle; sunfall byte-strings (1–8 bytes); fall on land/sea; **TTL dec
 
 **2.x Water column ✓:** Band model for camper vertical placement; surface campers ride tide; grounded energon re-snaps each tick.
 
-**2.x foundations (current):** CAMP metabolism, regulation, population-scaled rain, feedbag oracles — the **RNA/protein of cognition**: buildable substrate, not the finished evolvable organism. **Evolution is for** twin-string inheritance, mating collapse, epoch selection, and trust convergence.
+**2.x foundations (current):** CAMP metabolism, regulation, the world's food supply, feedbag oracles — the **RNA/protein of cognition**: buildable substrate, not the finished evolvable organism. **Evolution is for** twin-string inheritance, mating collapse, epoch selection, and trust convergence.
 
 **P2 (next on camper):** Computer evolution (register inheritance/mutation); temporal chemotaxis gradient (Δsalience); mate on proximity. ~~Hebbian believe trust~~ ✓ (`trustBelieveByConfidence[8]`, `NeuronTrust.cpp`).
 
@@ -1152,8 +1146,8 @@ Peer basis for axon **feed** channel economics — complementary to §8.1 (belie
 | **Water level** | Global tide height; depth = water_level − height |
 | **Phase 0 Earth** | Barren procedural world—no life—default app startup |
 | **Wet component** | Connected submerged region—defines local mating pool at low tide |
-| **Energon** | Byte-string information–energy in the world (sunfall, signals, fragments) |
-| **Sunfall** | Abiotic Energon rain during day phase |
+| **Energon** | Byte-string information–energy in the world (vent strings, signals, fragments) |
+| **Sea vent** | A heightmap pit under water that extrudes Energon strings: the world's only food source (D244) |
 | **Neural axon** | Directed sim edge: byte signal + energon transfer; `trustBelieve` / `trustFeed` (256 = 100%) |
 | **Skeleton link** | Kinematic bone between skeleton nodes; optional legacy energy η |
 | **finalizeSpawn** | Single organism hook: developmental axon trust + ±3% jitter on skeleton/heading |

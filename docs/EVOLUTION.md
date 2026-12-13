@@ -35,7 +35,7 @@ M→P/C/A axons now emit **fuel/diet satiation** (not fuel alone): distress-cloa
 
 ## 2. Environmental factors — fuel in the tank
 
-Geography, energon availability, and entropy drive selection. Both energon rain and basal burn **scale with population** (`EnergonRain.hpp`), so geography training is about **spatial structure**, not hand-tuned global food.
+Geography, energon availability, and entropy drive selection. Food comes only from the sea vents, a constant flux set by the world's supply dial (D141, D244) that does not see the population, so geography training is about **spatial structure** (where the vents are), not hand-tuned global food.
 
 ### 2.1 Phased geography rollout (“rat training ladder”)
 
@@ -82,7 +82,6 @@ Entropy is **systemic**, not a parthenogenesis-only tax:
 
 | Layer | Constant | Value | Effect |
 |-------|----------|-------|--------|
-| Field rain budget | `kEnergonRainEntropy` | **2.0×** | Sunfall must exceed idle duty × population × 2 to break even (`EnergonRain.hpp`) |
 | Spawn jitter | `kChaosJitterRate` | **±3%** | Trust, bone length, storage, heading |
 | Crossover/splice | `kMisalignmentRate` | **3%** | Genotype misalignment at mating / morphogenesis |
 | Stroke / conveyance | `kActuatorTranslationEta`, axon η | **~12%** motion | Remainder = translation entropy (heat) |
@@ -218,7 +217,7 @@ childCost =
 + kAxonConstructionBytes × nAxons
 + kInsertionSurcharge × nInsertionsApplied
 + Σ kParthenogenesisStepBasalCost   (one per assembly step)
-+ entropyHeat (linked to kEnergonRainEntropy scale during split ticks)
++ entropyHeat (linked to the entropy scale during split ticks)
 ```
 
 | Child | nLoci | Relative cost vs `[CAMP]` |

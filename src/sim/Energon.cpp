@@ -1,42 +1,36 @@
 #include "sim/Energon.hpp"
-#include "sim/CellConstants.hpp"
 
 #include "sim/BarrenWorld.hpp"
 #include "sim/CellConstants.hpp"
 #include "sim/Chaos.hpp"
 #include "sim/EnergonInformation.hpp"
-#include "sim/EnergonRain.hpp"
 #include "sim/EnergonSpatialIndex.hpp"
 #include "sim/EnergonString.hpp"
 #include "sim/Organism.hpp"
+#include "sim/StemPhysicsConstants.hpp"
 #include "sim/TideAdvection.hpp"
 #include "sim/WaterColumn.hpp"
+#include "sim/WorldConstants.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <random>
 
 namespace evolab {
 
+// The supply seed's pi is the simulation's own (WorldConstants.hpp).
+static_assert(kSupplySeed == 408000.0f / (0.5f * kTwoPi),
+              "kSupplySeed is 408,000 / pi in the simulation's float pi");
+
 namespace {
 
 // Field streams that are not per-tick (e.g. one blob's lifetime) derive from the field seed.
 std::uint64_t mixSeed(std::uint64_t seed, std::uint64_t salt) {
   return engine::core::random::derive(seed, salt);
-}
-
-std::uint8_t sunfallBlobByteCount() {
-  return static_cast<std::uint8_t>(kChompFieldBytes);
-}
-
-void assignRandomSunfallBytes(EnergonBlob& blob, Rng& rng, std::uint8_t byteCount) {
-  std::uint8_t bytes[kEnergonMaxBytesPerBlob]{};
-  for (int i = 0; i < byteCount; ++i) {
-    bytes[i] = energonRandomSunfallByte(rng);
-  }
-  energonBlobAssignBytes(blob, bytes, byteCount);
 }
 
 bool isMouthStickyFoodBlob(const EnergonBlob& blob) {
@@ -48,7 +42,8 @@ bool isMouthStickyFoodBlob(const EnergonBlob& blob) {
     case EnergonOrigin::Cloaca:
     case EnergonOrigin::Signal:
       return false;
-    case EnergonOrigin::Sunfall:
+    case EnergonOrigin::Vent:
+    case EnergonOrigin::Feed:
     case EnergonOrigin::Fragment:
       return true;
   }
@@ -83,9 +78,9 @@ std::uint64_t blobValue(const EnergonBlob& blob) {
   return v;
 }
 
-// The blob cap's order (origin blind and place blind, D108; built 2026-11-30): the string of
-// least value leaves first, so the cap takes as little energy as it can; on equal value the older
-// (lower id).
+// The byte cap's order (origin blind and place blind, D108; built 2026-11-30; D245): the string
+// of least value leaves first, so the cap takes as little energy as it can; on equal value the
+// older (lower id).
 bool evictsBefore(const EnergonBlob& a, const EnergonBlob& b, std::uint64_t va,
                   std::uint64_t vb) {
   if (va != vb) {
@@ -94,7 +89,72 @@ bool evictsBefore(const EnergonBlob& a, const EnergonBlob& b, std::uint64_t va,
   return a.id < b.id;
 }
 
+// The vent plume switch: -1 unread, else 0 / 1. On unless EVOLAB_VENT_PLUME is exactly "0".
+std::atomic<int> gVentPlume{-1};
+// PROBE ONLY: the sensitivity sweep's multiplier on Q (1 = the derived value).
+std::atomic<float> gVentPlumeProbeScale{1.0f};
+
+// PROBE (dry rot): the half-life switch; -1 unread, else the dry half-life in ticks (0 = off).
+std::atomic<float> gDryHalfLife{-1.0f};
+
+// The dry rot's stream key: a child of the string's rot stream (fork does not advance it, so the
+// D241 rot's own draws are today's).
+constexpr std::uint64_t kDryRotStreamKey = 0x647279726f74ULL;  // "dryrot"
+
 }  // namespace
+
+float energonDryHalfLifeTicks() {
+  float h = gDryHalfLife.load(std::memory_order_relaxed);
+  if (h < 0.0f) {
+    const char* v = std::getenv("EVOLAB_DRY_HALFLIFE_TICKS");
+    // D242 (Paul 2026-12-13): dry energon's half-life is kFoodDryHalfLifeHours by default;
+    // EVOLAB_DRY_HALFLIFE_TICKS overrides it (0 or not a positive number: no dry rate).
+    float parsed = kFoodDryHalfLifeHours * static_cast<float>(kTicksPerDay) / 24.0f;
+    if (v != nullptr && *v != '\0') {
+      parsed = 0.0f;
+      char* end = nullptr;
+      const double d = std::strtod(v, &end);
+      if (end != v && *end == '\0' && std::isfinite(d) && d > 0.0) {
+        parsed = static_cast<float>(d);
+      }
+    }
+    float expected = -1.0f;
+    gDryHalfLife.compare_exchange_strong(expected, parsed, std::memory_order_relaxed);
+    h = gDryHalfLife.load(std::memory_order_relaxed);
+  }
+  return h;
+}
+
+void setEnergonDryHalfLifeTicks(float ticks) {
+  gDryHalfLife.store(std::isfinite(ticks) && ticks > 0.0f ? ticks : 0.0f,
+                     std::memory_order_relaxed);
+}
+
+double energonDryRotShare() {
+  const float h = energonDryHalfLifeTicks();
+  return h > 0.0f ? 0.6931471805599453 / (static_cast<double>(h) * static_cast<double>(kEntropyRate))
+                  : 0.0;
+}
+
+bool energonVentPlume() {
+  int r = gVentPlume.load(std::memory_order_relaxed);
+  if (r < 0) {
+    const char* v = std::getenv("EVOLAB_VENT_PLUME");
+    r = (v != nullptr && std::strcmp(v, "0") == 0) ? 0 : 1;
+    int expected = -1;
+    gVentPlume.compare_exchange_strong(expected, r, std::memory_order_relaxed);
+    r = gVentPlume.load(std::memory_order_relaxed);
+  }
+  return r != 0;
+}
+
+void setEnergonVentPlume(bool on) { gVentPlume.store(on ? 1 : 0, std::memory_order_relaxed); }
+
+float energonVentPlumeProbeScale() { return gVentPlumeProbeScale.load(std::memory_order_relaxed); }
+
+void setEnergonVentPlumeProbeScale(float scale) {
+  gVentPlumeProbeScale.store(scale, std::memory_order_relaxed);
+}
 
 std::uint64_t EnergonField::freeValue() const {
   std::uint64_t v = 0;
@@ -114,8 +174,9 @@ int EnergonField::carryFreeEnergonBehind(float x, float z, float dirX, float dir
   }
   const float r2 = radius * radius;
   for (EnergonBlob& blob : blobs_) {
-    if (blob.cornucopia || !blob.grounded || blob.remaining == 0 || blobHasMouthAnchor(blob.id)) {
-      continue;
+    if (blob.cornucopia || !blob.grounded || blob.remaining == 0 || blob.ventSite != 0 ||
+        blobHasMouthAnchor(blob.id)) {
+      continue;  // a string growing at a vent stays there
     }
     const float dx = blob.x - x;
     const float dz = blob.z - z;
@@ -129,21 +190,23 @@ int EnergonField::carryFreeEnergonBehind(float x, float z, float dirX, float dir
 }
 
 void EnergonField::trimToCap() {
-  if (static_cast<int>(blobs_.size()) <= config_.maxBlobs) {
+  std::int64_t bytes = 0;
+  for (const EnergonBlob& blob : blobs_) {
+    bytes += blob.remaining;
+  }
+  if (bytes <= static_cast<std::int64_t>(config_.maxBytes)) {
     return;
   }
   purgeDepletedBlobs();  // strings with nothing left are not strings
   std::vector<std::size_t> order;
   order.reserve(blobs_.size());
   for (std::size_t i = 0; i < blobs_.size(); ++i) {
-    if (!blobs_[i].cornucopia) {
+    // Strings growing at a vent are the source's own, not yet released: the cap leaves them.
+    if (!blobs_[i].cornucopia && blobs_[i].ventSite == 0) {
       order.push_back(i);
     }
   }
-  const std::size_t excess = std::min(
-      order.size(), static_cast<std::size_t>(std::max(
-                        0, static_cast<int>(blobs_.size()) - config_.maxBlobs)));
-  if (excess == 0) {
+  if (order.empty()) {
     return;
   }
   std::vector<std::uint64_t> value(blobs_.size(), 0);
@@ -153,18 +216,28 @@ void EnergonField::trimToCap() {
   const auto before = [&](std::size_t a, std::size_t b) {
     return evictsBefore(blobs_[a], blobs_[b], value[a], value[b]);
   };
-  std::nth_element(order.begin(), order.begin() + static_cast<std::ptrdiff_t>(excess - 1),
-                   order.end(), before);
+  std::sort(order.begin(), order.end(), before);
   std::vector<std::uint8_t> evict(blobs_.size(), 0);
-  for (std::size_t k = 0; k < excess; ++k) {
-    const std::size_t i = order[k];
+  std::uint64_t evicted = 0;
+  // Whole strings, least value first, until the field is back under its byte cap.
+  for (const std::size_t i : order) {
+    if (bytes <= static_cast<std::int64_t>(config_.maxBytes)) {
+      break;
+    }
     evict[i] = 1;
+    bytes -= blobs_[i].remaining;
+    ++evicted;
+    {  // PROBE (dry rot): telemetry only
+      const bool dryNow = blobs_[i].grounded && !blobs_[i].onWet;
+      ++(dryNow ? rotTelemetry_.evictedDry : rotTelemetry_.evictedWet);
+      rotTelemetry_.evictedIds.push_back(blobs_[i].id);
+    }
     releaseAnchorsForBlob(blobs_[i].id);
     // Eviction at the cap is decay (the string leaves the world).
     valueLedger_.decayedOut += value[i];
     valueLedger_.evictedOut += value[i];
   }
-  cumulativeEvictions_ += excess;
+  cumulativeEvictions_ += evicted;
   std::size_t write = 0;
   for (std::size_t i = 0; i < blobs_.size(); ++i) {
     if (evict[i] != 0) {
@@ -197,12 +270,11 @@ void EnergonField::clear() {
   valueLedger_ = {};
   peakBlobs_ = 0;
   cumulativeEvictions_ = 0;
-  resetSunfallTelemetry();
-}
-
-void EnergonField::resetSunfallTelemetry() {
-  lastSunfallStats_ = {};
-  cumulativeSunfallSpawns_ = 0;
+  vents_.clear();
+  ventsFound_ = false;
+  ventTelemetry_ = {};
+  rotTelemetry_ = {};
+  plume_.clear();
 }
 
 EnergonBlob* EnergonField::findBlob(std::uint32_t blobId) {
@@ -347,8 +419,8 @@ void EnergonField::syncMouthAttachments(const std::vector<Organism>& organisms,
   }
 
   for (EnergonBlob& blob : blobs_) {
-    if (!blob.grounded || blob.remaining == 0) {
-      continue;
+    if (!blob.grounded || blob.remaining == 0 || blob.ventSite != 0) {
+      continue;  // a string growing at a vent stays there (a mouth may still hold and bite it)
     }
 
     float dxSum = 0.0f;
@@ -501,6 +573,10 @@ std::uint32_t EnergonField::splitChompRange(EnergonBlob& blob, int startIndex, i
     headPart.headZ = blob.headZ;
     headPart.tailX = splitHeadX;
     headPart.tailZ = splitHeadZ;
+    // A string growing at a vent: the piece holding the growing end (the head, where the vent
+    // adds bytes) keeps growing; the tail piece is freed where it lies.
+    headPart.ventSite = blob.ventSite;
+    blob.ventSite = 0;
   }
 
   const std::uint32_t tailBlobId = blob.id;
@@ -662,58 +738,266 @@ void EnergonField::forEachBlobNear(float x, float z, float radius,
   spatialIndex_->forEachNear(x, z, radius, blobs_, fn);
 }
 
-void EnergonField::spawnSunfall(const BarrenWorld& world, float sunIntensity, float cellSize) {
-  // D141: the world's supply (field value units a tick at full sun) and the indifferent sun (D8)
-  // alone decide the sunfall: supply x sun in expectation, as strings of today's generator.
-  lastSunfallStats_ = {};
-
-  const int res = world.heightmap().resolution;
+void EnergonField::findVents(const BarrenWorld& world, float cellSize) {
+  // Vents (food-economy-v2, Paul 2026-12-12): every strict local minimum of the heightmap, at the
+  // heightmap's resolution: lower than every neighbour it has (8 inside the grid; a cell on the
+  // grid's edge is compared with the neighbours it has, as the census counted them). Shallow
+  // dimples count. Found once per terrain: the heightmap does not change.
+  const Heightmap& map = world.heightmap();
+  const int res = map.resolution;
+  vents_.clear();
+  ventTelemetry_.vents = 0;
+  ventTelemetry_.edgeVents = 0;
+  ventsFound_ = true;
+  ventsSeed_ = world.seed();
+  ventsResolution_ = res;
+  ventsCellSize_ = cellSize;
+  for (EnergonBlob& blob : blobs_) {
+    blob.ventSite = 0;  // a new terrain: no string is growing at a vent of it
+  }
+  if (res < 2 || cellSize <= 0.0f) {
+    return;
+  }
   const float half = static_cast<float>(res - 1) * cellSize * 0.5f;
-  if (half <= 0.0f) {
-    return;
+  // A vent's place: the centre of the world's own cell for that height sample
+  // (BarrenWorld::worldToCell takes floor((world + half) / cellSize)), kept inside the world by the
+  // margin the shore advection keeps (applyShoreAdvection, cellSize x 0.25).
+  const float margin = cellSize * 0.25f;
+  for (int z = 0; z < res; ++z) {
+    for (int x = 0; x < res; ++x) {
+      const float h = world.heightAt(x, z);
+      bool minimum = true;
+      int neighbours = 0;
+      for (int dz = -1; dz <= 1 && minimum; ++dz) {
+        for (int dx = -1; dx <= 1; ++dx) {
+          if (dx == 0 && dz == 0) {
+            continue;
+          }
+          const int nx = x + dx;
+          const int nz = z + dz;
+          if (nx < 0 || nz < 0 || nx >= res || nz >= res) {
+            continue;
+          }
+          ++neighbours;
+          if (world.heightAt(nx, nz) <= h) {
+            minimum = false;
+            break;
+          }
+        }
+      }
+      if (!minimum) {
+        continue;
+      }
+      EnergonVent vent;
+      vent.cellX = x;
+      vent.cellZ = z;
+      vent.x = std::clamp((static_cast<float>(x) + 0.5f) * cellSize - half, -half + margin,
+                          half - margin);
+      vent.z = std::clamp((static_cast<float>(z) + 0.5f) * cellSize - half, -half + margin,
+                          half - margin);
+      vent.onEdge = neighbours < 8;
+      vents_.push_back(vent);
+      ++ventTelemetry_.vents;
+      ventTelemetry_.edgeVents += vent.onEdge ? 1 : 0;
+    }
   }
-  if (sunIntensity <= 0.0f || config_.supply <= 0.0f) {
-    return;
+}
+
+namespace {
+
+// A string growing at a vent lies centred on the vent, along its heading, at today's string
+// geometry (energonBlobLayoutSegment: one byte pitch a byte); the world's water column at its
+// centre (the vent's own cell) decides whether it is wet, as for every string.
+void layoutGrowingString(EnergonBlob& blob, const EnergonVent& vent, const BarrenWorld& world,
+                         float cellSize, float heightScale) {
+  blob.x = vent.x;
+  blob.z = vent.z;
+  energonBlobLayoutSegment(blob, cellSize, vent.heading);
+  const WaterColumn column = sampleWaterColumn(world, blob.x, blob.z, cellSize, heightScale);
+  blob.grounded = true;
+  blob.vy = 0.0f;
+  blob.onWet = column.wet;
+  blob.y = column.wet ? column.surfaceY + kEnergonSurfaceClearance
+                      : placementY(column, CamperHabitat::Benthic);
+}
+
+}  // namespace
+
+void EnergonField::spawnVents(const BarrenWorld& world, float cellSize, float heightScale) {
+  // Stage 2a (food-economy-v2, Paul 2026-12-12; D243, D244): a notional magma reservoir with a
+  // fixed flux, the supply dial in value units a tick (kSupplySeed), constant, with no day or
+  // night. A vent emits only while water covers it (the world's own test, depthAt > 0, which knows
+  // basins that hold water); the flux is shared equally among the open vents. Each open vent adds
+  // its share, in bytes uniform on 0..255 (energonRandomByte, mean kMeanFieldByteValue), to the
+  // one string growing at its site, the fraction of a byte by stochastic rounding, on this tick's
+  // vent stream. At kEnergonMaxBytesPerBlob the string breaks off as an ordinary free string and
+  // the next one starts. With no vent open, the flux is lost.
+  const int res = world.heightmap().resolution;
+  if (!ventsFound_ || ventsSeed_ != world.seed() || ventsResolution_ != res ||
+      ventsCellSize_ != cellSize) {
+    findVents(world, cellSize);
   }
-  // Sunfall draws: this tick's world stream for the sun.
-  Rng rng = world.random().stream(kChaosSaltEnergonSunfall);
-  const float expected = expectedSunfallBlobsPerTick(config_.supply, sunIntensity);
-  lastSunfallStats_.expectedBlobs = expected;
-  int spawnCount = static_cast<int>(expected);
-  std::bernoulli_distribution frac(expected - static_cast<float>(spawnCount));
-  if (frac(rng)) {
-    ++spawnCount;
+  EnergonVentTelemetry& tel = ventTelemetry_;
+  tel.openLast = 0;
+  tel.bytesLast = 0;
+  tel.valueLast = 0;
+  ++tel.ticks;
+  if (vents_.empty()) {
+    return;
   }
 
-  if (spawnCount <= 0) {
+  // The string growing at each vent now (slot in blobs_, or none).
+  constexpr std::size_t kNone = std::numeric_limits<std::size_t>::max();
+  std::vector<std::size_t> growing(vents_.size(), kNone);
+  for (std::size_t i = 0; i < blobs_.size(); ++i) {
+    EnergonBlob& blob = blobs_[i];
+    if (blob.ventSite == 0) {
+      continue;
+    }
+    const std::size_t v = static_cast<std::size_t>(blob.ventSite - 1);
+    if (blob.remaining == 0 || v >= vents_.size() || growing[v] != kNone) {
+      blob.ventSite = 0;  // nothing left, or not this terrain's: free
+      continue;
+    }
+    growing[v] = i;
+  }
+
+  int open = 0;
+  for (EnergonVent& vent : vents_) {
+    vent.open = world.depthAt(vent.cellX, vent.cellZ) > 0.0f;
+    open += vent.open ? 1 : 0;
+  }
+  tel.openLast = open;
+  tel.openSum += static_cast<std::uint64_t>(open);
+
+  const float flux = config_.supply > 0.0f ? config_.supply : 0.0f;
+  if (open == 0 && flux > 0.0f) {
+    ++tel.ticksNoneOpen;
+    tel.fluxLost += flux;
+  }
+  if (open > 0 && flux > 0.0f) {
+    const float bytesPerVent = flux / static_cast<float>(open) / kMeanFieldByteValue;
+    const int whole = static_cast<int>(bytesPerVent);
+    std::bernoulli_distribution frac(bytesPerVent - static_cast<float>(whole));
+    std::uniform_real_distribution<float> headingDist(0.0f, kTwoPi);
+    Rng rng = world.random().stream(kChaosSaltEnergonVent);
+    for (std::size_t v = 0; v < vents_.size(); ++v) {
+      EnergonVent& vent = vents_[v];
+      if (!vent.open) {
+        continue;
+      }
+      int n = whole + (frac(rng) ? 1 : 0);
+      while (n > 0) {
+        if (growing[v] == kNone) {
+          EnergonBlob blob;
+          blob.id = nextId_++;
+          blob.origin = EnergonOrigin::Vent;
+          blob.ventSite = static_cast<std::uint16_t>(v + 1);
+          vent.heading = headingDist(rng);
+          blobs_.push_back(blob);
+          growing[v] = blobs_.size() - 1;
+          ++tel.stringsStarted;
+        }
+        EnergonBlob& blob = blobs_[growing[v]];
+        const int room = kEnergonMaxBytesPerBlob - static_cast<int>(blob.remaining);
+        const int add = std::min(n, room);
+        for (int k = 0; k < add; ++k) {
+          const std::uint8_t byte = energonRandomByte(rng);
+          blob.bytes[blob.remaining] = byte;
+          ++blob.remaining;
+          valueLedger_.ventIn += byte;
+          tel.valueLast += byte;
+        }
+        blob.initialBytes = static_cast<std::uint8_t>(blob.remaining);
+        tel.bytesLast += add;
+        n -= add;
+        if (static_cast<int>(blob.remaining) >= kEnergonMaxBytesPerBlob) {
+          layoutGrowingString(blob, vent, world, cellSize, heightScale);
+          blob.ventSite = 0;  // breaks off: an ordinary free string from now on
+          growing[v] = kNone;
+          ++tel.stringsReleased;
+        }
+      }
+    }
+  }
+  tel.bytesOut += static_cast<std::uint64_t>(tel.bytesLast);
+  tel.valueOut += tel.valueLast;
+
+  // Every string still growing lies at its vent (open or not: a closed vent holds its string).
+  for (std::size_t v = 0; v < vents_.size(); ++v) {
+    if (growing[v] != kNone) {
+      layoutGrowingString(blobs_[growing[v]], vents_[v], world, cellSize, heightScale);
+    }
+  }
+}
+
+void EnergonField::preparePlume(const BarrenWorld& world, float cellSize) {
+  // Vent plumes (food-economy-v2, Paul 2026-12-12, option A). Each open vent pushes water outward
+  // as a 2D point source in potential flow: radial speed v(r) = Q / (2 pi r) (mass conservation:
+  // the flux Q crosses every circle round the vent). Q is the vent's own share of the flux, as
+  // water area a tick: its bytes a tick (supply / open vents / the mean byte value, the share
+  // spawnVents extrudes) x the water area one byte occupies, a byte pitch square (the pitch,
+  // cellSize x kEnergonSegmentUnitFactor, is the spacing of adjacent bytes along a string and the
+  // contact distance across strings in ligation: a string has no other width). So fewer open
+  // vents push harder and further; the open vents' summed Q is the whole flux's area, whatever
+  // their number.
+  // The singularity at r -> 0: the flux leaves through the vent's own heightmap cell, so the
+  // source is spread evenly over a disc of half a cell (the core radius, cellSize / 2): inside
+  // it the flux through a circle of radius r is Q r^2 / rc^2, v(r) = Q r / (2 pi rc^2), equal to
+  // Q / (2 pi rc) at its rim and 0 at the vent.
+  plume_.clear();
+  ventTelemetry_.plumeQ = 0.0f;
+  ventTelemetry_.plumeCore = 0.0f;
+  ventTelemetry_.plumeMovedLast = 0;
+  ventTelemetry_.plumeStepLast = 0.0;
+  if (config_.supply <= 0.0f || cellSize <= 0.0f) {
     return;
   }
-  std::uniform_real_distribution<float> posDist(-half, half);
-  for (int i = 0; i < spawnCount; ++i) {
-    const std::uint8_t bytes = sunfallBlobByteCount();
-    EnergonBlob blob;
-    blob.id = nextId_++;
-    assignRandomSunfallBytes(blob, rng, bytes);
-    blob.initialBytes = bytes;
-    blob.origin = EnergonOrigin::Sunfall;
-    blob.x = posDist(rng);
-    blob.z = posDist(rng);
-    // A falling string is a point at its place until it lands (updateBlob lays its segment out
-    // then): its head and tail there too, so a split in the air (splitAtDeadBytes, through
-    // splitChompRange, which places the pieces from head and tail) keeps both pieces where the
-    // string was. Fix 2026-12-11: they were left at (0, 0), and every string split while
-    // falling landed at the world's centre.
-    energonBlobInitPoint(blob);
-    std::uniform_real_distribution<float> skySpread(0.0f, 12.0f);
-    blob.y = chaosJitterFloat(config_.skyY + skySpread(rng), world.entropyRate(), rng);
-    blob.vy = -chaosJitterFloat(config_.fallSpeed, world.entropyRate(), rng);
-    blob.grounded = false;
-    blob.onWet = false;
-    valueLedger_.sunfallIn += blobValue(blob);
-    blobs_.push_back(blob);
+  const int res = world.heightmap().resolution;
+  if (!ventsFound_ || ventsSeed_ != world.seed() || ventsResolution_ != res ||
+      ventsCellSize_ != cellSize) {
+    findVents(world, cellSize);
   }
-  lastSunfallStats_.spawnedBlobs = spawnCount;
-  cumulativeSunfallSpawns_ += static_cast<std::uint64_t>(spawnCount);
+  int open = 0;
+  for (EnergonVent& vent : vents_) {
+    vent.open = world.depthAt(vent.cellX, vent.cellZ) > 0.0f;  // spawnVents' test, this tick
+    open += vent.open ? 1 : 0;
+  }
+  if (open == 0) {
+    return;
+  }
+  const float bytesPerVent = config_.supply / static_cast<float>(open) / kMeanFieldByteValue;
+  const float pitch = cellSize * kEnergonSegmentUnitFactor;
+  const float q = bytesPerVent * pitch * pitch * energonVentPlumeProbeScale();
+  const float core = 0.5f * cellSize;
+  plumeCoreSq_ = core * core;
+  ventTelemetry_.plumeQ = q;
+  ventTelemetry_.plumeCore = core;
+  const float k = q / kTwoPi;
+  plume_.reserve(static_cast<std::size_t>(open));
+  for (const EnergonVent& vent : vents_) {
+    if (vent.open) {
+      plume_.push_back({vent.x, vent.z, k});
+    }
+  }
+}
+
+bool EnergonField::ventPlumeVelocityAt(float x, float z, float& vx, float& vz) const {
+  // The sum, in vent order, of every open vent's field: (Q / 2 pi) (d / |d|^2) outside the core,
+  // (Q / 2 pi) (d / rc^2) inside it (d = the point less the vent).
+  double sx = 0.0;
+  double sz = 0.0;
+  for (const PlumeSource& s : plume_) {
+    const float dx = x - s.x;
+    const float dz = z - s.z;
+    const float r2 = dx * dx + dz * dz;
+    const float f = s.k / std::max(r2, plumeCoreSq_);
+    sx += static_cast<double>(f * dx);
+    sz += static_cast<double>(f * dz);
+  }
+  vx = static_cast<float>(sx);
+  vz = static_cast<float>(sz);
+  return !plume_.empty();
 }
 
 void EnergonField::updateBlob(EnergonBlob& blob, const BarrenWorld& world, float cellSize,
@@ -742,11 +1026,24 @@ void EnergonField::updateBlob(EnergonBlob& blob, const BarrenWorld& world, float
   } else {
     blob.onWet = column.wet;
     blob.y = landingY;
-    if (!blobHasMouthAnchor(blob.id)) {
+    if (blob.ventSite == 0 && !blobHasMouthAnchor(blob.id)) {  // a growing string stays at its vent
       const float oldX = blob.x;
       const float oldZ = blob.z;
-      const AdvectionVelocity velocity =
+      AdvectionVelocity velocity =
           shoreAdvection(world, blob.x, blob.z, cellSize, halfExtent);
+      // Vent plumes: a wet free string also moves with the open vents' summed field, at the same
+      // point, added to the tide's step (impounded basins too: it is the vents' own flow, not the
+      // tide). Positions only. A string pushed onto land is dry next tick and stops (beaches).
+      float px = 0.0f;
+      float pz = 0.0f;
+      if (column.wet && !blob.cornucopia && !plume_.empty() &&
+          ventPlumeVelocityAt(blob.x, blob.z, px, pz)) {
+        velocity.vx += px;
+        velocity.vz += pz;
+        velocity.active = true;
+        ++ventTelemetry_.plumeMovedLast;
+        ventTelemetry_.plumeStepLast += std::sqrt(static_cast<double>(px * px + pz * pz));
+      }
       applyShoreAdvection(blob.x, blob.z, velocity, halfExtent, cellSize * 0.25f);
       const float dx = blob.x - oldX;
       const float dz = blob.z - oldZ;
@@ -756,17 +1053,40 @@ void EnergonField::updateBlob(EnergonBlob& blob, const BarrenWorld& world, float
       blob.tailZ += dz;
     }
   }
-  // The rot (D139, 2026-11-30): every tick every byte of every free string, in water or on land,
-  // whatever made it, loses max(1, kEntropyRate x its value): one unit at or below 1 / rate, the
-  // share stochastically rounded above it, with the field's own stream for this string this tick
-  // (order independent). A byte that reaches 0 is gone:
-  // splitAtDeadBytes splits the string there. Falling strings (sunfall in the air) and the
-  // cornucopia do not rot.
+  // The rot: every tick every byte of every free string, in water or on land, whatever made it,
+  // decays first-order at the food rate (food-economy-v1 step 1, Paul 2026-12-12: each byte of
+  // value v loses Binomial(v, entropyRate x kFoodRotShare), a half-life of kFoodHalfLifeDays at
+  // the default dial; EVOLAB_ROT_RULE=floor gives the old D139 rule), with the field's own stream
+  // for this string this tick (order independent). A byte that reaches 0 is gone:
+  // splitAtDeadBytes splits the string there. Strings not yet grounded and the cornucopia do not
+  // rot.
   // (Review prototype, rot3: under the string rule values never cool; breakStrings acts instead.)
-  if (blob.grounded && !blob.cornucopia && energonRotRule() != EnergonRotRule::StringBreak) {
+  // (Delete rule, probe: values never cool either; deleteBytes acts instead.)
+  if (blob.grounded && !blob.cornucopia && energonRotRule() != EnergonRotRule::StringBreak &&
+      energonRotRule() != EnergonRotRule::Delete) {
     Rng rng(engine::core::random::derive(engine::core::random::derive(seed_, world.tickCount()),
                                          blob.id));
+    // PROBE (dry rot, see energonDryHalfLifeTicks): a dry string (grounded, onWet false: the wet
+    // test above), under the default rule only. Its own child stream, taken before the rot draws
+    // (fork does not advance the rot's stream); off, or wet, nothing is forked or drawn.
+    const double dryShare = energonDryRotShare();
+    const bool dry = dryShare > 0.0 && !blob.onWet &&
+                     energonRotRule() == EnergonRotRule::FoodFirstOrder;
+    Rng dryRng = dry ? rng.fork(kDryRotStreamKey) : rng;  // a plain copy (unused) when off or wet
     valueLedger_.decayedOut += energonRotBlob(blob, world.entropyRate(), rng);
+    // The dry rate is the total per-unit rate pDry a tick (D241 included). The rot above took
+    // Binomial(v, pRot); each surviving unit then goes with (pDry - pRot) / (1 - pRot), so a unit
+    // survives the tick with (1 - pRot)(1 - (pDry - pRot) / (1 - pRot)) = 1 - pDry exactly.
+    if (dry) {
+      const double pDry = static_cast<double>(world.entropyRate()) * dryShare;
+      const double pRot = static_cast<double>(foodRotRate(world.entropyRate()));
+      const double pExtra = pRot < 1.0 ? (pDry - pRot) / (1.0 - pRot) : 0.0;
+      if (pExtra > 0.0) {
+        const std::uint64_t lost = energonThinBlob(blob, std::min(1.0, pExtra), dryRng);
+        valueLedger_.decayedOut += lost;
+        valueLedger_.dryRotOut += lost;
+      }
+    }
   }
 }
 
@@ -775,6 +1095,7 @@ namespace {
 // A free string that may ligate this tick (mouth anchors are checked by the caller).
 bool isLigationCandidate(const EnergonBlob& blob) {
   return blob.grounded && blob.onWet && !blob.cornucopia && blob.remaining > 0 &&
+         blob.ventSite == 0 &&  // a string growing at a vent is not free yet
          static_cast<int>(blob.remaining) < kEnergonMaxBytesPerBlob;
 }
 
@@ -998,8 +1319,21 @@ void EnergonField::anchorCornucopiaBlob(float x, float z, float y) {
   }
 }
 
-void EnergonField::tick(const BarrenWorld& world, float sunIntensity, float cellSize,
-                         float heightScale) {
+void EnergonField::tick(const BarrenWorld& world, float cellSize, float heightScale) {
+  // PROBE (dry rot): this tick's removals and splits (telemetry only).
+  rotTelemetry_.emptiedDry = rotTelemetry_.emptiedWet = 0;
+  rotTelemetry_.splitsDry = rotTelemetry_.splitsWet = 0;
+  rotTelemetry_.evictedDry = rotTelemetry_.evictedWet = 0;
+  rotTelemetry_.bytesDeletedDry = rotTelemetry_.bytesDeletedWet = 0;
+  rotTelemetry_.emptiedIds.clear();
+  rotTelemetry_.splitIds.clear();
+  rotTelemetry_.evictedIds.clear();
+  // Vent plumes: this tick's open vents and their sources, before any string moves.
+  if (energonVentPlume()) {
+    preparePlume(world, cellSize);
+  } else {
+    plume_.clear();
+  }
   blobs_.erase(std::remove_if(blobs_.begin(), blobs_.end(),
                               [&](EnergonBlob& blob) {
                                 updateBlob(blob, world, cellSize, heightScale);
@@ -1009,11 +1343,14 @@ void EnergonField::tick(const BarrenWorld& world, float sunIntensity, float cell
   if (energonRotRule() == EnergonRotRule::StringBreak) {
     breakStrings(world, cellSize);
   }
+  if (energonRotRule() == EnergonRotRule::Delete) {
+    deleteBytes(world, cellSize);
+  }
   splitAtDeadBytes();
 
   ligateTouchingStrings(cellSize);
 
-  spawnSunfall(world, sunIntensity, cellSize);
+  spawnVents(world, cellSize, heightScale);
   trimToCap();
   peakBlobs_ = std::max(peakBlobs_, static_cast<int>(blobs_.size()));
 }
@@ -1101,6 +1438,132 @@ void EnergonField::breakStrings(const BarrenWorld& world, float cellSize) {
   }
 }
 
+void EnergonField::deleteBytes(const BarrenWorld& world, float cellSize) {
+  const double wetChance = static_cast<double>(foodRotRate(world.entropyRate()));
+  const double dryShare = energonDryRotShare();
+  const double dryChance =
+      dryShare > 0.0 ? static_cast<double>(world.entropyRate()) * dryShare : wetChance;
+  // As breakStrings: the deleted byte's place stays empty and the facing ends of the two pieces
+  // end up at least two byte pitches apart (ligation needs ends within one).
+  const float pitch = cellSize * kEnergonSegmentUnitFactor;
+  const float minEndGap = 2.0f * pitch;
+  const std::uint64_t tickSeed = engine::core::random::derive(seed_, world.tickCount());
+  bool emptied = false;
+  std::vector<int> doomed;
+  // The strings alive now, by slot (a split appends its head piece, which first rolls next tick).
+  const std::size_t count = blobs_.size();
+  for (std::size_t s = 0; s < count; ++s) {
+    if (!blobs_[s].grounded || blobs_[s].cornucopia || blobs_[s].remaining == 0) {
+      continue;  // the strings today's rule rots, no others
+    }
+    // onWet: the field's wet test this tick (updateBlob, at the string's centre).
+    const bool dry = !blobs_[s].onWet;
+    const double p = std::min(1.0, dry ? dryChance : wetChance);
+    if (!(p > 0.0)) {
+      continue;
+    }
+    // The same stream today's rot uses for this string this tick (order independent). Each byte is
+    // deleted independently with chance p: geometric skips, G = floor(ln U / ln(1 - p)) bytes kept
+    // between deletions (U in (0, 1], 53 bits of one draw), tail to head; one draw per deletion
+    // plus one per string.
+    Rng rng(engine::core::random::derive(tickSeed, blobs_[s].id));
+    const int n0 = static_cast<int>(blobs_[s].remaining);
+    doomed.clear();
+    {
+      const bool all = p >= 1.0;
+      const double invLogKeep = all ? 0.0 : 1.0 / std::log1p(-p);
+      auto skip = [&]() -> double {
+        if (all) {
+          return 0.0;
+        }
+        const double u = static_cast<double>((rng() >> 11) + 1) * (1.0 / 9007199254740992.0);
+        return std::floor(std::log(u) * invLogKeep);
+      };
+      double next = skip();
+      while (next < static_cast<double>(n0)) {
+        doomed.push_back(static_cast<int>(next));
+        next += 1.0 + skip();
+      }
+    }
+    if (doomed.empty()) {
+      continue;
+    }
+    // Head to tail: every later index lies in the tail piece, which keeps the string's slot and its
+    // byte indices (a split appends the head piece).
+    for (auto it = doomed.rbegin(); it != doomed.rend(); ++it) {
+      const int index = *it;
+      EnergonBlob& blob = blobs_[s];
+      const int n = static_cast<int>(blob.remaining);
+      valueLedger_.decayedOut += blob.bytes[index];
+      if (dry) {
+        valueLedger_.deletedDryOut += blob.bytes[index];
+        ++rotTelemetry_.bytesDeletedDry;
+      } else {
+        ++rotTelemetry_.bytesDeletedWet;
+      }
+      if (n == 1) {
+        ++(dry ? rotTelemetry_.emptiedDry : rotTelemetry_.emptiedWet);  // PROBE telemetry
+        rotTelemetry_.emptiedIds.push_back(blob.id);
+        blob.remaining = 0;  // a string with no bytes left is gone
+        emptied = true;
+        break;
+      }
+      if (index == 0) {
+        std::memmove(blob.bytes, blob.bytes + 1, static_cast<std::size_t>(n - 1));
+        blob.remaining = static_cast<std::uint16_t>(n - 1);
+        energonShrinkTailGeometry(blob);
+        continue;
+      }
+      if (index == n - 1) {
+        blob.remaining = static_cast<std::uint16_t>(n - 1);
+        energonShrinkHeadGeometry(blob);
+        continue;
+      }
+      // Interior (as breakStrings): each piece keeps its own bytes where they lie, then both move
+      // apart along the string, half the shortfall each, until their facing ends are minEndGap
+      // apart.
+      float dirX = blob.headX - blob.tailX;
+      float dirZ = blob.headZ - blob.tailZ;
+      const float length = std::sqrt(dirX * dirX + dirZ * dirZ);
+      if (length > 0.0f) {
+        dirX /= length;
+        dirZ /= length;
+      } else {
+        const float heading = rng.range(0.0f, kTwoPi);  // a point string: the axis from its stream
+        dirX = std::cos(heading);
+        dirZ = std::sin(heading);
+      }
+      const float last = static_cast<float>(n - 1);
+      const EnergonOrigin origin = blob.origin;
+      const std::uint32_t parentId = blob.id;
+      const std::uint32_t headId =
+          splitChompRange(blob, index, 1, static_cast<float>(index - 1) / last,
+                          static_cast<float>(index + 1) / last);
+      EnergonBlob& tailPiece = blobs_[s];  // insertBlob may have moved the vector
+      if (headId == 0) {
+        continue;
+      }
+      ++(dry ? rotTelemetry_.splitsDry : rotTelemetry_.splitsWet);  // PROBE telemetry
+      rotTelemetry_.splitIds.emplace_back(parentId, headId);
+      EnergonBlob& headPiece = blobs_.back();
+      headPiece.origin = origin;
+      const float gapX = headPiece.tailX - tailPiece.headX;
+      const float gapZ = headPiece.tailZ - tailPiece.headZ;
+      const float gap = std::sqrt(gapX * gapX + gapZ * gapZ);
+      if (gap < minEndGap) {
+        const float half = 0.5f * (minEndGap - gap);
+        energonTranslateBlob(tailPiece, -half * dirX, -half * dirZ);
+        energonTranslateBlob(headPiece, half * dirX, half * dirZ);
+      } else {
+        energonBlobSyncCenter(headPiece);
+      }
+    }
+  }
+  if (emptied) {
+    purgeDepletedBlobs();
+  }
+}
+
 void EnergonField::splitAtDeadBytes() {
   std::vector<std::size_t> slots;
   for (std::size_t s = 0; s < blobs_.size(); ++s) {
@@ -1132,6 +1595,11 @@ void EnergonField::splitAtDeadBytes() {
         ++lead;
       }
       if (lead == n) {
+        {  // PROBE (dry rot): telemetry only
+          const bool dryNow = blob->grounded && !blob->onWet;
+          ++(dryNow ? rotTelemetry_.emptiedDry : rotTelemetry_.emptiedWet);
+          rotTelemetry_.emptiedIds.push_back(blob->id);
+        }
         blob->remaining = 0;  // nothing left that exists
         emptied = true;
         break;
@@ -1169,6 +1637,8 @@ void EnergonField::splitAtDeadBytes() {
       // The live bytes either side of the dead run become strings of their own, where they lie
       // (a bite's snip, splitChompRange); the head keeps the string's origin.
       const EnergonOrigin origin = blob->origin;
+      const std::uint32_t parentId = blob->id;                     // PROBE (dry rot)
+      const bool parentDry = blob->grounded && !blob->onWet;       // PROBE (dry rot)
       const float last = static_cast<float>(std::max(1, n - 1));
       const std::uint32_t head =
           splitChompRange(*blob, first, run, static_cast<float>(first) / last,
@@ -1177,6 +1647,8 @@ void EnergonField::splitAtDeadBytes() {
       if (head != 0) {
         slot = blobs_.size() - 1;  // insertBlob appended it
         blobs_[slot].origin = origin;
+        ++(parentDry ? rotTelemetry_.splitsDry : rotTelemetry_.splitsWet);  // PROBE (dry rot)
+        rotTelemetry_.splitIds.emplace_back(parentId, head);
       }
     }
   }

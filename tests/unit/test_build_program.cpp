@@ -1175,7 +1175,7 @@ void fund(evolab::Organism& body, std::uint32_t cellId, std::size_t units) {
   body.ledgerEndowment += units;
 }
 
-evolab::EnergonConfig noSunfall() {
+evolab::EnergonConfig noSupply() {
   evolab::EnergonConfig config;
   config.supply = 0.0f;
   return config;
@@ -1187,7 +1187,7 @@ evolab::EnergonConfig noSunfall() {
 // (seeds 42 and 7 plan P or C off A: their converted genomes are re-expressed off M).
 struct Gestating {
   evolab::Organism parent;
-  evolab::EnergonField field{42, noSunfall()};
+  evolab::EnergonField field{42, noSupply()};
   std::vector<evolab::Organism> newborns;
   std::uint32_t nextId = 500;
   evolab::Rng releaseRng;

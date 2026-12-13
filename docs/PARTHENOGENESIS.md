@@ -222,7 +222,7 @@ childCost =
 + kAxonConstructionBytes × nAxons
 + Σ kParthenogenesisStepBasalCost        (one per clone step)
 + Σ kParthenogenesisOperatorSurcharge[op] (Gate 1 events only)
-+ entropyHeatSplitTicks                  (linked to kEnergonRainEntropy scale)
++ entropyHeatSplitTicks                  (linked to the entropy scale)
 ```
 
 | Child genotype | nLoci | Relative cost |
@@ -339,7 +339,7 @@ Parthenogenesis debits parent during its pipeline ticks; child appears on succes
 | `kParthenogenesisParentReserveMin` | 86,400 | 1 fuel-day |
 | `kChaosJitterRate` | 0.03 | existing Gate 2 |
 
-Operator surcharges scale with `kEnergonRainEntropy` (2.0) in final tuning pass.
+Operator surcharges scale with the entropy dial in final tuning pass.
 
 ---
 

@@ -33,7 +33,6 @@
 #include "harness/FeedbagHarness.hpp"
 #include "harness/FoodPatch.hpp"
 #include "harness/LifeObjectives.hpp"
-#include "sim/EnergonRain.hpp"
 #include "sim/Genome.hpp"
 #include "sim/WorldConstants.hpp"
 
@@ -124,10 +123,10 @@ struct Stage1Params {
   // terrainFromRoom (a different pond per room: depth and shore differ too; a harness option).
   std::uint64_t terrainSeed = 42;
   bool terrainFromRoom = false;
-  // The world's supply (D141; evo-lab-search --supply). The clean room (D19) has no sunfall, so
+  // The world's supply (D141; evo-lab-search --supply). The clean room (D19) runs at supply 0, so
   // it changes nothing in a stage-1 run; the search records it anyway (state.txt), and a resume
   // with another supply is refused.
-  float supply = kSunfallSupplySeed;
+  float supply = kSupplySeed;
   std::uint64_t terrainFor(std::uint64_t roomSeed) const {
     return terrainFromRoom ? roomSeed : terrainSeed;
   }

@@ -84,7 +84,7 @@ Technical docs: [HGT-INSERTION.md](HGT-INSERTION.md), [PARTHENOGENESIS.md](PARTH
 |-------|------|-----|
 | CAMP neural architecture + stem | `assets/docs/camp-neural-architecture-stem.png` | Anatomy devlog, itch.io |
 | Energon regulation (Black Queen hub) | `assets/docs/camp-energon-regulation.png` | Metabolism / stable-pop devlog |
-| Wet tank environment | `assets/docs/camp-environment-setup.png` | World / tide / sunfall devlog |
+| Wet tank environment | `assets/docs/camp-environment-setup.png` | World / tide / sea vents devlog |
 | Lexend Deca font | `assets/fonts/LexendDeca-Regular.ttf` | In-app HUD |
 
 ### Planned (not yet created)

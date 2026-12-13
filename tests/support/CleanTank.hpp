@@ -1,7 +1,7 @@
 #pragma once
 
 // The clean-room tank of the life tests (tests/TEST_PLAN.md, the cornucopia tank): still water (no
-// tide, tide advection off for the body), constant sun (1.0), no sunfall (the feed bag is the only
+// tide, tide advection off for the body), constant sun (1.0), supply 0 (no vent flux; the feed bag is the only
 // food: a food string kept at the mouth every tick, harness/FeedbagHarness.hpp), a single body at
 // the open-water site with the most clearance (test_axon_bones' and test_budding's search). The
 // world ledger (PopulationEnergyAudit) is checked on every tick.
@@ -30,7 +30,7 @@ inline TideConfig stillWaterTide() {
   return tide;
 }
 
-inline EnergonConfig noSunfallEnergon() {
+inline EnergonConfig noSupplyEnergon() {
   EnergonConfig config;
   config.supply = 0.0f;
   return config;
@@ -53,7 +53,7 @@ struct CleanTank {
 
   CleanTank()
       : world(config.seed, config.resolution, Tide(stillWaterTide())),
-        energon(42, noSunfallEnergon()) {
+        energon(42, noSupplyEnergon()) {
     const float cell = kWorldCellSize;
     const int res = world.heightmap().resolution;
     const float half = static_cast<float>(res - 1) * cell * 0.5f;
@@ -97,7 +97,7 @@ struct CleanTank {
 
   void step() {
     world.tick();
-    energon.tick(world, 1.0f, kWorldCellSize, kTerrainHeightScale);
+    energon.tick(world, kWorldCellSize, kTerrainHeightScale);
     feedbag.supply(population, energon, kWorldCellSize, world.tickCount());
     population.tick(world, energon, kWorldCellSize, kTerrainHeightScale, 1.0f);
     const std::int64_t drift = population.energyAudit().drift();

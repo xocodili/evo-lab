@@ -15,7 +15,7 @@
 // (6) the radius gene is inherited (exact with entropy off, jittered with it on); (7) the taste
 // cost: 1 unit per tick at the seed, x4 at double the radius, none for A, P paying by its own
 // cone genes instead of its inert taste gene (D94), booked in the ledger; (8) taste senses the
-// food's worth, not its byte count (D127): each byte counts value / kSunfallMeanByteValue.
+// food's worth, not its byte count (D127): each byte counts value / kMeanFieldByteValue.
 
 #include "harness/FeedbagHarness.hpp"
 #include "sim/LocalFrames.hpp"
@@ -67,7 +67,7 @@ evolab::TideConfig stillWater() {
   return tide;
 }
 
-evolab::EnergonConfig noSunfall() {
+evolab::EnergonConfig noSupply() {
   evolab::EnergonConfig config;
   config.supply = 0.0f;
   return config;
@@ -120,7 +120,7 @@ struct Room {
 
   Room()
       : world(config.seed, config.resolution, evolab::Tide(stillWater())),
-        energon(42, noSunfall()) {
+        energon(42, noSupply()) {
     REQUIRE(seedOpenWaterCamper(population, world));
     camperId = population.organisms().front().id;
     camper().disableTideAdvection = true;
@@ -141,9 +141,9 @@ struct Room {
 // A field holding exactly the given food points, ready for spatial queries.
 std::unique_ptr<evolab::EnergonField> fieldWith(const evolab::BarrenWorld& world,
                                                 std::initializer_list<std::pair<float, float>> at) {
-  auto field = std::make_unique<evolab::EnergonField>(42, noSunfall());
+  auto field = std::make_unique<evolab::EnergonField>(42, noSupply());
   for (const auto& [x, z] : at) {
-    field->injectBlob(evolab::makeWetSunfallBlob(x, z, evolab::kChompFieldBytes, kFoodByte));
+    field->injectBlob(evolab::makeWetFeedBlob(x, z, evolab::kChompFieldBytes, kFoodByte));
   }
   field->prepareSpatialQueries(kCell, halfExtentOf(world), world);
   return field;
@@ -328,7 +328,7 @@ TEST_CASE("taste 3: the mouth still tastes, and biting does not depend on taste"
       SkeletonNode& m = *o.findNode(kCampMouthId);
       EnergonField& field = rooms[k]->energon;
       const std::uint32_t blob = field.injectBlobReturnId(
-          makeWetSunfallBlob(m.worldX, m.worldZ, kChompFieldBytes, kFoodByte));
+          makeWetFeedBlob(m.worldX, m.worldZ, kChompFieldBytes, kFoodByte));
       field.prepareSpatialQueries(kCell, halfExtentOf(rooms[k]->world), rooms[k]->world);
       m.activation = 1.0f;
       m.tasteSalience = k == 0 ? 0.0f : 1.0f;
@@ -353,7 +353,7 @@ TEST_CASE("taste 3: the mouth still tastes, and biting does not depend on taste"
     int imbalanced = 0;
     for (int t = 0; t < 600 && room.camper().alive; ++t) {
       room.world.tick();
-      room.energon.tick(room.world, 1.0f, kCell, kHeight);
+      room.energon.tick(room.world, kCell, kHeight);
       feedbag.supply(room.population, room.energon, kCell, room.world.tickCount());
       room.population.tick(room.world, room.energon, kCell, kHeight, 1.0f);
       maxTaste = std::max(maxTaste, room.cell(kCampMouthId).tasteSalience);
@@ -374,13 +374,13 @@ TEST_CASE("taste 4: a non-mouth cell touching food never ingests", "[taste][part
     Organism& o = room.camper();
     SkeletonNode& m = room.cell(kCampMouthId);
     m.worldX += kFar;  // the mouth well away from all food
-    auto field = std::make_unique<EnergonField>(42, noSunfall());
+    auto field = std::make_unique<EnergonField>(42, noSupply());
     std::map<std::uint32_t, std::uint32_t> blobAt;
     for (const std::uint32_t id : kIds) {
       if (id != kCampMouthId) {
         const SkeletonNode& n = room.cell(id);
         blobAt[id] = field->injectBlobReturnId(
-            makeWetSunfallBlob(n.worldX, n.worldZ, kChompFieldBytes, kFoodByte));
+            makeWetFeedBlob(n.worldX, n.worldZ, kChompFieldBytes, kFoodByte));
       }
     }
     field->prepareSpatialQueries(kCell, halfExtentOf(room.world), room.world);
@@ -412,7 +412,7 @@ TEST_CASE("taste 4: a non-mouth cell touching food never ingests", "[taste][part
     int placed = 0;
     for (int t = 0; t < 600 && room.camper().alive; ++t) {
       room.world.tick();
-      room.energon.tick(room.world, 1.0f, kCell, kHeight);
+      room.energon.tick(room.world, kCell, kHeight);
       room.energon.prepareSpatialQueries(kCell, halfExtentOf(room.world), room.world);
       for (const std::uint32_t id : {kCampComputerId, kCampActuatorId}) {
         const SkeletonNode& n = room.cell(id);
@@ -424,7 +424,7 @@ TEST_CASE("taste 4: a non-mouth cell touching food never ingests", "[taste][part
                                      [&](const EnergonBlob& b) { touching |= b.remaining > 0; });
         if (!touching) {
           room.energon.injectBlob(
-              makeWetSunfallBlob(n.worldX, n.worldZ, kChompFieldBytes, kFoodByte));
+              makeWetFeedBlob(n.worldX, n.worldZ, kChompFieldBytes, kFoodByte));
           ++placed;
         }
       }
@@ -654,14 +654,14 @@ TEST_CASE("taste 8: taste senses the food's worth, not its byte count (D127)",
   const float atZ = m.worldZ;
   const float attenuation = 0.75f;
   auto stringOf = [&](int count, auto byteAt) {
-    EnergonBlob blob = makeWetSunfallBlob(atX, atZ, count, 1);
+    EnergonBlob blob = makeWetFeedBlob(atX, atZ, count, 1);
     for (int i = 0; i < count; ++i) {
       blob.bytes[i] = static_cast<std::uint8_t>(byteAt(i));
     }
     return blob;
   };
   auto reading = [&](const EnergonBlob& blob) {
-    auto field = std::make_unique<EnergonField>(42, noSunfall());
+    auto field = std::make_unique<EnergonField>(42, noSupply());
     field->injectBlob(blob);
     field->prepareSpatialQueries(kCell, halfExtentOf(room.world), room.world);
     const float taste =
@@ -676,14 +676,14 @@ TEST_CASE("taste 8: taste senses the food's worth, not its byte count (D127)",
     return -std::log(1.0 - static_cast<double>(intensity)) * static_cast<double>(kChompFieldBytes);
   };
 
-  // An average sunfall string (bytes 127 and 128, mean kSunfallMeanByteValue) reads as a byte
+  // An average vent string (bytes 127 and 128, mean kMeanFieldByteValue) reads as a byte
   // count did before: each byte counts 1.
   const float average = reading(stringOf(kChompFieldBytes, [](int i) { return 127 + (i % 2); }));
   CHECK(sumOf(average) == Catch::Approx(kChompFieldBytes * attenuation).epsilon(1e-4));
   // A value-1 waste pellet of the same length reads about 1/127 of it.
   const float pellet = reading(stringOf(kChompFieldBytes, [](int) { return 1; }));
   CHECK(pellet > 0.0f);
-  CHECK(sumOf(pellet) / sumOf(average) == Catch::Approx(1.0 / kSunfallMeanByteValue).epsilon(1e-3));
+  CHECK(sumOf(pellet) / sumOf(average) == Catch::Approx(1.0 / kMeanFieldByteValue).epsilon(1e-3));
   // Byte count alone no longer changes the reading: the same worth in 64, 32 or 1 bytes reads the
   // same, and 64 value-1 bytes read far below 32 average bytes.
   const float pellet64 = reading(stringOf(kEnergonMaxBytesPerBlob, [](int) { return 1; }));
@@ -693,7 +693,7 @@ TEST_CASE("taste 8: taste senses the food's worth, not its byte count (D127)",
   CHECK(pellet64 == Catch::Approx(one64).epsilon(1e-5));
   CHECK(sumOf(pellet64) == Catch::Approx(2.0 * sumOf(pellet)).epsilon(1e-3));
   CHECK(sumOf(pellet64) / sumOf(average) ==
-        Catch::Approx(2.0 / kSunfallMeanByteValue).epsilon(1e-3));  // twice the bytes, not 64x
+        Catch::Approx(2.0 / kMeanFieldByteValue).epsilon(1e-3));  // twice the bytes, not 64x
   CHECK(pellet64 < average);
   // Rich bytes read more than average ones of the same count.
   CHECK(reading(stringOf(kChompFieldBytes, [](int) { return 255; })) > average);

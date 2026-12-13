@@ -1,6 +1,6 @@
 // Single-camper energon plumbing (physics-first baseline, 2026-11-23).
 //
-// Clean room: one gen-0 camper at the open-water site with the most clearance, no sunfall, no
+// Clean room: one gen-0 camper at the open-water site with the most clearance, supply 0, no
 // tide (still water, no tide drift) and no day-night cycle (constant sun). Three regimes:
 //   optimal  food at the mouth on every tick (feedbag harness)
 //   famine   no food at all: the camper lives on its birth endowment until it dies
@@ -132,7 +132,7 @@ RunResult runSingleCamper(const std::optional<evolab::harness::FoodSchedule>& fe
   evolab::BarrenWorld world(config.seed, config.resolution, evolab::Tide(stillWater));
   constexpr float kCleanRoomSun = 1.0f;
   evolab::EnergonConfig energonConfig;
-  energonConfig.supply = 0.0f;  // no sunfall: the harness is the only food source
+  energonConfig.supply = 0.0f;  // no vent flux: the harness is the only food source
   evolab::EnergonField energon(42, energonConfig);
   evolab::CellPopulation population;
   REQUIRE(seedOpenWaterCamper(population, world));
@@ -180,7 +180,7 @@ RunResult runSingleCamper(const std::optional<evolab::harness::FoodSchedule>& fe
   for (int t = 1; t <= maxTicks; ++t) {
     world.tick();
     const float sun = kCleanRoomSun;
-    energon.tick(world, sun, evolab::kWorldCellSize, evolab::kTerrainHeightScale);
+    energon.tick(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale);
     const bool foodOn = feedbag.has_value() && feedbag->schedule().foodOn(world.tickCount());
     if (feedbag.has_value()) {
       feedbag->supply(population, energon, evolab::kWorldCellSize, world.tickCount());
@@ -439,7 +439,7 @@ void runValveVariant(ValveVariant variant, int maxTicks) {
       }
     }
     world.tick();
-    energon.tick(world, kCleanRoomSun, kWorldCellSize, kTerrainHeightScale);
+    energon.tick(world, kWorldCellSize, kTerrainHeightScale);
     feedbag.supply(population, energon, kWorldCellSize, world.tickCount());
     population.tick(world, energon, kWorldCellSize, kTerrainHeightScale, kCleanRoomSun);
 

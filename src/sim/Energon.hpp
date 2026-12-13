@@ -2,7 +2,8 @@
 
 
 
-#include "sim/EnergonRain.hpp"
+#include "sim/CellConstants.hpp"
+#include "sim/WorldConstants.hpp"
 
 #include <cstdint>
 
@@ -11,6 +12,7 @@
 #include <memory>
 
 #include <span>
+#include <utility>
 #include <vector>
 
 
@@ -26,12 +28,16 @@ class Organism;
 
 
 
+// Where a string came from. Vent: extruded by a sea vent (EnergonField's vents, the world's only
+// food source; not a cell's emission socket, whose pellets are Fragment). Feed: laid by a harness
+// (the feed bag, a food patch, the cornucopia), food placed from outside the world's physics.
 enum class EnergonOrigin : std::uint8_t {
-  Sunfall = 0,
+  Vent = 0,
   Signal = 1,
   Fragment = 2,
   Waste = 3,
-  Cloaca = 4
+  Cloaca = 4,
+  Feed = 5
 };
 
 
@@ -46,7 +52,7 @@ struct EnergonBlob {
 
   std::uint8_t initialBytes = 0;
 
-  EnergonOrigin origin = EnergonOrigin::Sunfall;
+  EnergonOrigin origin = EnergonOrigin::Vent;
 
   float x = 0.0f;
 
@@ -71,25 +77,108 @@ struct EnergonBlob {
   // Benchmark / oracle food: infinite bytes, does not rot (see test_cornucopia_chemotaxis).
   bool cornucopia = false;
 
+  // Sea vents (food-economy-v2 stage 2a): 0 = a free string;
+  // k > 0 = the string still growing at vent k - 1 (it stays at the vent: no drift, wake, mouth
+  // drag or ligation, and the byte cap does not evict it; it rots and can be bitten like any
+  // other).
+  std::uint16_t ventSite = 0;
+
+};
+
+// Vent plumes (food-economy-v2, Paul 2026-12-12, option A): each open vent pushes water outward as
+// a 2D point source in potential flow, v(r) = Q / (2 pi r), Q its own share of the flux (see
+// EnergonField::preparePlume). On by default; EVOLAB_VENT_PLUME=0 turns it off (for comparison).
+bool energonVentPlume();
+void setEnergonVentPlume(bool on);
+// PROBE ONLY (a labelled sensitivity sweep, not physics): multiplies every vent's Q. 1 = the
+// derived value. Never set by the sim; only probes call it.
+float energonVentPlumeProbeScale();
+void setEnergonVentPlumeProbeScale(float scale);
+
+// PROBE (agent dryrot, 2026-12-13; Paul's ruling of 2026-12-13, the half-life a probe sweep): dry
+// rot. Energon rots at one rate when wet (the D241 food rot, unchanged) and a faster rate when
+// dry, constant day and night (no sun term). "Dry" = a grounded string whose onWet is false (the
+// field's own wet test, sampled at the string's centre at the top of updateBlob); falling strings
+// and the cornucopia do not rot, as now; growing vent strings follow their own wet test. On the
+// entropy dial like D241: the dry per-unit rate a tick = world.entropyRate() x dryRotShare,
+// dryRotShare = ln 2 / (EVOLAB_DRY_HALFLIFE_TICKS x kEntropyRate), so at the default dial the
+// dry half-life is the swept ticks (the D241 convention: the rate is the per-unit chance). This
+// is the TOTAL dry rate (the D241 rot included). Unset, 0 or not a positive number: off (no
+// draws; the run is today's). Only under the default rot rule (FoodFirstOrder).
+float energonDryHalfLifeTicks();  // 0 = off
+void setEnergonDryHalfLifeTicks(float ticks);
+// The dry rot's share of the entropy dial for the switch (0 when off).
+double energonDryRotShare();
+
+// A vent: a strict local minimum of the heightmap (lower than every neighbour it has, 8 inside the
+// grid), at the centre of its heightmap cell (the world's worldToCell region of that sample).
+struct EnergonVent {
+  int cellX = 0;
+  int cellZ = 0;
+  float x = 0.0f;
+  float z = 0.0f;
+  bool onEdge = false;
+  bool open = false;      // this tick: water covers it (BarrenWorld::depthAt > 0)
+  float heading = 0.0f;   // the layout heading of the string growing there now
+};
+
+struct EnergonVentTelemetry {
+  int vents = 0;
+  int edgeVents = 0;
+  int openLast = 0;               // open vents this tick
+  int bytesLast = 0;              // bytes extruded this tick (all vents)
+  std::uint64_t valueLast = 0;    // their value
+  std::uint64_t bytesOut = 0;     // cumulative
+  std::uint64_t valueOut = 0;
+  std::uint64_t stringsStarted = 0;
+  std::uint64_t stringsReleased = 0;  // broke off at kEnergonMaxBytesPerBlob
+  std::uint64_t ticks = 0;
+  std::uint64_t openSum = 0;          // sum of open vents over ticks (mean = openSum / ticks)
+  std::uint64_t ticksNoneOpen = 0;
+  double fluxLost = 0.0;              // value units of flux with no open vent (lost)
+  // Vent plumes (EVOLAB_VENT_PLUME): this tick's Q per open vent (world units^2 a tick), the
+  // core radius, and the wet free strings the plume moved this tick and their summed step.
+  float plumeQ = 0.0f;
+  float plumeCore = 0.0f;
+  int plumeMovedLast = 0;
+  double plumeStepLast = 0.0;
+};
+
+// PROBE (dry rot, agent dryrot 2026-12-13): what left the field this tick, for the probes only
+// (no sim code reads it; not in the world-state hash). Reset at the start of every tick().
+// "Dry" = grounded and onWet false at the time of the event.
+struct EnergonRotTelemetry {
+  int emptiedDry = 0;    // strings whose every byte was dead (splitAtDeadBytes), dry
+  int emptiedWet = 0;    // the same, wet (or falling)
+  int splitsDry = 0;     // dead-byte splits (a new head piece) of a dry string
+  int splitsWet = 0;
+  int evictedDry = 0;    // strings evicted at the cap, dry
+  int evictedWet = 0;
+  int bytesDeletedDry = 0;  // delete rule: bytes deleted this tick, dry / wet strings
+  int bytesDeletedWet = 0;
+  std::vector<std::uint32_t> emptiedIds;                            // this tick
+  std::vector<std::pair<std::uint32_t, std::uint32_t>> splitIds;    // (string, its new head piece)
+  std::vector<std::uint32_t> evictedIds;
 };
 
 
 
+// The byte cap of a field of `strings` full strings (D245): strings x kEnergonMaxBytesPerBlob.
+inline constexpr int energonByteCap(int strings) { return strings * kEnergonMaxBytesPerBlob; }
+
 struct EnergonConfig {
 
-  float skyY = 58.0f;
+  // The world's supply (D141): the sea vents' total flux, field value units a tick
+  // (kSupplySeed, WorldConstants.hpp), constant day and night, shared equally among the open
+  // vents, whatever lives in the world or lies in the field. 0: no food (the clean room, D19).
+  float supply = kSupplySeed;
 
-  float fallSpeed = 42.0f;
-
-  // The world's supply (D141): mean energon value delivered by sunfall per tick at full sun
-  // (field value units/tick; EnergonRain.hpp). The sun is indifferent (D8): a tick at sun s
-  // delivers supply x s in expectation, whatever lives in the world or lies in the field.
-  // 0: no sunfall (the clean room, D19).
-  float supply = kSunfallSupplySeed;
-
-  // An engineering ceiling on the number of strings, not physics: at the cap the field evicts
-  // (see EnergonField::trimToCap), booked as decay.
-  int maxBlobs = 4000;
+  // The field's byte cap (D245, Paul 2026-12-13): an engineering ceiling on the bytes the field
+  // holds, not physics. Over it, the field evicts whole strings, least value first, until it is
+  // back under (EnergonField::trimToCap), booked as decay. Derived, not tuned: the bytes of a
+  // field of full strings (energonByteCap), so the same memory ceiling as the old count of
+  // strings. The default: 4,000 full strings.
+  int maxBytes = 4000 * kEnergonMaxBytesPerBlob;
 
   float worldHalfExtent = 0.0f;
 
@@ -150,9 +239,9 @@ public:
 
   void clear();
 
-  // One tick of the field. The sun is indifferent (D8): sunfall depends on the supply and the
-  // sun only, not on what lives in the world.
-  void tick(const BarrenWorld& world, float sunIntensity, float cellSize, float heightScale);
+  // One tick of the field: strings move and rot, ligate, and the open vents extrude the supply.
+  // What lives in the world does not enter (the vents are indifferent to it).
+  void tick(const BarrenWorld& world, float cellSize, float heightScale);
 
 
 
@@ -259,25 +348,27 @@ public:
   std::uint64_t cumulativeLigations() const { return cumulativeLigations_; }
 
   // The field's own ledger (D107, D108, 2026-11-29), in byte value (a byte's value is its
-  // energy), over every string but the cornucopia: sunfall is the only input from outside, decay
-  // the only sink (the rot, D139: every byte of every free string loses max(1, kEntropyRate x its
-  // value) a tick; and an eviction at the blob cap); what bodies put in (injectBlob) and bite out (biteAt)
-  // is the exchange with the living. So freeValue() == freeValue at the last clear() + sunfallIn +
+  // energy), over every string but the cornucopia: the vents are the only input from outside, decay
+  // the only sink (the rot: every byte of every free string decays first-order at the food rate,
+  // food-economy-v1 step 1; and an eviction at the byte cap); what bodies put in (injectBlob) and bite out (biteAt)
+  // is the exchange with the living. So freeValue() == freeValue at the last clear() + ventIn +
   // injectedIn - bittenOut - decayedOut at every point. evictedOut is the part of decayedOut lost
   // to the cap.
   struct ValueLedger {
-    std::uint64_t sunfallIn = 0;
+    std::uint64_t ventIn = 0;
     std::uint64_t injectedIn = 0;
     std::uint64_t bittenOut = 0;
     std::uint64_t decayedOut = 0;
     std::uint64_t evictedOut = 0;
+    std::uint64_t dryRotOut = 0;  // PROBE (dry rot): the part of decayedOut beyond D241 on dry strings
+    std::uint64_t deletedDryOut = 0;  // PROBE (delete rule): the value of bytes deleted from dry strings
   };
   const ValueLedger& valueLedger() const { return valueLedger_; }
   // The summed byte value of every string but the cornucopia (free energon in the tank).
   std::uint64_t freeValue() const;
   // The most strings the field has held at the end of a tick since the last clear().
   int peakBlobCount() const { return peakBlobs_; }
-  // Strings evicted at the blob cap since the last clear().
+  // Strings evicted at the byte cap since the last clear().
   std::uint64_t cumulativeEvictions() const { return cumulativeEvictions_; }
 
   // The wake parcel (D103): every free string (grounded, not mouth-anchored, not the cornucopia)
@@ -287,21 +378,34 @@ public:
   int carryFreeEnergonBehind(float x, float z, float dirX, float dirZ, float radius,
                              float distance);
 
-  const EnergonSunfallTickStats& lastSunfallTickStats() const { return lastSunfallStats_; }
-  std::uint64_t cumulativeSunfallSpawns() const { return cumulativeSunfallSpawns_; }
-  void resetSunfallTelemetry();
+  // Sea vents: the vents found on the first tick and their telemetry.
+  const std::vector<EnergonVent>& vents() const { return vents_; }
+  const EnergonVentTelemetry& ventTelemetry() const { return ventTelemetry_; }
+  const EnergonRotTelemetry& rotTelemetry() const { return rotTelemetry_; }  // PROBE (dry rot)
+  // Vent plumes: the summed velocity (world units a tick) of this tick's open vents' fields at
+  // (x, z), as the field applies it to a wet free string. False (and zero) when no plume is set
+  // this tick. For probes (maps, timing).
+  bool ventPlumeVelocityAt(float x, float z, float& vx, float& vz) const;
 
 
 
 private:
 
-  void spawnSunfall(const BarrenWorld& world, float sunIntensity, float cellSize);
+  // Sea vents (food-economy-v2 stage 2a): find the vents (once per terrain), then each open vent
+  // extrudes its share of the flux onto the string growing there.
+  void findVents(const BarrenWorld& world, float cellSize);
+  void spawnVents(const BarrenWorld& world, float cellSize, float heightScale);
+  // Vent plumes: at the start of a tick, this tick's open vents (the same test spawnVents uses)
+  // and each one's source strength, for updateBlob.
+  void preparePlume(const BarrenWorld& world, float cellSize);
 
   void updateBlob(EnergonBlob& blob, const BarrenWorld& world, float cellSize, float heightScale);
 
-  // The blob cap (an engineering ceiling, not physics): when the field holds more than
-  // config_.maxBlobs strings, the excess leaves the world, as decay. Called once, at the end of
-  // tick() (after the rot's splits, ligation and sunfall): within a tick, and between ticks (a
+  // The byte cap (D245; an engineering ceiling, not physics): when the field holds more than
+  // config_.maxBytes bytes, whole strings leave the world, least value first (on equal value
+  // the older), until it holds no more than the cap or only exempt strings are left (the
+  // cornucopia, strings still growing at a vent); booked as decay. Called once, at the end of
+  // tick() (after the rot's splits, ligation and the vents): within a tick, and between ticks (a
   // body's emission, a bite's snip), the field may hold more.
   void trimToCap();
 
@@ -319,8 +423,21 @@ private:
 
   std::unique_ptr<EnergonSpatialIndex> spatialIndex_;
 
-  EnergonSunfallTickStats lastSunfallStats_{};
-  std::uint64_t cumulativeSunfallSpawns_ = 0;
+  std::vector<EnergonVent> vents_;
+  bool ventsFound_ = false;
+  std::uint64_t ventsSeed_ = 0;
+  int ventsResolution_ = 0;
+  float ventsCellSize_ = 0.0f;
+  EnergonVentTelemetry ventTelemetry_{};
+  EnergonRotTelemetry rotTelemetry_{};  // PROBE (dry rot)
+  // Vent plumes, this tick: each open vent's place and Q / (2 pi); the core radius squared.
+  struct PlumeSource {
+    float x = 0.0f;
+    float z = 0.0f;
+    float k = 0.0f;
+  };
+  std::vector<PlumeSource> plume_;
+  float plumeCoreSq_ = 0.0f;
   int lastLigations_ = 0;
   std::uint64_t cumulativeLigations_ = 0;
   ValueLedger valueLedger_{};
@@ -338,6 +455,9 @@ private:
   // a uniform index (energonStringBreakDraw), its value booked as decay; an interior loss splits
   // it, the pieces' facing ends at least two byte pitches apart.
   void breakStrings(const BarrenWorld& world, float cellSize);
+  // PROBE (dryrot): the deletion rule (EnergonRotRule::Delete), called from tick() where the rot
+  // acts. See the enum.
+  void deleteBytes(const BarrenWorld& world, float cellSize);
 
 
 

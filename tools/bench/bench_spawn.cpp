@@ -8,11 +8,11 @@
 int main() {
   evolab::SimConfig config;
   evolab::BarrenWorld world(config.seed, config.resolution, evolab::makeTideFromConfig(config));
-  evolab::EnergonConfig ec; ec.spawnRateMax = 14.f; ec.maxBlobs = 2200;
+  evolab::EnergonConfig ec; ec.maxBytes = evolab::energonByteCap(2200);
   evolab::EnergonField energon(config.seed, ec);
   evolab::CellPopulation cells;
   cells.seedCampers(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale, 60, config.seed);
-  for (int i = 0; i < 100; ++i) { world.tick(); energon.tick(world, 1.f, evolab::kWorldCellSize, evolab::kTerrainHeightScale); }
+  for (int i = 0; i < 100; ++i) { world.tick(); energon.tick(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale); }
   std::cout << "blobs=" << energon.blobs().size() << std::endl;
   auto t0 = std::chrono::steady_clock::now();
   cells.tick(world, energon, evolab::kWorldCellSize, evolab::kTerrainHeightScale);

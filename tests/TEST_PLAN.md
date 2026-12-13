@@ -43,7 +43,7 @@ Every life-category test also asserts the ledger law over its whole run.
 | 3 | **Foraging** (find food) | A clean tank, food placed in the water away from the body, no feed bag | Food position | Intake beats rent, and the body closes on food more often than chance | The same run with sensing blinded |
 | 4 | **Fruiting** (reproduction) | A cornucopia parent | Nothing | The parent fills a sac, builds a placenta and builds the child to plan; the cut succeeds; the child is viable (D30) and survives a set horizon | — |
 | 5 | **Heredity** (fidelity and variation) | A cornucopia lineage over k generations | Copy rate (the 3% dial against 0) | Measured copy errors match the dial gene by gene; each body matches its genome; nothing but the genome passes on | Copy rate 0 (exact clones) |
-| 6 | **Self-sustaining population** (ecology) | The world: sunfall, tides, no help | Seed | The population persists for N days with births ≥ deaths, and the free-energon litmus beats a lifeless tank (D38) | A lifeless tank under the same sunfall |
+| 6 | **Self-sustaining population** (ecology) | The world: sea vents, tides, no help | Seed | The population persists for N days with births ≥ deaths, and the free-energon litmus beats a lifeless tank (D38) | A lifeless tank under the same vents |
 | 7 | **Selection** (evolution, then speciation) | A long world run | Who reproduces: by physics, or by a random draw (neutral control) | Heritable traits move away from the seeds faster than under the neutral control; genomes form clusters (speciation, the holy grail) | Neutral drift: the same run with parents drawn at random |
 
 **Regulated (categories 1 and 2; homeostasis, D137):** over the steady-state window, each living cell keeps its energy store within its viable range, with no sustained decline, while its intake is perturbed (life 2's fasts). The viable range comes from the physics, not a chosen number: alive (above its death threshold, D134) and at most its store's capacity. Decline is judged by the store's trend over the window, not its endpoints. And no cell starves while another cell holds a surplus.
@@ -91,7 +91,7 @@ The fractions are ratios of quantities the world already defines. No weight or t
 
 ## The life tests
 
-Both load the gen-0 kite from `data/genomes/gen0-kite.json` (D59: the genome file, room seed 42) and run in the cornucopia tank (`tests/support/CleanTank.hpp`): still water with tide advection off, constant sun 1.0, no sunfall, and the feed bag keeping a food string at the mouth every tick. They are in `tests/unit/test_life.cpp`.
+Both load the gen-0 kite from `data/genomes/gen0-kite.json` (D59: the genome file, room seed 42) and run in the cornucopia tank (`tests/support/CleanTank.hpp`): still water with tide advection off, constant sun 1.0, supply 0 (no vent flux), and the feed bag keeping a food string at the mouth every tick. They are in `tests/unit/test_life.cpp`.
 
 | Test | Gate | Parameters | Records | Bar |
 |---|---|---|---|---|

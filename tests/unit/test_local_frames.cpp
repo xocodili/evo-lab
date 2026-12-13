@@ -112,7 +112,7 @@ evolab::TideConfig stillWater() {
   return tide;
 }
 
-evolab::EnergonConfig noSunfall() {
+evolab::EnergonConfig noSupply() {
   evolab::EnergonConfig config;
   config.supply = 0.0f;
   return config;
@@ -136,7 +136,7 @@ float clearanceRadius(const evolab::BarrenWorld& world, float x, float z) {
   return minHit;
 }
 
-// The clean room of the fruiting tests (socket 6): still water, no sunfall, fed, one camper at
+// The clean room of the fruiting tests (socket 6): still water, supply 0, fed, one camper at
 // the most open wet spot. `hand` builds the gen-0 kite in that hand (the spawn path of
 // CellPopulation::seedCamperAt, with the genome's hand set).
 struct Room {
@@ -149,7 +149,7 @@ struct Room {
 
   explicit Room(Handedness hand = Handedness::Right)
       : world(config.seed, config.resolution, evolab::Tide(stillWater())),
-        energon(42, noSunfall()) {
+        energon(42, noSupply()) {
     const int res = world.heightmap().resolution;
     const float half = static_cast<float>(res - 1) * kCell * 0.5f;
     float bestClear = 0.0f;
@@ -197,7 +197,7 @@ struct Room {
   evolab::Organism* camper() { return population.findByLineage(camperId); }
   void step() {
     world.tick();
-    energon.tick(world, 1.0f, kCell, kHeight);
+    energon.tick(world, kCell, kHeight);
     feedbag.supply(population, energon, kCell, world.tickCount());
     population.tick(world, energon, kCell, kHeight, 1.0f);
   }

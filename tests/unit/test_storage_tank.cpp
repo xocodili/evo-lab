@@ -50,7 +50,7 @@ evolab::TideConfig stillWater() {
   return tide;
 }
 
-evolab::EnergonConfig noSunfall() {
+evolab::EnergonConfig noSupply() {
   evolab::EnergonConfig config;
   config.supply = 0.0f;
   return config;
@@ -87,7 +87,7 @@ bool tanksHold(const evolab::Organism& o) {
   return true;
 }
 
-// One fed gen-0 kite in still water, no sunfall, at the wettest open spot (as rent 2).
+// One fed gen-0 kite in still water, supply 0, at the wettest open spot (as rent 2).
 struct Room {
   evolab::SimConfig config;
   evolab::BarrenWorld world;
@@ -95,7 +95,7 @@ struct Room {
   evolab::CellPopulation population;
   evolab::harness::FeedbagHarness feedbag;
   std::uint32_t camperId = 0;
-  Room() : world(config.seed, config.resolution, evolab::Tide(stillWater())), energon(42, noSunfall()) {
+  Room() : world(config.seed, config.resolution, evolab::Tide(stillWater())), energon(42, noSupply()) {
     const int res = world.heightmap().resolution;
     const float half = static_cast<float>(res - 1) * kCell * 0.5f;
     float bestClear = 0.0f;
@@ -133,7 +133,7 @@ struct Room {
   evolab::Organism* camper() { return population.findByLineage(camperId); }
   void step() {
     world.tick();
-    energon.tick(world, 1.0f, kCell, kHeight);
+    energon.tick(world, kCell, kHeight);
     feedbag.supply(population, energon, kCell, world.tickCount());
     population.tick(world, energon, kCell, kHeight, 1.0f);
   }
@@ -325,7 +325,7 @@ TEST_CASE("tank 3: an empty tank persists while its rent is paid; an unpaid rent
             Catch::Approx(40.0 * evolab::kEntropyRate *
                           static_cast<double>(evolab::kStemCellBasalCostPerTick)));
   };
-  evolab::EnergonField field(42, noSunfall());
+  evolab::EnergonField field(42, noSupply());
 
   SECTION("paid: the tank stands, its rent is spent from the store first") {
     evolab::Organism tanked;
@@ -397,7 +397,7 @@ TEST_CASE("tank 4: the ledger is exact through growth, rent, digestion and death
   endowCell(o, o.nodes[0], 200000, 200000);
   endowCell(o, o.nodes[1], 100, 100);
   REQUIRE(stem::organismLedgerDrift(o) == 0);
-  evolab::EnergonField field(42, noSunfall());
+  evolab::EnergonField field(42, noSupply());
   evolab::Rng rng(17);
   for (int t = 0; t < 20; ++t) {
     stem::payUpkeep(o, field, evolab::kEntropyRate, rng);

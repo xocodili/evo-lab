@@ -59,13 +59,13 @@ evolab::TideConfig stillWater() {
   return tide;
 }
 
-evolab::EnergonConfig noSunfall() {
+evolab::EnergonConfig noSupply() {
   evolab::EnergonConfig config;
   config.supply = 0.0f;
   return config;
 }
 
-// Still water, no sunfall, the open-water site with the most clearance (test_steric_exclusion's
+// Still water, supply 0, the open-water site with the most clearance (test_steric_exclusion's
 // tank, the same search).
 struct Tank {
   evolab::SimConfig config;
@@ -76,7 +76,7 @@ struct Tank {
   float siteX = 0.0f;
   float siteZ = 0.0f;
 
-  Tank() : world(config.seed, config.resolution, evolab::Tide(stillWater())), energon(42, noSunfall()) {
+  Tank() : world(config.seed, config.resolution, evolab::Tide(stillWater())), energon(42, noSupply()) {
     const int res = world.heightmap().resolution;
     const float half = static_cast<float>(res - 1) * kCell * 0.5f;
     float bestClear = 0.0f;
@@ -115,7 +115,7 @@ struct Tank {
 
   void step() {
     world.tick();
-    energon.tick(world, 1.0f, kCell, kHeight);
+    energon.tick(world, kCell, kHeight);
     feedbag.supply(population, energon, kCell, world.tickCount());
     population.tick(world, energon, kCell, kHeight, 1.0f);
     if (holdContraction) {

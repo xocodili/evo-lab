@@ -1,7 +1,7 @@
 // Budding reproduction v1 (2026-11-25).
 //
 // Clean room as in test_single_camper_plumbing.cpp: one gen-0 camper at the open-water site with
-// the most clearance, still water (no tide, no tide drift), constant sun, no sunfall; the
+// the most clearance, still water (no tide, no tide drift), constant sun, supply 0; the
 // feedbag harness is the only food. Gates are physics: every ledger balances every tick, the
 // reproduction pass creates no energy, the cut fails at the world rate, one bud per computer
 // at a time (the sac is the clock). How fast a camper reproduces is measured and printed, not tuned.
@@ -76,7 +76,7 @@ evolab::TideConfig stillWater() {
   return tide;
 }
 
-evolab::EnergonConfig noSunfall() {
+evolab::EnergonConfig noSupply() {
   evolab::EnergonConfig config;
   config.supply = 0.0f;  // the harness is the only food source
   return config;
@@ -105,7 +105,7 @@ struct CleanRoom {
 
   CleanRoom()
       : world(config.seed, config.resolution, evolab::Tide(stillWater())),
-        energon(42, noSunfall()) {
+        energon(42, noSupply()) {
     const int res = world.heightmap().resolution;
     const float half = static_cast<float>(res - 1) * kCell * 0.5f;
     float bestClear = 0.0f;
@@ -146,7 +146,7 @@ struct CleanRoom {
 
   void step() {
     world.tick();
-    energon.tick(world, 1.0f, kCell, kHeight);
+    energon.tick(world, kCell, kHeight);
     feedbag.supply(population, energon, kCell, world.tickCount());
     population.tick(world, energon, kCell, kHeight, 1.0f);
     bool ate = false;

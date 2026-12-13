@@ -35,7 +35,7 @@ inline constexpr std::uint64_t kChaosSaltStemCell = 0xC011C011ULL;
 inline constexpr std::uint64_t kChaosSaltStarMouth = 0x0B17E011ULL;
 inline constexpr std::uint64_t kChaosSaltActuator = 0xAC7A4710ULL;
 inline constexpr std::uint64_t kChaosSaltCamper = 0x0BAA0701ULL;
-inline constexpr std::uint64_t kChaosSaltEnergonSunfall = 0xE16E6050111ULL;
+inline constexpr std::uint64_t kChaosSaltEnergonVent = 0xE16E6050111ULL;
 inline constexpr std::uint64_t kChaosSaltHgtDock = 0x0670D00CULL;
 inline constexpr std::uint64_t kChaosSaltParthenogenesis = 0x0A871E00ULL;
 // Stream keys, not tunables (D11): the emission phase's own stream per organism; the shear pass's

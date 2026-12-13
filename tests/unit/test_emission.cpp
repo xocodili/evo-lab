@@ -70,7 +70,7 @@ constexpr float kCell = evolab::kWorldCellSize;
 constexpr float kHeight = evolab::kTerrainHeightScale;
 const double kU0 = static_cast<double>(evolab::kStorageUnitFieldValue);
 
-evolab::EnergonConfig noSunfall() {
+evolab::EnergonConfig noSupply() {
   evolab::EnergonConfig config;
   config.supply = 0.0f;
   return config;
@@ -224,7 +224,7 @@ TEST_CASE("emission 1: a vent moves drive x bandwidth units, pays the dial as en
   // The valve is a level (D116): 0.25 is level 16, a drive of 16 / 63 = 0.254.
   const float applied = evolab::valveDrive(evolab::valveLevel(drive));
   o.nodes.front().energyRegister.templates = {venting({{kSocket, drive}}, pattern)};
-  evolab::EnergonField field(3, noSunfall());
+  evolab::EnergonField field(3, noSupply());
   evolab::Rng rng(5);
   const std::int64_t energy0 = evolab::stem::organismEnergy(o);
   std::uint64_t movedTotal = 0;
@@ -298,7 +298,7 @@ TEST_CASE("emission 1: a vent moves drive x bandwidth units, pays the dial as en
     evolab::Organism big = bodyOf({cellAt(1, 0.0f, 0.0f, 200000)});
     // A dim pattern lays many bytes: 62 units x 14.2 of value in bytes of 2, 4 and 6 (~220).
     big.nodes.front().energyRegister.templates = {venting({{kSocket, 1.0f}}, {2, 4, 6})};
-    evolab::EnergonField water(3, noSunfall());
+    evolab::EnergonField water(3, noSupply());
     evolab::stem::push(big, 1, evolab::kEntropyRate, rng);
     const auto tapes = parcelsOf(big, EmissionKind::Tape);
     REQUIRE(tapes.size() == 1);
@@ -422,7 +422,7 @@ TEST_CASE("emission 3: a leaky sac loses kEntropyRate of its contents a tick at 
   // Released as every release is: hot bytes (255) and one partial byte, the units' value by
   // stochastic rounding (stem::unitsToFieldValue; fx 2026-11-30: was the floor, the remainder
   // booked as entropy).
-  evolab::EnergonField water(3, noSunfall());
+  evolab::EnergonField water(3, noSupply());
   evolab::stem::releaseEmissions(o, world, water, rng);
   std::vector<std::uint8_t> released;
   for (const evolab::EnergonBlob& b : water.blobs()) {
@@ -483,14 +483,14 @@ TEST_CASE("emission 3: a leaky sac loses kEntropyRate of its contents a tick at 
 }
 
 TEST_CASE("emission 4: every cost is entropy, not excretion; the world: both ledgers exact every "
-          "tick, sunfall in, decay out",
+          "tick, vents in, decay out",
           "[emission][ledger][law][gate1]") {
   SECTION("unit: a kite's upkeep is entropy and leaves nothing in the water") {
     evolab::Rng spawn = evolab::chaosSpawnRng(7, evolab::kChaosSaltCamper);
     evolab::Organism kite = evolab::makeCamperOrganism(1, 0.0f, 0.0f, 0.0f, 4000, 0,
                                                        evolab::nominalBoneLength(kCell), 0.0f);
     kite.finalizeSpawn(evolab::kEntropyRate, spawn);
-    evolab::EnergonField field(3, noSunfall());
+    evolab::EnergonField field(3, noSupply());
     evolab::Rng rng(2);
     std::uint64_t spentBefore = 0;
     for (const evolab::SkeletonNode& n : kite.nodes) {
@@ -516,8 +516,8 @@ TEST_CASE("emission 4: every cost is entropy, not excretion; the world: both led
     evolab::BarrenWorld world(config.seed, config.resolution, evolab::makeTideFromConfig(config));
     evolab::DayCycle dayCycle(static_cast<float>(evolab::kTicksPerDay));
     evolab::EnergonConfig ec;
-    ec.supply = evolab::kSunfallSupplySeed;
-    ec.maxBlobs = 4000;
+    ec.supply = evolab::kSupplySeed;
+    ec.maxBytes = evolab::energonByteCap(4000);
     evolab::EnergonField energon(config.seed, ec);
     evolab::CellPopulation cells;
     cells.seedCampers(world, kCell, kHeight, config.camperCount, config.seed);
@@ -529,12 +529,12 @@ TEST_CASE("emission 4: every cost is entropy, not excretion; the world: both led
     for (int t = 0; t < 600; ++t) {
       world.tick();
       const float sun = dayCycle.sunIntensity(world.tickCount());
-      energon.tick(world, sun, kCell, kHeight);
+      energon.tick(world, kCell, kHeight);
       cells.tick(world, energon, kCell, kHeight, sun);
       driftTicks += cells.energyAudit().drift() == 0 ? 0 : 1;
       const auto& l = energon.valueLedger();
       fieldTicks += energon.freeValue() + l.bittenOut + l.decayedOut ==
-                            value0 + l.sunfallIn + l.injectedIn
+                            value0 + l.ventIn + l.injectedIn
                         ? 0
                         : 1;
       for (const evolab::Organism& o : cells.organisms()) {
@@ -544,7 +544,7 @@ TEST_CASE("emission 4: every cost is entropy, not excretion; the world: both led
     }
     const evolab::PopulationEnergyAudit audit = cells.energyAudit();
     const auto& l = energon.valueLedger();
-    std::cout << "[emission 4] sunfallIn=" << l.sunfallIn << " decayedOut=" << l.decayedOut
+    std::cout << "[emission 4] ventIn=" << l.ventIn << " decayedOut=" << l.decayedOut
               << " (evicted " << l.evictedOut << ") injectedIn="
               << l.injectedIn << " bittenOut=" << l.bittenOut << " toFieldUnits=" << audit.toField
               << " entropyUnits=" << audit.entropy << " vented=" << vented << " peakBlobs="
@@ -586,13 +586,13 @@ TEST_CASE("emission 5: a flagellum spends its units as work; 2% is thrust away f
     float sx = 0.0f;
     float sz = 0.0f;
     evolab::stem::socketPoint(a, sYaw, sx, sz);
-    evolab::EnergonField field(3, noSunfall());
+    evolab::EnergonField field(3, noSupply());
     const auto put = [&](float along, float across) {
       evolab::EnergonBlob blob;
       const std::uint8_t b = 100;
       evolab::energonBlobAssignBytes(blob, &b, 1);
       blob.initialBytes = 1;
-      blob.origin = evolab::EnergonOrigin::Sunfall;
+      blob.origin = evolab::EnergonOrigin::Vent;
       blob.x = sx + dx * along + dz * across;
       blob.z = sz + dz * along - dx * across;
       blob.grounded = true;
@@ -673,7 +673,7 @@ TEST_CASE("emission 5: a flagellum spends its units as work; 2% is thrust away f
     REQUIRE(site.has_value());
     evolab::Organism kite;
     kiteDrivingOnlyItsFlagellum(kite, world, site->first, site->second, 0.0f, kDrive);
-    evolab::EnergonField field(3, noSunfall());
+    evolab::EnergonField field(3, noSupply());
     evolab::Rng rng(4);
     evolab::stem::push(kite, 1, evolab::kEntropyRate, rng);
     REQUIRE(parcelsOf(kite, EmissionKind::Flagellum).size() == 1);
@@ -721,7 +721,7 @@ TEST_CASE("emission 6: an open axon bleeds at its tip: its length's hop loss and
   float tipX = 0.0f;
   float tipZ = 0.0f;
   REQUIRE(evolab::freeBoneTipPose(o, loose, tipX, tipZ));
-  evolab::EnergonField field(3, noSunfall());
+  evolab::EnergonField field(3, noSupply());
   evolab::Rng rng(6);
   std::uint64_t carried = 0;
   std::uint64_t lost = 0;
@@ -864,6 +864,13 @@ TEST_CASE("emission 8: one rot for every free string (D108, D139): each byte los
           "kEntropyRate of its value) a tick, wet or dry, whatever made it; a byte rotted to 0 "
           "splits its string",
           "[emission][energon][decay][part][gate1]") {
+  // Pinned to D139's floor rule (food-economy-v1 step 1, 2026-12-12, made first-order food rot
+  // the default; this test checks the floor rule, still selectable).
+  struct RuleGuard {
+    evolab::EnergonRotRule old = evolab::energonRotRule();
+    ~RuleGuard() { evolab::setEnergonRotRule(old); }
+  } guard;
+  evolab::setEnergonRotRule(evolab::EnergonRotRule::FloorOfOne);
   evolab::SimConfig config;
   const evolab::BarrenWorld world(config.seed, config.resolution, evolab::Tide(stillWater()));
   const auto site = findSite(world, true, 6.0f);
@@ -882,7 +889,7 @@ TEST_CASE("emission 8: one rot for every free string (D108, D139): each byte los
     return blob;
   };
 
-  SECTION("origin and place do not enter: the same string rots byte for byte alike as sunfall or "
+  SECTION("origin and place do not enter: the same string rots byte for byte alike as a vent's or "
           "as a release, in water or on land; the mean loss is kEntropyRate a tick") {
     const auto dry = findSite(world, false, 4.0f);
     REQUIRE(dry.has_value());
@@ -892,13 +899,13 @@ TEST_CASE("emission 8: one rot for every free string (D108, D139): each byte los
       evolab::EnergonOrigin origin;
       bool wet;
     };
-    const Run runs[] = {{site->first, site->second, evolab::EnergonOrigin::Sunfall, true},
+    const Run runs[] = {{site->first, site->second, evolab::EnergonOrigin::Vent, true},
                         {site->first, site->second, evolab::EnergonOrigin::Fragment, true},
-                        {dry->first, dry->second, evolab::EnergonOrigin::Sunfall, false}};
+                        {dry->first, dry->second, evolab::EnergonOrigin::Vent, false}};
     constexpr int kTicks = 10;
     std::vector<std::vector<std::uint8_t>> after;
     for (const Run& r : runs) {
-      evolab::EnergonField field(3, noSunfall());
+      evolab::EnergonField field(3, noSupply());
       evolab::EnergonBlob blob = string(r.x, r.z, bytes, r.origin, r.wet);
       blob.id = 7;  // the same string: the field's rot stream is keyed by its id
       field.injectBlob(blob);
@@ -906,7 +913,7 @@ TEST_CASE("emission 8: one rot for every free string (D108, D139): each byte los
       evolab::BarrenWorld clock(config.seed, config.resolution, evolab::Tide(stillWater()));
       for (int t = 0; t < kTicks; ++t) {
         clock.tick();
-        field.tick(clock, 0.0f, kCell, kHeight);
+        field.tick(clock, kCell, kHeight);
       }
       REQUIRE(field.activeCount() == 1);
       const evolab::EnergonBlob& b = field.blobs().front();
@@ -933,14 +940,14 @@ TEST_CASE("emission 8: one rot for every free string (D108, D139): each byte los
 
   SECTION("at or below 1 / kEntropyRate a byte loses exactly one unit a tick (no draw)") {
     const int floorValue = static_cast<int>(1.0f / evolab::kEntropyRate);  // 33 at 3%
-    evolab::EnergonField field(3, noSunfall());
+    evolab::EnergonField field(3, noSupply());
     field.injectBlob(string(site->first, site->second,
                             {static_cast<std::uint8_t>(floorValue), 10, 5},
                             evolab::EnergonOrigin::Fragment, true));
     evolab::BarrenWorld clock(config.seed, config.resolution, evolab::Tide(stillWater()));
     for (int t = 0; t < 4; ++t) {
       clock.tick();
-      field.tick(clock, 0.0f, kCell, kHeight);
+      field.tick(clock, kCell, kHeight);
     }
     REQUIRE(field.activeCount() == 1);
     const evolab::EnergonBlob& b = field.blobs().front();
@@ -952,7 +959,7 @@ TEST_CASE("emission 8: one rot for every free string (D108, D139): each byte los
   }
 
   SECTION("a byte that rots to 0 stops existing and splits its string (no compaction)") {
-    evolab::EnergonField field(3, noSunfall());
+    evolab::EnergonField field(3, noSupply());
     const evolab::EnergonBlob whole = string(site->first, site->second,
                                              {200, 200, 1, 200, 200, 200, 1, 200},
                                              evolab::EnergonOrigin::Fragment, true);
@@ -965,7 +972,7 @@ TEST_CASE("emission 8: one rot for every free string (D108, D139): each byte los
     int ticks = 0;
     for (; ticks < 1000 && bytesLeft > 6; ++ticks) {
       clock.tick();
-      field.tick(clock, 0.0f, kCell, kHeight);
+      field.tick(clock, kCell, kHeight);
       bytesLeft = 0;
       for (const evolab::EnergonBlob& b : field.blobs()) {
         bytesLeft += b.remaining;
@@ -1123,7 +1130,7 @@ TEST_CASE("emission 8c (review prototype, rot3): the string rule breaks a string
     int singlesGone = 0;
     for (std::uint32_t trial = 1; trial <= 40; ++trial) {
       // An 8-byte compact pellet (one pitch long, as a vent lays it): a split must open the gap.
-      evolab::EnergonField field(trial, noSunfall());
+      evolab::EnergonField field(trial, noSupply());
       evolab::EnergonBlob pellet;
       std::vector<std::uint8_t> bytes(8);
       for (int i = 0; i < 8; ++i) {
@@ -1145,7 +1152,7 @@ TEST_CASE("emission 8c (review prototype, rot3): the string rule breaks a string
       int t = 0;
       for (; t < 2000 && field.valueLedger().decayedOut == 0; ++t) {
         clock.tick();
-        field.tick(clock, 0.0f, kCell, kHeight);
+        field.tick(clock, kCell, kHeight);
       }
       REQUIRE(field.valueLedger().decayedOut > 0);
       CHECK(field.freeValue() + field.valueLedger().decayedOut == value0);
@@ -1191,7 +1198,7 @@ TEST_CASE("emission 8c (review prototype, rot3): the string rule breaks a string
         CHECK(head->tailX > tail->headX);  // in order along the old string
         // One more tick: still two strings (the gap holds in still water).
         clock.tick();
-        field.tick(clock, 0.0f, kCell, kHeight);
+        field.tick(clock, kCell, kHeight);
         int bytesNow = 0;
         for (const evolab::EnergonBlob& b : field.blobs()) {
           bytesNow += b.remaining;
@@ -1202,7 +1209,7 @@ TEST_CASE("emission 8c (review prototype, rot3): the string rule breaks a string
       }
 
       // A lone byte: never cools, then is gone at once, its whole value booked as decay.
-      evolab::EnergonField single(trial, noSunfall());
+      evolab::EnergonField single(trial, noSupply());
       evolab::EnergonBlob one;
       const std::uint8_t v = 127;
       evolab::energonBlobAssignBytes(one, &v, 1);
@@ -1217,7 +1224,7 @@ TEST_CASE("emission 8c (review prototype, rot3): the string rule breaks a string
       evolab::BarrenWorld clock2(config.seed, config.resolution, evolab::Tide(stillWater()));
       for (int k = 0; k < 2000 && single.activeCount() > 0; ++k) {
         clock2.tick();
-        single.tick(clock2, 0.0f, kCell, kHeight);
+        single.tick(clock2, kCell, kHeight);
         if (single.activeCount() > 0) {
           CHECK(single.blobs().front().bytes[0] == 127);
           CHECK(single.valueLedger().decayedOut == 0u);
@@ -1265,7 +1272,7 @@ TEST_CASE("emission 9: a pellet is a string like any other: bitten, split and li
   };
 
   SECTION("a bite takes bytes around the mouth's projection and snips the pellet in place") {
-    evolab::EnergonField water(3, noSunfall());
+    evolab::EnergonField water(3, noSupply());
     const evolab::EnergonBlob pellet = ventOnce(water, {10, 10, 10}, 0.25f);
     REQUIRE(pellet.remaining >= 20);
     const int n = pellet.remaining;
@@ -1285,7 +1292,7 @@ TEST_CASE("emission 9: a pellet is a string like any other: bitten, split and li
 
   SECTION("a byte that rots to 0 splits the pellet; the pieces' ends touch, so ligation rejoins "
           "them") {
-    evolab::EnergonField water(3, noSunfall());
+    evolab::EnergonField water(3, noSupply());
     const evolab::EnergonBlob pellet = ventOnce(water, {2, 1, 2}, 0.1f);  // about 50 bytes
     const int n = pellet.remaining;
     int ones = 0;
@@ -1301,7 +1308,7 @@ TEST_CASE("emission 9: a pellet is a string like any other: bitten, split and li
     int ticks = 0;
     for (; ticks < 1000 && bytes == n; ++ticks) {
       clock.tick();
-      water.tick(clock, 0.0f, kCell, kHeight);
+      water.tick(clock, kCell, kHeight);
       ligations += static_cast<std::uint64_t>(water.lastLigationCount());
       bytes = 0;
       for (const evolab::EnergonBlob& piece : water.blobs()) {
@@ -1334,7 +1341,7 @@ TEST_CASE("emission 9: a pellet is a string like any other: bitten, split and li
   }
 
   SECTION("two pellets end to end, together within the cap, ligate into one string") {
-    evolab::EnergonField water(3, noSunfall());
+    evolab::EnergonField water(3, noSupply());
     const evolab::EnergonBlob first = ventOnce(water, {10, 10, 10}, 0.25f);
     evolab::EnergonBlob second = first;
     second.id = 0;
@@ -1445,7 +1452,7 @@ TEST_CASE("emission 10: a vent recoils (D239): each pellet pushes its cell away 
     REQUIRE(!vents.empty());
     const EmissionParcel tape = ventTape(kite, vents.front(), cap, 200);
     kite.emissions.push_back(tape);
-    evolab::EnergonField field(3, noSunfall());
+    evolab::EnergonField field(3, noSupply());
     evolab::Rng rng(4);
     evolab::stem::releaseEmissions(kite, world, field, rng);
     const float f = static_cast<float>(derivedRecoil(cap));
@@ -1480,7 +1487,7 @@ TEST_CASE("emission 10: a vent recoils (D239): each pellet pushes its cell away 
       evolab::Organism kite;
       kiteDrivingOnlyItsFlagellum(kite, world, wetSite->first, wetSite->second, 0.0f, 0.0f);
       kite.emissions.push_back(ventTape(kite, actuatorVents(kite).front(), sizes[k], 50));
-      evolab::EnergonField field(3, noSunfall());
+      evolab::EnergonField field(3, noSupply());
       evolab::Rng rng(4);
       evolab::stem::releaseEmissions(kite, world, field, rng);
       REQUIRE(kite.queuedImpulses.size() == 1);
@@ -1500,7 +1507,7 @@ TEST_CASE("emission 10: a vent recoils (D239): each pellet pushes its cell away 
       const EmissionParcel tape = ventTape(kite, actuatorVents(kite).front(), cap, 200);
       REQUIRE(world.isWetWorld(tape.x, tape.z, kCell) == (k == 1));
       kite.emissions.push_back(tape);
-      evolab::EnergonField field(3, noSunfall());
+      evolab::EnergonField field(3, noSupply());
       evolab::Rng rng(4);
       evolab::stem::releaseEmissions(kite, world, field, rng);
       CHECK(kite.queuedImpulses.empty());
@@ -1523,7 +1530,7 @@ TEST_CASE("emission 10: a vent recoils (D239): each pellet pushes its cell away 
       evolab::Organism still = kite;  // the control: the same body, no recoil
       const EmissionParcel tape = ventTape(kite, socket, 8 * cap, 200);
       kite.emissions.push_back(tape);
-      evolab::EnergonField field(3, noSunfall());
+      evolab::EnergonField field(3, noSupply());
       evolab::Rng rng(4);
       evolab::stem::releaseEmissions(kite, world, field, rng);
       REQUIRE(kite.queuedImpulses.size() == 1);
@@ -1554,7 +1561,7 @@ TEST_CASE("emission 10: a vent recoils (D239): each pellet pushes its cell away 
     for (RegisterTemplate& t : actuatorOf(kite).energyRegister.templates) {
       t.drive[vent] = evolab::valveLevel(0.5f);
     }
-    evolab::EnergonField field(3, noSunfall());
+    evolab::EnergonField field(3, noSupply());
     evolab::Rng rng(9);
     REQUIRE(evolab::stem::organismLedgerDrift(kite) == 0);
     // The kite swims about 1.6 a tick here; 15 ticks keep both sockets in the site's open water.
@@ -1612,7 +1619,7 @@ TEST_CASE("emission 10: a vent recoils (D239): each pellet pushes its cell away 
     EmissionParcel bleed = ventTape(kite, actuatorVents(kite).front(), cap / 2, 200);
     bleed.kind = EmissionKind::Bleed;
     kite.emissions.push_back(bleed);
-    evolab::EnergonField field(3, noSunfall());
+    evolab::EnergonField field(3, noSupply());
     evolab::Rng rng(4);
     evolab::stem::releaseEmissions(kite, world, field, rng);
     CHECK(kite.queuedImpulses.size() == 2);
@@ -1667,7 +1674,7 @@ TEST_CASE("emission 11: a bleed and a sac's leak recoil as a vent does (D239): p
   SECTION("a bleeding open axon pushes its sender away from the tip by the derived amount, every "
           "tick; the ledger does not drift") {
     evolab::Organism o = bleedingCell(wetSite->first, wetSite->second);
-    evolab::EnergonField field(3, noSunfall());
+    evolab::EnergonField field(3, noSupply());
     evolab::Rng rng(6);
     REQUIRE(evolab::stem::organismLedgerDrift(o) == 0);
     for (int t = 1; t <= 20; ++t) {
@@ -1718,7 +1725,7 @@ TEST_CASE("emission 11: a bleed and a sac's leak recoil as a vent does (D239): p
       const auto& site = k == 0 ? drySite : wetSite;
       evolab::Organism o = bleedingCell(site->first, site->second);
       o.disableNurseryLocomotion = k == 1;
-      evolab::EnergonField field(3, noSunfall());
+      evolab::EnergonField field(3, noSupply());
       evolab::Rng rng(6);
       evolab::stem::push(o, 1, evolab::kEntropyRate, rng);
       const auto tips = parcelsOf(o, EmissionKind::Bleed);
@@ -1747,7 +1754,7 @@ TEST_CASE("emission 11: a bleed and a sac's leak recoil as a vent does (D239): p
       leak.units = 300;  // ~4,260 of value: 17 hot bytes, one pellet
       REQUIRE(world.isWetWorld(leak.x, leak.z, kCell) == (k == 0));
       kite.emissions.push_back(leak);
-      evolab::EnergonField field(3, noSunfall());
+      evolab::EnergonField field(3, noSupply());
       evolab::Rng rng(4);
       const std::uint64_t entropy = kite.ledgerEntropy;
       const std::uint64_t toField = kite.ledgerReleasedToField;

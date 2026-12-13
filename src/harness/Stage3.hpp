@@ -5,7 +5,7 @@
 // recipes' values and the program's SET and ADD values; GeneCatalog.hpp, catalogGenes(genome, 3)).
 //
 // The room: the fed clean room of life 1 (the feed bag at the parent's mouth every tick, still
-// water, no sunfall), budding NOT blocked (stages 1-2 forced the bud-site drive to 0; stage 3 must
+// water, supply 0), budding NOT blocked (stages 1-2 forced the bud-site drive to 0; stage 3 must
 // not). The program builder is live (D173, D177): the placenta's head builds the bud one
 // instruction a tick, birth only at BIRTH, resorption when the placenta runs dry (D146). The child
 // is not fed (D151: it must be provisioned to live).

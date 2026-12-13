@@ -872,15 +872,15 @@ TEST_CASE("stage1 7: the search writes every individual, the front and its genom
     CHECK(why.find("genes") != std::string::npos);
   }
   {
-    // D141: the world's supply is recorded (the clean room has no sunfall, so it changes no run)
+    // D141: the world's supply is recorded (the clean room runs at supply 0, so it changes no run)
     // and a resume with another supply is refused.
     char seedText[40];
     std::snprintf(seedText, sizeof seedText, "%.17g",
-                  static_cast<double>(evolab::kSunfallSupplySeed));
+                  static_cast<double>(evolab::kSupplySeed));
     CHECK(state.find(std::string("supply ") + seedText + "\n") != std::string::npos);
     h::SearchOptions x = resumed;
     x.outDir = (root / "refused-supply").string();
-    x.stage1.supply = 2.0f * evolab::kSunfallSupplySeed;
+    x.stage1.supply = 2.0f * evolab::kSupplySeed;
     std::string why;
     CHECK_FALSE(h::runSeedSearch(gen0, space, x, &why));
     INFO(why);

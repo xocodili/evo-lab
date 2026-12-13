@@ -721,8 +721,8 @@ TEST_CASE("shore 8: a world with the shore: ledger drift 0 every tick, the same 
     evolab::CellPopulation cells;
     static evolab::EnergonConfig energonConfig() {
       evolab::EnergonConfig e;
-      e.supply = evolab::kSunfallSupplySeed;
-      e.maxBlobs = 4000;
+      e.supply = evolab::kSupplySeed;
+      e.maxBytes = evolab::energonByteCap(4000);
       return e;
     }
     World()
@@ -734,7 +734,7 @@ TEST_CASE("shore 8: a world with the shore: ledger drift 0 every tick, the same 
     void step() {
       world.tick();
       const float sun = dayCycle.sunIntensity(world.tickCount());
-      energon.tick(world, sun, kCell, kHeight);
+      energon.tick(world, kCell, kHeight);
       cells.tick(world, energon, kCell, kHeight, sun);
     }
   };

@@ -28,11 +28,11 @@
 
 **Sim mitigations (2026-08-30):** `mouthTasteSymmetricAmbiguity` when vector cancels + flat Δ; **idiosyncratic bearing bias** per mouth node; **tumble boost** (`kMouthTasteSymmetryTumbleBoost`) so campers don’t lock straight.
 
-**Taste grid weights (2026-08-30):** Coarse M layer now deposits **all wet grounded energon** with byte weights — sunfall/cornucopia **1.0**, fragment **0.85**, distress blue **0.12**, baseline green **0.05** (mate/waste/signal **0**). Peak cell picks highest weighted mass so fresh sunfall beats sparse blue; blue-only fields support cannibal homing without equating alarm to feast.
+**Taste grid weights (2026-08-30):** Coarse M layer now deposits **all wet grounded energon** with byte weights — world food/cornucopia **1.0**, fragment **0.85**, distress blue **0.12**, baseline green **0.05** (mate/waste/signal **0**). Peak cell picks highest weighted mass so fresh food beats sparse blue; blue-only fields support cannibal homing without equating alarm to feast.
 
 **Coarse taste sensory layer (2026-08-30):** Separate **256×256** byte-density map over world extent (`EnergonTasteSensoryGrid`, rebuilt each tick with spatial queries). Mouth taste steers toward the **peak coarse cell** within taste radius — clumping / mass-flux analogue, not per-blob vector sum. Fine P cone unchanged.
 
-**Population sync (2026-08-30, visual):** Multiple campers under the same sunfall / tide / patch geometry fall into **the same heading/tumble regime** — looks like cannibal lock-step but tracks **shared choice paralysis** (symmetric taste, run-and-tumble, REFUSE/chew FSA), not coordinated feeding on death emissions. Diagnose with per-camper inspector + `V` neuron overlays before assuming social copying.
+**Population sync (2026-08-30, visual):** Multiple campers under the same food / tide / patch geometry fall into **the same heading/tumble regime** — looks like cannibal lock-step but tracks **shared choice paralysis** (symmetric taste, run-and-tumble, REFUSE/chew FSA), not coordinated feeding on death emissions. Diagnose with per-camper inspector + `V` neuron overlays before assuming social copying.
 
 **Mouth→C hub (2026-08-30):** When M wallet sits at the 32 B peripheral cap, further bites were **silently dropped** — energon vanished from the field but C hub never grew. Fix: overflow bytes route to C; tick order is chew → **digest** → M conveyance (DESIGN-NOTES order).
 
@@ -74,7 +74,7 @@ A skeletal **P↔C** link may correspond to a **bundle** of directed neural axon
 
 **Organism:** CAMP camper — developmental P(1), M(2), C(3), A(4); 12 neural axons (all directed pairs); skeleton **Y-star** (C hub, P forward, M/A on ±120° arms).
 
-**Environment:** BarrenWorld tidal shallow sea; sunfall energon; wet placement at spawn.
+**Environment:** BarrenWorld tidal shallow sea; abiotic energon food; wet placement at spawn.
 
 **Control architecture:** Universal 0–7 confidence bytes; believe-trust + feed-trust; Computer pattern register + dispatch gain; no RL, no backprop.
 
@@ -86,7 +86,7 @@ Upper-bound intake benchmark — **not** default tank behaviour:
 
 | Control | Setting |
 |---------|---------|
-| Food | Wet well at mouth every tick; sunfall spawn **off** |
+| Food | Wet well at mouth every tick; world food spawn **off** |
 | Perceive | **Skipped** (no threat/flee blocking grazing) |
 | `computerFeedGain` | **1.0** in test only (full dispatch) |
 | Axon trust | **100%** feed + believe in test only (`prepareFeedbagOracleAxons`) |
@@ -101,12 +101,12 @@ Shared runner: `runFeedbagOracle(cycleDays, worldSeed, energonSeed)` in `test_re
 
 ### 2026-08-27 — Energon flow review (pre-train pause)
 
-**Setup:** Default seeding `chaosInitialStorage` 1–3 fuel-days; 50% hub / 50% peripheral split; 60 campers; sunfall 6–14 blobs/tick.
+**Setup:** Default seeding `chaosInitialStorage` 1–3 fuel-days; 50% hub / 50% peripheral split; 60 campers; world food 6–14 blobs/tick.
 
 **Findings:**
 - Regulation architecture is **structurally closed-loop** (digest, brakes, conveyance, computer dispatch).
 - Actuator wallet decoupling from hub is **intentional evolutionary pressure** (author): legs thirsty while hub full.
-- Population-level sunfall **<** full-population basal duty cycle → expect **thinning** until intake matches drain.
+- Population-level food supply **<** full-population basal duty cycle → expect **thinning** until intake matches drain.
 - Test coverage: 400-tick intact without feed (short vs fuel-day scale); no long-horizon autotrophy benchmark yet.
 
 **Screenshot (tick ~777, seed 42, day ~22):** HUD reports **0 intact CAMP / 60 degraded**; inspected camper #13 = single actuator survivor. Consistent with peripheral bankruptcy + neuron death cascade over multi-hour run. **Action item:** add telemetry run logging survival curves before env tuning.
@@ -160,7 +160,7 @@ Ramp: `hubPeak≈57k` from `43k` start in 4000 ticks; hub end lower due to basal
 
 **Constants:** `kEnergonUnitsPerByte = 9`, `kBiteNetYieldBytes = 8`; feedbag grazing (`allowFoodBite` unless threat/flee); dev axons `η=1`, `trustFeed=100%`.
 
-**Test:** `[regulation][satiety][long]` feedbag oracle (no perceive/threat; food well; sunfall off).
+**Test:** `[regulation][satiety][long]` feedbag oracle (no perceive/threat; food well; world food off).
 
 | Metric | Before (1 B net) | After (8 B net feedbag) |
 |--------|------------------|-------------------------|
@@ -224,7 +224,7 @@ Ramp: `hubPeak≈57k` from `43k` start in 4000 ticks; hub end lower due to basal
 
 | Priority | Experiment | Output |
 |----------|------------|--------|
-| P0 | Headless survival cohort: 1/12/60 campers × 1–3 fuel-days × sunfall {6,14} | Kaplan-Meier-style alive/intact/degraded curves |
+| P0 | Headless survival cohort: 1/12/60 campers × 1–3 fuel-days × world food {6,14} blobs/tick | Kaplan-Meier-style alive/intact/degraded curves |
 | P0 | Upper-bound satiety regulation (`test_regulation_satiety.cpp`) | ✅ initial harness |
 | P0 | Flux-cap factory (C-root star) + render regression | Visual + FK tests |
 | P1 | Mouth cap sweep {16, 24, 32} × mouth count {1, 3} | Hub response lag; bytes to first dispatch |
@@ -326,7 +326,7 @@ R1 spec: [PARTHENOGENESIS.md](PARTHENOGENESIS.md) — two-layer entropy (structu
 
 **Modularity assessment (~65% for production camp):** Stem owns fuel/bind/endowment/surplus; gather→intent pattern is sound. Remaining duplication: dual-computer test factory manual endowment; unused `kStemBindCooperativeStrength` / `kStemBindAssemblyEpsilonFactor`; parthenogenesis clone-then-bind-replay (often no-op); test factories bypass `StemAssemblyPlan` where morphology is intentionally freakish.
 
-**Population viability framing:** Seed cohort is **metabolically viable** (40+ intact CAMP at tick 600; 30+ survive 6000 ticks) but **reproductively feedbag-led** at marathon horizon — organic seed births need ~270k B hub + age 600 + wet terrain; ultra-marathon gate now tracks `seedOrganicOffspringAlive`. ALife/PhD hook: stem-cell genotype oracle + empirical viability under sunfall/throttle, not hand-authored behaviour trees.
+**Population viability framing:** Seed cohort is **metabolically viable** (40+ intact CAMP at tick 600; 30+ survive 6000 ticks) but **reproductively feedbag-led** at marathon horizon — organic seed births need ~270k B hub + age 600 + wet terrain; ultra-marathon gate now tracks `seedOrganicOffspringAlive`. ALife/PhD hook: stem-cell genotype oracle + empirical viability under the world's food supply/throttle, not hand-authored behaviour trees.
 
 **Next:** R0 HGT dock; trust/RPE on mouth CTA; headless Kaplan-Meier cohort; Grover floor at birth; reduce feedbag-oracle dependence once seed-organic births stable in ultra-marathon.
 
@@ -442,12 +442,12 @@ R1 spec: [PARTHENOGENESIS.md](PARTHENOGENESIS.md) — two-layer entropy (structu
 - Tier 3 marathon: passes, seed survivors 36/59 (was 31/59).
 - Tier 1: 7 failures = the 6 known + `chemotaxis slews heading toward off-axis food via P interoception` (heading turns away). Expected: the actuator decodes P→A as approach/threat valence, and a state byte has no sign. Not fixed (it's an authored decoder; steering is now an evolutionary target). Tier 2: same 4 nursery failures. Smoke OK.
 
-**Open (Paul):** diet EMAs are still recorded but no longer read; `kMouthDietGagDistressThreshold` and `kMouthDietPalatableSunfallThreshold` are now unused (protected file). Daylight no longer reaches any signal (P's sense drive is focus salience only). Receiver-side decoders (A and M reading P→A/M as valence, M reading C→M as satiety) are the next authored layer to revisit.
+**Open (Paul):** diet EMAs are still recorded but no longer read; `kMouthDietGagDistressThreshold` and the diet palatability threshold are now unused (protected file). Daylight no longer reaches any signal (P's sense drive is focus salience only). Receiver-side decoders (A and M reading P→A/M as valence, M reading C→M as satiety) are the next authored layer to revisit.
 
 ### 2026-11-22 (e) — Light in the perceptor's state; unused diet constants removed
 
 - P's sense drive (and so its stem-state byte) is now the mean of perceived light and focus salience: analog, light + food > dark + food > dark with nothing (Paul).
-- Removed `kMouthDietGagDistressThreshold` and `kMouthDietPalatableSunfallThreshold` (unused since 2026-11-22 d). Diet EMAs are still recorded, unread.
+- Removed `kMouthDietGagDistressThreshold` and the diet palatability threshold (unused since 2026-11-22 d). Diet EMAs are still recorded, unread.
 - Tests (Linux): tier 1 back to the 6 known failures — the chemotaxis slew test passes again, but only because daylight lifts P's byte above neutral, which the actuator's decoder reads as "approach"; it is not evidence of real chemotaxis. Plumbing passes (both survive intact). Marathon passes, seed survivors 35/59. Nursery unchanged (4).
 
 ### 2026-11-22 (f) — The axon carries the delta: short-term plasticity, heritable
@@ -804,7 +804,7 @@ So every cell, of every type, holds 8 (`kParthenogenesisStepBasalCost`; no new c
 - A stick on a healthy cell makes that cell graftable. Seed 42: camper 10's mouth died at about tick 260; at tick 490 a foreign cell touched one of the computer's sticks left by it, and the computer (78,740 units) moved to the toucher; the perceptor and actuator starved about 8 ticks later. Corpse grafts now include live cells next to a corpse.
 - Field release rounding (pre-existing, not changed): `releaseUnitsToField` packs whole field bytes and books whole units, so an 8-unit shell books 7 released + 1 heat while the field receives 113 of value (7.98 units). The world ledger of the living is exact; the field's own value is not audited.
 
-**Tests:** `tests/unit/test_dead_cell_deletion.cpp` (`[dead-cell][deletion]`, 8 cases): recycle, shell at build cost less entropy into the water where the cell was, node gone, six free sticks at rest length, ledgers and energy balance (`deletion 1`); the entropy rate on 100,000 units (`deletion 2`); a chain-wired torpedo whose P dies splits into M and C–A, no cell moved (0.0), next step 4e-7 (`deletion 3`); axons with no live end deleted with their mass, both ends dying together and a stick whose live cell dies later (`deletion 4`); a corpse's stick grafted again at dock rate 1, the foreign cell a diameter from every donor cell after the steric pass and touching the stick's tip region (`deletion 5`); the graft placeholder removed, no mass released (`deletion 6`); order independence (`deletion 7`); gen-0 endowment and the world ledger every tick over 2,000 ticks of 12 campers with tides and sunfall (18 cells deleted, drift 0) (`deletion 8`). Changed assertions:
+**Tests:** `tests/unit/test_dead_cell_deletion.cpp` (`[dead-cell][deletion]`, 8 cases): recycle, shell at build cost less entropy into the water where the cell was, node gone, six free sticks at rest length, ledgers and energy balance (`deletion 1`); the entropy rate on 100,000 units (`deletion 2`); a chain-wired torpedo whose P dies splits into M and C–A, no cell moved (0.0), next step 4e-7 (`deletion 3`); axons with no live end deleted with their mass, both ends dying together and a stick whose live cell dies later (`deletion 4`); a corpse's stick grafted again at dock rate 1, the foreign cell a diameter from every donor cell after the steric pass and touching the stick's tip region (`deletion 5`); the graft placeholder removed, no mass released (`deletion 6`); order independence (`deletion 7`); gen-0 endowment and the world ledger every tick over 2,000 ticks of 12 campers with tides and world food (18 cells deleted, drift 0) (`deletion 8`). Changed assertions:
 - `HGT graft: brushing a dying computer` and `twins ... separate wires`: conservation now counts structural mass (the 4-unit insertion is held by the joining axon, not heat); "heat ≥ insertion" became "structure +4 on the joining axon, heat ≥ 1" (the move's entropy).
 - `test_budding.cpp` and `test_death_recycling.cpp`: their `organismEnergy` helpers are `stem::organismEnergy` (stores + structural mass + heat + releases). This fixed `budding 2` (no-bite drift 136 = build costs now held) and `budding 3` (energy before/after a release). `recycle b` (ghost hub): field + heat = store + the body's 32 units of structure (the organism dies with its last cell); `recycle c`: field < stores + structure released.
 - `continuity 3` (was "a camper with a dead perceptor keeps its bones"): the dead P is gone after its tick; 3 nodes, 6 free sticks, deletion tick moves 0.053, bones within 2.4e-3, pairs ≥ a diameter. `continuity 4`: 3 nodes, deletion-tick check, and a new deleted-root step (moves 0.36, under half a diameter; bones 3.6e-7).
@@ -1194,10 +1194,10 @@ Changed assertions:
 
 **Approved by Paul (D75).** Passive physics (D12): joining costs nothing. No constant was added or changed.
 
-**The rule** (`EnergonField::ligateTouchingStrings`, called once per `EnergonField::tick` after decay and before sunfall):
+**The rule** (`EnergonField::ligateTouchingStrings`, called once per `EnergonField::tick` after decay and before the world's food spawns):
 - **Contact:** the head (last byte) of one string and the tail (byte 0) of another lie within one byte pitch, `cellSize × kEnergonSegmentUnitFactor` (0.264 at the world cell size). This is the spacing of adjacent bytes inside one string, so touching ends are as close as neighbouring bytes.
 - **Which ends:** head to tail only. The joined string is the first string's bytes then the second's, with its tail at the first's tail and its head at the second's head. Head-to-head and tail-to-tail don't join, because joining them would mean reversing one string's byte order.
-- **Length:** no join if the two together would exceed `kEnergonMaxBytesPerBlob` (32). Sunfall lands at 32 B, so only strings shortened by bites, decay or release can join.
+- **Length:** no join if the two together would exceed `kEnergonMaxBytesPerBlob` (32). World food arrives at 32 B, so only strings shortened by bites, decay or release can join.
 - **Who takes part:** grounded wet strings. Mouth-anchored, falling, dry and cornucopia strings don't join. Strings of different origin don't join either, because origin sets TTL scale, decay rate and mouth stickiness, and a mixed string would need a new rule (open below).
 - **Order:** candidates are resolved in ascending id. Each takes its nearest compatible partner; ties go to the lower id. Each string joins at most once per tick. The survivor keeps the lower id. Results don't depend on the order of the blob vector (tested).
 - **TTL:** the joined string keeps the longer of the two TTLs. `initialBytes` becomes the joined length. The existing per-tick clamp (TTL ≤ information mass × wet TTL) still applies.
@@ -1565,7 +1565,7 @@ New `kite 5` (`[kite][budding][fruiting][growth]`, passes): an exact copy, force
 *Built in a separate copy of the tree by a parallel agent and merged by the integrator.*
 **Rule as built.** Ligation is head to tail only, and origin does not matter (energon is energon):
 free strings of any two origins join. The joined string takes its origin from the part with more
-bytes, and with it that part's decay rate (`energonWetTtlScaleForBlob`, sunfall entropy gating)
+bytes, and with it that part's decay rate (`energonWetTtlScaleForBlob`, entropy gating)
 and mouth stickiness (`isMouthStickyFoodBlob`), since all three are functions of origin only. On
 a tie in byte count the lower id's origin wins (the lower id is also the survivor's id, so the
 tie rule is order independent). TTL is the longer of the two. No new constants.
@@ -1581,8 +1581,8 @@ tie rule is order independent). TTL is the longer of the two. No new constants.
 copy's libs; probe source in the scratchpad, not in the repo):
 - Cumulative joins: 1,419 before (D75), 1,491 after (D75a), +72 (+5.1%).
 - Energy audit drift: 0 at every 1,000-tick checkpoint, worst |drift| 0, both runs.
-- Live origins in this world are only Sunfall and Fragment (Fragment from bite snips and death
-  release); at tick 6000 the field holds 1,508 Sunfall and 11 Fragment strings (before: 1,510
+- Live origins in this world are only the world's food and Fragment (Fragment from bite snips
+  and death release); at tick 6000 the field holds 1,508 food and 11 Fragment strings (before: 1,510
   and 5). Signal, Waste and Cloaca have no producer in live code.
 
 **Tests** (`tests/unit/test_energon_ligation.cpp`):
@@ -1595,7 +1595,7 @@ copy's libs; probe source in the scratchpad, not in the repo):
   closer than the head-tail one (0.5 pitch); 10 all 25 origin pairs join; 11 origin and decay
   scale from the larger part in all four (larger first/second x lower/higher id) layouts, TTL the
   longer even when it is the smaller part's, the tie takes the lower id's origin in both
-  geometries, and a larger sticky Sunfall part makes a Waste+Sunfall string Sunfall; 12 four
+  geometries, and a larger sticky food part makes a Waste+food string food; 12 four
   random shuffles of a 300-string mixed scatter give the same joins and strings (origins
   included) over six ticks, and at least one survivor changed origin.
 - `[ligation]`: 12 test cases, 474 assertions, all pass. Against the D75 library, tests 10, 11
@@ -1777,8 +1777,7 @@ RNG stream changed. I did not build the app target, so there is no headless smok
 - **Dead constants** in protected CellConstants.hpp; I left them in place:
   - `kPerceptorSenseRadiusFactor` (4): no longer a seed and unused;
   - `kPerceptorScanCostPerTick` and `kPerceptorTransductionCostPerTick`: no longer charged. They
-    are still used in `kCamperRainCycleBurnPerTick` (EnergonRain.hpp, the sunfall budget). Not
-    touched.
+    are still used in the world's food budget calibration. Not touched.
   - `kPerceptorFocusHalfAngle` is in use again, as the half-angle seed.
 - **Weak peripheral stores in the golden trace.** In the 1000-tick fed trace, A's and P's stores
   end at 2 and 0 bytes (they were about 26 before). The cone changes P's sense, hence its state
@@ -1964,7 +1963,7 @@ Ruled 2026-11-27 (D95, D96, HGT by length, viewer) and built above. Still open:
 2. A build step (and a placenta, an HGT insertion) waits until every fraction rounded up is in
    store (so the draw never decides whether it is built); the mean paid is exact.
 3. The viewer's upkeep leaves out activity costs (perceptor scan, stroke, plasticity).
-4. `EnergonRain.hpp`'s rain calibration (`kStemCellBasalCostPerTick x 4 + scan`) still counts the
+4. The food budget calibration (`kStemCellBasalCostPerTick x 4 + scan`) still counts the
    old basal (no socket rent, no axon rent); not touched (world calibration, not asked).
 
 
@@ -1974,7 +1973,7 @@ Ruled 2026-11-27 (D95, D96, HGT by length, viewer) and built above. Still open:
 
 - **Merge.** The rent work (n) conflicted with gestation (j), the perceptor (m) and re-dock (l) in 14 hunks across 6 files; each was resolved by keeping both intents (for example, the placenta's single feed axon is priced by length; re-dock and graft insertions are priced by length; `payUpkeep` charges basal with socket rent, the perceptor's cone cost and length-scaled axon rent). The `axon bones 1` golden trace was re-recorded from the merged build. `budding 4` now uses exact copies: it tests the one-sac rule, and with entropy on, its fixture depended on a seed landing on a placeable copy.
 - **D90 built.** All six kite bones are muscles (`gen0KiteGenome`); four assertions that encoded "diagonals passive" now expect every bone to be a muscle.
-- **Constants clean-up (approved by Paul).** Removed the dead `kPerceptorSenseRadiusFactor`, `kAxonDockRadiusFactor` and `kPumpWorkPerByte` from `CellConstants.hpp`, and the test that only pinned the first one's value. The perceptor scan and transduction costs stay: the sunfall calibration still reads them (deferred, X9). CLAUDE.md now protects `StemPhysicsConstants.hpp` instead of the nonexistent `CampNeuronGating.hpp`.
+- **Constants clean-up (approved by Paul).** Removed the dead `kPerceptorSenseRadiusFactor`, `kAxonDockRadiusFactor` and `kPumpWorkPerByte` from `CellConstants.hpp`, and the test that only pinned the first one's value. The perceptor scan and transduction costs stay: the food budget calibration still reads them (deferred, X9). CLAUDE.md now protects `StemPhysicsConstants.hpp` instead of the nonexistent `CampNeuronGating.hpp`.
 - **Adversarial QA review** (against commit 4b4efa3): 1 blocker, 7 major, 12 minor, 8 nits. The ledger (drift 0 every tick), determinism (identical worlds hash the same every tick), random test order, the type-blind core and the gene plumbing all held; ASan/UBSan clean apart from M7. Fixed tonight:
   - **M7:** `kite 5` read the cord through a pointer kept across build steps that grow the axon vector (use-after-free, on the line that checks D88). It now looks the cord up again.
   - **M4:** `I5` asserted the old flat basal of 1 and passed by seed luck; basal is now 1.24 with socket rent, drawn by stochastic rounding. It now asserts the due is the floor or ceiling of `cellBasalPerTick`, and that the repaid store leaves only the rounding difference.
@@ -2312,7 +2311,7 @@ So a cell that was stopped and a neighbour that went on could end up overlapping
 - `integrity 1` [part][gate1]: a kite in a concave shore corner of the seed-42 still world, driven in by 100 rigid turns and travels (5 headings × 5 turns × 4 travels). Every cell stays a radius off the waterline. No pair ends closer than min(diameter, what the move left it). 13 of the 100 moves jam. With the old pass the test fails: 18 assertions, a worst shortfall of 0.75, and 8 pairs under half a diameter.
 - `integrity 2` [part][gate1, release only]: the field, the sweep and the spatial hash terminate on NaN and infinite input. An on-edge sample has the right normal. A 4×10⁷ move ends. A NaN box pairs with nothing.
 - `integrity 3` [part][gate1, release only]: a NaN put into one cell of one body is reported as tick 6, that organism, that cell, "start of tick", and the run goes on.
-- `integrity 4` [law][gate3]: the seed-42 headless world (60 campers, feedbag, population-scaled rain), 6,000 ticks. No non-finite position, ledger drift 0, and no two cells of one body under 0.1 diameter (measured minimum 0.236 world units, 0.197 diameter). About 75 s.
+- `integrity 4` [law][gate3]: the seed-42 headless world (60 campers, feedbag, population-scaled food), 6,000 ticks. No non-finite position, ledger drift 0, and no two cells of one body under 0.1 diameter (measured minimum 0.236 world units, 0.197 diameter). About 75 s.
 
 **Suite (build3).**
 - **gate1:** 232 cases, 229 pass (+3 new). Fails `law 2`, `steric 8` and `spawn pose: a budded child`, as before.
@@ -2386,7 +2385,7 @@ average of 36 of about 50 bodies had a dry actuator at any moment.
 - Decision 6 follows from the above. Stranding happens only when the waterline passes a cell,
   and a rising tide brings back the current.
 
-**Numbers.** Seed 42, the visual app's world (60 campers, population-scaled rain, no feedbag),
+**Numbers.** Seed 42, the visual app's world (60 campers, population-scaled food, no feedbag),
 6,000 ticks. Probe source:
 /tmp/claude-0/-home-claude/9c51dafc-e9b3-597e-8e8d-3367645158f2/scratchpad/shore/probe/world_probe.cpp
 
@@ -2691,7 +2690,7 @@ fix, since base crashes)**
   - The smoke checksum is unchanged (107814).
 - **Telemetry (sim, no behaviour):** `NeuralAxon::lastDeliveredBytes`, the bytes that arrived after the hop loss in the last push (set in `stem::push`, reset with `lastCarriedBytes`; hashed by the world state hash). Also `placentaBuildBytes(cordLength)`, which exposes the sac's threshold for building a placenta (the existing `placentaBuildCeiling`).
 
-**2. Life tests (tests/unit/test_life.cpp; the tank is `tests/support/CleanTank.hpp`).** Still water with tide advection off, constant sun 1.0, no sunfall, the feed bag at the mouth every tick. The gen-0 kite is loaded from its file, spawn seed 42. The world audit and every cell ledger are checked on every tick. Raw CSVs go to the working directory. Recording and the objectives: `src/harness/LifeObjectives.{hpp,cpp}` (`CellRecorder`, `rung1Regulation`, `ReproRecorder`, `rung4Progress`). Definitions: TEST_PLAN.md, "Regulated" and "The H1 objectives".
+**2. Life tests (tests/unit/test_life.cpp; the tank is `tests/support/CleanTank.hpp`).** Still water with tide advection off, constant sun 1.0, no world food, the feed bag at the mouth every tick. The gen-0 kite is loaded from its file, spawn seed 42. The world audit and every cell ledger are checked on every tick. Raw CSVs go to the working directory. Recording and the objectives: `src/harness/LifeObjectives.{hpp,cpp}` (`CellRecorder`, `rung1Regulation`, `ReproRecorder`, `rung4Progress`). Definitions: TEST_PLAN.md, "Regulated" and "The H1 objectives".
 
 - **`life 1` (cornucopia, `[life1][gate2]`).** Horizon 3 days (5,400 ticks); steady-state window ticks 2,701–5,400. Ledger: drift 0 on all 5,400 ticks, and no cell ledger off. **It passes: rung 1 is met by the written definition.**
 
@@ -2782,7 +2781,7 @@ fix, since base crashes)**
 - **gate3:** 5 cases, all pass (2 min 21 s). `integrity 4`: the minimum distance between two cells of one body is 1.164 (baseline binary 0.319); shore jams 110,703 (baseline 3,540).
 - Smoke passes (checksum 107814).
 
-**5. World (seed 42, the headless debug session's world: feedbag on the first camper, population-scaled rain; 6,000 ticks; probe `world_probe.cpp` in the agent's scratchpad, `cells.tick` timed).** "Held" is this build with every recorded flow cleared after each tick (no contraction), which separates the solver changes from contraction.
+**5. World (seed 42, the headless debug session's world: feedbag on the first camper, population-scaled food; 6,000 ticks; probe `world_probe.cpp` in the agent's scratchpad, `cells.tick` timed).** "Held" is this build with every recorded flow cleared after each tick (no contraction), which separates the solver changes from contraction.
 
 | | baseline | held | contraction |
 |---|---|---|---|
@@ -2949,7 +2948,7 @@ Test state at commit: gate1 255 cases, 2 failing (spawn pose: a budded child; st
 - **Entropy consumes (D107).** Every cost (basal, rent, register, sensing, signal and valve changes, the work of a flagellum or vent) and every conversion's dial loss leaves the body's ledger as one line, `ledgerEntropy` (renamed from heat; the accounting is unchanged). There is no excretion of spent costs at the cell. The venting copy of 2026-11-28 (excretion released at the cell as hot bytes of 255) was reworked onto the merged tree: mouths had eaten their own excretion on 97.7% of mouth-ticks.
 - **Vents and the flagellum (D71, D73, D74, D103).** A vent emits drive × 64 units of its cell's store a tick, less the 3% dial (entropy), as bytes in its winning template's emission pattern, energy conserved exactly (no per-byte floor, no hot remainder). Gen-0's pattern is (1, 1, 1): 0 is non-existence. Gen-0's actuator drives its flagellum on its 6 o'clock socket and two waste vents at 4:30 and 7:30 (bilateral symmetry); every other vent is sealed. The flagellum's units are entropy; 2% becomes thrust (wet only), queued for the next body step, and a one-cell wake parcel takes the equal and opposite impulse. The hand-built stroke and the tumble (a hand-authored reflex) are removed; their genes are inert.
 - **Pellets (D110, D118).** A value-1 tape laid flat was about 15 world units a vent a tick (five body lengths), and in the 60-kite world every mouth was dead by tick 500 (it chews 32 bytes worth 0.07 each for 1 unit each). Waste, open-axon bleeds and the sac leak now leave as compact pellets of up to 64 bytes, each one byte pitch long (about 9% of the kite's 3-unit body; faeces run about 6-14% of body length, derived from Yang et al. 2017). The world's string cap `kEnergonMaxBytesPerBlob` went 32 → 64 (approved by Paul) to match the axon channel: the organism evolved in a 64-byte energon world.
-- **One decay rate (D108).** Every free string in water cools one step every 3 ticks (sunfall's rate) whatever made it; the origin-based rates and the legacy Cloaca bands (`CloacaSignal.*`) are removed. A byte that rots to 0 splits its string; ligation reseals touching ends. Land decay (18x) is open (Q25).
+- **One decay rate (D108).** Every free string in water cools one step every 3 ticks (the field's rate) whatever made it; the origin-based rates and the legacy Cloaca bands (`CloacaSignal.*`) are removed. A byte that rots to 0 splits its string; ligation reseals touching ends. Land decay (18x) is open (Q25).
 - **Numbers.** Ledger and field ledger drift 0 every tick. World seed 42, 3,000 ticks after pellets everywhere: 17 of 60 alive (none before bleeds became pellets: long bleed strings poisoned mouths in a cascade). Mouths still die on other kites' pellets; no births.
 
 ### 2026-11-29 (b) — Prices: the mouth's gape, every specialty, sockets, the placenta (D111, D112, D117, D119, D125, D126, D128)
@@ -2977,7 +2976,7 @@ Test state at commit: gate1 255 cases, 2 failing (spawn pose: a budded child; st
 
 ### 2026-11-29 (e) — Taste senses worth (D127)
 
-The receptor (stem taste and the perceptor's cone) sums each byte's value / 127.5 with the same distance attenuation and saturation, not the byte count. A 64-byte value-1 pellet at a mouth reads 0.016 (was 0.865); a sunfall string about 0.63 (unchanged). Signals are read as deviations from each axon's own recent mean, so a steady background reads as baseline (sensory adaptation already in the architecture).
+The receptor (stem taste and the perceptor's cone) sums each byte's value / 127.5 with the same distance attenuation and saturation, not the byte count. A 64-byte value-1 pellet at a mouth reads 0.016 (was 0.865); a fresh food string about 0.63 (unchanged). Signals are read as deviations from each axon's own recent mean, so a steady background reads as baseline (sensory adaptation already in the architecture).
 
 ### 2026-11-29 (f) — Stage 1 of the seed search: tools, the first pass, and what QA found (D106, D130)
 
@@ -3008,14 +3007,14 @@ Test state (full tree before D130/D131): gate1 291 cases, 4 failing (spawn pose,
 
 - **Spread (Paul: 7 rooms drawn at random from 0..255):** rooms 44, 51, 87, 92, 190, 205, 226 (`search-runs/spread7`). Gen-0 0.806 / 0.750 (worst), never regulated (hundreds of debt ticks in A and P). ind1578 0.99993 / 0.99943 (worst), every cell alive in every room. The strict bar (net income >= rent, no debt) was met by the whole body in 4 of 7 rooms in life 1 and 0 of 7 in life 2: cells missed by 1-14 units of about 9,000-13,000 (0.01-0.15%), and M or A spent 1-3 ticks at a debt of 1 in some rooms of life 2. The store trends are flat or rising in 13 of 14 runs (A 17.6 -> 17.6; M rising in all but room 44's life 1, 7.2 -> 6.1): endpoint noise, not drawdown. Last night's "every cell regulated" read the continuous score, not the strict bar.
 - **Homeostasis defined (D137):** a body is homeostatic when each living cell keeps its energy store within its viable range, with no sustained decline, while its intake is perturbed, and returns to that range after the perturbation ends. Viable range from the physics (the death threshold D134, store capacity); decline judged by the store's trend. Sources: Cannon via Billman 2020; Modell et al. 2015; Ashby 1952; Di Paolo. The score change is not built. Evidence hoops for the proposal: project doc claude/design/evidence-hoops-v1.md.
-- **Entropy dial (D138):** the entropy rate becomes a per-world experimental setting, swept between worlds, never tuned. Cost and variation stay on one dial (entropy is undifferentiated; copying accuracy is bought with dissipation, Hopfield 1974). Audit: kEntropyRate is a compile-time constant in Chaos.hpp. On the dial: hop loss, graft move, emission share, sac leak, axon/socket/register/flagellum rent and build, price of change, abscission failure, shearing, docking, gene and signal jitter, structural mutation, valve mutation, spawn heading jitter. Off the dial: free-energon decay (one step every kSunfallEntropyPeriodTicks = 3), the dry multiplier (18, Q25), the separate time-to-live clock, the airborne time-to-live (120 s), sunfall's routing multiplier kEnergonRainEntropy (2.0), the flagellum's 2% efficiency, the base prices (cell basal 1, build 8, bone 8 x length). Unused: kEpsilonRandomMate, kMigrationRate, kMacromutationRate, kEpsilonRandomChild, kAxonHopEta.
+- **Entropy dial (D138):** the entropy rate becomes a per-world experimental setting, swept between worlds, never tuned. Cost and variation stay on one dial (entropy is undifferentiated; copying accuracy is bought with dissipation, Hopfield 1974). Audit: kEntropyRate is a compile-time constant in Chaos.hpp. On the dial: hop loss, graft move, emission share, sac leak, axon/socket/register/flagellum rent and build, price of change, abscission failure, shearing, docking, gene and signal jitter, structural mutation, valve mutation, spawn heading jitter. Off the dial: free-energon decay (one step every 3 ticks), the dry multiplier (18, Q25), the separate time-to-live clock, the airborne time-to-live (120 s), the food routing multiplier (2.0), the flagellum's 2% efficiency, the base prices (cell basal 1, build 8, bone 8 x length). Unused: kEpsilonRandomMate, kMigrationRate, kMacromutationRate, kEpsilonRandomChild, kAxonHopEta.
 
 Test state (merged tree, 2026-11-30): gate1 293 cases, 3 failing (spawn pose, steric 5, steric 8); gate2 23 cases, 10 failing (budding 1, 2; continuity 1; growth 2; hand 5; life 1, 2 on the gen-0 kite; life 4; push 8; socket 6); gate3 5 pass. Since 2026-11-29 kite 3, budding 6, continuity 3 and socket 5 pass.
 
 ### 2026-11-30 (b) — Consistent entropy: two world dials, rot by the dial, DEB prices, one structure rule, interoception; the floor rebuilt (D139-D150)
 
-- **Two dials (D138, D141):** the world carries its entropy rate (`BarrenWorld::entropyRate()`, `--entropy-rate`; every loss, entropy-priced cost and copying chaos reads it; bit-identical at 0.03, worlds at different rates run side by side) and its supply (`--supply`: energon delivered a tick at full sun, seed 40,800 = today's delivery; the dormant population-scaled rain, fullness gate and night trickle removed). (The 'first measured effect of entropy' first written here, ind1578 life 2 0.9987 / 0.9998 / 0.929 at 1% / 3% / 6%, was measured in the entropy agent's copy before the rot, DEB prices and the reserve; corrected by QA 2026-11-30 B-1. On the final physics see the floor below.)
-- **Rot (D139):** every free byte, wet or dry, whatever made it, loses max(1, the entropy rate's share of its worth) a tick; one quantum is the least entropy takes (Paul, from the garden: fast at first, then a long tail that is good for nature and bad for performance). The second (time-to-live) decay clock, the x18 dry rule (Q25 resolved), origin-ranked eviction and the fixed cooling period are gone; eviction at the cap takes the least valuable string. Sunfall string gone in about 100 ticks (half its worth in 23; was 739 / 223), a waste pellet in 1 (was 3). Pure 3% without the floor had evicted 3.06 million strings, 57 ms/tick, and killed every camper.
+- **Two dials (D138, D141):** the world carries its entropy rate (`BarrenWorld::entropyRate()`, `--entropy-rate`; every loss, entropy-priced cost and copying chaos reads it; bit-identical at 0.03, worlds at different rates run side by side) and its supply (`--supply`: energon delivered a tick; the dormant population-scaled supply, fullness gate and night trickle removed). (The 'first measured effect of entropy' first written here, ind1578 life 2 0.9987 / 0.9998 / 0.929 at 1% / 3% / 6%, was measured in the entropy agent's copy before the rot, DEB prices and the reserve; corrected by QA 2026-11-30 B-1. On the final physics see the floor below.)
+- **Rot (D139):** every free byte, wet or dry, whatever made it, loses max(1, the entropy rate's share of its worth) a tick; one quantum is the least entropy takes (Paul, from the garden: fast at first, then a long tail that is good for nature and bad for performance). The second (time-to-live) decay clock, the x18 dry rule (Q25 resolved), origin-ranked eviction and the fixed cooling period are gone; eviction at the cap takes the least valuable string. A fresh food string gone in about 100 ticks (half its worth in 23; was 739 / 223), a waste pellet in 1 (was 3). Pure 3% without the floor had evicted 3.06 million strings, 57 ms/tick, and killed every camper.
 - **Time is real (D142):** a tick is 48 s (1 day = 1,800 ticks).
 - **Construction by DEB (D143):** building costs a fixed number of days of its own maintenance: Daphnia magna's [E_G]/[p_M] = 3.67 days (Add-my-Pet), so a cell costs 6,600 to build (was 8); every frame by its volume against a cell's (a nominal bone 948, 14%). Sensitivity band 3.7-22 days (zebrafish), Lynch & Marinov 2015's 69 h as a cross-check.
 - **Senses (D144):** the square rule stands (cost by area sampled; range grows linearly with sensor size in clear media).
@@ -3355,7 +3354,7 @@ The children row counts room-evaluations with a child alive and healthy at 3 day
 
 **The perceptor has shrunk.** ind536's perceptor cone: reach factor 0.645 (seed 1.4; about 0.77 units, short of the mouth 1.26 away), half-angle 0.283 rad (seed 0.785). Where it came from (corrected 2026-12-10 after QA5): the range factor fell from 1.37 (gen-0) to 0.626 in stage-2 pass 1 (ind646, 3 December), a search whose objectives were food eaten and gap closed. The breeders inherited that allele: their pool members carried 0.626, and in Breeder 5 and 6 the population median fell to 0.63 by generation 4 as that family swept, not by a gradual shrink. Why stage 2 favoured a short cone is not measured. No later stage rewarded finding food (every reproduction search used the feed bag), which may explain why it was never restored.
 
-**The open world (first look; corrected 2026-12-10 after QA5, the first version misread the run).** ind536 seeding the 60-camper world (headless debug session, seed 42, sunfall, 12,000 ticks, 83 s). The debug session always puts the feed bag on its first camper (`SmokeTest.cpp`, `attachFirstCamper`), so the bag was on, for organism 1 only. Campers (four cell types alive) 60 at 0.25 days, 59 at 1.25, 42 at 1.5, 25 at 2.75, 2 at 3.5, 1 from day 4 to the end: that one is organism 1, the bag-fed camper. **0 of 59 unfed campers lived past day 4. Nothing was born:** 118 new organisms appeared, all splits, no births. 20 organisms were alive at the end (`pop=20`), every one but organism 1 a single-cell split fragment; "8" was the count of saved genomes (organisms still carrying a plan), and their "generation 1" is the carried plan's lineage number, not a birth. In the open world ind536 neither reproduces nor survives unfed. The debug session has no switch to turn the bag off yet. The deaths come in waves near 1.5, 2.5 and 3.5 days; the cause is not traced. Open with it: the rot rate of free energon (D139: a full byte gone in about 78 ticks; the per-unit-chance prototype in wt/rot2, X19) and steering (one fixed flagellum makes no torque on the kite's centre line).
+**The open world (first look; corrected 2026-12-10 after QA5, the first version misread the run).** ind536 seeding the 60-camper world (headless debug session, seed 42, 12,000 ticks, 83 s). The debug session always puts the feed bag on its first camper (`SmokeTest.cpp`, `attachFirstCamper`), so the bag was on, for organism 1 only. Campers (four cell types alive) 60 at 0.25 days, 59 at 1.25, 42 at 1.5, 25 at 2.75, 2 at 3.5, 1 from day 4 to the end: that one is organism 1, the bag-fed camper. **0 of 59 unfed campers lived past day 4. Nothing was born:** 118 new organisms appeared, all splits, no births. 20 organisms were alive at the end (`pop=20`), every one but organism 1 a single-cell split fragment; "8" was the count of saved genomes (organisms still carrying a plan), and their "generation 1" is the carried plan's lineage number, not a birth. In the open world ind536 neither reproduces nor survives unfed. The debug session has no switch to turn the bag off yet. The deaths come in waves near 1.5, 2.5 and 3.5 days; the cause is not traced. Open with it: the rot rate of free energon (D139: a full byte gone in about 78 ticks; the per-unit-chance prototype in wt/rot2, X19) and steering (one fixed flagellum makes no torque on the kite's centre line).
 
 ### 2026-12-10 (b) — QA5, the rot rules merged, a drawn legend, and food straight ahead
 
@@ -3573,11 +3572,11 @@ Paul: "fix the panel." Every blocker and major of the adversarial QA (qa6, entry
 
 **What the panel can and cannot say now.** With the controls beside it, the history separates selection from drift in one respect: the search's founder takeover, its 191 fixed sites and its fall in C(x|founders) do not happen without fitness, with the world's copy or with the search's own operators. It still cannot say the organisms got more complex: in this values-only search (b) and (c) cannot move, 180 of the 191 fixed sites are values all founders already shared, no novel value fixed, and C(x) moved 2.5%. Adami's rise in (a) is entropy falling as the founders' shared values replace the random variants. MODES now measures what lowers the search's own objectives in its own rooms, but one genome's count is not a trend; a trend needs the same sweep on genomes of several generations, and comparing across builds needs the build recorded (breedfeed1 has none).
 
-## 2026-12-11 (e) — Why the founders die in the open world; puberty; recoil for every pellet (D239); the sunfall teleport fix
+## 2026-12-11 (e) — Why the founders die in the open world; puberty; recoil for every pellet (D239); the falling-string teleport fix
 
 **Open world, the founders (`breedfeed1-top13-sep`, seed 42, 7, 101):** campers 60 -> 1 by day 4-5 on all three seeds; the gen-0 kite keeps 42 of 60. Trace (scratchpad `owdeath/`, 177 deaths): budding drain 80% (the computer pushes about half its store into its own bud from spawn, about 39 units a tick, then the cells die of debt past grace, the perceptor first), beached 13% (put ashore by the tide or a push; they died the same way and at about the same time as those in water), other 7%. With only the computer's adult bud-site drive zeroed, seed 42 survival goes 60/60/42/40/36. The founders barely swim (flagellum drive 0-2 of 63) and eat about 1 unit a tick.
 
-**Food (scratchpad `food/`):** under the rot in force (`FloorOfOne`, D139) a string lives a median 92-97 ticks after landing and loses half its value in 22; a camper moves 0.17-0.71 units in that time, inside its own mouth reach (0.78). 1.25% (founders) / 0.79% (kite) of sunfall value is eaten, 91-92% rots, 62% lands on dry land; the stage-2/3 patch puts about 900x as much value within reach. **Bug fixed:** falling sunfall was spawned with head and tail at (0, 0), so a split in the air dropped both pieces at the world centre (9.4% of landed strings within 2 units of the origin; 0.05% after the fix, the patch's share of the area). Test `sunfall 1`.
+**Food (scratchpad `food/`):** under the rot in force (`FloorOfOne`, D139) a string lives a median 92-97 ticks after landing and loses half its value in 22; a camper moves 0.17-0.71 units in that time, inside its own mouth reach (0.78). 1.25% (founders) / 0.79% (kite) of the world's food value is eaten, 91-92% rots, 62% lands on dry land; the stage-2/3 patch puts about 900x as much value within reach. **Bug fixed:** falling food strings were spawned with head and tail at (0, 0), so a split in the air dropped both pieces at the world centre (9.4% of landed strings within 2 units of the origin; 0.05% after the fix, the patch's share of the area). Its test was retired with that food source (D244).
 
 **Puberty (scratchpad `puberty/`).** Every cell's ceiling and fill threshold rise at birth, so a newborn is hungrier than in the womb (ind1034's computer about 79% -> 60%), but its computer's two templates both expected its own fill high, and the bud-driving one (T0) won on its neighbours' inputs whatever its fill: raising the fill threshold changed nothing. Variant C (a genome edit, Paul): T1 equals T0 except it expects own fill low and drives its bud site 0. The computer then switches both ways at fill level 39: the newborn holds its bud and keeps feeding its cells (healthy at 5,400 with 114,932 left against 46,963), the parent still breeds on time, the fed camper switches to budding once fed, and the open world (60 copies, seed 42) runs 60/60/42/42/42 against the original's 60/54/42/16/1. Saved as `stage3-breedfeed1-ind1034-sep-pubertyC.json`; founder set `breedfeed1-top13-sep-plus-pubertyC.json` (14 members). Nobody unfed eats: the remaining problem is food.
 
@@ -3599,3 +3598,21 @@ Paul: "fix the panel." Every blocker and major of the adversarial QA (qa6, entry
 | 8 | 356 / 480 | 65 (56) | 47 | 0.668 | 60 |
 
 Generations 0-2 collapsed before recovering (Paul: the integration cost of a new gene; not tested: the rooms also differ from puberty1's, and a same-room comparison of the originals and the puberty copies has not been run). From generation 6 most births reach the 3-day bar (60 of 90 in gen 7, 47 of 65 in gen 8; breedfeed1 gen 15: 18 of 181), and most 3-day children have a parent carrying the switch (46 of 60 in gen 7, 37 of 47 in gen 8). Saved: `stage3-puberty2-ind607/441/455/704/663.json` (ind607: a 3-day child in 4 of 6 rooms, the parent alive in 5; ind441 and ind455: 4 of 12, alive 9-10; ind704 and ind663 the generation-8 front, repro progress 0.727 and 0.697); founder set `puberty2-top5.json`. Open world, seed 42, 9,000 ticks: 60/60/50/42/42 campers by day.
+
+## 2026-12-13 — Sea vents are the world's only food source (D243, D244)
+
+**D244 (Paul, 2026-12-13): sunfall is retired; the sea vents are the world's only food source, unconditionally (no switch).**
+
+**The food source.** Every strict local minimum of the heightmap is a vent (found once per terrain). A vent emits only while water covers it (`BarrenWorld::depthAt > 0`). The world's supply dial (D141) is the vents' total flux in field value units a tick, constant day and night, shared equally among the open vents; each open vent adds its share, as bytes uniform on 0..255 (`energonRandomByte`, mean `kMeanFieldByteValue` = 127.5), to the one string growing at its site, the fraction of a byte by stochastic rounding, until the string breaks off at 64 bytes as an ordinary free string. With no vent open the flux is lost. Each open vent pushes water outward as a 2D point source (the plume; `EVOLAB_VENT_PLUME=0` turns it off, for comparison). Paul: the plume carrying food ashore is fine, a natural cycle. The vents draw nothing about what lives in the world.
+
+**D243, one dial.** The supply seed is `kSupplySeed` = 408,000 / pi, about 129,870 value units a tick (WorldConstants.hpp, pi as the simulation's float), about 10x the founders' measured spend. `--supply` sets the flux directly. The clean rooms run at supply 0 (D19): no vent extrudes, no draw is made, so every clean-room run is unchanged.
+
+**Origins.** A vent's string has origin `Vent`. Food a harness places (the feed bag, the food patch, the cornucopia) has its own origin, `Feed`; both are edible and sticky to a mouth, count as wet edible bytes, and draw alike in the viewer. The field ledger's input is `ventIn`.
+
+**Hash.** The seed-42 600-frame smoke state is `699d64f94bfca9f9` before and after (it was the vents-on world).
+
+**Tests.** The test of the retired source's falling strings is deleted. "Indifferent vents" (the flux does not see the population or the field's fullness) and "Supply (D141)" (the vents deliver the supply in value on every tick a vent is open; worlds at different supplies side by side) are rewritten for the vents. World-scale laws (law 1, entropy 3, shore 8, emission 4, deletion 8, integrity 4, I1/I3) now run on the vents.
+
+**D245 (Paul, 2026-12-13): the field's cap counts bytes, not strings.** `EnergonConfig::maxBytes` = the old string count x `kEnergonMaxBytesPerBlob` (`energonByteCap`; the worlds use max(4,000, 100 x campers) strings' worth, 384,000 bytes at 60 campers). Derived, not tuned. Over the cap the field evicts whole strings, least value first (the older on a tie), until it is back under; strings still growing at a vent and the cornucopia are exempt; eviction is booked as decay. Seed 42, 600 frames: the smoke state becomes `9ab9db7e599da8ad` (plumes off `c1ee3a42405f4933`). In that run the cap binds from tick 100 and evicts 239,291 strings (4.8 million value units); the field peaks at about 38,700 strings (most of them short pieces), against at most 6,000 under the string cap, and the smoke takes about 2.7x as long. A string's record is the same size whatever its length, so the byte cap bounds the field's bytes, not its memory or its cost.
+
+**Viewer (2026-12-13).** Each sea vent is drawn on the sea floor as a small volcano (a dark four-sided cone with a red tip), built once per vent set, display only; the legend has a row for it. The HUD shows the supply, the vents open and the bytes they extruded last tick, and the byte cap.

@@ -91,9 +91,9 @@ const EnergonBlob* byId(const EnergonField& field, std::uint32_t id) {
 using BlobKey = std::tuple<std::uint32_t, std::vector<std::uint8_t>, float, float, float, float,
                            EnergonOrigin>;
 
-constexpr EnergonOrigin kOrigins[] = {EnergonOrigin::Sunfall, EnergonOrigin::Signal,
+constexpr EnergonOrigin kOrigins[] = {EnergonOrigin::Vent, EnergonOrigin::Signal,
                                       EnergonOrigin::Fragment, EnergonOrigin::Waste,
-                                      EnergonOrigin::Cloaca};
+                                      EnergonOrigin::Cloaca, EnergonOrigin::Feed};
 
 std::vector<BlobKey> snapshot(const EnergonField& field) {
   std::vector<BlobKey> keys;
@@ -112,7 +112,7 @@ std::vector<BlobKey> snapshot(const EnergonField& field) {
 std::vector<EnergonBlob> randomScatter(int count, std::uint32_t seed) {
   std::mt19937 rng(seed);
   std::mt19937 originRng(seed ^ 0x9E3779B9u);
-  std::uniform_int_distribution<int> originDist(0, 4);
+  std::uniform_int_distribution<int> originDist(0, static_cast<int>(std::size(kOrigins)) - 1);
   std::uniform_real_distribution<float> pos(-3.0f * kCell, 3.0f * kCell);
   std::uniform_real_distribution<float> angle(0.0f, 6.2831853f);
   std::uniform_int_distribution<int> length(1, 12);
@@ -395,10 +395,10 @@ TEST_CASE("ligation 11: the joined string takes origin from the part with more b
       firstPart = makeString(largeId, 0.0f, 0.0f, 1.0f, 0.0f, largeBytes,
                              EnergonOrigin::Waste);
       secondPart = makeString(smallId, firstPart.headX + 0.5f * kPitch, 0.0f, 1.0f, 0.0f,
-                              smallBytes, EnergonOrigin::Sunfall);
+                              smallBytes, EnergonOrigin::Vent);
     } else {
       firstPart = makeString(smallId, 0.0f, 0.0f, 1.0f, 0.0f, smallBytes,
-                             EnergonOrigin::Sunfall);
+                             EnergonOrigin::Vent);
       secondPart = makeString(largeId, firstPart.headX + 0.5f * kPitch, 0.0f, 1.0f, 0.0f,
                               largeBytes, EnergonOrigin::Waste);
     }
@@ -420,9 +420,9 @@ TEST_CASE("ligation 11: the joined string takes origin from the part with more b
       const std::uint32_t firstId = lowerFirst ? 4 : 9;
       const std::uint32_t secondId = lowerFirst ? 9 : 4;
       const EnergonOrigin firstOrigin =
-          lowerFirst ? EnergonOrigin::Fragment : EnergonOrigin::Sunfall;
+          lowerFirst ? EnergonOrigin::Fragment : EnergonOrigin::Vent;
       const EnergonOrigin secondOrigin =
-          lowerFirst ? EnergonOrigin::Sunfall : EnergonOrigin::Fragment;
+          lowerFirst ? EnergonOrigin::Vent : EnergonOrigin::Fragment;
       const EnergonBlob f =
           makeString(firstId, 0.0f, 0.0f, 1.0f, 0.0f, run(1, 4), firstOrigin);
       const EnergonBlob s = makeString(secondId, f.headX + 0.5f * kPitch, 0.0f, 1.0f, 0.0f,
@@ -436,16 +436,16 @@ TEST_CASE("ligation 11: the joined string takes origin from the part with more b
     }
   }
 
-  SECTION("a sticky larger part makes a sticky string: Sunfall 5 B + Waste 3 B is Sunfall") {
+  SECTION("a sticky larger part makes a sticky string: Vent 5 B + Waste 3 B is Vent") {
     EnergonField field(1);
     const EnergonBlob w = makeString(1, 0.0f, 0.0f, 1.0f, 0.0f, run(1, 3),
                                      EnergonOrigin::Waste);
     field.injectBlob(w);
     field.injectBlob(makeString(2, w.headX + 0.5f * kPitch, 0.0f, 1.0f, 0.0f, run(11, 5),
-                                EnergonOrigin::Sunfall));
+                                EnergonOrigin::Vent));
     REQUIRE(field.ligateTouchingStrings(kCell) == 1);
     CHECK(field.blobs().front().id == 1);
-    CHECK(field.blobs().front().origin == EnergonOrigin::Sunfall);
+    CHECK(field.blobs().front().origin == EnergonOrigin::Vent);
   }
 }
 

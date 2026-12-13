@@ -12,13 +12,13 @@
 namespace evolab {
 
 // --- Value is energy -------------------------------------------------------------------------
-// Mean sunfall byte value (uniform 0..255). Ingestion converts a field byte of value v into
-// v * kEnergonUnitsPerByte / kSunfallMeanByteValue storage units, so the mean sunfall byte still
-// yields kEnergonUnitsPerByte gross units (unchanged food economy on average).
-inline constexpr float kSunfallMeanByteValue = 127.5f;
+// Mean field byte value: a vent extrudes bytes uniform on 0..255 (energonRandomByte), mean 127.5.
+// Ingestion converts a field byte of value v into v * kEnergonUnitsPerByte / kMeanFieldByteValue
+// storage units, so the mean vent byte yields kEnergonUnitsPerByte gross units.
+inline constexpr float kMeanFieldByteValue = 127.5f;
 // Field value carried by one storage unit (the inverse exchange rate, used on release).
 inline constexpr float kStorageUnitFieldValue =
-    kSunfallMeanByteValue / static_cast<float>(kEnergonUnitsPerByte);
+    kMeanFieldByteValue / static_cast<float>(kEnergonUnitsPerByte);
 
 // --- Generic activation (one rule for every cell) -------------------------------------------
 // activation = clamp01(bias + sum_in(w * x)), x = delivered byte centred to [-1, 1].

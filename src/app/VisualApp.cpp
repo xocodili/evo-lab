@@ -135,7 +135,7 @@ int runVisualApp(const CliArgs& args) {
   DayCycle dayCycle(kTicksPerDay);
   EnergonConfig energonConfig;
   energonConfig.supply = config.supply;
-  energonConfig.maxBlobs = std::max(4000, config.camperCount * 100);
+  energonConfig.maxBytes = energonByteCap(std::max(4000, config.camperCount * 100));
   EnergonField energon(config.seed, energonConfig);
   CellPopulation cells;
   game::TerrainMesh mesh = game::buildTerrainMesh(world.heightmap(), kWorldCellSize);
@@ -354,7 +354,7 @@ int runVisualApp(const CliArgs& args) {
       for (int i = 0; i < steps; ++i) {
         world.tick();
         const float sun = dayCycle.sunIntensity(world.tickCount());
-        energon.tick(world, sun, kWorldCellSize, kTerrainHeightScale);
+        energon.tick(world, kWorldCellSize, kTerrainHeightScale);
         feedbag.supply(cells, energon, kWorldCellSize, world.tickCount());
         cells.tick(world, energon, kWorldCellSize, kTerrainHeightScale, sun);
         if (args.hashAtTick != 0 && world.tickCount() == args.hashAtTick) {
@@ -405,10 +405,11 @@ int runVisualApp(const CliArgs& args) {
     diag.simTick = world.tickCount();
     diag.seed = visualSeed;
     diag.paused = pauseSim;
-    diag.energonCap = energonConfig.maxBlobs;
+    diag.energonByteCap = energonConfig.maxBytes;
     diag.energon = computeEnergonStats(energon);
-    diag.sunfallSupply = energonConfig.supply;
-    diag.sunfallBlobs = energon.lastSunfallTickStats().spawnedBlobs;
+    diag.supply = energonConfig.supply;
+    diag.ventsOpen = energon.ventTelemetry().openLast;
+    diag.ventBytes = energon.ventTelemetry().bytesLast;
     diag.liveCells = cellStats.liveCells;
     diag.organisms = cellStats.organisms;
     diag.stemCells = cellStats.stemCells;
@@ -425,6 +426,8 @@ int runVisualApp(const CliArgs& args) {
 
     renderer.beginFrame(skyR, skyG, skyB);
     renderer.drawTerrain(camera, viewW, viewH, viewX, viewY);
+    // The sea vents, on the sea floor under the water plane (display only).
+    renderer.drawVents(energon.vents(), world, kWorldCellSize, camera, viewW, viewH, viewX, viewY);
     if (std::abs(world.waterLevelDelta()) <= 0.001f) {
       renderer.drawWaterPlane(mesh, diag.waterLevel * kTerrainHeightScale, camera, viewW, viewH, viewX,
                               viewY);

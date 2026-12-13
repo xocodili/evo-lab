@@ -25,9 +25,10 @@ std::uint64_t energonPackRawBytes(const std::uint8_t* bytes, int count);
 
 EnergonBlob makeCornucopiaBlob(float x, float z, std::uint8_t byte = 0x42);
 
-// Wet sunfall blob at (x,z); default fill is one chomp quantum (32 B).
-EnergonBlob makeWetSunfallBlob(float x, float z, int byteCount = kChompFieldBytes,
-                               std::uint8_t fillByte = 0);
+// A wet feed string (origin Feed: food a harness places) at (x,z); default fill is one chomp
+// quantum (32 B).
+EnergonBlob makeWetFeedBlob(float x, float z, int byteCount = kChompFieldBytes,
+                            std::uint8_t fillByte = 0);
 
 // Squared distance from point to segment; tOut is projection in [0, 1] tail→head.
 float energonPointSegmentDistanceSq(float px, float pz, const EnergonBlob& blob, float& tOut);

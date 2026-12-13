@@ -63,7 +63,7 @@ enum class Icon {
   WetString,
   WastePellet,
   DryString,
-  Falling,
+  Vent,
 };
 
 struct Row {
@@ -100,7 +100,7 @@ const Row kTableOverlay[] = {
     {Icon::WetString, "string on water"},
     {Icon::WastePellet, "waste pellet"},
     {Icon::DryString, "on dry land"},
-    {Icon::Falling, "falling"},
+    {Icon::Vent, "sea vent (the food source)"},
 };
 
 struct Table {
@@ -156,7 +156,7 @@ IconSetup iconSetup(Icon icon) {
     case Icon::WetString:
     case Icon::WastePellet:
     case Icon::DryString:
-    case Icon::Falling:
+    case Icon::Vent:
       s.framing = Framing::Fit;
       s.pitch = kEnergonPitch;
       break;
@@ -203,9 +203,9 @@ void appendWorthStrip(std::vector<CellVertex>& verts, float halfLength, float ha
   }
 }
 
-// A sunfall-sized string of mixed worth, laid along x.
-EnergonBlob legendString(bool onWet, bool grounded) {
-  const int count = static_cast<int>(kChompFieldBytes);  // a sunfall string's byte count
+// A chomp-sized string of a vent's, of mixed worth, laid along x.
+EnergonBlob legendString(bool onWet) {
+  const int count = static_cast<int>(kChompFieldBytes);
   std::uint8_t bytes[kEnergonMaxBytesPerBlob]{};
   for (int i = 0; i < count; ++i) {
     bytes[i] = static_cast<std::uint8_t>(60 + (i * 53) % 160);
@@ -213,8 +213,8 @@ EnergonBlob legendString(bool onWet, bool grounded) {
   EnergonBlob blob;
   energonBlobAssignBytes(blob, bytes, count);
   blob.initialBytes = static_cast<std::uint8_t>(count);
-  blob.origin = EnergonOrigin::Sunfall;
-  blob.grounded = grounded;
+  blob.origin = EnergonOrigin::Vent;
+  blob.grounded = true;
   blob.onWet = onWet;
   blob.x = 0.0f;
   blob.y = 0.0f;
@@ -355,16 +355,16 @@ void buildIcon(Icon icon, IconScene& scene, float eyeX, float eyeY, float eyeZ, 
       appendWorthStrip(scene.cells, 2.0f, 0.45f);
       break;
     case Icon::WetString:
-      appendEnergonString(scene.lines, legendString(true, true));
+      appendEnergonString(scene.lines, legendString(true));
       break;
     case Icon::WastePellet:
       appendEnergonString(scene.lines, legendWastePellet());
       break;
     case Icon::DryString:
-      appendEnergonString(scene.lines, legendString(false, true));
+      appendEnergonString(scene.lines, legendString(false));
       break;
-    case Icon::Falling:
-      appendEnergonString(scene.lines, legendString(true, false));
+    case Icon::Vent:
+      appendVentIcon(scene.cells, 0.0f, 0.0f, 0.0f);
       break;
   }
 }

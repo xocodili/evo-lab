@@ -56,7 +56,7 @@ constexpr std::uint32_t C = evolab::kCampComputerId;
 constexpr std::uint32_t A = evolab::kCampActuatorId;
 constexpr std::uint32_t kCellMass = evolab::kParthenogenesisStepBasalCost;
 
-evolab::EnergonConfig noSunfall() {
+evolab::EnergonConfig noSupply() {
   evolab::EnergonConfig config;
   config.supply = 0.0f;
   return config;
@@ -160,7 +160,7 @@ TEST_CASE("deletion 1: a dead cell recycles, its shell goes to the water, its no
           "axons dangle",
           "[dead-cell][deletion][recycle][part][gate1]") {
   evolab::BarrenWorld world(42, 128, evolab::makeTideFromConfig(evolab::SimConfig{}));
-  evolab::EnergonField field(42, noSunfall());
+  evolab::EnergonField field(42, noSupply());
   std::vector<evolab::Organism> population{restCamper(1, 0.0f, 0.0f, world)};
   evolab::Organism& camper = population.front();
   // Gen-0 structural mass (D117, 2026-11-29: endowed as if born): each cell at least its step
@@ -311,7 +311,7 @@ TEST_CASE("deletion 2: structural mass goes to the water at its cost less the en
           "[dead-cell][deletion][part][gate1]") {
   evolab::Organism body;
   body.id = 1;
-  evolab::EnergonField field(3, noSunfall());
+  evolab::EnergonField field(3, noSupply());
   evolab::Rng rng(11);
   constexpr std::uint64_t kUnits = 100000;
   evolab::stem::releaseStructureAt(body, 0.0f, 0.0f, 0.0f, kUnits, field, evolab::kEntropyRate,
@@ -328,7 +328,7 @@ TEST_CASE("deletion 3: a chain-wired camper whose perceptor dies splits into M a
           "were",
           "[dead-cell][deletion][split][kinematics][part][gate1]") {
   evolab::BarrenWorld world(42, 128, evolab::makeTideFromConfig(evolab::SimConfig{}));
-  evolab::EnergonField field(42, noSunfall());
+  evolab::EnergonField field(42, noSupply());
   // Chain wiring only: with gen-0's all-to-all wiring M stays joined to C and A (deletion 1).
   std::vector<evolab::Organism> population{chainCamper(1, 0.0f, 0.0f, world)};
   REQUIRE(population.front().neuralAxons.size() == 6);
@@ -408,7 +408,7 @@ TEST_CASE("deletion 3: a chain-wired camper whose perceptor dies splits into M a
 TEST_CASE("deletion 4: an axon with no live end left is deleted, with its structural mass",
           "[dead-cell][deletion][part][gate1]") {
   evolab::BarrenWorld world(42, 128, evolab::makeTideFromConfig(evolab::SimConfig{}));
-  evolab::EnergonField field(42, noSunfall());
+  evolab::EnergonField field(42, noSupply());
 
   SECTION("both ends die together") {
     std::vector<evolab::Organism> population{restCamper(1, 0.0f, 0.0f, world)};
@@ -485,7 +485,7 @@ namespace {
 // it is a diameter from every donor cell, short of the tips of C's and A's sticks.
 struct CorpseStick {
   evolab::BarrenWorld world{42, 128, evolab::makeTideFromConfig(evolab::SimConfig{})};
-  evolab::EnergonField field{42, noSunfall()};
+  evolab::EnergonField field{42, noSupply()};
   std::vector<evolab::Organism> population;
   std::uint32_t nextId = 100;
   std::uint32_t stickId = 0;
@@ -674,7 +674,7 @@ TEST_CASE("deletion 7: the deletion pass does not depend on the population's ord
           "[dead-cell][deletion][law][gate1]") {
   evolab::BarrenWorld world(42, 128, evolab::makeTideFromConfig(evolab::SimConfig{}));
   const auto run = [&](bool reversed) {
-    evolab::EnergonField field(42, noSunfall());
+    evolab::EnergonField field(42, noSupply());
     std::vector<evolab::Organism> population{restCamper(1, 0.0f, 0.0f, world),
                                              chainCamper(2, 10.0f, 0.0f, world)};
     evolab::Rng rng(2);
@@ -703,7 +703,7 @@ TEST_CASE("deletion 7: the deletion pass does not depend on the population's ord
 TEST_CASE("deletion 8: gen-0 structure is endowment, and the world ledger holds over thousands "
           "of ticks",
           "[dead-cell][deletion][invariant][law][gate3]") {
-  // A small headless world (seed 42, tides, sunfall scaled to the population, the debug run's
+  // A small headless world (seed 42, tides, the vents at the seed supply, the debug run's
   // field settings) with 12 campers: deaths, deletions and splits happen, and every tick the
   // world ledger of the living balances to the unit.
   evolab::SimConfig config;
@@ -711,7 +711,7 @@ TEST_CASE("deletion 8: gen-0 structure is endowment, and the world ledger holds 
   evolab::BarrenWorld world(config.seed, config.resolution, evolab::makeTideFromConfig(config));
   evolab::DayCycle dayCycle(evolab::kTicksPerDay);
   evolab::EnergonConfig energonConfig;
-  energonConfig.maxBlobs = 4000;
+  energonConfig.maxBytes = evolab::energonByteCap(4000);
   evolab::EnergonField energon(config.seed, energonConfig);
   evolab::CellPopulation cells;
   cells.seedCampers(world, kCell, kHeight, config.camperCount, config.seed);
@@ -745,7 +745,7 @@ TEST_CASE("deletion 8: gen-0 structure is endowment, and the world ledger holds 
   for (int t = 0; t < kMaxTicks && (t < kMinTicks || cellsRemoved == 0); ++t, ++kTicks) {
     world.tick();
     const float sun = dayCycle.sunIntensity(world.tickCount());
-    energon.tick(world, sun, kCell, kHeight);
+    energon.tick(world, kCell, kHeight);
     cells.tick(world, energon, kCell, kHeight, sun);
     const std::int64_t drift = cells.energyAudit().drift();
     worstDrift = std::max(worstDrift, static_cast<int>(std::abs(drift)));
@@ -779,7 +779,7 @@ TEST_CASE("deletion 9: a dead cell's light goes out (D66): its outbound axons ca
           "death tick, and after it is deleted",
           "[dead-cell][deletion][signal][part][gate1]") {
   evolab::BarrenWorld world(42, 128, evolab::makeTideFromConfig(evolab::SimConfig{}));
-  evolab::EnergonField field(42, noSunfall());
+  evolab::EnergonField field(42, noSupply());
   evolab::Rng emitRng(11);  // the signal loss's draws (emitSignals)
   // Gen-0 all-to-all wiring: after P is deleted M stays joined to C and A. D236: while P dies its
   // outbound axons P->M, P->C, P->A stay in the body (it pushes along them) and read 0; when it is

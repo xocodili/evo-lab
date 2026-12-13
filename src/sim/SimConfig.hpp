@@ -1,8 +1,8 @@
 #pragma once
 
 #include "sim/Chaos.hpp"
-#include "sim/EnergonRain.hpp"
 #include "sim/Tide.hpp"
+#include "sim/WorldConstants.hpp"
 
 #include <cstdint>
 #include <string>
@@ -20,9 +20,9 @@ struct SimConfig {
   int resolution = 128;
   SeedArchetype archetype = SeedArchetype::Camper;
   int camperCount = 60;
-  // The world's supply (D141): mean energon value sunfall delivers per tick at full sun (field
-  // value units/tick; EnergonRain.hpp). Per world: EnergonConfig::supply is set from it.
-  float supply = kSunfallSupplySeed;
+  // The world's supply (D141): the sea vents' total flux, field value units a tick (kSupplySeed,
+  // WorldConstants.hpp). Per world: EnergonConfig::supply is set from it.
+  float supply = kSupplySeed;
   float tidePeriodTicks = 0.0f;
   int designWidth = 1280;
   int designHeight = 720;

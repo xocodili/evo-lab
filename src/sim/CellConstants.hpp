@@ -19,8 +19,8 @@ inline constexpr std::uint32_t kStemCellStorageMaxBytes = kStemCellReserveUnitBy
 // Ticks a neuron may run basal-arrears before death (conveyance/refill happens same frame after viability).
 inline constexpr std::uint32_t kNeuronBasalGraceTicks = 8u;
 // Field energon string capacity: the world's string cap equals one axon channel
-// (kAxonChannelCapacity), approved by Paul 2026-11-29 (was 32, the sunfall quantum and the mouth's
-// chomp width, which stay kChompFieldBytes).
+// (kAxonChannelCapacity), approved by Paul 2026-11-29 (was 32, the mouth's chomp width, which
+// stays kChompFieldBytes).
 inline constexpr int kEnergonMaxBytesPerBlob = 64;
 inline constexpr float kEnergonSegmentUnitFactor = 0.22f;
 // Visual-only scale for blob pillars/streaks (field quanta are 32 B; render stays readable).
@@ -175,8 +175,8 @@ inline constexpr float kTasteBaseCostPerTick = 1.0f;
 // Cost scales as (radius / seed radius)^exponent: 2 = by disc area (confirmed by Paul 2026-11-25;
 // linear would let range grow greedily). capacity::tasteCostPerTick is the one place it applies.
 inline constexpr float kTasteCostRadiusExponent = 2.0f;
-// (The field's decay constants kSunfallEntropyPeriodTicks, kEnergonDryDecayMultiplier and the
-// legacy cloaca bands were deleted 2026-11-30, D139: energon rots at the world's entropy rate, wet or dry.)
+// (The field's old decay constants, kEnergonDryDecayMultiplier among them, and the legacy cloaca
+// bands were deleted 2026-11-30, D139: energon rots at the world's entropy rate, wet or dry.)
 
 // The retired hand-built stroke's gross conversion (its stroke cost, 2 units a tick, and its
 // translation eta, 0.12, were deleted unused on 2026-11-30; the flagellum's seed records them).

@@ -89,7 +89,7 @@ void FoodPatch::supply(EnergonField& field) {
   const float x = centreX + static_cast<float>(std::sin(a) * r);
   const float z = centreZ + static_cast<float>(std::cos(a) * r);
   const EnergonBlob blob =
-      makeWetSunfallBlob(x, z, static_cast<int>(kChompFieldBytes), kFeedbagFoodByte);
+      makeWetFeedBlob(x, z, static_cast<int>(kChompFieldBytes), kFeedbagFoodByte);
   for (int i = 0; i < static_cast<int>(blob.remaining); ++i) {
     laidValue += stem::maxUnitsFromFieldByte(blob.bytes[i]);
   }

@@ -14,7 +14,7 @@
 //   on [-pi, pi) from the forward axis, from the room's seed (its own keyed stream: no draw of the
 //   world's or the field's is moved). The body's spawn heading is drawn from the room seed too, so
 //   the patch lies elsewhere in the tank in every room.
-// - What: the feed bag's string (makeWetSunfallBlob, kChompFieldBytes bytes of the bag's byte),
+// - What: the feed bag's string (makeWetFeedBlob, kChompFieldBytes bytes of the bag's byte),
 //   one fresh string a tick, each at a point drawn uniformly in the patch's disk of `radius` from
 //   the same stream: life 1's supply (fed every tick), laid at the patch instead of at the mouth.
 //   It is finite: one string a tick for the run's horizon. The strings rot as any free string does

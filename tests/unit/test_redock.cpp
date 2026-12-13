@@ -58,7 +58,7 @@ constexpr std::uint32_t M = evolab::kCampMouthId;
 constexpr std::uint32_t C = evolab::kCampComputerId;
 constexpr std::uint32_t A = evolab::kCampActuatorId;
 
-evolab::EnergonConfig noSunfall() {
+evolab::EnergonConfig noSupply() {
   evolab::EnergonConfig config;
   config.supply = 0.0f;
   return config;
@@ -89,7 +89,7 @@ Fixture makeFixture(bool loseDiagonal, evolab::Handedness hand = evolab::Handedn
   const evolab::NeuralAxon* diagonal = o.findNeuralAxon(M, A);
   REQUIRE(diagonal != nullptr);
   const float towardA = diagonal->boneAngle;
-  evolab::EnergonField field(5, noSunfall());
+  evolab::EnergonField field(5, noSupply());
   if (loseDiagonal) {
     // Removed as a prune removes them (D55): their structure goes to the water (D117: gen-0
     // axons hold their build price; until 2026-11-29 they held none).
@@ -133,7 +133,7 @@ evolab::HgtDockPassReport pass(evolab::Organism& body, std::uint64_t seed, std::
   evolab::HgtDockPassOptions options;
   options.dockRateOverride = rate;
   options.autapseRateOverride = autapseRate;
-  evolab::EnergonField field(seed, noSunfall());
+  evolab::EnergonField field(seed, noSupply());
   const evolab::HgtDockPassReport report =
       evolab::tickHgtDockPass(population, field, kCell, evolab::kEntropyRate, random, options);
   body = population[0];
@@ -508,7 +508,7 @@ TEST_CASE("redock 9: deterministic under the same seed; the ledger holds every t
     Fixture f = makeFixture(true);
     std::vector<evolab::Organism> population{f.body};
     engine::core::random::WorldRandom random(seed);
-    evolab::EnergonField field(seed, noSunfall());
+    evolab::EnergonField field(seed, noSupply());
     std::vector<int> docksAt;
     const std::int64_t energy = evolab::stem::organismEnergy(population[0]);
     for (std::uint64_t tick = 1; tick <= 400; ++tick) {

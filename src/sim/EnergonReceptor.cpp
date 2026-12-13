@@ -43,7 +43,7 @@ float energonReceptorIntensity(const EnergonField& field, float x, float z, floa
       }
     }
     // Taste senses magnitude (D127, 2026-11-29): each byte counts its value against the mean
-    // sunfall byte (kSunfallMeanByteValue counts 1, as a byte did before; a value-1 byte about
+    // field byte (kMeanFieldByteValue counts 1, as a byte did before; a value-1 byte about
     // 1/127), so the reading is the food's worth, not its byte count.
     std::uint32_t value = 0;
     const int count = std::min<int>(blob.remaining, kEnergonMaxBytesPerBlob);
@@ -51,7 +51,7 @@ float energonReceptorIntensity(const EnergonField& field, float x, float z, floa
       value += blob.bytes[i];
     }
     const float attenuation = 1.0f - std::sqrt(distSq) / radius;
-    weightedBytes += static_cast<float>(value) / kSunfallMeanByteValue * attenuation;
+    weightedBytes += static_cast<float>(value) / kMeanFieldByteValue * attenuation;
   });
   return std::clamp(1.0f - std::exp(-weightedBytes / static_cast<float>(kChompFieldBytes)), 0.0f,
                     1.0f);

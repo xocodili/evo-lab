@@ -458,7 +458,7 @@ std::uint32_t unitsFromFieldBytes(const std::uint8_t* bytes, int count, Rng& rng
   std::uint32_t units = 0;
   for (int i = 0; i < count; ++i) {
     units += rng.roundStochastic(static_cast<float>(bytes[i]) * static_cast<float>(kEnergonUnitsPerByte) /
-                                 kSunfallMeanByteValue);
+                                 kMeanFieldByteValue);
   }
   return units;
 }
@@ -466,7 +466,7 @@ std::uint32_t unitsFromFieldBytes(const std::uint8_t* bytes, int count, Rng& rng
 std::uint32_t maxUnitsFromFieldByte(std::uint8_t value) {
   return static_cast<std::uint32_t>(std::ceil(static_cast<float>(value) *
                                               static_cast<float>(kEnergonUnitsPerByte) /
-                                              kSunfallMeanByteValue));
+                                              kMeanFieldByteValue));
 }
 
 // --- Tick phases ----------------------------------------------------------------------------

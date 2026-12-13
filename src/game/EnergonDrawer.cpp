@@ -16,7 +16,7 @@ void pushEnergonVertex(std::vector<EnergonVertex>& out, float x, float y, float 
   out.push_back({x, y, z, r, g, b, a});
 }
 
-void appendSunfallGroundPatch(std::vector<EnergonVertex>& verts, float x, float y, float z,
+void appendFoodGroundPatch(std::vector<EnergonVertex>& verts, float x, float y, float z,
                               float arm, float pillar, float r, float g, float b, float alpha) {
   pushEnergonVertex(verts, x - arm, y, z, r, g, b, alpha);
   pushEnergonVertex(verts, x + arm, y, z, r, g, b, alpha * 0.85f);
@@ -44,7 +44,10 @@ void appendEnergonString(std::vector<EnergonVertex>& verts, const EnergonBlob& b
   const float sizeScale =
       static_cast<float>(blob.initialBytes) * evolab::kEnergonRenderSizeScale;
   const float byteNorm = sizeScale / static_cast<float>(evolab::kEnergonMaxBytesPerBlob);
-  const bool isSunfall = blob.origin == evolab::EnergonOrigin::Sunfall;
+  // Source food (a vent's string, or food a harness laid) draws with a ground patch and a taller
+  // pillar than what bodies put in the water (pellets, signals).
+  const bool isSourceFood = blob.origin == evolab::EnergonOrigin::Vent ||
+                            blob.origin == evolab::EnergonOrigin::Feed;
 
   // Colour is worth only (Paul, 2026-11-29: energon is energon): no tint by origin. The whole
   // string shows its mean byte's palette colour (both ends and the centre).
@@ -68,13 +71,13 @@ void appendEnergonString(std::vector<EnergonVertex>& verts, const EnergonBlob& b
     r += 0.08f * byteNorm;
     g += 0.06f * byteNorm;
     alpha = std::min(1.0f, alpha + 0.15f);
-    if (isSunfall && blob.grounded) {
+    if (isSourceFood && blob.grounded) {
       alpha = std::max(0.45f, alpha);
     }
   }
 
   if (!blob.grounded) {
-    const float streak = isSunfall ? (2.0f + sizeScale * 3.0f) : (1.4f + sizeScale * 2.6f);
+    const float streak = isSourceFood ? (2.0f + sizeScale * 3.0f) : (1.4f + sizeScale * 2.6f);
     pushEnergonVertex(verts, blob.x, blob.y, blob.z, r, g, b, alpha);
     pushEnergonVertex(verts, blob.x, blob.y - streak, blob.z, mr * 0.7f, mg * 0.7f, mb * 0.6f,
                       0.0f);
@@ -84,18 +87,18 @@ void appendEnergonString(std::vector<EnergonVertex>& verts, const EnergonBlob& b
                       0.0f);
   } else {
     const float pillar =
-        isSunfall ? (1.15f + sizeScale * 0.95f) : (0.35f + sizeScale * 0.55f);
+        isSourceFood ? (1.15f + sizeScale * 0.95f) : (0.35f + sizeScale * 0.55f);
     const bool hasSegment =
         blob.remaining > 1 &&
         (std::abs(blob.headX - blob.tailX) > 1.0e-3f || std::abs(blob.headZ - blob.tailZ) > 1.0e-3f);
-    if (isSunfall && blob.onWet && !hasSegment) {
+    if (isSourceFood && blob.onWet && !hasSegment) {
       const float arm = 0.35f + byteNorm * 0.55f;
-      appendSunfallGroundPatch(verts, blob.x, blob.y, blob.z, arm, pillar, r, g, b, alpha);
-    } else if (isSunfall && blob.onWet && hasSegment) {
+      appendFoodGroundPatch(verts, blob.x, blob.y, blob.z, arm, pillar, r, g, b, alpha);
+    } else if (isSourceFood && blob.onWet && hasSegment) {
       pushEnergonVertex(verts, blob.tailX, blob.y, blob.tailZ, mr, mg, mb, alpha);
       pushEnergonVertex(verts, blob.headX, blob.y, blob.headZ, mr, mg, mb, alpha * 0.9f);
       const float arm = 0.28f + byteNorm * 0.4f;
-      appendSunfallGroundPatch(verts, blob.x, blob.y, blob.z, arm, pillar * 0.65f, r, g, b,
+      appendFoodGroundPatch(verts, blob.x, blob.y, blob.z, arm, pillar * 0.65f, r, g, b,
                                alpha * 0.85f);
     } else if (hasSegment) {
       pushEnergonVertex(verts, blob.tailX, blob.y, blob.tailZ, mr, mg, mb, alpha);
@@ -109,6 +112,20 @@ void appendEnergonString(std::vector<EnergonVertex>& verts, const EnergonBlob& b
       pushEnergonVertex(verts, blob.x + w, blob.y, blob.z, r, g, b, alpha * 0.9f);
       pushEnergonVertex(verts, blob.x + w, blob.y + pillar * 0.7f, blob.z, r, g, b, alpha * 0.2f);
     }
+  }
+}
+
+void appendVentIcon(std::vector<CellVertex>& verts, float x, float yBase, float z, float radius,
+                    float height) {
+  constexpr float kFootR = 0.22f, kFootG = 0.18f, kFootB = 0.16f;  // dark rock
+  constexpr float kTipR = 0.95f, kTipG = 0.32f, kTipB = 0.10f;     // glowing tip
+  const float cx[4] = {x - radius, x, x + radius, x};
+  const float cz[4] = {z, z - radius, z, z + radius};
+  for (int i = 0; i < 4; ++i) {
+    const int j = (i + 1) % 4;
+    verts.push_back({cx[i], yBase, cz[i], kFootR, kFootG, kFootB, 1.0f, 0.0f, 0.0f});
+    verts.push_back({cx[j], yBase, cz[j], kFootR, kFootG, kFootB, 1.0f, 0.0f, 0.0f});
+    verts.push_back({x, yBase + height, z, kTipR, kTipG, kTipB, 1.0f, 0.0f, 0.0f});
   }
 }
 

@@ -27,7 +27,7 @@ namespace evolab {
 namespace {
 
 // The smoke's world (QA 2026-11-29 minor 19: the checksum covers the world state, not only the
-// terrain): the debug session's world for the flags (its terrain, tide, sunfall, seeded
+// terrain): the debug session's world for the flags (its terrain, tide, vents, seeded
 // population), run `frames` ticks; its state hash (tests/support/WorldStateHash: every
 // organism's cells, axons, body, buds and sacs, every energon string, the world ledger).
 std::uint64_t smokeWorldStateHash(const CliArgs& args) {
@@ -37,14 +37,14 @@ std::uint64_t smokeWorldStateHash(const CliArgs& args) {
   DayCycle dayCycle(kTicksPerDay);
   EnergonConfig energonConfig;
   energonConfig.supply = config.supply;
-  energonConfig.maxBlobs = std::max(4000, config.camperCount * 100);
+  energonConfig.maxBytes = energonByteCap(std::max(4000, config.camperCount * 100));
   EnergonField energon(config.seed, energonConfig);
   CellPopulation cells;
   seedPopulation(cells, config, world, kWorldCellSize, kTerrainHeightScale, SeedSource{});
   for (int frame = 0; frame < args.frames; ++frame) {
     world.tick();
     const float sun = dayCycle.sunIntensity(world.tickCount());
-    energon.tick(world, sun, kWorldCellSize, kTerrainHeightScale);
+    energon.tick(world, kWorldCellSize, kTerrainHeightScale);
     cells.tick(world, energon, kWorldCellSize, kTerrainHeightScale, sun);
   }
   return testsupport::worldStateHash(cells, energon);
@@ -109,7 +109,7 @@ int runHeadlessDebugSession(const CliArgs& args) {
   DayCycle dayCycle(kTicksPerDay);
   EnergonConfig energonConfig;
   energonConfig.supply = config.supply;
-  energonConfig.maxBlobs = std::max(4000, config.camperCount * 100);
+  energonConfig.maxBytes = energonByteCap(std::max(4000, config.camperCount * 100));
   EnergonField energon(config.seed, energonConfig);
   CellPopulation cells;
 
@@ -135,7 +135,7 @@ int runHeadlessDebugSession(const CliArgs& args) {
   for (int frame = 0; frame < args.frames; ++frame) {
     world.tick();
     const float sun = dayCycle.sunIntensity(world.tickCount());
-    energon.tick(world, sun, kWorldCellSize, kTerrainHeightScale);
+    energon.tick(world, kWorldCellSize, kTerrainHeightScale);
     feedbag.supply(cells, energon, kWorldCellSize, world.tickCount());
     cells.tick(world, energon, kWorldCellSize, kTerrainHeightScale, sun);
 

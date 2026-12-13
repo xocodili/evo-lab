@@ -54,7 +54,7 @@ constexpr std::uint32_t M = evolab::kCampMouthId;
 constexpr std::uint32_t C = evolab::kCampComputerId;
 constexpr std::uint32_t A = evolab::kCampActuatorId;
 
-evolab::EnergonConfig noSunfall() {
+evolab::EnergonConfig noSupply() {
   evolab::EnergonConfig config;
   config.supply = 0.0f;
   return config;
@@ -205,7 +205,7 @@ int withdrawToEnd(evolab::Organism& parent, const Budded& b, evolab::EnergonFiel
 TEST_CASE("death 1: a withering axon refunds its structure to its maker at most 3 x its bandwidth "
           "a tick, and shrinks",
           "[death][wither][part][gate1]") {
-  evolab::EnergonField field(42, noSunfall());
+  evolab::EnergonField field(42, noSupply());
   evolab::Organism camper = makeCamper(1, 7);
   for (evolab::SkeletonNode& node : camper.nodes) {
     setStore(node, node.id == M ? 0 : 100);
@@ -282,7 +282,7 @@ TEST_CASE("death 1: a withering axon refunds its structure to its maker at most 
 
 TEST_CASE("death 2: a withering axon whose maker dies sends the rest to the water",
           "[death][wither][part][gate1]") {
-  evolab::EnergonField field(42, noSunfall());
+  evolab::EnergonField field(42, noSupply());
   evolab::Organism camper = makeCamper(1, 8);
   for (evolab::SkeletonNode& node : camper.nodes) {
     setStore(node, node.id == M ? 0 : 100);
@@ -322,7 +322,7 @@ TEST_CASE("death 2: a withering axon whose maker dies sends the rest to the wate
 TEST_CASE("death 3: a dying cell pushes its store out by its frozen drives over ticks, then is "
           "deleted",
           "[death][dying][part][gate1]") {
-  evolab::EnergonField field(42, noSunfall());
+  evolab::EnergonField field(42, noSupply());
   evolab::Organism camper = makeCamper(1, 9);
   for (evolab::SkeletonNode& node : camper.nodes) {
     setStore(node, node.id == P ? 3000 : evolab::capacity::storeCapacity(camper, node) / 2);
@@ -418,7 +418,7 @@ TEST_CASE("death 4: a clean birth refunds the placenta and the cord to the paren
           "[death][withdrawal][budding][part][gate1]") {
   evolab::SimConfig config;
   evolab::BarrenWorld world(config.seed, config.resolution, evolab::Tide(stillWater()));
-  evolab::EnergonField field(42, noSunfall());
+  evolab::EnergonField field(42, noSupply());
   const Budded b = makeBudded(11, true, 0);
   // A seed whose cut is clean (the cut fails at the world entropy rate).
   evolab::Organism parent;
@@ -502,7 +502,7 @@ TEST_CASE("death 5: a placenta death mid-build releases the bud, and the placent
           "[death][withdrawal][budding][part][gate1]") {
   evolab::SimConfig config;
   evolab::BarrenWorld world(config.seed, config.resolution, evolab::Tide(stillWater()));
-  evolab::EnergonField field(42, noSunfall());
+  evolab::EnergonField field(42, noSupply());
   Budded b = makeBudded(21, false, 2);
   std::vector<std::uint32_t> budCells;
   for (std::uint32_t id : b.parent.buds.front().builtNodeIds) {
@@ -585,7 +585,7 @@ TEST_CASE("death 5: a placenta death mid-build releases the bud, and the placent
 
 TEST_CASE("death 6: a withering axon whose maker pays again stops shrinking, and may grow again",
           "[death][wither][part][gate1]") {
-  evolab::EnergonField field(42, noSunfall());
+  evolab::EnergonField field(42, noSupply());
   evolab::Organism camper = makeCamper(1, 12);
   for (evolab::SkeletonNode& node : camper.nodes) {
     setStore(node, evolab::capacity::storeCapacity(camper, node) / 2);

@@ -247,7 +247,7 @@ TEST_CASE("senses 2: the perceptor's cone reads three states: solid (land, anoth
   }
   SECTION("food: food, not solid") {
     EnergonField field(42, noSun);
-    field.injectBlob(makeWetSunfallBlob(p.worldX + std::sin(heading) * 0.6f * range,
+    field.injectBlob(makeWetFeedBlob(p.worldX + std::sin(heading) * 0.6f * range,
                                         p.worldZ + std::cos(heading) * 0.6f * range,
                                         kChompFieldBytes, 128));
     std::vector<Organism> pop{o};

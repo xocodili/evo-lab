@@ -44,7 +44,7 @@ using evolab::RegisterTemplate;
 
 constexpr double kSigmas = 5.0;  // every statistical bound is 5 sigma
 
-evolab::EnergonConfig noSunfall() {
+evolab::EnergonConfig noSupply() {
   evolab::EnergonConfig config;
   config.supply = 0.0f;
   return config;
@@ -92,7 +92,7 @@ struct MeanPaid {
   std::int64_t driftOff = 0;
 };
 MeanPaid meanChangePaid(const evolab::Organism& o, std::uint32_t id, double expected, int trials) {
-  evolab::EnergonField field(42, noSunfall());
+  evolab::EnergonField field(42, noSupply());
   MeanPaid out;
   double sum = 0.0;
   for (int k = 0; k < trials; ++k) {
@@ -315,7 +315,7 @@ TEST_CASE("signals 3: a level change costs 0.03 per bit flipped: 0->63 and 31->3
   // Unpaid, it is debt: a cell with nothing in store owes it (with its basal).
   evolab::Organism broke = body({plainCell(1, 0, 0, 0, kCap)}, {});
   broke.findNode(1)->levelBitsFlipped = 6;
-  evolab::EnergonField field(42, noSunfall());
+  evolab::EnergonField field(42, noSupply());
   std::uint64_t debt = 0;
   std::uint64_t basalOnly = 0;
   for (int k = 0; k < 2000; ++k) {
@@ -418,7 +418,7 @@ TEST_CASE("signals 5: a steady cell pays nothing beyond its rent, though the los
     // (was: fuel weight 0 and a receptor reading of 0).
     n.senseThresholds.fill(evolab::kSignalLevelMax);
   }
-  evolab::EnergonField field(42, noSunfall());
+  evolab::EnergonField field(42, noSupply());
   std::uint64_t paidAfterFirst = 0;
   std::uint64_t paidFirst = 0;
   int jittered = 0;

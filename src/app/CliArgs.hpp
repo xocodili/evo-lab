@@ -19,8 +19,9 @@ struct CliArgs {
 
   SeedArchetype archetype = SeedArchetype::Camper;
   int camperCount = 60;
-  // --supply X (D141): the world's supply, value units a tick at full sun (default: the seed).
-  float supply = kSunfallSupplySeed;
+  // --supply X (D141): the world's supply, the vents' flux in value units a tick (default: the
+  // seed).
+  float supply = kSupplySeed;
   float tidePeriodTicks = 0.0f;
   int designWidth = 1280;
   int designHeight = 720;

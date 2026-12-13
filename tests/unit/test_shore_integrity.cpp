@@ -145,7 +145,7 @@ float minOwnPairDistance(const evolab::Organism& o) {
 }
 
 // The headless debug world (src/app/SmokeTest.cpp: runHeadlessDebugSession) for seed 42: 60
-// campers, population-scaled rain, one harness-fed camper.
+// campers, the vents at the seed supply, one harness-fed camper.
 struct DebugWorld {
   evolab::SimConfig config;
   evolab::BarrenWorld world;
@@ -155,7 +155,7 @@ struct DebugWorld {
   evolab::harness::FeedbagHarness feedbag;
   static evolab::EnergonConfig energonConfig(const evolab::SimConfig& config) {
     evolab::EnergonConfig e;
-    e.maxBlobs = std::max(4000, config.camperCount * 100);
+    e.maxBytes = evolab::energonByteCap(std::max(4000, config.camperCount * 100));
     return e;
   }
   DebugWorld()
@@ -168,7 +168,7 @@ struct DebugWorld {
   void step() {
     world.tick();
     const float sun = dayCycle.sunIntensity(world.tickCount());
-    energon.tick(world, sun, kCell, kHeight);
+    energon.tick(world, kCell, kHeight);
     feedbag.supply(cells, energon, kCell, world.tickCount());
     cells.tick(world, energon, kCell, kHeight, sun);
   }
@@ -318,7 +318,7 @@ TEST_CASE("integrity 3: the population reports the first non-finite cell positio
   evolab::SimConfig config;
   evolab::BarrenWorld world(config.seed, config.resolution, evolab::makeTideFromConfig(config));
   evolab::EnergonConfig energonConfig;
-  energonConfig.maxBlobs = 400;
+  energonConfig.maxBytes = evolab::energonByteCap(400);
   evolab::EnergonField energon(config.seed, energonConfig);
   evolab::CellPopulation cells;
   cells.seedCampers(world, kCell, kHeight, 6, config.seed);
@@ -326,7 +326,7 @@ TEST_CASE("integrity 3: the population reports the first non-finite cell positio
   REQUIRE(cells.organisms().size() >= 2);
   for (int t = 0; t < 5; ++t) {
     world.tick();
-    energon.tick(world, 1.0f, kCell, kHeight);
+    energon.tick(world, kCell, kHeight);
     cells.tick(world, energon, kCell, kHeight, 1.0f);
   }
   CHECK_FALSE(cells.nonFiniteWatch().first().found);
@@ -338,7 +338,7 @@ TEST_CASE("integrity 3: the population reports the first non-finite cell positio
   victim->nodes.back().worldX = std::numeric_limits<float>::quiet_NaN();
   for (int t = 0; t < 20; ++t) {
     world.tick();
-    energon.tick(world, 1.0f, kCell, kHeight);
+    energon.tick(world, kCell, kHeight);
     cells.tick(world, energon, kCell, kHeight, 1.0f);
   }
   const evolab::NonFiniteReport& first = cells.nonFiniteWatch().first();

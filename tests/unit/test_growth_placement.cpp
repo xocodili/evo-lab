@@ -86,7 +86,7 @@ evolab::TideConfig stillWater() {
   return tide;
 }
 
-evolab::EnergonConfig noSunfall() {
+evolab::EnergonConfig noSupply() {
   evolab::EnergonConfig config;
   config.supply = 0.0f;
   return config;
@@ -110,7 +110,7 @@ float clearanceRadius(const evolab::BarrenWorld& world, float x, float z) {
   return minHit;
 }
 
-// The clean room: one fed camper in still water, no sunfall, at the wettest spot.
+// The clean room: one fed camper in still water, supply 0, at the wettest spot.
 struct Room {
   evolab::SimConfig config;
   evolab::BarrenWorld world;
@@ -121,7 +121,7 @@ struct Room {
 
   Room()
       : world(config.seed, config.resolution, evolab::Tide(stillWater())),
-        energon(42, noSunfall()) {
+        energon(42, noSupply()) {
     const int res = world.heightmap().resolution;
     const float half = static_cast<float>(res - 1) * kCell * 0.5f;
     float bestClear = 0.0f;
@@ -148,7 +148,7 @@ struct Room {
   evolab::Organism* camper() { return population.findByLineage(camperId); }
   void step() {
     world.tick();
-    energon.tick(world, 1.0f, kCell, kHeight);
+    energon.tick(world, kCell, kHeight);
     feedbag.supply(population, energon, kCell, world.tickCount());
     population.tick(world, energon, kCell, kHeight, 1.0f);
     if (holdContraction) {

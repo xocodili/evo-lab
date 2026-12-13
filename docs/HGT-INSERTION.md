@@ -45,7 +45,7 @@ This document consolidates todayâ€™s design conversation into a single evid
 | Short degraded DNA is evolutionary substrate, not just food | Overballe-Petersen & Willerslev, *BioEssays* 2014 ([doi:10.1002/bies.201400035](https://doi.org/10.1002/bies.201400035)) |
 | HGT not limited to live cellâ€“cell contact | BioEssays 2014 review |
 
-**evo-lab mapping:** **H0** â€” M bites wet energon (corpse spill, cloaca trail, sunfall) â†’ digest â†’ hub/register bytes. Shipped: mouth contact, digest, diet EMA, gag reflex on distress-heavy cloaca (`mouthOutboundConfidence`).
+**evo-lab mapping:** **H0** â€” M bites wet energon (corpse spill, cloaca trail, vent strings) â†’ digest â†’ hub/register bytes. Shipped: mouth contact, digest, diet EMA, gag reflex on distress-heavy cloaca (`mouthOutboundConfidence`).
 
 ### 2.3 Conjugation is not random bumping
 
@@ -135,7 +135,7 @@ INSERTION(G, edge E) â†’ G'  where G_axon' = G_axon âˆª { E retargeted t
 ```text
 â”Œâ”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”
 â”‚  H0 â€” CHEMICAL (transformation)          âœ… partial shipped â”‚
-â”‚  Corpse/cloaca/sunfall bytes â†’ M â†’ C hub / register         â”‚
+â”‚  Corpse/cloaca/vent bytes â†’ M â†’ C hub / register            â”‚
 â”‚  Quality gate: mouth diet EMA, gag reflex on distress         â”‚
 â””â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”˜
                               â”‚
@@ -259,12 +259,12 @@ Use dead nodeâ€™s last `worldX/worldZ` (or bone extrapolation from live cap
 |-------|-----------------|------|
 | Neuron basal | 1 B/tick | per-neuron wallet / hub |
 | Axon transit basal | 1 B/tick | **dst** downstream |
-| Successful INSERTION dock | `kHgtInsertionCostBytes` â‰ˆ **4 B** | dst (2 Ã— `kEnergonRainEntropy`) |
+| Successful INSERTION dock | `kHgtInsertionCostBytes` â‰ˆ **4 B** | dst (2 Ã— the field entropy multiplier) |
 | H0 bite | 1 B chew tax; +8 B net food | M store |
 | Failed dock attempt | 0 | â€” |
 | Corpse byte spill | 0 (already dying) | field Fragment |
 
-Global entropy (`kEnergonRainEntropy = 2.0`, `kMisalignmentRate = 0.03`) scales field pressure â€” HGT is not free.
+Global entropy (`kMisalignmentRate = 0.03`) scales field pressure â€” HGT is not free.
 
 ---
 

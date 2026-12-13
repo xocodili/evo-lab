@@ -26,7 +26,7 @@ bool FoodSchedule::foodOn(std::uint64_t tick) const {
 // Until 2026-11-30 it refilled only when nothing at all was in contact range (QA 2026-11-29 minor 11).
 void placeFoodAtMouth(EnergonField& field, const SkeletonNode& mouth, float /*cellSize*/) {
   field.injectBlob(
-      makeWetSunfallBlob(mouth.worldX, mouth.worldZ, kChompFieldBytes, kFeedbagFoodByte));
+      makeWetFeedBlob(mouth.worldX, mouth.worldZ, kChompFieldBytes, kFeedbagFoodByte));
 }
 
 std::uint32_t FeedbagHarness::attachFirstCamper(const CellPopulation& population) {

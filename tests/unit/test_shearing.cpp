@@ -51,7 +51,7 @@ constexpr std::uint32_t M = evolab::kCampMouthId;
 constexpr std::uint32_t C = evolab::kCampComputerId;
 constexpr std::uint32_t A = evolab::kCampActuatorId;
 
-evolab::EnergonConfig noSunfall() {
+evolab::EnergonConfig noSupply() {
   evolab::EnergonConfig config;
   config.supply = 0.0f;
   return config;
@@ -137,7 +137,7 @@ TEST_CASE("shear 1: a bone at rest never breaks, nor one shorter than its rest, 
     for (const evolab::NeuralAxon& axon : base.neuralAxons) {
       CHECK(evolab::stem::axonBoneStrain(base, axon) == 0.0f);
     }
-    evolab::EnergonField field(1, noSunfall());
+    evolab::EnergonField field(1, noSupply());
     int broken = 0;
     for (std::uint64_t trial = 0; trial < 20000; ++trial) {
       evolab::Organism o = base;
@@ -156,7 +156,7 @@ TEST_CASE("shear 1: a bone at rest never breaks, nor one shorter than its rest, 
     for (const evolab::NeuralAxon& axon : base.neuralAxons) {
       CHECK(evolab::stem::axonBoneStrain(base, axon) == 0.0f);
     }
-    evolab::EnergonField field(1, noSunfall());
+    evolab::EnergonField field(1, noSupply());
     int broken = 0;
     for (std::uint64_t trial = 0; trial < 20000; ++trial) {
       evolab::Organism o = base;
@@ -179,7 +179,7 @@ TEST_CASE("shear 1: a bone at rest never breaks, nor one shorter than its rest, 
     cp->boneRestLength = l * 1.02f;
     CHECK(evolab::stem::axonBoneStrain(base, *pc) == 0.0f);
     CHECK(evolab::stem::axonBoneStrain(base, *cp) == 0.0f);
-    evolab::EnergonField field(1, noSunfall());
+    evolab::EnergonField field(1, noSupply());
     int broken = 0;
     for (std::uint64_t trial = 0; trial < 20000; ++trial) {
       evolab::Organism o = base;
@@ -217,7 +217,7 @@ TEST_CASE("shear 1: a bone at rest never breaks, nor one shorter than its rest, 
         CHECK(strain > s - 1.0e-5f);  // stretched by s (to float precision), not relaxed
         largest = std::max(largest, strain);
       }
-      evolab::EnergonField field(1, noSunfall());
+      evolab::EnergonField field(1, noSupply());
       int broken = 0;
       // Many ticks: the same body drawn on 20,000 tick streams (each bundle on its own key).
       for (std::uint64_t tick = 0; tick < 20000; ++tick) {
@@ -279,7 +279,7 @@ TEST_CASE("shear 2: a bundle of n fibres stretched by s breaks at rate kEntropyR
       const float strain =
           evolab::stem::axonBoneStrain(stretched, *stretched.findNeuralAxonById(fibreA));
       REQUIRE(std::abs(strain - s) < 1.0e-5f * (1.0f + s));
-      evolab::EnergonField field(1, noSunfall());
+      evolab::EnergonField field(1, noSupply());
       int bundleBroken = 0;
       int brokeA = 0;
       int bothBroken = 0;
@@ -377,7 +377,7 @@ TEST_CASE("shear 3: a broken axon releases exactly its content plus structure in
   const std::size_t axonsBefore = kite.neuralAxons.size();
   const evolab::SkeletonNode mouth = *kite.findNode(M);
 
-  evolab::EnergonField field(1, noSunfall());
+  evolab::EnergonField field(1, noSupply());
   const evolab::stem::ShearReport report =
       evolab::stem::shearBones(kite, field, evolab::kEntropyRate, evolab::Rng(77));
   CHECK(report.bonesBroken == 1);
@@ -422,7 +422,7 @@ TEST_CASE("shear 3: a broken axon releases exactly its content plus structure in
 TEST_CASE("shear 4: a body whose only link breaks splits where it was",
           "[shear][split][part][gate1]") {
   evolab::BarrenWorld world(42, 128, evolab::makeTideFromConfig(evolab::SimConfig{}));
-  evolab::EnergonField field(42, noSunfall());
+  evolab::EnergonField field(42, noSupply());
   // A chain camper M-P-C-A (one axon each way per link): the P-C link alone joins M-P to C-A.
   evolab::Organism body = evolab::makeCamperOrganism(1, 0.0f, 0.0f, 1.0f, 100000, 0,
                                                      evolab::nominalBoneLength(kCell), 0.0f);
@@ -561,7 +561,7 @@ TEST_CASE("shear 5: with every bundle stretched, some under and some past the yi
   }
   REQUIRE(flexing.size() == 4);  // M-A and P-C, both fibres each
 
-  evolab::EnergonField field(1, noSunfall());
+  evolab::EnergonField field(1, noSupply());
   int disagree = 0;
   int breaks = 0;
   int flexBroken = 0;

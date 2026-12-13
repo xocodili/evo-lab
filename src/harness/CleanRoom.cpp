@@ -22,9 +22,9 @@ TideConfig stillWaterTide() {
   return tide;
 }
 
-EnergonConfig noSunfallEnergon() {
+EnergonConfig noSupplyEnergon() {
   EnergonConfig config;
-  config.supply = 0.0f;  // D19: no sunfall
+  config.supply = 0.0f;  // D19: no vent flux
   return config;
 }
 
@@ -79,7 +79,7 @@ CleanRoom::CleanRoom(std::uint64_t seed, std::uint64_t terrainSeed, float entrop
     : roomSeed(seed),
       config(roomConfig(terrainSeed, entropyRate)),
       world(config.seed, config.resolution, Tide(stillWaterTide()), config.entropyRate),
-      energon(seed, noSunfallEnergon()) {
+      energon(seed, noSupplyEnergon()) {
   world.reseedRandom(seed);  // the room's luck on the tank's terrain (D130 (1))
   // The open-water site with the most clearance (tests/support/CleanTank.hpp's search).
   const float cell = kWorldCellSize;
@@ -124,7 +124,7 @@ std::uint32_t CleanRoom::seedGenome(const Genome& genome, std::uint64_t seed) {
 
 void CleanRoom::step() {
   world.tick();
-  energon.tick(world, 1.0f, kWorldCellSize, kTerrainHeightScale);
+  energon.tick(world, kWorldCellSize, kTerrainHeightScale);
   feedbag.supply(population, energon, kWorldCellSize, world.tickCount());
   std::vector<ForcedDrive> forced;
   if (blockBudding) {

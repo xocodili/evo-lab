@@ -157,7 +157,7 @@ TEST_CASE("bite gene 1: seed 32; a copy jitters it, never below 1 or above 64; i
       evolab::EnergonConfig ec;
       ec.supply = 0.0f;
       evolab::EnergonField field(3, ec);
-      field.injectBlob(evolab::makeWetSunfallBlob(mouth->worldX, mouth->worldZ, 60, 1));
+      field.injectBlob(evolab::makeWetFeedBlob(mouth->worldX, mouth->worldZ, 60, 1));
       field.prepareSpatialQueries(kCell, 100.0f, world);
       evolab::Rng biteRng(9);
       mouth->activationBias = 1.0f;

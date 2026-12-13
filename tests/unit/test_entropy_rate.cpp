@@ -47,7 +47,7 @@ namespace h = evolab::harness;
 constexpr float kCell = evolab::kWorldCellSize;
 constexpr float kHeight = evolab::kTerrainHeightScale;
 
-// The full world (tides, sunfall, day cycle) at an entropy rate: law 1's world (test_laws.cpp).
+// The full world (tides, vents, day cycle) at an entropy rate: law 1's world (test_laws.cpp).
 struct RatedWorld {
   evolab::SimConfig config;
   evolab::BarrenWorld world;
@@ -72,14 +72,14 @@ struct RatedWorld {
   }
   static evolab::EnergonConfig makeEnergon(int campers) {
     evolab::EnergonConfig e;
-    e.supply = evolab::kSunfallSupplySeed;  // D141: today's delivery (10 strings at full sun)
-    e.maxBlobs = std::max(4000, campers * 100);
+    e.supply = evolab::kSupplySeed;  // D141: the vents' seed flux
+    e.maxBytes = evolab::energonByteCap(std::max(4000, campers * 100));
     return e;
   }
   void step() {
     world.tick();
     const float sun = dayCycle.sunIntensity(world.tickCount());
-    energon.tick(world, sun, kCell, kHeight);
+    energon.tick(world, kCell, kHeight);
     cells.tick(world, energon, kCell, kHeight, sun);
   }
 };
@@ -185,7 +185,7 @@ TEST_CASE("entropy 2: every derived rate is the world's rate (one dial: cost and
 TEST_CASE("entropy 3: two worlds of different entropy rates run side by side on two threads, "
           "each exactly as it runs alone",
           "[law][gate1][entropy]") {
-  // 12 gen-0 campers in the full world (tides, sunfall, day cycle), 150 ticks, hashed every 25.
+  // 12 gen-0 campers in the full world (tides, vents, day cycle), 150 ticks, hashed every 25.
   constexpr int kTicks = 150;
   constexpr int kEvery = 25;
   const std::vector<std::uint64_t> coldAlone = worldHashes(0.01f, kTicks, kEvery);

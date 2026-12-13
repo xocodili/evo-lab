@@ -71,7 +71,7 @@ namespace ts = evolab::testsupport;
 constexpr float kCell = evolab::kWorldCellSize;
 constexpr float kHeight = evolab::kTerrainHeightScale;
 
-// --- World fixture (the I1/I3 world: tides, sunfall with an indifferent sun, day cycle) ---------
+// --- World fixture (the I1/I3 world: tides, the vents, day cycle) ------------------------------
 
 struct World {
   evolab::SimConfig config;
@@ -96,15 +96,15 @@ struct World {
   }
   static evolab::EnergonConfig makeEnergon(int campers) {
     evolab::EnergonConfig e;
-    e.supply = evolab::kSunfallSupplySeed;
-    e.maxBlobs = std::max(4000, campers * 100);
+    e.supply = evolab::kSupplySeed;
+    e.maxBytes = evolab::energonByteCap(std::max(4000, campers * 100));
     return e;
   }
 
   void step() {
     world.tick();
     const float sun = dayCycle.sunIntensity(world.tickCount());
-    energon.tick(world, sun, kCell, kHeight);
+    energon.tick(world, kCell, kHeight);
     cells.tick(world, energon, kCell, kHeight, sun);
   }
 
@@ -238,7 +238,7 @@ DeterminismRun runTwice(std::uint64_t seed, int campers, int ticks, int compareE
 TEST_CASE("law 1: determinism: the same seed run twice gives the same world, state by state, "
           "every tick",
           "[law][gate1][determinism]") {
-  // 12 gen-0 campers in the full world (tides, sunfall, day cycle) for 200 ticks: two worlds
+  // 12 gen-0 campers in the full world (tides, vents, day cycle) for 200 ticks: two worlds
   // built from the same seed are bit-identical on every tick (organisms, field, world audit).
   const DeterminismRun run = runTwice(7, 12, 200);
   std::cout << "[law 1] ticks=" << run.ticks << " diverged=" << run.diverged
@@ -1541,13 +1541,13 @@ evolab::TideConfig stillWater() {
   return tide;
 }
 
-evolab::EnergonConfig noSunfall() {
+evolab::EnergonConfig noSupply() {
   evolab::EnergonConfig config;
   config.supply = 0.0f;
   return config;
 }
 
-// Still water, no sunfall, a camper at an open-water site.
+// Still water, supply 0, a camper at an open-water site.
 struct StillTank {
   evolab::SimConfig config;
   evolab::BarrenWorld world;
@@ -1557,7 +1557,7 @@ struct StillTank {
 
   StillTank()
       : world(config.seed, config.resolution, evolab::Tide(stillWater())),
-        energon(42, noSunfall()) {
+        energon(42, noSupply()) {
     const int res = world.heightmap().resolution;
     const float half = static_cast<float>(res - 1) * kCell * 0.5f;
     float bestClear = 0.0f;

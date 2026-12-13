@@ -1,7 +1,7 @@
 #pragma once
 
 // The clean room (D19) of the life tests and the seed search, as a harness: still water (no tide,
-// tide advection off for the body), constant sun (1.0), no sunfall (the feed bag is the only food:
+// tide advection off for the body), constant sun (1.0), supply 0 (no vent flux; the feed bag is the only food:
 // a food string kept at the mouth on the ticks its schedule feeds, FeedbagHarness.hpp), a single
 // body at the open-water site with the most clearance. The world ledger (PopulationEnergyAudit) and
 // every cell ledger are checked on every tick.

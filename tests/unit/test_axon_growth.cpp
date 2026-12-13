@@ -59,7 +59,7 @@ constexpr std::uint32_t C = evolab::kCampComputerId;
 
 float side() { return evolab::nominalBoneLength(kCell); }
 
-evolab::EnergonConfig noSunfall() {
+evolab::EnergonConfig noSupply() {
   evolab::EnergonConfig config;
   config.supply = 0.0f;
   return config;
@@ -129,7 +129,7 @@ struct Room {
   evolab::CellPopulation population;
   std::uint32_t camperId = 0;
 
-  Room() : world(config.seed, config.resolution, evolab::Tide(stillWater())), energon(42, noSunfall()) {
+  Room() : world(config.seed, config.resolution, evolab::Tide(stillWater())), energon(42, noSupply()) {
     const int res = world.heightmap().resolution;
     const float half = static_cast<float>(res - 1) * kCell * 0.5f;
     float bestClear = 0.0f;
@@ -384,7 +384,7 @@ TEST_CASE("grow 2: a ray blocked by another cell bonds into it when a junction f
     f.body.addNeuralAxon(f.axon);
     const std::uint32_t id = f.body.neuralAxons.back().id;
     std::vector<evolab::Organism> population{f.body};
-    evolab::EnergonField field(5, noSunfall());
+    evolab::EnergonField field(5, noSupply());
     engine::core::random::WorldRandom random(7);
     random.beginTick(1);
     evolab::HgtDockPassOptions options;
@@ -1075,7 +1075,7 @@ TEST_CASE("grow 17: an axon that never connected stays sealed at its full reach 
     }
     REQUIRE(p.body.neuralAxons[0].everJoined);
     REQUIRE(bleedParcels(p.body) == 0u);
-    evolab::EnergonField field(5, noSunfall());
+    evolab::EnergonField field(5, noSupply());
     evolab::stem::killCell(p.body, *p.body.findNode(2), field, evolab::kEntropyRate, rng);
     REQUIRE(p.body.neuralAxons[0].uncappedNodeId == 2u);  // open at the dead cell
     const auto bleedsFor = [&](int ticks, std::uint64_t from) {
@@ -1158,7 +1158,7 @@ TEST_CASE("grow 5: a loose axon past its grace withers: it held no content; its 
   axon.structuralMass = 10;
   o.ledgerEndowment += 10;
   o.addNeuralAxon(axon);
-  evolab::EnergonField field(5, noSunfall());
+  evolab::EnergonField field(5, noSupply());
   evolab::Rng rng(9);
   REQUIRE(evolab::stem::organismLedgerDrift(o) == 0);
   int ticks = 0;

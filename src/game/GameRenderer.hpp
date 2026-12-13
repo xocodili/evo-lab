@@ -41,6 +41,11 @@ public:
   void drawEnergon(const std::vector<EnergonBlob>& blobs, const engine::core::gfx::OrbitCamera& camera,
                    int viewportW, int viewportH, int viewportX = 0, int viewportY = 0,
                    int maxBlobs = 0);
+  // The sea vents as small volcano icons on the terrain (display only). The geometry is built
+  // and uploaded once per vent set (vents never move; a new terrain gives a new set).
+  void drawVents(const std::vector<EnergonVent>& vents, const BarrenWorld& world, float cellSize,
+                 const engine::core::gfx::OrbitCamera& camera, int viewportW, int viewportH,
+                 int viewportX = 0, int viewportY = 0);
   void drawOrganisms(const std::vector<Organism>& organisms, const engine::core::gfx::OrbitCamera& camera,
                      int viewportW, int viewportH, std::uint64_t simTick = 0,
                      float fixedSimHz = 60.0f, const BarrenWorld* world = nullptr,
@@ -86,6 +91,10 @@ private:
   unsigned energonVao_ = 0;
   unsigned energonVbo_ = 0;
   int energonVertexCount_ = 0;
+  unsigned ventVao_ = 0;
+  unsigned ventVbo_ = 0;
+  int ventVertexCount_ = 0;
+  std::vector<int> ventKey_;  // the uploaded set: world seed, then each vent's cell x and z
   unsigned cellVao_ = 0;
   unsigned cellVbo_ = 0;
   int cellVertexCount_ = 0;

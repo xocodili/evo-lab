@@ -73,7 +73,7 @@ std::uint8_t energonHopCoolByte(std::uint8_t byte, float eta) {
   return energonDecayByte(byte, steps);
 }
 
-std::uint8_t energonRandomSunfallByte(Rng& rng) {
+std::uint8_t energonRandomByte(Rng& rng) {
   std::uniform_int_distribution<int> dist(0, 255);
   return static_cast<std::uint8_t>(dist(rng));
 }
@@ -87,7 +87,8 @@ void energonSetByteAt(EnergonBlob& blob, int index, std::uint8_t value) {
 
 namespace {
 
-// The switch (review prototype, rot2): -1 unread, else an EnergonRotRule.
+// The switch (review prototypes rot2/rot3; default food-economy-v1): -1 unread, else an
+// EnergonRotRule.
 std::atomic<int> gRotRule{-1};
 
 EnergonRotRule rotRuleFromEnvironment() {
@@ -98,7 +99,17 @@ EnergonRotRule rotRuleFromEnvironment() {
   if (v != nullptr && (std::strcmp(v, "string") == 0 || std::strcmp(v, "2") == 0)) {
     return EnergonRotRule::StringBreak;
   }
-  return EnergonRotRule::FloorOfOne;
+  if (v != nullptr && std::strcmp(v, "delete") == 0) {
+    return EnergonRotRule::Delete;  // PROBE (dryrot): byte deletion
+  }
+  if (v != nullptr && (std::strcmp(v, "floor") == 0 || std::strcmp(v, "0") == 0)) {
+    return EnergonRotRule::FloorOfOne;  // the rule before food-economy-v1 (D139 as amended)
+  }
+  if (v != nullptr && std::strcmp(v, "value") == 0) {
+    return EnergonRotRule::FoodFirstOrder;  // D241's value erosion (food-economy-v1 step 1)
+  }
+  // The default (D242, Paul 2026-12-13): rot is byte deletion, not value erosion.
+  return EnergonRotRule::Delete;
 }
 
 // Binomial(v, rate) for v = 1..255 as inverse-CDF thresholds: entry k of value v is
@@ -224,6 +235,48 @@ std::uint64_t energonRotBlobPerUnit(EnergonBlob& blob, float rate, Rng& rng) {
   return lost;
 }
 
+std::uint64_t energonThinBlob(EnergonBlob& blob, double p, Rng& rng) {
+  if (!(p > 0.0) || blob.remaining == 0 || blob.cornucopia) {
+    return 0;
+  }
+  std::uint64_t total = 0;
+  for (int i = 0; i < blob.remaining; ++i) {
+    total += blob.bytes[i];
+  }
+  if (total == 0) {
+    return 0;
+  }
+  // The index (in units, tail to head, before this call) of the next unit lost.
+  const bool all = p >= 1.0;
+  const double invLogKeep = all ? 0.0 : 1.0 / std::log1p(-p);  // < 0
+  auto skip = [&]() -> double {
+    if (all) {
+      return 0.0;
+    }
+    const double u = static_cast<double>((rng() >> 11) + 1) * (1.0 / 9007199254740992.0);
+    return std::floor(std::log(u) * invLogKeep);  // units kept before the next loss
+  };
+  double next = skip();
+  if (next >= static_cast<double>(total)) {
+    return 0;
+  }
+  std::uint64_t lost = 0;
+  std::uint64_t start = 0;  // the first unit of byte i
+  for (int i = 0; i < blob.remaining && next < static_cast<double>(total); ++i) {
+    const std::uint8_t v = blob.bytes[i];
+    const std::uint64_t end = start + v;
+    std::uint32_t loss = 0;
+    while (next < static_cast<double>(end)) {
+      ++loss;
+      next += 1.0 + skip();
+    }
+    blob.bytes[i] = static_cast<std::uint8_t>(v - loss);
+    lost += loss;
+    start = end;
+  }
+  return lost;
+}
+
 int energonStringBreakDraw(const EnergonBlob& blob, float rate, Rng& rng) {
   if (rate <= 0.0f || blob.remaining == 0 || blob.cornucopia) {
     return -1;
@@ -236,11 +289,18 @@ int energonStringBreakDraw(const EnergonBlob& blob, float rate, Rng& rng) {
 
 std::uint64_t energonRotBlob(EnergonBlob& blob, float rate, Rng& rng) {
   const EnergonRotRule rule = energonRotRule();
+  if (rule == EnergonRotRule::FoodFirstOrder) {
+    // Food's own first-order decay on the entropy dial (food-economy-v1 step 1, Paul 2026-12-12).
+    return energonRotBlobPerUnit(blob, foodRotRate(rate), rng);
+  }
   if (rule == EnergonRotRule::PerUnitChance) {
     return energonRotBlobPerUnit(blob, rate, rng);
   }
   if (rule == EnergonRotRule::StringBreak) {
     return 0;  // values never cool; the field breaks strings (EnergonField::breakStrings)
+  }
+  if (rule == EnergonRotRule::Delete) {
+    return 0;  // values never cool; the field deletes bytes (EnergonField::deleteBytes)
   }
   if (rate <= 0.0f || blob.remaining == 0 || blob.cornucopia) {
     return 0;

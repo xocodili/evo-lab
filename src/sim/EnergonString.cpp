@@ -120,7 +120,7 @@ EnergonBlob makeCornucopiaBlob(float x, float z, std::uint8_t byte) {
   }
   blob.remaining = static_cast<std::uint16_t>(kEnergonMaxBytesPerBlob);
   blob.initialBytes = static_cast<std::uint8_t>(kEnergonMaxBytesPerBlob);
-  blob.origin = EnergonOrigin::Sunfall;
+  blob.origin = EnergonOrigin::Feed;
   blob.x = x;
   blob.z = z;
   blob.y = 0.0f;
@@ -131,7 +131,7 @@ EnergonBlob makeCornucopiaBlob(float x, float z, std::uint8_t byte) {
   return blob;
 }
 
-EnergonBlob makeWetSunfallBlob(float x, float z, int byteCount, std::uint8_t fillByte) {
+EnergonBlob makeWetFeedBlob(float x, float z, int byteCount, std::uint8_t fillByte) {
   const int clamped = std::clamp(byteCount, 1, kEnergonMaxBytesPerBlob);
   EnergonBlob blob;
   for (int i = 0; i < clamped; ++i) {
@@ -139,7 +139,7 @@ EnergonBlob makeWetSunfallBlob(float x, float z, int byteCount, std::uint8_t fil
   }
   blob.remaining = static_cast<std::uint16_t>(clamped);
   blob.initialBytes = static_cast<std::uint8_t>(clamped);
-  blob.origin = EnergonOrigin::Sunfall;
+  blob.origin = EnergonOrigin::Feed;
   blob.x = x;
   blob.z = z;
   blob.y = 0.0f;

@@ -61,6 +61,8 @@ bool GameRenderer::init(const std::function<void()>& heartbeat, const std::strin
   g.genBuffers(1, &waterVbo_);
   g.genVertexArrays(1, &energonVao_);
   g.genBuffers(1, &energonVbo_);
+  g.genVertexArrays(1, &ventVao_);
+  g.genBuffers(1, &ventVbo_);
   g.genVertexArrays(1, &cellVao_);
   g.genBuffers(1, &cellVbo_);
 
@@ -116,6 +118,16 @@ void GameRenderer::shutdown() {
     g.deleteVertexArrays(1, &waterVao_);
     waterVao_ = 0;
   }
+  if (ventVbo_) {
+    g.deleteBuffers(1, &ventVbo_);
+    ventVbo_ = 0;
+  }
+  if (ventVao_) {
+    g.deleteVertexArrays(1, &ventVao_);
+    ventVao_ = 0;
+  }
+  ventVertexCount_ = 0;
+  ventKey_.clear();
   if (energonVbo_) {
     g.deleteBuffers(1, &energonVbo_);
     energonVbo_ = 0;
@@ -300,6 +312,75 @@ void GameRenderer::drawEnergon(const std::vector<EnergonBlob>& blobs,
   energonProgram_.use();
   energonProgram_.setMat4("uMvp", mvp);
   g.drawArrays(engine::core::gfx::gl::GlEnum::kLines, 0, energonVertexCount_);
+  g.bindVertexArray(0);
+}
+
+void GameRenderer::drawVents(const std::vector<EnergonVent>& vents, const BarrenWorld& world,
+                             float cellSize, const engine::core::gfx::OrbitCamera& camera,
+                             int viewportW, int viewportH, int viewportX, int viewportY) {
+  if (!initialized_ || vents.empty()) {
+    return;
+  }
+  engine::core::gfx::gl::GlContext& g = engine::core::gfx::gl::gl();
+  // Rebuild only when the set changes (a new terrain); otherwise the uploaded buffer is drawn.
+  std::vector<int> key;
+  key.reserve(1 + 2 * vents.size());
+  key.push_back(static_cast<int>(world.seed()));
+  for (const EnergonVent& v : vents) {
+    key.push_back(v.cellX);
+    key.push_back(v.cellZ);
+  }
+  if (key != ventKey_) {
+    std::vector<CellVertex> verts;
+    verts.reserve(vents.size() * 12);
+    const int res = world.heightmap().resolution;
+    const float half = static_cast<float>(res - 1) * cellSize * 0.5f;
+    // The terrain as drawn (TerrainMesh: a vertex per height sample, height x
+    // kTerrainHeightScale), bilinear between the four samples around a point.
+    const auto surfaceY = [&](float wx, float wz) {
+      const float fx = std::clamp((wx + half) / cellSize, 0.0f, static_cast<float>(res - 1));
+      const float fz = std::clamp((wz + half) / cellSize, 0.0f, static_cast<float>(res - 1));
+      const int x0 = std::min(static_cast<int>(fx), res - 2);
+      const int z0 = std::min(static_cast<int>(fz), res - 2);
+      const float tx = fx - static_cast<float>(x0);
+      const float tz = fz - static_cast<float>(z0);
+      const float h0 = world.heightAt(x0, z0) * (1.0f - tx) + world.heightAt(x0 + 1, z0) * tx;
+      const float h1 = world.heightAt(x0, z0 + 1) * (1.0f - tx) + world.heightAt(x0 + 1, z0 + 1) * tx;
+      return (h0 * (1.0f - tz) + h1 * tz) * kTerrainHeightScale;
+    };
+    if (res >= 2) {
+      for (const EnergonVent& v : vents) {
+        appendVentIcon(verts, v.x, surfaceY(v.x, v.z), v.z);
+      }
+    }
+    g.bindVertexArray(ventVao_);
+    g.bindBuffer(engine::core::gfx::gl::GlEnum::kArrayBuffer, ventVbo_);
+    g.bufferData(engine::core::gfx::gl::GlEnum::kArrayBuffer,
+                 static_cast<engine::core::gfx::gl::GLsizeiptr>(verts.size() * sizeof(CellVertex)),
+                 verts.data(), engine::core::gfx::gl::GlEnum::kStaticDraw);
+    g.enableVertexAttribArray(0);
+    g.vertexAttribPointer(0, 3, engine::core::gfx::gl::GlEnum::kFloat, engine::core::gfx::gl::GlEnum::kFalse,
+                          sizeof(CellVertex), reinterpret_cast<void*>(0));
+    g.enableVertexAttribArray(1);
+    g.vertexAttribPointer(1, 4, engine::core::gfx::gl::GlEnum::kFloat, engine::core::gfx::gl::GlEnum::kFalse,
+                          sizeof(CellVertex), reinterpret_cast<void*>(3 * sizeof(float)));
+    g.enableVertexAttribArray(2);
+    g.vertexAttribPointer(2, 2, engine::core::gfx::gl::GlEnum::kFloat, engine::core::gfx::gl::GlEnum::kFalse,
+                          sizeof(CellVertex), reinterpret_cast<void*>(7 * sizeof(float)));
+    g.bindVertexArray(0);
+    ventVertexCount_ = static_cast<int>(verts.size());
+    ventKey_ = std::move(key);
+  }
+  if (ventVertexCount_ == 0) {
+    return;
+  }
+  g.viewport(viewportX, viewportY, viewportW, viewportH);
+  const engine::core::gfx::Mat4 mvp = viewProjMatrix(camera, viewportW, viewportH);
+  g.enable(engine::core::gfx::gl::GlEnum::kDepthTest);
+  g.bindVertexArray(ventVao_);
+  cellProgram_.use();
+  cellProgram_.setMat4("uMvp", mvp);
+  g.drawArrays(engine::core::gfx::gl::GlEnum::kTriangles, 0, ventVertexCount_);
   g.bindVertexArray(0);
 }
 

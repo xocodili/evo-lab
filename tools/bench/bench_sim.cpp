@@ -10,7 +10,7 @@ int main() {
   using clock = std::chrono::steady_clock;
   evolab::SimConfig config;
   evolab::BarrenWorld world(config.seed, config.resolution, evolab::makeTideFromConfig(config));
-  evolab::EnergonConfig ec; ec.spawnRateMax = 14.f; ec.maxBlobs = 2200;
+  evolab::EnergonConfig ec; ec.maxBytes = evolab::energonByteCap(2200);
   evolab::EnergonField energon(config.seed, ec);
   evolab::CellPopulation cells;
   cells.seedCampers(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale, 60, config.seed);
@@ -18,7 +18,7 @@ int main() {
   auto t0 = clock::now();
   for (int i = 0; i < 5000; ++i) {
     world.tick();
-    energon.tick(world, dayCycle.sunIntensity(world.tickCount()), evolab::kWorldCellSize, evolab::kTerrainHeightScale);
+    energon.tick(world, evolab::kWorldCellSize, evolab::kTerrainHeightScale);
     cells.tick(world, energon, evolab::kWorldCellSize, evolab::kTerrainHeightScale);
   }
   auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(clock::now()-t0).count();
