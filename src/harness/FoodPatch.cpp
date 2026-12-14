@@ -109,8 +109,9 @@ double FoodPatch::zoneValue(const EnergonField& field) const {
     if (dx * dx + dz * dz > r2) {
       continue;
     }
+    const std::uint8_t* bytes = field.bytesOf(b);  // (PROBE poem objects: a long object's store)
     for (int i = 0; i < static_cast<int>(b.remaining); ++i) {
-      v += stem::maxUnitsFromFieldByte(b.bytes[i]);
+      v += stem::maxUnitsFromFieldByte(bytes[i]);
     }
   }
   return v;

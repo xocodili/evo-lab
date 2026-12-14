@@ -30,6 +30,29 @@ void EnergonSpatialIndex::rebuild(const std::vector<EnergonBlob>& blobs, float g
       continue;
     }
 
+    if (blob.diskRadius > 0.0f) {
+      // PROBE poem objects: a disk is registered only in the cells it covers (cell-to-disk
+      // overlap), with no span padding.
+      const float r = blob.diskRadius;
+      const int minIx = cellIndex(blob.x - r);
+      const int maxIx = cellIndex(blob.x + r);
+      const int minIz = cellIndex(blob.z - r);
+      const int maxIz = cellIndex(blob.z + r);
+      for (int iz = minIz; iz <= maxIz; ++iz) {
+        const float cz0 = originZ_ + static_cast<float>(iz) * cellSize_;
+        const float nz = std::clamp(blob.z, cz0, cz0 + cellSize_) - blob.z;
+        for (int ix = minIx; ix <= maxIx; ++ix) {
+          const float cx0 = originX_ + static_cast<float>(ix) * cellSize_;
+          const float nx = std::clamp(blob.x, cx0, cx0 + cellSize_) - blob.x;
+          if (nx * nx + nz * nz > r * r) {
+            continue;
+          }
+          cells_[pack(ix, iz)].push_back(i);
+          anyIndexed_ = true;
+        }
+      }
+      continue;
+    }
     const float spanX = std::abs(blob.headX - blob.tailX);
     const float spanZ = std::abs(blob.headZ - blob.tailZ);
     const float span = std::max(spanX, spanZ);

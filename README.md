@@ -194,6 +194,10 @@ Start a headless run from a saved genome and save every live organism's genome a
 
 Issues and PRs welcome. Prefer small, tested changes — run `ctest` before opening a PR. Do not commit secrets or machine-specific paths.
 
+## Credits
+
+The vents feed the organisms poems from Francis Turner Palgrave's *The Golden Treasury* (1861), from the Project Gutenberg edition, eBook #19221 (public domain; produced by James Tenison). With thanks to the poets, to Palgrave, and to Project Gutenberg's volunteers. See `data/corpus/poems/README.md`.
+
 ## License
 
 No `LICENSE` file yet — treat code as **all rights reserved** until a license is added. Open an issue before redistributing.

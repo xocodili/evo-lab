@@ -55,7 +55,8 @@ float energonAnchorWorldZ(const EnergonBlob& blob, float anchorT) {
 }
 
 std::uint8_t energonByteAt(const EnergonBlob& blob, int index) {
-  if (index < 0 || index >= blob.remaining) {
+  // (A long object's bytes are not in `bytes`: EnergonField::bytesOf. Never read past the array.)
+  if (index < 0 || index >= blob.remaining || index >= kEnergonMaxBytesPerBlob) {
     return 0;
   }
   return blob.bytes[index];
@@ -66,7 +67,8 @@ void energonCopyBytesFromBlob(const EnergonBlob& blob, int startIndex, std::uint
   if (dest == nullptr || count <= 0 || startIndex < 0) {
     return;
   }
-  const int available = static_cast<int>(blob.remaining) - startIndex;
+  const int available =
+      std::min(static_cast<int>(blob.remaining), kEnergonMaxBytesPerBlob) - startIndex;
   count = std::min(count, available);
   if (count <= 0) {
     return;
@@ -156,6 +158,14 @@ std::uint64_t energonPackBytes(const EnergonBlob& blob, int startIndex, int coun
 }
 
 float energonPointSegmentDistanceSq(float px, float pz, const EnergonBlob& blob, float& tOut) {
+  if (blob.diskRadius > 0.0f) {
+    // PROBE poem objects: a disk; the distance is to its rim (0 inside it).
+    tOut = 0.0f;
+    const float dx = px - blob.x;
+    const float dz = pz - blob.z;
+    const float d = std::sqrt(dx * dx + dz * dz) - blob.diskRadius;
+    return d > 0.0f ? d * d : 0.0f;
+  }
   const float ax = blob.tailX;
   const float az = blob.tailZ;
   const float bx = blob.headX;
@@ -194,6 +204,24 @@ void energonShrinkTailGeometry(EnergonBlob& blob) {
   const float t = 1.0f / last;
   blob.tailX = blob.tailX + t * (blob.headX - blob.tailX);
   blob.tailZ = blob.tailZ + t * (blob.headZ - blob.tailZ);
+  energonBlobSyncCenter(blob);
+}
+
+void energonShrinkAboutCentre(EnergonBlob& blob) {
+  // PROBE (no splits): an interior byte gone, the hole closes: each end moves half of what an end
+  // deletion moves one end (energonShrinkTailGeometry), so the centre stays.
+  if (blob.remaining <= 1) {
+    energonBlobInitPoint(blob);
+    return;
+  }
+  const float last = static_cast<float>(std::max(1, static_cast<int>(blob.remaining)));
+  const float t = 0.5f / last;
+  const float dx = blob.headX - blob.tailX;
+  const float dz = blob.headZ - blob.tailZ;
+  blob.tailX += t * dx;
+  blob.tailZ += t * dz;
+  blob.headX -= t * dx;
+  blob.headZ -= t * dz;
   energonBlobSyncCenter(blob);
 }
 

@@ -35,7 +35,7 @@ public:
         const float spanX = std::abs(blob.headX - blob.tailX);
         const float spanZ = std::abs(blob.headZ - blob.tailZ);
         const float span = std::max(spanX, spanZ);
-        const float rejectRadius = radius + span;
+        const float rejectRadius = radius + span + blob.diskRadius;  // (a disk: its rim)
         if (dx * dx + dz * dz > rejectRadius * rejectRadius) {
           continue;
         }
@@ -81,7 +81,7 @@ public:
           const float spanX = std::abs(blob.headX - blob.tailX);
           const float spanZ = std::abs(blob.headZ - blob.tailZ);
           const float span = std::max(spanX, spanZ);
-          const float rejectRadius = radius + span;
+          const float rejectRadius = radius + span + blob.diskRadius;  // (a disk: its rim)
           if (dx * dx + dz * dz > rejectRadius * rejectRadius) {
             continue;
           }

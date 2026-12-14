@@ -5,6 +5,8 @@
 #include "sim/CellConstants.hpp"
 #include "sim/WorldConstants.hpp"
 
+#include "engine/core/random/Random.hpp"
+
 #include <cstdint>
 
 #include <functional>
@@ -12,6 +14,8 @@
 #include <memory>
 
 #include <span>
+#include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -83,6 +87,68 @@ struct EnergonBlob {
   // other).
   std::uint16_t ventSite = 0;
 
+  // Poem objects (Paul 2026-12-14, "vents plume poetry"; the default payload). longBytes: the
+  // object's bytes live in the field's long store (EnergonField::bytesOf), sized to the bytes
+  // held, not in `bytes` (which stays zero); `remaining` is their count and may exceed
+  // kEnergonMaxBytesPerBlob. diskRadius > 0: the object lies coiled in a disk about (x, z)
+  // (head = tail = centre) of area remaining x pitch^2 (pitch = cellSize x
+  // kEnergonSegmentUnitFactor); distances to it are to its rim. Both false / 0 for every string
+  // of 64 bytes or fewer.
+  bool longBytes = false;
+  float diskRadius = 0.0f;
+
+};
+
+// The vents' payload (Paul 2026-12-14): Poems (the default: each open vent ejects one whole
+// public-domain poem as one object) or Extrusion (EVOLAB_VENT_PAYLOAD=strings, kept selectable for
+// now: each open vent grows a string to kEnergonMaxBytesPerBlob, then releases it). Poems turn on
+// the free-energon rules below (no splits, bites from the head) for every string.
+enum class EnergonVentPayload : std::uint8_t { Extrusion = 0, Poems = 1 };
+EnergonVentPayload energonVentPayload();
+void setEnergonVentPayload(EnergonVentPayload payload);
+// Paul's free-energon rules of 2026-12-14 for every free string, whatever made
+// it. (1) No splits: a deletion (rot) leaves a hole, the object one byte shorter; a bite never
+// snips; a dead-byte or a string-rule break is a hole too. (2) Bites from the head: a bite takes up
+// to its size from byte 0 (the reading start: the first byte in; the code calls byte 0 the "tail"
+// end). On with poems (the default); with EVOLAB_VENT_PAYLOAD=strings, on only with
+// EVOLAB_ENERGON_NOSPLIT=1 (the old extrusion with the new rules).
+bool energonNoSplit();
+void setEnergonNoSplit(bool on);
+// The poem corpus: every *.txt of EVOLAB_POEM_DIR if set, else of the first data/corpus/poems found
+// in the working directory or its parents, then beside the executable or its parents; sorted by
+// file name, loaded once (the first time a world's vents have flux). None found: a runtime_error
+// naming the paths tried.
+struct EnergonPoemCorpus {
+  std::vector<std::string> names;
+  std::vector<std::vector<std::uint8_t>> bytes;
+  std::vector<std::uint64_t> value;
+};
+const EnergonPoemCorpus& energonPoemCorpus();
+
+// PROBE (agent poem): one poem object's life, for the probes only (no sim code reads it).
+struct EnergonPoemRecord {
+  std::uint32_t id = 0;
+  std::uint16_t poem = 0;      // index in the corpus
+  std::uint16_t vent = 0;      // index in vents()
+  std::uint32_t ejectTick = 0;
+  std::uint32_t length = 0;    // bytes at ejection
+  std::uint64_t value = 0;     // value at ejection
+  std::uint32_t eaten = 0;     // bytes bitten from it
+  std::uint32_t rottedWet = 0; // bytes deleted by the rot while wet
+  std::uint32_t rottedDry = 0;
+  std::uint32_t evicted = 0;   // bytes it held when the cap evicted it
+  std::uint32_t ligated = 0;   // bytes it held when it ligated (a <= 64 byte remnant; record ends)
+  std::uint32_t bites = 0;
+  std::uint32_t endTick = 0;
+  char end = 'a';              // a alive, e eaten (last byte bitten), r rotted away, x evicted, l ligated
+};
+struct EnergonPoemBite {
+  std::uint32_t blobId = 0;
+  std::uint32_t record = 0;  // index in poemRecords()
+  float mouthX = 0.0f;
+  float mouthZ = 0.0f;
+  std::uint8_t count = 0;
+  std::uint8_t bytes[kEnergonMaxBytesPerBlob]{};
 };
 
 // Vent plumes (food-economy-v2, Paul 2026-12-12, option A): each open vent pushes water outward as
@@ -214,6 +280,11 @@ struct EnergonMouthAnchor {
   // Parametric position tail→head where the string is pinned to the mouth.
 
   float anchorT = 0.0f;
+
+  // PROBE poem objects: for a disk, the centre's offset from the mouth when pinned, at most the
+  // disk's radius (the disk's nearest point to the mouth stays at the mouth, as a string's does).
+  float offsetX = 0.0f;
+  float offsetZ = 0.0f;
 
 };
 
@@ -387,6 +458,19 @@ public:
   // this tick. For probes (maps, timing).
   bool ventPlumeVelocityAt(float x, float z, float& vx, float& vz) const;
 
+  // PROBE poem objects (agent poem). An object's bytes, wherever they live (the long store or the
+  // string's own array), and its summed byte value.
+  const std::uint8_t* bytesOf(const EnergonBlob& blob) const;
+  std::uint64_t objectValue(const EnergonBlob& blob) const;
+  // Telemetry for the probes (no sim code reads it): every poem object's record, this tick's
+  // bites on poem objects (cleared at the start of tick(); bites happen between ticks), the
+  // vents' poem credit (value units not yet ejected) and the summed share credited.
+  const std::vector<EnergonPoemRecord>& poemRecords() const { return poemRecords_; }
+  const std::vector<EnergonPoemBite>& poemBites() const { return poemBites_; }
+  double poemCreditHeld() const;
+  double poemCreditIn() const { return poemCreditIn_; }
+  std::uint64_t poemsEjected() const { return poemsEjected_; }
+
 
 
 private:
@@ -460,6 +544,36 @@ private:
   void deleteBytes(const BarrenWorld& world, float cellSize);
 
 
+
+  // PROBE poem objects (agent poem).
+  struct LongBytes {
+    std::vector<std::uint8_t> bytes;
+    std::uint64_t value = 0;
+  };
+  std::unordered_map<std::uint32_t, LongBytes> longStore_;
+  // The vents' poem state, by vent: credit (value units), the next poem (-1: not drawn yet), and
+  // each vent's own stream (keyed by its index).
+  std::vector<double> ventCredit_;
+  std::vector<int> ventNextPoem_;
+  std::vector<engine::core::random::Rng> ventPoemRng_;
+  double poemCreditIn_ = 0.0;
+  std::uint64_t poemsEjected_ = 0;
+  float lastCellSize_ = 0.0f;
+  std::uint32_t lastTick_ = 0;
+  std::vector<EnergonPoemRecord> poemRecords_;
+  std::unordered_map<std::uint32_t, std::uint32_t> poemRecordOf_;  // live poem object id -> record
+  std::vector<EnergonPoemBite> poemBites_;
+  void ejectPoems(const BarrenWorld& world, float cellSize, float heightScale);
+  float diskRadiusFor(int bytes) const;
+  // A long object whose bytes changed: its value, radius (and record) follow.
+  void forgetLong(const EnergonBlob& blob);
+  // Long objects bitten or rotted down to kEnergonMaxBytesPerBlob or fewer become ordinary strings
+  // (laid out about their centre at a heading on their own stream), so ligation sees them as now.
+  void settleLongObjects(const BarrenWorld& world, float cellSize);
+  // No splits: remove the bytes at the given ascending indices from an object (a hole each); the
+  // object stays one object. Returns the value removed.
+  std::uint64_t removeBytesNoSplit(EnergonBlob& blob, const int* indices, int count);
+  void closePoemRecord(std::uint32_t blobId, char end);
 
   void releaseAnchorsForBlob(std::uint32_t blobId);
 

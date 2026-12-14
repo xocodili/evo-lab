@@ -43,5 +43,7 @@ void energonBlobAssignLegacyPack(EnergonBlob& blob, std::uint64_t packed, int co
 
 void energonShrinkTailGeometry(EnergonBlob& blob);
 void energonShrinkHeadGeometry(EnergonBlob& blob);
+// PROBE (no splits): an interior byte removed (remaining already decremented): both ends move in.
+void energonShrinkAboutCentre(EnergonBlob& blob);
 
 }  // namespace evolab

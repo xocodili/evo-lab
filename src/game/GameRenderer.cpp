@@ -63,6 +63,8 @@ bool GameRenderer::init(const std::function<void()>& heartbeat, const std::strin
   g.genBuffers(1, &energonVbo_);
   g.genVertexArrays(1, &ventVao_);
   g.genBuffers(1, &ventVbo_);
+  g.genVertexArrays(1, &poemVao_);
+  g.genBuffers(1, &poemVbo_);
   g.genVertexArrays(1, &cellVao_);
   g.genBuffers(1, &cellVbo_);
 
@@ -121,6 +123,14 @@ void GameRenderer::shutdown() {
   if (ventVbo_) {
     g.deleteBuffers(1, &ventVbo_);
     ventVbo_ = 0;
+  }
+  if (poemVbo_) {
+    g.deleteBuffers(1, &poemVbo_);
+    poemVbo_ = 0;
+  }
+  if (poemVao_) {
+    g.deleteVertexArrays(1, &poemVao_);
+    poemVao_ = 0;
   }
   if (ventVao_) {
     g.deleteVertexArrays(1, &ventVao_);
@@ -274,7 +284,8 @@ void GameRenderer::drawWaterPlane(const TerrainMesh& mesh, float waterLevelScale
 
 void GameRenderer::drawEnergon(const std::vector<EnergonBlob>& blobs,
                                  const engine::core::gfx::OrbitCamera& camera, int viewportW, int viewportH,
-                                 int viewportX, int viewportY, int maxBlobs) {
+                                 int viewportX, int viewportY, int maxBlobs,
+                                 const EnergonField* field) {
   if (!initialized_ || blobs.empty()) {
     return;
   }
@@ -284,14 +295,43 @@ void GameRenderer::drawEnergon(const std::vector<EnergonBlob>& blobs,
 
   std::vector<EnergonVertex> verts;
   verts.reserve(std::min(drawCount, static_cast<std::size_t>(8192)) * 4);
+  std::vector<CellVertex> discs;  // poem objects (long objects): filled discs
   for (std::size_t i = 0; i < drawCount; ++i) {
+    if (blobs[i].longBytes) {
+      if (field != nullptr && blobs[i].grounded) {
+        appendPoemDisc(discs, blobs[i], field->objectValue(blobs[i]));
+      }
+      continue;
+    }
     appendEnergonString(verts, blobs[i]);
+  }
+
+  engine::core::gfx::gl::GlContext& g = engine::core::gfx::gl::gl();
+  if (!discs.empty()) {
+    g.viewport(viewportX, viewportY, viewportW, viewportH);
+    const engine::core::gfx::Mat4 discMvp = viewProjMatrix(camera, viewportW, viewportH);
+    g.bindVertexArray(poemVao_);
+    g.bindBuffer(engine::core::gfx::gl::GlEnum::kArrayBuffer, poemVbo_);
+    g.bufferData(engine::core::gfx::gl::GlEnum::kArrayBuffer,
+                 static_cast<engine::core::gfx::gl::GLsizeiptr>(discs.size() * sizeof(CellVertex)),
+                 discs.data(), engine::core::gfx::gl::GlEnum::kDynamicDraw);
+    g.enableVertexAttribArray(0);
+    g.vertexAttribPointer(0, 3, engine::core::gfx::gl::GlEnum::kFloat, engine::core::gfx::gl::GlEnum::kFalse,
+                          sizeof(CellVertex), reinterpret_cast<void*>(0));
+    g.enableVertexAttribArray(1);
+    g.vertexAttribPointer(1, 4, engine::core::gfx::gl::GlEnum::kFloat, engine::core::gfx::gl::GlEnum::kFalse,
+                          sizeof(CellVertex), reinterpret_cast<void*>(3 * sizeof(float)));
+    g.enableVertexAttribArray(2);
+    g.vertexAttribPointer(2, 2, engine::core::gfx::gl::GlEnum::kFloat, engine::core::gfx::gl::GlEnum::kFalse,
+                          sizeof(CellVertex), reinterpret_cast<void*>(7 * sizeof(float)));
+    cellProgram_.use();
+    cellProgram_.setMat4("uMvp", discMvp);
+    g.drawArrays(engine::core::gfx::gl::GlEnum::kTriangles, 0, static_cast<int>(discs.size()));
+    g.bindVertexArray(0);
   }
   if (verts.empty()) {
     return;
   }
-
-  engine::core::gfx::gl::GlContext& g = engine::core::gfx::gl::gl();
   energonVertexCount_ = static_cast<int>(verts.size());
 
   g.viewport(viewportX, viewportY, viewportW, viewportH);

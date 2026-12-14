@@ -23,6 +23,13 @@ std::uint8_t energonStringMeanByte(const EnergonBlob& blob);
 // Append one string as the world view draws it: on water, on dry land (greyed) or not yet
 // grounded (a vertical streak). Used by the world renderer and by the HUD legend.
 void appendEnergonString(std::vector<EnergonVertex>& verts, const EnergonBlob& blob);
+// A poem object (a long object: its bytes in the field's store, EnergonBlob::longBytes) as a filled
+// disc at its centre (Paul 2026-12-14, display only): its current radius (diskRadius, at least one
+// byte pitch so it stays visible), coloured by the palette at the mean value of the bytes it holds
+// now (summed value / remaining: a whole poem glows hot, a bitten or rotted one cools); greyed on
+// dry land as a string is. Triangles for the cell shader.
+inline constexpr int kPoemDiscSegments = 24;
+void appendPoemDisc(std::vector<CellVertex>& verts, const EnergonBlob& blob, std::uint64_t value);
 
 // A sea vent's map marker (display only, Paul 2026-12-13): a small volcano, a four-sided cone of
 // `radius` and `height` standing on (x, yBase, z), dark at its foot and red at its tip. Triangles

@@ -1,0 +1,289 @@
+number,book,title,author,file,bytes,source_lines
+1,1,Spring,T. Nash,001-spring.txt,601,263-285
+2,1,Summons to Love,William Drummond of Hawthornden,002-summons-to-love.txt,1526,286-338
+3,1,Time and Love,W. Shakespeare,003-time-and-love.txt,635,339-363
+4,1,"Since brass, nor stone, nor earth, nor boundless sea,",W. Shakespeare,004-since-brass-nor-stone-nor-earth-nor-boundless-sea.txt,700,364-388
+5,1,The Passionate Shepherd to His Love,C. Marlowe,005-the-passionate-shepherd-to-his-love.txt,1021,389-430
+6,1,A Madrigal,W. Shakespeare,006-a-madrigal.txt,535,431-458
+7,1,Under the greenwood tree,W. Shakespeare,007-under-the-greenwood-tree.txt,486,459-483
+8,1,It was a lover and his lass,W. Shakespeare,008-it-was-a-lover-and-his-lass.txt,626,484-507
+9,1,Present in Absence,Anon,009-present-in-absence.txt,607,508-535
+10,1,Absence,W. Shakespeare,010-absence.txt,635,536-560
+11,1,How like a winter hath my absence been,W. Shakespeare,011-how-like-a-winter-hath-my-absence-been.txt,667,561-585
+12,1,A Consolation,W. Shakespeare,012-a-consolation.txt,662,586-610
+13,1,The Unchangeable,W. Shakespeare,013-the-unchangeable.txt,627,611-635
+14,1,"To me, fair Friend, you never can be old,",W. Shakespeare,014-to-me-fair-friend-you-never-can-be-old.txt,704,636-660
+15,1,Diaphenia,H. Constable,015-diaphenia.txt,689,661-688
+16,1,Rosaline,T. Lodge,016-rosaline.txt,1571,689-746
+17,1,Colin,The Shepherd Tonie,017-colin.txt,626,747-776
+18,1,To His Love,W. Shakespeare,018-to-his-love.txt,655,777-801
+19,1,To His Love,W. Shakespeare,019-to-his-love.txt,624,802-826
+20,1,Love's Perjuries,W. Shakespeare,020-love-s-perjuries.txt,642,827-854
+21,1,A Supplication,Sir T. Wyat,021-a-supplication.txt,718,855-886
+22,1,To Aurora,"W. Alexander, Earl of Sterline",022-to-aurora.txt,685,887-911
+23,1,True Love,W. Shakespeare,023-true-love.txt,612,912-936
+24,1,A Ditty,Sir P. Sidney,024-a-ditty.txt,453,937-955
+25,1,Love's Omnipresence,J. Sylvester,025-love-s-omnipresence.txt,659,956-980
+26,1,Carpe Diem,W. Shakespeare,026-carpe-diem.txt,461,981-1001
+27,1,Winter,W. Shakespeare,027-winter.txt,633,1002-1028
+28,1,That time of year thou may'st in me behold,W. Shakespeare,028-that-time-of-year-thou-may-st-in-me-behold.txt,697,1029-1053
+29,1,Remembrance,W. Shakespeare,029-remembrance.txt,644,1054-1078
+30,1,Revolutions,W. Shakespeare,030-revolutions.txt,647,1079-1103
+31,1,"Farewell! thou art too dear for my possessing,",W. Shakespeare,031-farewell-thou-art-too-dear-for-my-possessing.txt,697,1104-1128
+32,1,The Life Without Passion,W. Shakespeare,032-the-life-without-passion.txt,656,1129-1153
+33,1,The Lover's Appeal,Sir T. Wyat,033-the-lover-s-appeal.txt,644,1154-1188
+34,1,The Nightingale,R. Barnefield,034-the-nightingale.txt,915,1189-1224
+35,1,"Care-charmer Sleep, son of the sable Night,",S. Daniel,035-care-charmer-sleep-son-of-the-sable-night.txt,653,1225-1249
+36,1,Madrigal,W. Shakespeare,036-madrigal.txt,263,1250-1265
+37,1,Love's Farewell,M. Drayton,037-love-s-farewell.txt,643,1266-1290
+38,1,To His Lute,W. Drummond,038-to-his-lute.txt,655,1291-1315
+39,1,Blind Love,W. Shakespeare,039-blind-love.txt,651,1316-1340
+40,1,The Unfaithful Shepherdess,Anon,040-the-unfaithful-shepherdess.txt,1374,1341-1387
+41,1,A Renunciation,"E. Vere, Earl of Oxford",041-a-renunciation.txt,858,1388-1415
+42,1,"Blow, blow, thou winter wind,",W. Shakespeare,042-blow-blow-thou-winter-wind.txt,748,1416-1444
+43,1,Madrigal,W. Drummond,043-madrigal.txt,367,1445-1461
+44,1,Dirge of Love,W. Shakespeare,044-dirge-of-love.txt,537,1462-1486
+45,1,Fidele,W. Shakespeare,045-fidele.txt,654,1487-1514
+46,1,A Sea Dirge,W. Shakespeare,046-a-sea-dirge.txt,307,1515-1531
+47,1,A Land Dirge,J. Webster,047-a-land-dirge.txt,433,1532-1549
+48,1,Post Mortem,W. Shakespeare,048-post-mortem.txt,662,1550-1574
+49,1,The Triumph of Death,W. Shakespeare,049-the-triumph-of-death.txt,632,1575-1599
+50,1,Madrigal,W. Shakespeare,050-madrigal.txt,317,1600-1617
+51,1,Cupid and Campaspe,J. Lylye,051-cupid-and-campaspe.txt,524,1618-1639
+52,1,"Pack, clouds, away, and welcome day,",T. Heywood,052-pack-clouds-away-and-welcome-day.txt,737,1640-1668
+53,1,Prothalamion,E. Spenser,053-prothalamion.txt,7345,1669-1865
+54,1,The Happy Heart,T. Dekker,054-the-happy-heart.txt,770,1866-1894
+55,1,"This Life, which seems so fair,",W. Drummond,055-this-life-which-seems-so-fair.txt,512,1895-1914
+56,1,Soul and Body,W. Shakespeare,056-soul-and-body.txt,649,1915-1939
+57,1,Life,Lord Bacon,057-life.txt,1197,1940-1982
+58,1,The Lessons of Nature,W. Drummond,058-the-lessons-of-nature.txt,663,1983-2007
+59,1,"Doth then the world go thus, doth all thus move?",W. Drummond,059-doth-then-the-world-go-thus-doth-all-thus-move.txt,700,2008-2032
+60,1,The World's Way,W. Shakespeare,060-the-world-s-way.txt,609,2033-2057
+61,1,Saint John Baptist,W. Drummond,061-saint-john-baptist.txt,675,2058-2083
+62,2,Ode on the Morning of Christ's Nativity,J. Milton,062-ode-on-the-morning-of-christ-s-nativity.txt,8756,2118-2401
+63,2,Song for St Cecilia's Day,J. Dryden,063-song-for-st-cecilia-s-day.txt,2160,2402-2482
+64,2,On the Late Massacre in Piemont,J. Milton,064-on-the-late-massacre-in-piemont.txt,676,2483-2506
+65,2,Horatian Ode Upon Cromwell's Return from Ireland,A. Marvell,065-horatian-ode-upon-cromwell-s-return-from-ireland.txt,3862,2507-2663
+66,2,Lycidas,J. Milton,066-lycidas.txt,8356,2664-2876
+67,2,The Tombs in Westminster Abbey,F. Beaumont,067-the-tombs-in-westminster-abbey.txt,669,2877-2902
+68,2,The Last Conqueror,J. Shirley,068-the-last-conqueror.txt,583,2903-2927
+69,2,Death the Leveller,J. Shirley,069-death-the-leveller.txt,847,2928-2961
+70,2,When the Assault Was Intended to the City,J. Milton,070-when-the-assault-was-intended-to-the-city.txt,666,2962-2985
+71,2,On His Blindness,J. Milton,071-on-his-blindness.txt,644,2986-3010
+72,2,Character of a Happy Life,Sir H. Wotton,072-character-of-a-happy-life.txt,904,3011-3047
+73,2,The Noble Nature,B. Jonson,073-the-noble-nature.txt,403,3048-3065
+74,2,The Gifts of God,G. Herbert,074-the-gifts-of-god.txt,783,3066-3096
+75,2,The Retreat,H. Vaughan,075-the-retreat.txt,1114,3097-3138
+76,2,To Mr. Lawrence,J. Milton,076-to-mr-lawrence.txt,649,3139-3163
+77,2,To Cyriack Skinner,J. Milton,077-to-cyriack-skinner.txt,660,3164-3188
+78,2,Hymn to Diana,B. Jonson,078-hymn-to-diana.txt,624,3189-3216
+79,2,Wishes for the Supposed Mistress,R. Crashaw,079-wishes-for-the-supposed-mistress.txt,1772,3217-3307
+80,2,The Great Adventurer,Anon,080-the-great-adventurer.txt,1050,3308-3359
+81,2,Child and Maiden,Sir C. Sedley,081-child-and-maiden.txt,755,3360-3393
+82,2,Counsel to Girls,R. Herrick,082-counsel-to-girls.txt,567,3394-3420
+83,2,"To Lucasta, on Going to the Wars",Colonel Lovelace,083-to-lucasta-on-going-to-the-wars.txt,419,3421-3442
+84,2,Elizabeth of Bohemia,Sir H. Wotton,084-elizabeth-of-bohemia.txt,764,3443-3473
+85,2,To the Lady Margaret Ley,J. Milton,085-to-the-lady-margaret-ley.txt,625,3474-3498
+86,2,The Loveliness of Love,Anon,086-the-loveliness-of-love.txt,1444,3499-3555
+87,2,The True Beauty,T. Carew,087-the-true-beauty.txt,396,3556-3576
+88,2,To Dianeme,R. Herrick,088-to-dianeme.txt,390,3577-3594
+89,2,"Go, lovely Rose!",E. Waller,089-go-lovely-rose.txt,615,3595-3625
+90,2,To Celia,B. Jonson,090-to-celia.txt,533,3626-3650
+91,2,Cherry-ripe,Anon,091-cherry-ripe.txt,686,3651-3678
+92,2,The Poetry of Dress,R. Herrick,092-the-poetry-of-dress.txt,485,3679-3702
+93,2,The Poetry of Dress II,R. Herrick,093-the-poetry-of-dress-ii.txt,245,3703-3717
+94,2,The Poetry of Dress III,Anon,094-the-poetry-of-dress-iii.txt,282,3718-3733
+95,2,On a Girdle,E. Waller,095-on-a-girdle.txt,465,3734-3755
+96,2,To Anthea Who May Command Him Any Thing,R. Herrick,096-to-anthea-who-may-command-him-any-thing.txt,794,3756-3792
+97,2,"Love not me for comely grace,",Anon,097-love-not-me-for-comely-grace.txt,354,3793-3810
+98,2,"Not, Celia, that I juster am",Sir C. Sedley,098-not-celia-that-i-juster-am.txt,519,3811-3837
+99,2,To Althea from Prison,Colonel Lovelace,099-to-althea-from-prison.txt,987,3838-3880
+100,2,"To Lucasta, on Going Beyond the Seas",Colonel Lovelace,100-to-lucasta-on-going-beyond-the-seas.txt,630,3881-3908
+101,2,Encouragements to a Lover,Sir J. Suckling,101-encouragements-to-a-lover.txt,489,3909-3933
+102,2,A Supplication,A. Cowley,102-a-supplication.txt,1034,3934-3972
+103,2,The Manly Heart,G. Wither,103-the-manly-heart.txt,1221,3973-4024
+104,2,Melancholy,J. Fletcher,104-melancholy.txt,672,4025-4051
+105,2,To a Lock of Hair,Sir W. Scott,105-to-a-lock-of-hair.txt,1133,4052-4090
+106,2,The Forsaken Bride,Anon,106-the-forsaken-bride.txt,1420,4091-4142
+107,2,Fair Helen,Anon,107-fair-helen.txt,1305,4143-4199
+108,2,The Twa Corbies,Anon,108-the-twa-corbies.txt,730,4200-4231
+109,2,To Blossoms,R. Herrick,109-to-blossoms.txt,571,4232-4259
+110,2,To Daffodils,R. Herrick,110-to-daffodils.txt,586,4260-4288
+111,2,Thoughts in a Garden,A. Marvell,111-thoughts-in-a-garden.txt,2517,4289-4376
+112,2,L'allegro,J. Milton,112-l-allegro.txt,5814,4377-4537
+113,2,Il Penseroso,J. Milton,113-il-penseroso.txt,6739,4538-4723
+114,2,Song of the Emigrants in Bermuda,A. Marvell,114-song-of-the-emigrants-in-bermuda.txt,1434,4724-4772
+115,2,At a Solemn Music,J. Milton,115-at-a-solemn-music.txt,1217,4773-4808
+116,2,"Alexander's Feast, Or, the Power of Music",J. Dryden,116-alexander-s-feast-or-the-power-of-music.txt,4759,4809-4964
+117,3,Ode on the Pleasure Arising from Vicissitude,T. Gray,117-ode-on-the-pleasure-arising-from-vicissitude.txt,1659,5006-5066
+118,3,Solitude,A. Pope,118-solitude.txt,720,5067-5098
+119,3,The Blind Boy,C. Cibber,119-the-blind-boy.txt,648,5099-5130
+120,3,"On a Favourite Cat, Drowned in a Tub of Gold Fishes",T. Gray,120-on-a-favourite-cat-drowned-in-a-tub-of-gold-fishes.txt,1438,5131-5186
+121,3,To Charlotte Pulteney,A. Philips,121-to-charlotte-pulteney.txt,915,5187-5224
+122,3,Rule Britannia,J. Thomson,122-rule-britannia.txt,1139,5225-5265
+123,3,The Bard,T. Gray,123-the-bard.txt,5775,5266-5427
+124,3,Ode Written in Mdccxlvi,W. Collins,124-ode-written-in-mdccxlvi.txt,473,5428-5448
+125,3,Lament for Culloden,R. Burns,125-lament-for-culloden.txt,574,5449-5473
+126,3,Lament for Flodden,J. Elliott,126-lament-for-flodden.txt,1189,5474-5510
+127,3,The Braes of Yarrow,J. Logan,127-the-braes-of-yarrow.txt,1759,5511-5571
+128,3,Willie Drowned in Yarrow,Anon,128-willie-drowned-in-yarrow.txt,1356,5572-5628
+129,3,Loss of the _royal George_,W. Cowper,129-loss-of-the-royal-george.txt,1001,5629-5680
+130,3,Black-eyed Susan,J. Gay,130-black-eyed-susan.txt,1918,5681-5743
+131,3,Sally in Our Alley,H. Carey,131-sally-in-our-alley.txt,1763,5744-5813
+132,3,A Farewell,R. Burns,132-a-farewell.txt,590,5814-5838
+133,3,If doughty deeds my lady please,Graham of Gartmore,133-if-doughty-deeds-my-lady-please.txt,1109,5839-5880
+134,3,To a Young Lady,W. Cowper,134-to-a-young-lady.txt,388,5881-5898
+135,3,The Sleeping Beauty,S. Rogers,135-the-sleeping-beauty.txt,609,5899-5925
+136,3,"For ever, Fortune, wilt thou prove",J. Thomson,136-for-ever-fortune-wilt-thou-prove.txt,579,5926-5952
+137,3,"The merchant, to secure his treasure,",M. Prior,137-the-merchant-to-secure-his-treasure.txt,595,5953-5979
+138,3,When lovely woman stoops to folly,O. Goldsmith,138-when-lovely-woman-stoops-to-folly.txt,325,5980-5996
+139,3,Ye banks and braes o' bonnie Doon,R. Burns,139-ye-banks-and-braes-o-bonnie-doon.txt,675,5997-6028
+140,3,The Progress of Poesy,T. Gray,140-the-progress-of-poesy.txt,4800,6029-6169
+141,3,The Passions,W. Collins,141-the-passions.txt,4690,6170-6305
+142,3,Ode on the Spring,T. Gray,142-ode-on-the-spring.txt,1680,6306-6367
+143,3,The Poplar Field,W. Cowper,143-the-poplar-field.txt,968,6368-6399
+144,3,To a Field-mouse,R. Burns,144-to-a-field-mouse.txt,1507,6400-6462
+145,3,A Wish,S. Rogers,145-a-wish.txt,609,6463-6489
+146,3,To Evening,W. Collins,146-to-evening.txt,2017,6490-6561
+147,3,Elegy Written in a Country Church-yard,T. Gray,147-elegy-written-in-a-country-church-yard.txt,5697,6562-6730
+148,3,Mary Morison,R. Burns,148-mary-morison.txt,822,6731-6764
+149,3,Bonnie Lesley,R. Burns,149-bonnie-lesley.txt,776,6765-6801
+150,3,"O my Luve's like a red, red rose",R. Burns,150-o-my-luve-s-like-a-red-red-rose.txt,565,6802-6828
+151,3,Highland Mary,R. Burns,151-highland-mary.txt,1099,6829-6871
+152,3,Auld Robin Gray,Lady A. Lindsay,152-auld-robin-gray.txt,1737,6872-6923
+153,3,Duncan Gray,R. Burns,153-duncan-gray.txt,928,6924-6964
+154,3,The Sailor's Wife,W. J. Mickle,154-the-sailor-s-wife.txt,1802,6965-7034
+155,3,Jean,R. Burns,155-jean.txt,1014,7035-7077
+156,3,John Anderson,R. Burns,156-john-anderson.txt,480,7078-7102
+157,3,The Land O' the Leal,Lady Nairn,157-the-land-o-the-leal.txt,713,7103-7136
+158,3,Ode on a Distant Prospect of Eton College,T. Gray,158-ode-on-a-distant-prospect-of-eton-college.txt,3343,7137-7253
+159,3,Hymn to Adversity,T. Gray,159-hymn-to-adversity.txt,1779,7254-7312
+160,3,The Solitude of Alexander Selkirk,W. Cowper,160-the-solitude-of-alexander-selkirk.txt,1652,7313-7373
+161,3,To Mary Unwin,W. Cowper,161-to-mary-unwin.txt,638,7374-7398
+162,3,To Mary,W. Cowper,162-to-mary.txt,1652,7399-7470
+163,3,The Dying Man in His Garden,G. Sewell,163-the-dying-man-in-his-garden.txt,887,7471-7505
+164,3,To-morrow,Collins,164-to-morrow.txt,1466,7506-7548
+165,3,"Life! I know not what thou art,",A L. Barbauld,165-life-i-know-not-what-thou-art.txt,468,7549-7570
+166,4,On First Looking Into Chapman's Homer,J. Keats,166-on-first-looking-into-chapman-s-homer.txt,627,7620-7644
+167,4,Ode on the Poets,J. Keats,167-ode-on-the-poets.txt,1317,7645-7694
+168,4,Love,S. T. Coleridge,168-love.txt,3263,7695-7821
+169,4,All for Love,Lord Byron,169-all-for-love.txt,853,7822-7848
+170,4,The Outlaw,Sir W. Scott,170-the-outlaw.txt,1951,7849-7923
+171,4,There be none of Beauty's daughters,Lord Byron,171-there-be-none-of-beauty-s-daughters.txt,541,7924-7947
+172,4,Lines to an Indian Air,P.B. Shelley,172-lines-to-an-indian-air.txt,729,7948-7981
+173,4,"She walks in beauty, like the night",Lord Byron,173-she-walks-in-beauty-like-the-night.txt,700,7982-8009
+174,4,She was a phantom of delight,W. Wordsworth,174-she-was-a-phantom-of-delight.txt,1065,8010-8049
+175,4,She is not fair to outward view,H. Coleridge,175-she-is-not-fair-to-outward-view.txt,407,8050-8070
+176,4,"I fear thy kisses, gentle maiden;",P.B. Shelley,176-i-fear-thy-kisses-gentle-maiden.txt,293,8071-8087
+177,4,The Lost Love,W. Wordsworth,177-the-lost-love.txt,390,8088-8109
+178,4,I travell'd among unknown men,W. Wordsworth,178-i-travell-d-among-unknown-men.txt,552,8110-8136
+179,4,The Education of Nature,W. Wordsworth,179-the-education-of-nature.txt,1388,8137-8192
+180,4,A slumber did my spirit seal;,W. Wordsworth,180-a-slumber-did-my-spirit-seal.txt,308,8193-8209
+181,4,Lord Ullin's Daughter,T. Campbell,181-lord-ullin-s-daughter.txt,1907,8210-8286
+182,4,Jock O' Hazeldean,Sir W. Scott,182-jock-o-hazeldean.txt,1053,8287-8329
+183,4,Freedom and Love,T. Campbell,183-freedom-and-love.txt,850,8330-8366
+184,4,Love's Philosophy,P.B. Shelley,184-love-s-philosophy.txt,524,8367-8391
+185,4,Echoes,T. Moore,185-echoes.txt,454,8392-8416
+186,4,A Serenade,Sir W. Scott,186-a-serenade.txt,561,8417-8441
+187,4,To the Evening Star,T. Campbell,187-to-the-evening-star.txt,1407,8442-8498
+188,4,To the Night,P.B. Shelley,188-to-the-night.txt,1209,8499-8545
+189,4,To a Distant Friend,W. Wordsworth,189-to-a-distant-friend.txt,664,8546-8569
+190,4,When we two parted,Lord Byron,190-when-we-two-parted.txt,763,8570-8612
+191,4,Happy Insensibility,J. Keats,191-happy-insensibility.txt,683,8613-8646
+192,4,Where shall the lover rest,Sir W. Scott,192-where-shall-the-lover-rest.txt,983,8647-8697
+193,4,La Belle Dame Sans Merci,J. Keats,193-la-belle-dame-sans-merci.txt,1566,8698-8764
+194,4,The Rover,Sir W. Scott,194-the-rover.txt,606,8765-8793
+195,4,The Flight of Love,P. B. Shelley,195-the-flight-of-love.txt,1014,8794-8836
+196,4,The Maid of Neidpath,Sir W. Scott,196-the-maid-of-neidpath.txt,1100,8837-8880
+197,4,The Maid of Neidpath,T. Campbell,197-the-maid-of-neidpath.txt,570,8881-8907
+198,4,Bright Star! would I were steadfast as thou art--,J. Keats,198-bright-star-would-i-were-steadfast-as-thou-art.txt,662,8908-8932
+199,4,The Terror of Death,J. Keats,199-the-terror-of-death.txt,624,8933-8957
+200,4,Desideria,W. Wordsworth,200-desideria.txt,641,8958-8982
+201,4,"At the mid hour of night, when stars are weeping,",T. Moore,201-at-the-mid-hour-of-night-when-stars-are-weeping.txt,689,8983-9008
+202,4,Elegy on Thyrza,Lord Byron,202-elegy-on-thyrza.txt,2415,9009-9095
+203,4,One word is too often profaned,P.B. Shelley,203-one-word-is-too-often-profaned.txt,530,9096-9120
+204,4,Gathering Song of Donald the Black,Sir W. Scott,204-gathering-song-of-donald-the-black.txt,1061,9121-9172
+205,4,"A wet sheet and a flowing sea,",A. Cunningham,205-a-wet-sheet-and-a-flowing-sea.txt,801,9173-9206
+206,4,Ye Mariners of England,T. Campbell,206-ye-mariners-of-england.txt,1282,9207-9257
+207,4,Battle of the Baltic,T. Campbell,207-battle-of-the-baltic.txt,2171,9258-9344
+208,4,Ode to Duty,W. Wordsworth,208-ode-to-duty.txt,2149,9345-9414
+209,4,On the Castle of Chillon,Lord Byron,209-on-the-castle-of-chillon.txt,627,9415-9439
+210,4,England and Switzerland,W. Wordsworth,210-england-and-switzerland.txt,674,9440-9466
+211,4,On the Extinction of the Venetian Republic,W. Wordsworth,211-on-the-extinction-of-the-venetian-republic.txt,660,9467-9491
+212,4,"London, Mdcccii",W. Wordsworth,212-london-mdcccii.txt,614,9492-9516
+213,4,The Same,W. Wordsworth,213-the-same.txt,625,9517-9541
+214,4,When I have borne in memory what has tamed,W. Wordsworth,214-when-i-have-borne-in-memory-what-has-tamed.txt,632,9542-9566
+215,4,Hohenlinden,T. Campbell,215-hohenlinden.txt,1152,9567-9613
+216,4,After Blenheim,R. Southey,216-after-blenheim.txt,2137,9614-9697
+217,4,Pro Patria Mori,T. Moore,217-pro-patria-mori.txt,716,9698-9722
+218,4,The Burial of Sir John Moore at Corunna,C. Wolfe,218-the-burial-of-sir-john-moore-at-corunna.txt,1388,9723-9769
+219,4,Simon Lee the Old Huntsman,W. Wordsworth,219-simon-lee-the-old-huntsman.txt,3115,9770-9884
+220,4,The Old Familiar Faces,C. Lamb,220-the-old-familiar-faces.txt,1004,9885-9919
+221,4,The Journey Onwards,T. Moore,221-the-journey-onwards.txt,1134,9920-9962
+222,4,Youth and Age,Lord Byron,222-youth-and-age.txt,1301,9963-9994
+223,4,A Lesson,W. Wordsworth,223-a-lesson.txt,1091,9995-10031
+224,4,Past and Present,T. Hood,224-past-and-present.txt,931,10032-10074
+225,4,The Light of Other Days,T. Moore,225-the-light-of-other-days.txt,797,10075-10111
+226,4,Invocation,P.B. Shelley,226-invocation.txt,1418,10112-10174
+227,4,Stanzas Written in Dejection Near Naples,P.B. Shelley,227-stanzas-written-in-dejection-near-naples.txt,1534,10175-10221
+228,4,The Scholar,R. Southey,228-the-scholar.txt,787,10222-10256
+229,4,The Mermaid Tavern,J. Keats,229-the-mermaid-tavern.txt,802,10257-10291
+230,4,The Pride of Youth,Sir W. Scott,230-the-pride-of-youth.txt,457,10292-10318
+231,4,The Bridge of Sighs,T. Hood,231-the-bridge-of-sighs.txt,2372,10319-10449
+232,4,Elegy,Lord Byron,232-elegy.txt,656,10450-10475
+233,4,Hester,C. Lamb,233-hester.txt,1037,10476-10518
+234,4,Coronach,Sir W. Scott,234-coronach.txt,708,10519-10552
+235,4,The Death Bed,T. Hood,235-the-death-bed.txt,280,10553-10569
+236,4,Rosabelle,Sir W. Scott,236-rosabelle.txt,1960,10570-10641
+237,4,On an Infant Dying as Soon as Born,C. Lamb,237-on-an-infant-dying-as-soon-as-born.txt,2214,10642-10712
+238,4,The Affliction of Margaret,W. Wordsworth,238-the-affliction-of-margaret.txt,2688,10713-10807
+239,4,Hunting Song,Sir W. Scott,239-hunting-song.txt,1074,10808-10850
+240,4,To the Skylark,W. Wordsworth,240-to-the-skylark.txt,824,10851-10878
+241,4,To a Skylark,P.B. Shelley,241-to-a-skylark.txt,3912,10879-11011
+242,4,The Green Linnet,W. Wordsworth,242-the-green-linnet.txt,1371,11012-11063
+243,4,To the Cuckoo,W. Wordsworth,243-to-the-cuckoo.txt,967,11064-11110
+244,4,Ode to a Nightingale,J. Keats,244-ode-to-a-nightingale.txt,3425,11111-11205
+245,4,Upon Westminster Bridge,W. Wordsworth,245-upon-westminster-bridge.txt,649,11206-11231
+246,4,Ozymandias of Egypt,P.B. Shelley,246-ozymandias-of-egypt.txt,653,11232-11253
+247,4,"Composed at Neidpath Castle, the Property of Lord Queensberry, 1803",W. Wordsworth,247-composed-at-neidpath-castle-the-property-of-lord-queensberry.txt,701,11254-11279
+248,4,Admonition to a Traveller,W. Wordsworth,248-admonition-to-a-traveller.txt,663,11280-11304
+249,4,To the Highland Girl of Inversneyde,W. Wordsworth,249-to-the-highland-girl-of-inversneyde.txt,2722,11305-11393
+250,4,The Reaper,W. Wordsworth,250-the-reaper.txt,1042,11394-11436
+251,4,The Reverie of Poor Susan,W. Wordsworth,251-the-reverie-of-poor-susan.txt,853,11437-11463
+252,4,"To a Lady, with a Guitar",P.B. Shelley,252-to-a-lady-with-a-guitar.txt,2934,11464-11562
+253,4,The Daffodils,W. Wordsworth,253-the-daffodils.txt,843,11563-11597
+254,4,To the Daisy,W. Wordsworth,254-to-the-daisy.txt,1567,11598-11658
+255,4,Ode to Autumn,J. Keats,255-ode-to-autumn.txt,1494,11659-11701
+256,4,Ode to Winter,T. Campbell,256-ode-to-winter.txt,2265,11702-11778
+257,4,Yarrow Unvisited,W. Wordsworth,257-yarrow-unvisited.txt,2165,11779-11859
+258,4,Yarrow Visited,W. Wordsworth,258-yarrow-visited.txt,2880,11860-11967
+259,4,The Invitation,P.B. Shelley,259-the-invitation.txt,1648,11968-12028
+260,4,The Recollection,P.B. Shelley,260-the-recollection.txt,2739,12029-12128
+261,4,By the Sea,W. Wordsworth,261-by-the-sea.txt,596,12129-12153
+262,4,To the Evening Star,T. Campbell,262-to-the-evening-star.txt,609,12154-12181
+263,4,Datur Hora Quieti,Sir W. Scott,263-datur-hora-quieti.txt,780,12182-12215
+264,4,To the Moon,P.B. Shelley,264-to-the-moon.txt,262,12216-12229
+265,4,A widow bird sate mourning for her Love,P.B. Shelley,265-a-widow-bird-sate-mourning-for-her-love.txt,310,12230-12246
+266,4,To Sleep,W. Wordsworth,266-to-sleep.txt,662,12247-12271
+267,4,The Soldiers Dream,T. Campbell,267-the-soldiers-dream.txt,1222,12272-12308
+268,4,A Dream of the Unknown,P.B. Shelley,268-a-dream-of-the-unknown.txt,1787,12309-12359
+269,4,The Inner Vision,W. Wordsworth,269-the-inner-vision.txt,619,12360-12384
+270,4,The Realm of Fancy,J. Keats,270-the-realm-of-fancy.txt,3016,12385-12487
+271,4,Hymn to the Spirit of Nature,P. B. Shelley,271-hymn-to-the-spirit-of-nature.txt,918,12488-12522
+272,4,Written in Early Spring,W. Wordsworth,272-written-in-early-spring.txt,853,12523-12559
+273,4,Ruth: or the Influences of Nature,W. Wordsworth,273-ruth-or-the-influences-of-nature.txt,8372,12560-12867
+274,4,"Written in the Euganean Hills, North Italy",P.B. Shelley,274-written-in-the-euganean-hills-north-italy.txt,6024,12868-13072
+275,4,Ode to the West Wind,P.B. Shelley,275-ode-to-the-west-wind.txt,3089,13073-13154
+276,4,Nature and the Poet,W. Wordsworth,276-nature-and-the-poet.txt,2533,13155-13234
+277,4,The Poet's Dream,P.B. Shelley,277-the-poet-s-dream.txt,460,13235-13255
+278,4,"The World is too much with us; late and soon,",W. Wordsworth,278-the-world-is-too-much-with-us-late-and-soon.txt,678,13256-13280
+279,4,"Within King's College Chapel, Cambridge",W. Wordsworth,279-within-king-s-college-chapel-cambridge.txt,680,13281-13305
+280,4,Youth and Age,S. T. Coleridge,280-youth-and-age.txt,1806,13306-13366
+281,4,The Two April Mornings,W. Wordsworth,281-the-two-april-mornings.txt,1889,13367-13448
+282,4,The Fountain,W. Wordsworth,282-the-fountain.txt,2287,13449-13547
+283,4,The River of Life,T. Campbell,283-the-river-of-life.txt,862,13548-13584
+284,4,The Human Seasons,J. Keats,284-the-human-seasons.txt,608,13585-13609
+285,4,A Lament,P.B. Shelley,285-a-lament.txt,358,13610-13628
+286,4,My heart leaps up when I behold,W. Wordsworth,286-my-heart-leaps-up-when-i-behold.txt,303,13629-13645
+287,4,Ode on Intimations of Immortality from Recollections of Early Childhood,W. Wordsworth,287-ode-on-intimations-of-immortality-from-recollections-of-earl.txt,8218,13646-13868
+288,4,"Music, when soft voices die,",P.B. Shelley,288-music-when-soft-voices-die.txt,310,13869-13886

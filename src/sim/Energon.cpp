@@ -17,8 +17,21 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <limits>
 #include <random>
+#include <stdexcept>
+#include <string>
+
+#if defined(_WIN32)
+// Declared here rather than through <windows.h> (its macros clash with the sim's names).
+extern "C" __declspec(dllimport) unsigned long __stdcall GetModuleFileNameW(void* module, wchar_t* name,
+                                                                           unsigned long size);
+#elif defined(__APPLE__)
+#include <mach-o/dyld.h>
+#endif
 
 namespace evolab {
 
@@ -156,11 +169,300 @@ void setEnergonVentPlumeProbeScale(float scale) {
   gVentPlumeProbeScale.store(scale, std::memory_order_relaxed);
 }
 
+namespace {
+
+// PROBE poem objects (agent poem): -1 unread, else the value.
+std::atomic<int> gVentPayload{-1};
+std::atomic<int> gNoSplit{-1};
+
+// RNG domain separators (not parameters): the vents' poem streams, and a settling remnant's
+// heading.
+constexpr std::uint64_t kPoemStreamSalt = 0x706F656D73ULL;   // "poems"
+constexpr std::uint64_t kPoemSettleSalt = 0x736574746CULL;   // "settl"
+
+}  // namespace
+
+EnergonVentPayload energonVentPayload() {
+  int r = gVentPayload.load(std::memory_order_relaxed);
+  if (r < 0) {
+    // Poems are the default (Paul 2026-12-14); EVOLAB_VENT_PAYLOAD=strings keeps the old
+    // extrusion (64-byte strings) selectable for now. Any other value: poems.
+    const char* v = std::getenv("EVOLAB_VENT_PAYLOAD");
+    r = (v != nullptr && std::strcmp(v, "strings") == 0) ? 0 : 1;
+    int expected = -1;
+    gVentPayload.compare_exchange_strong(expected, r, std::memory_order_relaxed);
+    r = gVentPayload.load(std::memory_order_relaxed);
+  }
+  return r == 1 ? EnergonVentPayload::Poems : EnergonVentPayload::Extrusion;
+}
+
+void setEnergonVentPayload(EnergonVentPayload payload) {
+  gVentPayload.store(payload == EnergonVentPayload::Poems ? 1 : 0, std::memory_order_relaxed);
+}
+
+bool energonNoSplit() {
+  if (energonVentPayload() == EnergonVentPayload::Poems) {
+    return true;  // a poem is one object: the poem world runs the free-energon rules
+  }
+  int r = gNoSplit.load(std::memory_order_relaxed);
+  if (r < 0) {
+    const char* v = std::getenv("EVOLAB_ENERGON_NOSPLIT");
+    r = (v != nullptr && std::strcmp(v, "1") == 0) ? 1 : 0;
+    int expected = -1;
+    gNoSplit.compare_exchange_strong(expected, r, std::memory_order_relaxed);
+    r = gNoSplit.load(std::memory_order_relaxed);
+  }
+  return r == 1;
+}
+
+void setEnergonNoSplit(bool on) { gNoSplit.store(on ? 1 : 0, std::memory_order_relaxed); }
+
+namespace {
+
+// This executable's path, for the corpus search (empty if the platform will not say).
+std::filesystem::path executablePath() {
+#if defined(_WIN32)
+  std::wstring buf(32768, L'\0');
+  const unsigned long n = GetModuleFileNameW(nullptr, buf.data(), static_cast<unsigned long>(buf.size()));
+  if (n == 0 || n >= buf.size()) {
+    return {};
+  }
+  buf.resize(n);
+  return std::filesystem::path(buf);
+#elif defined(__APPLE__)
+  std::uint32_t size = 0;
+  _NSGetExecutablePath(nullptr, &size);
+  std::string buf(size, '\0');
+  if (_NSGetExecutablePath(buf.data(), &size) != 0) {
+    return {};
+  }
+  std::error_code ec;
+  const std::filesystem::path p = std::filesystem::weakly_canonical(buf.c_str(), ec);
+  return ec ? std::filesystem::path(buf.c_str()) : p;
+#else
+  std::error_code ec;
+  const std::filesystem::path p = std::filesystem::read_symlink("/proc/self/exe", ec);
+  return ec ? std::filesystem::path() : p;
+#endif
+}
+
+bool holdsPoems(const std::filesystem::path& dir) {
+  std::error_code ec;
+  if (!std::filesystem::is_directory(dir, ec)) {
+    return false;
+  }
+  for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+    if (entry.path().extension() == ".txt") {
+      return true;
+    }
+  }
+  return false;
+}
+
+// The corpus directory: EVOLAB_POEM_DIR if set; else data/corpus/poems in the working directory
+// or any of its parents, then beside the executable or any of its parents (a run from a build
+// subfolder such as build/Release finds the repository's corpus). None found: an error naming
+// every path tried (never a world without food).
+std::filesystem::path findPoemDir() {
+  const char* env = std::getenv("EVOLAB_POEM_DIR");
+  if (env != nullptr && *env != '\0') {
+    if (!holdsPoems(env)) {
+      throw std::runtime_error(std::string("poem corpus: EVOLAB_POEM_DIR=") + env +
+                               " holds no *.txt poems");
+    }
+    return env;
+  }
+  const std::filesystem::path rel = std::filesystem::path("data") / "corpus" / "poems";
+  std::vector<std::filesystem::path> tried;
+  const auto search = [&](std::filesystem::path dir) -> std::filesystem::path {
+    while (!dir.empty()) {
+      const std::filesystem::path cand = dir / rel;
+      tried.push_back(cand);
+      if (holdsPoems(cand)) {
+        return cand;
+      }
+      const std::filesystem::path parent = dir.parent_path();
+      if (parent == dir) {
+        break;
+      }
+      dir = parent;
+    }
+    return {};
+  };
+  std::error_code ec;
+  std::filesystem::path cwd = std::filesystem::current_path(ec);
+  if (!ec) {
+    const std::filesystem::path found = search(std::filesystem::absolute(cwd, ec));
+    if (!found.empty()) {
+      return found;
+    }
+  }
+  const std::filesystem::path exe = executablePath();
+  if (!exe.empty()) {
+    const std::filesystem::path found = search(exe.parent_path());
+    if (!found.empty()) {
+      return found;
+    }
+  }
+  std::string msg = "poem corpus not found (set EVOLAB_POEM_DIR, or EVOLAB_VENT_PAYLOAD=strings); tried:";
+  for (const auto& t : tried) {
+    msg += " " + t.string() + ";";
+  }
+  throw std::runtime_error(msg);
+}
+
+EnergonPoemCorpus loadPoemCorpus() {
+  EnergonPoemCorpus c;
+  const std::filesystem::path dir = findPoemDir();
+  std::vector<std::filesystem::path> files;
+  std::error_code ec;
+  for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+    if (entry.is_regular_file() && entry.path().extension() == ".txt") {
+      files.push_back(entry.path());
+    }
+  }
+  // Sorted by file name, so the order does not depend on the file system.
+  std::sort(files.begin(), files.end(), [](const auto& a, const auto& b) {
+    return a.filename().string() < b.filename().string();
+  });
+  for (const auto& f : files) {
+    std::ifstream in(f, std::ios::binary);
+    std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)),
+                                    std::istreambuf_iterator<char>());
+    if (bytes.empty() || bytes.size() > 65535) {
+      continue;  // (remaining is a uint16)
+    }
+    std::uint64_t v = 0;
+    for (const std::uint8_t b : bytes) {
+      v += b;
+    }
+    c.names.push_back(f.filename().string());
+    c.bytes.push_back(std::move(bytes));
+    c.value.push_back(v);
+  }
+  if (c.bytes.empty()) {
+    throw std::runtime_error("poem corpus: no readable poems in " + dir.string());
+  }
+  return c;
+}
+
+}  // namespace
+
+const EnergonPoemCorpus& energonPoemCorpus() {
+  // Loaded once per process, the first time a world's vents need it (a function-local static:
+  // thread-safe; a failed load throws, and the next call tries again). Each object's bytes are
+  // the whole file, title, author and year lines included.
+  static const EnergonPoemCorpus corpus = loadPoemCorpus();
+  return corpus;
+}
+
+const std::uint8_t* EnergonField::bytesOf(const EnergonBlob& blob) const {
+  if (blob.longBytes) {
+    const auto it = longStore_.find(blob.id);
+    if (it != longStore_.end()) {
+      return it->second.bytes.data();
+    }
+  }
+  return blob.bytes;
+}
+
+std::uint64_t EnergonField::objectValue(const EnergonBlob& blob) const {
+  if (blob.longBytes) {
+    const auto it = longStore_.find(blob.id);
+    return it == longStore_.end() ? 0 : it->second.value;
+  }
+  return blobValue(blob);
+}
+
+double EnergonField::poemCreditHeld() const {
+  double c = 0.0;
+  for (const double v : ventCredit_) {
+    c += v;
+  }
+  return c;
+}
+
+float EnergonField::diskRadiusFor(int bytes) const {
+  // n bytes packed in a ball of volume n byte pitches cubed (Paul, 2026-12-14: a poem is a ball;
+  // the pitch is the spacing of adjacent bytes in a string, cellSize x kEnergonSegmentUnitFactor):
+  // r = pitch x cbrt(3n / 4 pi). Drawn and touched as the disk of that radius on the water.
+  const float pitch = lastCellSize_ * kEnergonSegmentUnitFactor;
+  return pitch * std::cbrt(3.0f * static_cast<float>(std::max(0, bytes)) / (4.0f * 3.14159265f));
+}
+
+void EnergonField::forgetLong(const EnergonBlob& blob) {
+  if (blob.longBytes) {
+    longStore_.erase(blob.id);
+  }
+}
+
+void EnergonField::closePoemRecord(std::uint32_t blobId, char end) {
+  const auto it = poemRecordOf_.find(blobId);
+  if (it == poemRecordOf_.end()) {
+    return;
+  }
+  EnergonPoemRecord& r = poemRecords_[it->second];
+  r.end = end;
+  r.endTick = lastTick_;
+  poemRecordOf_.erase(it);
+}
+
+std::uint64_t EnergonField::removeBytesNoSplit(EnergonBlob& blob, const int* indices, int count) {
+  // No splits (Paul 2026-12-14): every byte at `indices` (ascending, distinct, < remaining) goes;
+  // the rest close up in order; the object stays one object.
+  std::uint64_t removed = 0;
+  if (count <= 0 || blob.remaining == 0) {
+    return 0;
+  }
+  if (blob.longBytes) {
+    auto it = longStore_.find(blob.id);
+    if (it == longStore_.end()) {
+      return 0;
+    }
+    std::vector<std::uint8_t>& b = it->second.bytes;
+    std::size_t write = 0;
+    int k = 0;
+    for (std::size_t i = 0; i < b.size(); ++i) {
+      if (k < count && static_cast<std::size_t>(indices[k]) == i) {
+        removed += b[i];
+        ++k;
+        continue;
+      }
+      b[write++] = b[i];
+    }
+    b.resize(write);
+    it->second.value -= removed;
+    blob.remaining = static_cast<std::uint16_t>(write);
+    blob.diskRadius = write > 0 ? diskRadiusFor(static_cast<int>(write)) : blob.diskRadius;
+    return removed;
+  }
+  for (int k = count - 1; k >= 0; --k) {  // head to tail: lower indices stay valid
+    const int index = indices[k];
+    const int n = static_cast<int>(blob.remaining);
+    removed += blob.bytes[index];
+    if (n == 1) {
+      blob.remaining = 0;
+      break;
+    }
+    std::memmove(blob.bytes + index, blob.bytes + index + 1, static_cast<std::size_t>(n - 1 - index));
+    blob.bytes[n - 1] = 0;
+    blob.remaining = static_cast<std::uint16_t>(n - 1);
+    if (index == 0) {
+      energonShrinkTailGeometry(blob);
+    } else if (index == n - 1) {
+      energonShrinkHeadGeometry(blob);
+    } else {
+      energonShrinkAboutCentre(blob);
+    }
+  }
+  return removed;
+}
+
 std::uint64_t EnergonField::freeValue() const {
   std::uint64_t v = 0;
   for (const EnergonBlob& blob : blobs_) {
     if (!blob.cornucopia) {
-      v += blobValue(blob);
+      v += objectValue(blob);
     }
   }
   return v;
@@ -211,7 +513,7 @@ void EnergonField::trimToCap() {
   }
   std::vector<std::uint64_t> value(blobs_.size(), 0);
   for (const std::size_t i : order) {
-    value[i] = blobValue(blobs_[i]);
+    value[i] = objectValue(blobs_[i]);
   }
   const auto before = [&](std::size_t a, std::size_t b) {
     return evictsBefore(blobs_[a], blobs_[b], value[a], value[b]);
@@ -233,6 +535,14 @@ void EnergonField::trimToCap() {
       rotTelemetry_.evictedIds.push_back(blobs_[i].id);
     }
     releaseAnchorsForBlob(blobs_[i].id);
+    if (!poemRecordOf_.empty()) {  // PROBE (poem): telemetry only
+      const auto r = poemRecordOf_.find(blobs_[i].id);
+      if (r != poemRecordOf_.end()) {
+        poemRecords_[r->second].evicted += blobs_[i].remaining;
+        closePoemRecord(blobs_[i].id, 'x');
+      }
+    }
+    forgetLong(blobs_[i]);  // a poem is evicted whole: its bytes go with it
     // Eviction at the cap is decay (the string leaves the world).
     valueLedger_.decayedOut += value[i];
     valueLedger_.evictedOut += value[i];
@@ -275,6 +585,15 @@ void EnergonField::clear() {
   ventTelemetry_ = {};
   rotTelemetry_ = {};
   plume_.clear();
+  longStore_.clear();
+  ventCredit_.clear();
+  ventNextPoem_.clear();
+  ventPoemRng_.clear();
+  poemCreditIn_ = 0.0;
+  poemsEjected_ = 0;
+  poemRecords_.clear();
+  poemRecordOf_.clear();
+  poemBites_.clear();
 }
 
 EnergonBlob* EnergonField::findBlob(std::uint32_t blobId) {
@@ -348,6 +667,19 @@ void EnergonField::setMouthAnchor(std::uint32_t blobId, std::uint32_t organismId
 
   float anchorT = 0.0f;
   energonPointSegmentDistanceSq(mouthX, mouthZ, *blob, anchorT);
+  // PROBE poem objects: a disk is held by its point nearest the mouth (as a string is): the
+  // centre's offset from the mouth, at most the radius.
+  float offsetX = 0.0f;
+  float offsetZ = 0.0f;
+  if (blob->diskRadius > 0.0f) {
+    offsetX = blob->x - mouthX;
+    offsetZ = blob->z - mouthZ;
+    const float d = std::sqrt(offsetX * offsetX + offsetZ * offsetZ);
+    if (d > blob->diskRadius) {
+      offsetX *= blob->diskRadius / d;
+      offsetZ *= blob->diskRadius / d;
+    }
+  }
 
   releaseMouthAnchorsExcept(organismId, mouthNodeId, blobId);
 
@@ -355,6 +687,8 @@ void EnergonField::setMouthAnchor(std::uint32_t blobId, std::uint32_t organismId
     if (anchor.blobId == blobId && anchor.organismId == organismId &&
         anchor.mouthNodeId == mouthNodeId) {
       anchor.anchorT = anchorT;
+      anchor.offsetX = offsetX;
+      anchor.offsetZ = offsetZ;
       return;
     }
   }
@@ -364,6 +698,8 @@ void EnergonField::setMouthAnchor(std::uint32_t blobId, std::uint32_t organismId
   anchor.organismId = organismId;
   anchor.mouthNodeId = mouthNodeId;
   anchor.anchorT = anchorT;
+  anchor.offsetX = offsetX;
+  anchor.offsetZ = offsetZ;
   mouthAnchors_.push_back(anchor);
 }
 
@@ -457,6 +793,12 @@ void EnergonField::syncMouthAttachments(const std::vector<Organism>& organisms,
         continue;
       }
 
+      if (blob.diskRadius > 0.0f) {  // PROBE poem objects: the disk keeps its offset
+        dxSum += mouth->worldX + anchor.offsetX - blob.x;
+        dzSum += mouth->worldZ + anchor.offsetZ - blob.z;
+        ++pinCount;
+        continue;
+      }
       const float anchorX = energonAnchorWorldX(blob, anchor.anchorT);
       const float anchorZ = energonAnchorWorldZ(blob, anchor.anchorT);
       dxSum += mouth->worldX - anchorX;
@@ -628,6 +970,13 @@ int EnergonField::peekBite(std::uint32_t blobId, float mouthX, float mouthZ, int
     if (blob.remaining == 0 || !blob.onWet || !blob.grounded) {
       return 0;
     }
+    if (energonNoSplit()) {
+      // Bites from the head (Paul 2026-12-14): up to the bite from byte 0, the reading start.
+      const int count = std::min({kEnergonMaxBytesPerBlob, static_cast<int>(blob.remaining),
+                                  std::max(0, maxBytes)});
+      std::memcpy(out, bytesOf(blob), static_cast<std::size_t>(std::max(0, count)));
+      return count;
+    }
     int startIndex = 0;
     int chompCount = 0;
     chompSpan(blob, mouthX, mouthZ, maxBytes, startIndex, chompCount);
@@ -645,6 +994,67 @@ EnergonBiteResult EnergonField::biteAt(std::uint32_t blobId, float mouthX, float
       continue;
     }
     if (blob.remaining == 0 || !blob.onWet || !blob.grounded) {
+      return result;
+    }
+
+    if (energonNoSplit()) {
+      // Bites from the head, never a snip (Paul 2026-12-14): up to the bite from byte 0 (the
+      // reading start; the code's "tail" end); the object stays one object, shorter.
+      const int n = static_cast<int>(blob.remaining);
+      const int count = std::min({kEnergonMaxBytesPerBlob, n, std::max(0, maxBytes)});
+      if (count <= 0) {
+        return result;
+      }
+      std::memcpy(result.bytes, bytesOf(blob), static_cast<std::size_t>(count));
+      result.byteCount = static_cast<std::uint8_t>(count);
+      result.byte = result.bytes[0];
+      result.tookByte = true;
+      if (blob.cornucopia) {
+        return result;
+      }
+      std::uint64_t taken = 0;
+      for (int i = 0; i < count; ++i) {
+        taken += result.bytes[i];
+      }
+      valueLedger_.bittenOut += taken;
+      if (blob.longBytes) {
+        auto it = longStore_.find(blob.id);
+        if (it != longStore_.end()) {
+          std::vector<std::uint8_t>& b = it->second.bytes;
+          b.erase(b.begin(), b.begin() + count);
+          it->second.value -= taken;
+        }
+        blob.remaining = static_cast<std::uint16_t>(n - count);
+        if (blob.remaining > 0) {
+          blob.diskRadius = diskRadiusFor(blob.remaining);
+        }
+      } else {
+        std::memmove(blob.bytes, blob.bytes + count, static_cast<std::size_t>(n - count));
+        std::memset(blob.bytes + (n - count), 0, static_cast<std::size_t>(count));
+        blob.remaining = static_cast<std::uint16_t>(n - count);
+        for (int i = 0; i < count && blob.remaining > 0; ++i) {
+          energonShrinkTailGeometry(blob);
+        }
+      }
+      if (!poemRecordOf_.empty()) {  // PROBE (poem): telemetry only
+        const auto r = poemRecordOf_.find(blob.id);
+        if (r != poemRecordOf_.end()) {
+          EnergonPoemRecord& rec = poemRecords_[r->second];
+          rec.eaten += static_cast<std::uint32_t>(count);
+          ++rec.bites;
+          EnergonPoemBite bite;
+          bite.blobId = blob.id;
+          bite.record = r->second;
+          bite.mouthX = mouthX;
+          bite.mouthZ = mouthZ;
+          bite.count = static_cast<std::uint8_t>(count);
+          std::memcpy(bite.bytes, result.bytes, static_cast<std::size_t>(count));
+          poemBites_.push_back(bite);
+          if (blob.remaining == 0) {
+            closePoemRecord(blob.id, 'e');
+          }
+        }
+      }
       return result;
     }
 
@@ -715,6 +1125,7 @@ void EnergonField::purgeDepletedBlobs() {
   for (auto it = blobs_.begin(); it != blobs_.end();) {
     if (it->remaining == 0) {
       releaseAnchorsForBlob(it->id);
+      forgetLong(*it);
       it = blobs_.erase(it);
     } else {
       ++it;
@@ -755,6 +1166,9 @@ void EnergonField::findVents(const BarrenWorld& world, float cellSize) {
   for (EnergonBlob& blob : blobs_) {
     blob.ventSite = 0;  // a new terrain: no string is growing at a vent of it
   }
+  ventCredit_.clear();  // PROBE (poem): the vents' poem state is per terrain (sized on use)
+  ventNextPoem_.clear();
+  ventPoemRng_.clear();
   if (res < 2 || cellSize <= 0.0f) {
     return;
   }
@@ -836,6 +1250,10 @@ void EnergonField::spawnVents(const BarrenWorld& world, float cellSize, float he
   if (!ventsFound_ || ventsSeed_ != world.seed() || ventsResolution_ != res ||
       ventsCellSize_ != cellSize) {
     findVents(world, cellSize);
+  }
+  if (energonVentPayload() == EnergonVentPayload::Poems) {
+    ejectPoems(world, cellSize, heightScale);  // PROBE (poem): the old extrusion is not run
+    return;
   }
   EnergonVentTelemetry& tel = ventTelemetry_;
   tel.openLast = 0;
@@ -927,6 +1345,157 @@ void EnergonField::spawnVents(const BarrenWorld& world, float cellSize, float he
   for (std::size_t v = 0; v < vents_.size(); ++v) {
     if (growing[v] != kNone) {
       layoutGrowingString(blobs_[growing[v]], vents_[v], world, cellSize, heightScale);
+    }
+  }
+}
+
+void EnergonField::ejectPoems(const BarrenWorld& world, float cellSize, float heightScale) {
+  // PROBE poem objects (Paul 2026-12-14, "vents plume poetry"; EVOLAB_VENT_PAYLOAD=poems). The
+  // same flux (the supply dial, D243), shared equally among the open vents (D244), accrues to each
+  // open vent as credit in value units. When a vent's credit reaches the value of its next poem
+  // (the sum of the poem's byte values), it ejects that poem whole at the vent as one object and
+  // the value leaves its credit (what is left carries over); the ledger books ventIn then. The
+  // next poem is drawn uniformly from the corpus on the vent's own stream (keyed by the vent's
+  // index). A closed vent keeps its credit. With no vent open, the flux is lost (as today).
+  EnergonVentTelemetry& tel = ventTelemetry_;
+  tel.openLast = 0;
+  tel.bytesLast = 0;
+  tel.valueLast = 0;
+  ++tel.ticks;
+  if (vents_.empty()) {
+    return;
+  }
+  if (ventCredit_.size() != vents_.size()) {
+    ventCredit_.assign(vents_.size(), 0.0);
+    ventNextPoem_.assign(vents_.size(), -1);
+    ventPoemRng_.clear();
+    const std::uint64_t key = engine::core::random::derive(world.seed(), kPoemStreamSalt);
+    for (std::size_t v = 0; v < vents_.size(); ++v) {
+      ventPoemRng_.emplace_back(engine::core::random::derive(key, static_cast<std::uint64_t>(v)));
+    }
+  }
+  int open = 0;
+  for (EnergonVent& vent : vents_) {
+    vent.open = world.depthAt(vent.cellX, vent.cellZ) > 0.0f;
+    open += vent.open ? 1 : 0;
+  }
+  tel.openLast = open;
+  tel.openSum += static_cast<std::uint64_t>(open);
+  const float flux = config_.supply > 0.0f ? config_.supply : 0.0f;
+  if (open == 0 && flux > 0.0f) {
+    ++tel.ticksNoneOpen;
+    tel.fluxLost += flux;
+  }
+  if (open > 0 && flux > 0.0f) {
+    // The corpus is read the first time a world's vents have flux (a clean room at supply 0
+    // never needs it); not found, the run stops with the paths tried.
+    if (energonRotRule() != EnergonRotRule::Delete) {
+      // A poem's bytes rot only by deletion (D242); the value-erosion rules do not reach the long
+      // store. (A clean room at supply 0 never gets here, whatever its rule.)
+      throw std::runtime_error(
+          "poem objects need the default rot rule (byte deletion, D242); set "
+          "EVOLAB_VENT_PAYLOAD=strings for the others");
+    }
+    const EnergonPoemCorpus& corpus = energonPoemCorpus();
+    const double share = static_cast<double>(flux) / static_cast<double>(open);
+    const int poems = static_cast<int>(corpus.bytes.size());
+    for (std::size_t v = 0; v < vents_.size(); ++v) {
+      const EnergonVent& vent = vents_[v];
+      if (!vent.open) {
+        continue;
+      }
+      ventCredit_[v] += share;
+      poemCreditIn_ += share;
+      for (;;) {
+        if (ventNextPoem_[v] < 0) {
+          ventNextPoem_[v] = ventPoemRng_[v].range(0, poems - 1);
+        }
+        const int k = ventNextPoem_[v];
+        const std::uint64_t value = corpus.value[static_cast<std::size_t>(k)];
+        if (ventCredit_[v] < static_cast<double>(value)) {
+          break;
+        }
+        ventCredit_[v] -= static_cast<double>(value);
+        ventNextPoem_[v] = -1;
+        const std::vector<std::uint8_t>& text = corpus.bytes[static_cast<std::size_t>(k)];
+        const int n = static_cast<int>(text.size());
+        EnergonBlob blob;
+        blob.id = nextId_++;
+        blob.origin = EnergonOrigin::Vent;
+        blob.remaining = static_cast<std::uint16_t>(n);
+        blob.initialBytes = static_cast<std::uint8_t>(std::min(n, 255));
+        blob.longBytes = true;
+        blob.x = vent.x;
+        blob.z = vent.z;
+        energonBlobInitPoint(blob);
+        blob.diskRadius = diskRadiusFor(n);
+        const WaterColumn column = sampleWaterColumn(world, blob.x, blob.z, cellSize, heightScale);
+        blob.grounded = true;
+        blob.vy = 0.0f;
+        blob.onWet = column.wet;
+        blob.y = column.wet ? column.surfaceY + kEnergonSurfaceClearance
+                            : placementY(column, CamperHabitat::Benthic);
+        LongBytes store;
+        store.bytes = text;
+        store.value = value;
+        longStore_[blob.id] = std::move(store);
+        valueLedger_.ventIn += value;
+        tel.valueLast += value;
+        tel.bytesLast += n;
+        ++tel.stringsStarted;
+        ++tel.stringsReleased;
+        ++poemsEjected_;
+        EnergonPoemRecord rec;  // PROBE (poem): telemetry only
+        rec.id = blob.id;
+        rec.poem = static_cast<std::uint16_t>(k);
+        rec.vent = static_cast<std::uint16_t>(v);
+        rec.ejectTick = lastTick_;
+        rec.length = static_cast<std::uint32_t>(n);
+        rec.value = value;
+        poemRecordOf_[blob.id] = static_cast<std::uint32_t>(poemRecords_.size());
+        poemRecords_.push_back(rec);
+        blobs_.push_back(blob);
+      }
+    }
+  }
+  tel.bytesOut += static_cast<std::uint64_t>(tel.bytesLast);
+  tel.valueOut += tel.valueLast;
+}
+
+void EnergonField::settleLongObjects(const BarrenWorld& world, float cellSize) {
+  // A long object bitten or rotted down to kEnergonMaxBytesPerBlob bytes or fewer is an ordinary
+  // string from now on: its bytes move to its own array, and it is laid out about its centre (the
+  // disk's) along a uniform heading on its own stream (this tick, its id). A mouth holding it
+  // keeps it, pinned at the string's point nearest the mouth.
+  const std::uint64_t tickSeed = engine::core::random::derive(seed_, world.tickCount());
+  for (EnergonBlob& blob : blobs_) {
+    if (!blob.longBytes || blob.remaining == 0 ||
+        static_cast<int>(blob.remaining) > kEnergonMaxBytesPerBlob) {
+      continue;
+    }
+    auto it = longStore_.find(blob.id);
+    if (it == longStore_.end()) {
+      continue;
+    }
+    const int n = static_cast<int>(blob.remaining);
+    std::memset(blob.bytes, 0, sizeof blob.bytes);
+    std::memcpy(blob.bytes, it->second.bytes.data(), static_cast<std::size_t>(n));
+    longStore_.erase(it);
+    blob.longBytes = false;
+    blob.diskRadius = 0.0f;
+    blob.initialBytes = static_cast<std::uint8_t>(n);
+    Rng rng(engine::core::random::derive(engine::core::random::derive(tickSeed, blob.id),
+                                         kPoemSettleSalt));
+    energonBlobLayoutSegment(blob, cellSize, rng.range(0.0f, kTwoPi));
+    for (EnergonMouthAnchor& anchor : mouthAnchors_) {
+      if (anchor.blobId != blob.id) {
+        continue;
+      }
+      float t = 0.0f;
+      energonPointSegmentDistanceSq(blob.x - anchor.offsetX, blob.z - anchor.offsetZ, blob, t);
+      anchor.anchorT = t;
+      anchor.offsetX = 0.0f;
+      anchor.offsetZ = 0.0f;
     }
   }
 }
@@ -1062,7 +1631,8 @@ void EnergonField::updateBlob(EnergonBlob& blob, const BarrenWorld& world, float
   // rot.
   // (Review prototype, rot3: under the string rule values never cool; breakStrings acts instead.)
   // (Delete rule, probe: values never cool either; deleteBytes acts instead.)
-  if (blob.grounded && !blob.cornucopia && energonRotRule() != EnergonRotRule::StringBreak &&
+  if (blob.grounded && !blob.cornucopia && !blob.longBytes &&
+      energonRotRule() != EnergonRotRule::StringBreak &&
       energonRotRule() != EnergonRotRule::Delete) {
     Rng rng(engine::core::random::derive(engine::core::random::derive(seed_, world.tickCount()),
                                          blob.id));
@@ -1095,6 +1665,7 @@ namespace {
 // A free string that may ligate this tick (mouth anchors are checked by the caller).
 bool isLigationCandidate(const EnergonBlob& blob) {
   return blob.grounded && blob.onWet && !blob.cornucopia && blob.remaining > 0 &&
+         !blob.longBytes &&     // PROBE (poem): a long object does not ligate
          blob.ventSite == 0 &&  // a string growing at a vent is not free yet
          static_cast<int>(blob.remaining) < kEnergonMaxBytesPerBlob;
 }
@@ -1278,6 +1849,15 @@ int EnergonField::ligateTouchingStrings(float cellSize) {
     const EnergonBlob& larger = higher.remaining > lower.remaining ? higher : lower;
     joined.origin = larger.origin;
 
+    if (!poemRecordOf_.empty()) {  // PROBE (poem): a poem remnant that ligates ends its record
+      for (const EnergonBlob* part : {&first, &second}) {
+        const auto r = poemRecordOf_.find(part->id);
+        if (r != poemRecordOf_.end()) {
+          poemRecords_[r->second].ligated += part->remaining;
+          closePoemRecord(part->id, 'l');
+        }
+      }
+    }
     state[survivor] = 2;
     state[absorbed] = 3;
     absorbedSlot[slot[absorbed]] = 1;
@@ -1328,6 +1908,11 @@ void EnergonField::tick(const BarrenWorld& world, float cellSize, float heightSc
   rotTelemetry_.emptiedIds.clear();
   rotTelemetry_.splitIds.clear();
   rotTelemetry_.evictedIds.clear();
+  // PROBE (poem): this tick, the world's cell size (disk radii), and the bites since the last tick
+  // are cleared here (the probes read them after the bodies' tick).
+  lastTick_ = static_cast<std::uint32_t>(world.tickCount());
+  lastCellSize_ = cellSize;
+  poemBites_.clear();
   // Vent plumes: this tick's open vents and their sources, before any string moves.
   if (energonVentPlume()) {
     preparePlume(world, cellSize);
@@ -1337,7 +1922,11 @@ void EnergonField::tick(const BarrenWorld& world, float cellSize, float heightSc
   blobs_.erase(std::remove_if(blobs_.begin(), blobs_.end(),
                               [&](EnergonBlob& blob) {
                                 updateBlob(blob, world, cellSize, heightScale);
-                                return blob.remaining == 0;
+                                if (blob.remaining == 0) {
+                                  forgetLong(blob);
+                                  return true;
+                                }
+                                return false;
                               }),
                blobs_.end());
   if (energonRotRule() == EnergonRotRule::StringBreak) {
@@ -1345,8 +1934,14 @@ void EnergonField::tick(const BarrenWorld& world, float cellSize, float heightSc
   }
   if (energonRotRule() == EnergonRotRule::Delete) {
     deleteBytes(world, cellSize);
+  } else {
+    // D242 (QA8 M2, 2026-12-13): under deletion a byte never loses value, so a value-0 byte is a
+    // byte, not a rot product; only the value-eroding rules split at dead bytes.
+    splitAtDeadBytes();
   }
-  splitAtDeadBytes();
+  if (!longStore_.empty()) {
+    settleLongObjects(world, cellSize);  // PROBE (poem): remnants of 64 bytes or fewer
+  }
 
   ligateTouchingStrings(cellSize);
 
@@ -1370,8 +1965,8 @@ void EnergonField::breakStrings(const BarrenWorld& world, float cellSize) {
   const std::size_t count = blobs_.size();
   for (std::size_t s = 0; s < count; ++s) {
     EnergonBlob& blob = blobs_[s];
-    if (!blob.grounded || blob.cornucopia || blob.remaining == 0) {
-      continue;  // the strings today's rule rots, no others
+    if (!blob.grounded || blob.cornucopia || blob.remaining == 0 || blob.longBytes) {
+      continue;  // the strings today's rule rots, no others (PROBE poem: none there)
     }
     // The same stream today's rot uses for this string this tick (order independent).
     Rng rng(engine::core::random::derive(tickSeed, blob.id));
@@ -1381,6 +1976,11 @@ void EnergonField::breakStrings(const BarrenWorld& world, float cellSize) {
     }
     const int n = static_cast<int>(blob.remaining);
     valueLedger_.decayedOut += blob.bytes[index];
+    if (energonNoSplit()) {  // PROBE (no splits): a hole; the string stays one string
+      removeBytesNoSplit(blob, &index, 1);
+      emptied = emptied || blob.remaining == 0;
+      continue;
+    }
     if (n == 1) {
       blob.remaining = 0;  // a one-byte string that breaks is gone
       emptied = true;
@@ -1488,6 +2088,38 @@ void EnergonField::deleteBytes(const BarrenWorld& world, float cellSize) {
     if (doomed.empty()) {
       continue;
     }
+    if (energonNoSplit()) {
+      // No splits (Paul 2026-12-14): every deleted byte leaves a hole; the object stays one
+      // object, that many bytes shorter (a long object's bytes in its store); with no bytes left
+      // it is removed. The draws above are today's.
+      EnergonBlob& blob = blobs_[s];
+      const std::uint32_t id = blob.id;
+      const int count = static_cast<int>(doomed.size());
+      const std::uint64_t lost = removeBytesNoSplit(blob, doomed.data(), count);
+      valueLedger_.decayedOut += lost;
+      if (dry) {
+        valueLedger_.deletedDryOut += lost;
+        rotTelemetry_.bytesDeletedDry += count;
+      } else {
+        rotTelemetry_.bytesDeletedWet += count;
+      }
+      if (!poemRecordOf_.empty()) {  // PROBE (poem): telemetry only
+        const auto r = poemRecordOf_.find(id);
+        if (r != poemRecordOf_.end()) {
+          EnergonPoemRecord& rec = poemRecords_[r->second];
+          (dry ? rec.rottedDry : rec.rottedWet) += static_cast<std::uint32_t>(count);
+          if (blob.remaining == 0) {
+            closePoemRecord(id, 'r');
+          }
+        }
+      }
+      if (blob.remaining == 0) {
+        ++(dry ? rotTelemetry_.emptiedDry : rotTelemetry_.emptiedWet);  // PROBE telemetry
+        rotTelemetry_.emptiedIds.push_back(id);
+        emptied = true;
+      }
+      continue;
+    }
     // Head to tail: every later index lies in the tail piece, which keeps the string's slot and its
     // byte indices (a split appends the head piece).
     for (auto it = doomed.rbegin(); it != doomed.rend(); ++it) {
@@ -1568,7 +2200,7 @@ void EnergonField::splitAtDeadBytes() {
   std::vector<std::size_t> slots;
   for (std::size_t s = 0; s < blobs_.size(); ++s) {
     const EnergonBlob& blob = blobs_[s];
-    if (blob.cornucopia || blob.remaining == 0) {
+    if (blob.cornucopia || blob.remaining == 0 || blob.longBytes) {  // (PROBE poem: none there)
       continue;
     }
     for (int i = 0; i < blob.remaining; ++i) {
@@ -1579,6 +2211,25 @@ void EnergonField::splitAtDeadBytes() {
     }
   }
   bool emptied = false;
+  if (energonNoSplit()) {
+    // PROBE (no splits): a dead byte is gone, a hole; the string stays one string.
+    std::vector<int> dead;
+    for (const std::size_t slot : slots) {
+      EnergonBlob& blob = blobs_[slot];
+      dead.clear();
+      for (int i = 0; i < blob.remaining; ++i) {
+        if (blob.bytes[i] == 0) {
+          dead.push_back(i);
+        }
+      }
+      removeBytesNoSplit(blob, dead.data(), static_cast<int>(dead.size()));
+      emptied = emptied || blob.remaining == 0;
+    }
+    if (emptied) {
+      purgeDepletedBlobs();
+    }
+    return;
+  }
   constexpr std::size_t kNone = std::numeric_limits<std::size_t>::max();
   for (std::size_t slot : slots) {
     // Each piece in turn (a split leaves no dead byte on the tail side; the head side is the next

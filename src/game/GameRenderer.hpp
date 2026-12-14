@@ -40,7 +40,7 @@ public:
                       int viewportW, int viewportH, int viewportX = 0, int viewportY = 0);
   void drawEnergon(const std::vector<EnergonBlob>& blobs, const engine::core::gfx::OrbitCamera& camera,
                    int viewportW, int viewportH, int viewportX = 0, int viewportY = 0,
-                   int maxBlobs = 0);
+                   int maxBlobs = 0, const EnergonField* field = nullptr);
   // The sea vents as small volcano icons on the terrain (display only). The geometry is built
   // and uploaded once per vent set (vents never move; a new terrain gives a new set).
   void drawVents(const std::vector<EnergonVent>& vents, const BarrenWorld& world, float cellSize,
@@ -89,6 +89,8 @@ private:
   unsigned waterVao_ = 0;
   unsigned waterVbo_ = 0;
   unsigned energonVao_ = 0;
+  unsigned poemVao_ = 0;  // poem objects: filled discs (cell shader), rebuilt every frame
+  unsigned poemVbo_ = 0;
   unsigned energonVbo_ = 0;
   int energonVertexCount_ = 0;
   unsigned ventVao_ = 0;

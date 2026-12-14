@@ -45,11 +45,9 @@ float energonReceptorIntensity(const EnergonField& field, float x, float z, floa
     // Taste senses magnitude (D127, 2026-11-29): each byte counts its value against the mean
     // field byte (kMeanFieldByteValue counts 1, as a byte did before; a value-1 byte about
     // 1/127), so the reading is the food's worth, not its byte count.
-    std::uint32_t value = 0;
-    const int count = std::min<int>(blob.remaining, kEnergonMaxBytesPerBlob);
-    for (int i = 0; i < count; ++i) {
-      value += blob.bytes[i];
-    }
+    // (PROBE poem objects: objectValue reads a long object's bytes from the field's store; for a
+    // string it is the same sum of its bytes.)
+    const std::uint64_t value = field.objectValue(blob);
     const float attenuation = 1.0f - std::sqrt(distSq) / radius;
     weightedBytes += static_cast<float>(value) / kMeanFieldByteValue * attenuation;
   });

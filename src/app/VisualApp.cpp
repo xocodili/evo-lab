@@ -436,7 +436,7 @@ int runVisualApp(const CliArgs& args) {
     if (frameIndex >= 1) {
       const int energonCap =
           renderer.renderDebug() ? game::GameRenderer::kRenderDebugEnergonCap : 0;
-      renderer.drawEnergon(energon.blobs(), camera, viewW, viewH, viewX, viewY, energonCap);
+      renderer.drawEnergon(energon.blobs(), camera, viewW, viewH, viewX, viewY, energonCap, &energon);
       renderer.drawOrganisms(cells.organisms(), camera, viewW, viewH, world.tickCount(),
                              config.fixedSimHz, &world, viewX, viewY);
 

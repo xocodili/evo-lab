@@ -115,6 +115,39 @@ void appendEnergonString(std::vector<EnergonVertex>& verts, const EnergonBlob& b
   }
 }
 
+void appendPoemDisc(std::vector<CellVertex>& verts, const EnergonBlob& blob, std::uint64_t value) {
+  if (blob.remaining == 0) {
+    return;
+  }
+  const std::uint64_t n = blob.remaining;
+  const std::uint8_t mean = static_cast<std::uint8_t>(std::min<std::uint64_t>(255, (value + n / 2) / n));
+  float r = 0.0f;
+  float g = 0.0f;
+  float b = 0.0f;
+  evolab::energonPaletteRgb(mean, r, g, b);
+  float alpha = 0.85f;
+  if (blob.grounded && !blob.onWet) {  // dry: greyed and faded as a dry string
+    const float grey = 0.35f;
+    r = grey * 0.6f + r * 0.4f;
+    g = grey * 0.6f + g * 0.4f;
+    b = grey * 0.6f + b * 0.4f;
+    alpha = 0.65f;
+  }
+  // At least one byte pitch (the spacing of bytes along a string) so a small remnant still shows.
+  const float pitch = evolab::kWorldCellSize * evolab::kEnergonSegmentUnitFactor;
+  const float radius = std::max(blob.diskRadius, pitch);
+  const float y = blob.y;
+  for (int i = 0; i < kPoemDiscSegments; ++i) {
+    const float a0 = 6.2831853f * static_cast<float>(i) / static_cast<float>(kPoemDiscSegments);
+    const float a1 = 6.2831853f * static_cast<float>(i + 1) / static_cast<float>(kPoemDiscSegments);
+    verts.push_back({blob.x, y, blob.z, r, g, b, alpha, 0.0f, 0.0f});
+    verts.push_back({blob.x + radius * std::cos(a0), y, blob.z + radius * std::sin(a0), r * 0.8f, g * 0.8f,
+                     b * 0.8f, alpha, 0.0f, 0.0f});
+    verts.push_back({blob.x + radius * std::cos(a1), y, blob.z + radius * std::sin(a1), r * 0.8f, g * 0.8f,
+                     b * 0.8f, alpha, 0.0f, 0.0f});
+  }
+}
+
 void appendVentIcon(std::vector<CellVertex>& verts, float x, float yBase, float z, float radius,
                     float height) {
   constexpr float kFootR = 0.22f, kFootG = 0.18f, kFootB = 0.16f;  // dark rock
