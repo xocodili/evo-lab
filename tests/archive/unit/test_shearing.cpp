@@ -97,9 +97,7 @@ bool hasAxon(const evolab::Organism& o, std::uint32_t id) {
 std::uint64_t fieldValue(const evolab::EnergonField& field) {
   std::uint64_t total = 0;
   for (const evolab::EnergonBlob& blob : field.blobs()) {
-    for (int i = 0; i < blob.remaining; ++i) {
-      total += blob.bytes[i];
-    }
+    total += blob.value;
   }
   return total;
 }
@@ -404,18 +402,14 @@ TEST_CASE("shear 3: a broken axon releases exactly its content plus structure in
   const double exact = static_cast<double>(kStructure) * evolab::kStorageUnitFieldValue;
   CHECK(static_cast<double>(value) >= std::floor(exact));
   CHECK(static_cast<double>(value) <= std::ceil(exact));
-  // As pellets (D110, D118): each one byte pitch long, the first from the mouth's surface along
-  // the bone toward the actuator.
-  REQUIRE_FALSE(field.blobs().empty());
-  const float pitch = kCell * evolab::kEnergonSegmentUnitFactor;
-  for (const evolab::EnergonBlob& blob : field.blobs()) {
-    CHECK(std::abs(std::hypot(blob.headX - blob.tailX, blob.headZ - blob.tailZ) - pitch) < 1.0e-4f);
-  }
+  // As one blob (one energon model, 2026-12-14): its rim at the mouth's surface, its centre one
+  // radius out along the bone toward the actuator.
+  REQUIRE(field.blobs().size() == 1u);
   const evolab::EnergonBlob& first = field.blobs().front();
-  CHECK(std::abs(std::hypot(first.tailX - mouth.worldX, first.tailZ - mouth.worldZ) -
-                 evolab::cellColliderRadius(kCell)) < 1.0e-4f);
+  CHECK(std::abs(std::hypot(first.x - mouth.worldX, first.z - mouth.worldZ) -
+                 (evolab::cellColliderRadius(kCell) + first.radius)) < 1.0e-4f);
   std::cout << "[shear 3] structure " << kStructure << ": to the water " << toField << " units ("
-            << value << " byte value, " << field.blobs().size() << " pellets), heat " << heat
+            << value << " byte value, " << field.blobs().size() << " blob), heat " << heat
             << '\n';
 }
 

@@ -96,9 +96,7 @@ evolab::Organism chainCamper(std::uint32_t id, float x, float z, const evolab::B
 std::uint64_t fieldValue(const evolab::EnergonField& field) {
   std::uint64_t total = 0;
   for (const evolab::EnergonBlob& blob : field.blobs()) {
-    for (int i = 0; i < blob.remaining; ++i) {
-      total += blob.bytes[i];
-    }
+    total += blob.value;
   }
   return total;
 }

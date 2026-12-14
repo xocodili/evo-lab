@@ -81,7 +81,7 @@ CleanRoom::CleanRoom(std::uint64_t seed, std::uint64_t terrainSeed, float entrop
       world(config.seed, config.resolution, Tide(stillWaterTide()), config.entropyRate),
       energon(seed, noSupplyEnergon()) {
   world.reseedRandom(seed);  // the room's luck on the tank's terrain (D130 (1))
-  // The open-water site with the most clearance (tests/support/CleanTank.hpp's search).
+  // The open-water site with the most clearance (the archived tests' CleanTank search (tests/archive/support/CleanTank.hpp)).
   const float cell = kWorldCellSize;
   const int res = world.heightmap().resolution;
   const float half = static_cast<float>(res - 1) * cell * 0.5f;

@@ -92,4 +92,13 @@ bool clipRigidMoveAtShore(Organism& organism, const ShoreBoundary& shore,
                           const NodeStartPose& start, engine::core::collision::Vec2 move,
                           const BarrenWorld& world, float cellSize, float heightScale);
 
+// Move a body rigidly by `move` from where it is now (the strand's pull, stem::tendStrands),
+// stopped at the shore as a shove is (clipRigidMoveAtShore's rule: no node deeper onto land than
+// it started, sliding allowed; `shore` null or invalid: not stopped). Every cell and free bone tip
+// moves by the allowed vector; root yaw and joint state are unchanged. Returns the allowed vector.
+engine::core::collision::Vec2 moveRigidAtShore(Organism& organism, const ShoreBoundary* shore,
+                                               engine::core::collision::Vec2 move,
+                                               const BarrenWorld& world, float cellSize,
+                                               float heightScale);
+
 }  // namespace evolab

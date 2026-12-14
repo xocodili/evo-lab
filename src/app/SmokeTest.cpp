@@ -15,7 +15,7 @@
 #include "sim/SimConfig.hpp"
 #include "sim/WorldConstants.hpp"
 
-#include "support/WorldStateHash.hpp"
+#include "app/WorldStateHash.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -28,8 +28,8 @@ namespace {
 
 // The smoke's world (QA 2026-11-29 minor 19: the checksum covers the world state, not only the
 // terrain): the debug session's world for the flags (its terrain, tide, vents, seeded
-// population), run `frames` ticks; its state hash (tests/support/WorldStateHash: every
-// organism's cells, axons, body, buds and sacs, every energon string, the world ledger).
+// population), run `frames` ticks; its state hash (app/WorldStateHash: every
+// organism's cells, axons, body, buds and sacs, every energon blob (its bytes included), the world ledger).
 std::uint64_t smokeWorldStateHash(const CliArgs& args) {
   const SimConfig config = simConfigFromCli(args);
   BarrenWorld world(config.seed, config.resolution, makeTideFromConfig(config),

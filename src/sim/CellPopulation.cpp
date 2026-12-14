@@ -408,7 +408,7 @@ void CellPopulation::tick(const BarrenWorld& world, EnergonField& energon, float
   // No pass may depend on where an organism sits in the vector (law 2: population order is a
   // hidden global). The physics passes are simultaneous (the cross-body pass and the shore clip
   // of its shoves). The passes that take the organisms one after another and share the world
-  // (bites on one string, mouth anchors, energy released to the field) take them in an order
+  // (bites on one blob, mouth anchors, energy released to the field) take them in an order
   // derived from what they are: by id, through this index; the vector itself is left as it is.
   std::vector<std::size_t> byId(organisms_.size());
   for (std::size_t i = 0; i < byId.size(); ++i) {
@@ -503,22 +503,54 @@ void CellPopulation::tick(const BarrenWorld& world, EnergonField& energon, float
     }
   }
 
+  // The strands (poop, Paul 2026-12-14): every attached poop, by its organism. Indices into the
+  // field's blobs: within the loop below the field only grows (emissions, releases at the back),
+  // so they hold; each use checks the strand's owner.
+  energon.collectStrands(strandsScratch_);
+  static const std::vector<std::size_t> kNoStrands;
   for (const std::size_t i : byId) {
     Organism& organism = organisms_[i];
     if (organism.alive) {
       stem::push(organism, simTick, entropyRate, streams[i]);  // register push v2 (D57)
+      // The strand pass (stem::tendStrands): each attached poop's strain, its shear draw, and the
+      // tether, closed this tick and split by drag between the poop and the body (the body's
+      // share a rigid move, stopped at the shore as a shove); on the body's own strand stream,
+      // forked per socket.
+      const auto found = strandsScratch_.find(organism.id);
+      std::vector<std::size_t> mine = found != strandsScratch_.end() ? std::move(found->second)
+                                                                      : kNoStrands;
+      if (found != strandsScratch_.end()) {
+        strandsScratch_.erase(found);
+      }
+      const Rng strandBase =
+          world.random().stream(engine::core::random::derive(organism.id, kChaosSaltStrand));
+      stem::tendStrands(organism, world, energon, mine, entropyRate, strandBase, &shore_,
+                        cellSize, heightScale);
       // The emission phase (D70, D73, D74, D101-D103, D107): what the push sent into the water
       // (vent tapes, open-tip bleeds, sac leaks) goes there, and a flagellum's thrust is queued
       // for the next body step; on the body's own stream for it, so no other draw moves.
       Rng emissionRng = world.random().stream(
           engine::core::random::derive(organism.id, kChaosSaltEmission));
-      stem::releaseEmissions(organism, world, energon, emissionRng);
+      stem::releaseEmissions(organism, world, energon, emissionRng, &mine);
       stem::payUpkeep(organism, energon, entropyRate, streams[i]);
     }
     if (organism.alive) {
       stem::learn(organism, entropyRate, streams[i]);
     }
   }
+  // Attached poops whose organism was not in the pass (dead, or ended by a split: its pieces
+  // have new ids) lose their anchor: free blobs.
+  for (auto& [organismId, indices] : strandsScratch_) {
+    for (const std::size_t i : indices) {
+      if (i < energon.blobs().size()) {
+        if (EnergonBlob* poop = energon.blobById(energon.blobs()[i].id, i);
+            poop != nullptr && poop->strandOrganism == organismId) {
+          energon.releaseStrand(*poop, EnergonField::StrandEnd::AnchorLost, simTick);
+        }
+      }
+    }
+  }
+  strandsScratch_.clear();
   // The passes below take the population as a whole and resolve it in vector order (buds and
   // pieces given the next ids, docks and grafts, deletions releasing to the field), so the
   // vector is put in id order first. Newborns and pieces get higher ids and are appended, so it

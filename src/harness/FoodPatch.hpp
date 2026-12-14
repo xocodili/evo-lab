@@ -14,21 +14,21 @@
 //   on [-pi, pi) from the forward axis, from the room's seed (its own keyed stream: no draw of the
 //   world's or the field's is moved). The body's spawn heading is drawn from the room seed too, so
 //   the patch lies elsewhere in the tank in every room.
-// - What: the feed bag's string (makeWetFeedBlob, kChompFieldBytes bytes of the bag's byte),
-//   one fresh string a tick, each at a point drawn uniformly in the patch's disk of `radius` from
+// - What: the feed bag's blob (makeWetFeedBlob, kChompFieldBytes bytes of the bag's byte),
+//   one fresh blob a tick, each at a point drawn uniformly in the patch's disk of `radius` from
 //   the same stream: life 1's supply (fed every tick), laid at the patch instead of at the mouth.
-//   It is finite: one string a tick for the run's horizon. The strings rot as any free string does
-//   (D139); a fresh one keeps landing, so the patch is there whenever the body arrives.
+//   It is finite: one blob a tick for the run's horizon. The blobs rot as any free blob does
+//   (D242); a fresh one keeps landing, so the patch is there whenever the body arrives.
 // - The accounts, every tick: the gap (the mouth's distance to the patch's edge, never below 0)
 //   and its smallest value; the patch's value laid (each byte at stem::maxUnitsFromFieldByte); and
 //   the patch's value eaten: summed over the ticks, the smaller of (a) the body's intake by bites
-//   that tick (the change in its ledgerFromField) and (b) the value the strings in the patch's
-//   zone (its disk widened by one world cell, where a string laid in the disk can be dragged or
-//   snipped to) lost during the bodies' phase of that tick (the population's tick: bites, the
+//   that tick (the change in its ledgerFromField) and (b) the value the blobs in the patch's
+//   zone (its disk widened by one world cell, where a blob laid in the disk can be dragged to)
+//   lost during the bodies' phase of that tick (the population's tick: bites, the
 //   mouth's drag, the wake's carry, less the body's own emissions landing there), never below 0.
 //   Rot happens in the field's phase and is not counted. So nothing counts as eaten that the body
-//   did not take by bites (a), and a bite away from the patch (its own pellets) moves nothing in
-//   the zone (b). (A first version summed (b) with sign over the run: the body's pellets drifting
+//   did not take by bites (a), and a bite away from the patch (its own emissions) moves nothing in
+//   the zone (b). (A first version summed (b) with sign over the run: the body's emissions drifting
 //   into the zone's edge then ran it to -2,000 units in a day with the body 4 units away, a debt
 //   the body would have had to eat off before any credit; dropped 2026-12-01.)
 
@@ -47,7 +47,7 @@ enum class BehaviourTest : char { FirstSteps = 'A', FindBearing = 'B' };
 struct PatchParams {
   BehaviourTest test = BehaviourTest::FirstSteps;
   float distance = 4.0f;  // mouth at spawn to the patch's centre, world units
-  float radius = 1.2f;    // the disk the strings land in (one world cell, kWorldCellSize)
+  float radius = 1.2f;    // the disk the blobs land in (one world cell, kWorldCellSize)
 };
 
 class FoodPatch {
@@ -57,14 +57,14 @@ public:
   void place(const Organism& body, std::uint64_t roomSeed, const PatchParams& params);
   bool placed() const { return placed_; }
 
-  // The tick's string, before the bodies' phase (after the field's own tick).
+  // The tick's blob, before the bodies' phase (after the field's own tick).
   void supply(EnergonField& field);
   // Around the bodies' phase of the tick: the zone's value before, then the accounts after.
   void beforeBodies(const CellPopulation& population, const EnergonField& field);
   void afterBodies(const CellPopulation& population, const EnergonField& field,
                    std::uint64_t tick);
 
-  // The value of the strings whose centre lies in the patch's zone (stem::maxUnitsFromFieldByte).
+  // The value of the blobs whose centre lies in the patch's zone (stem::maxUnitsFromFieldByte).
   double zoneValue(const EnergonField& field) const;
 
   PatchParams params;
@@ -80,7 +80,7 @@ public:
   double gapMin = 0.0;    // its smallest value over the run
   double gapEnd = 0.0;
   double laidValue = 0.0;  // the patch's value laid so far
-  std::uint64_t stringsLaid = 0;
+  std::uint64_t blobsLaid = 0;
   double intake = 0.0;     // the body's intake by bites over the run (units)
   double zoneDrop = 0.0;   // the zone's net loss in the bodies' phases, with sign (telemetry)
   std::int64_t firstEatTick = -1;  // the first tick that credited food eaten from the patch
@@ -93,7 +93,7 @@ public:
   // A second body to account for (stage 3's patch-fed run, 2026-12-10: the parent's child), by
   // its lineage id; 0: none (every stage-2 run; then nothing below moves). Its tick's credit is
   // the smaller of its bites that tick and the zone's loss beyond the first body's credit (never
-  // below 0), so a string counts for one body only.
+  // below 0), so a blob counts for one body only.
   std::uint32_t secondLineage = 0;
   double secondIntake = 0.0;   // its bites while accounted (units)
   double secondEaten = 0.0;    // its credits

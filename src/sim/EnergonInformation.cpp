@@ -1,7 +1,7 @@
 #include "sim/EnergonInformation.hpp"
 #include "sim/Chaos.hpp"
 
-#include "sim/EnergonString.hpp"
+#include "sim/EnergonBlob.hpp"
 
 #include <algorithm>
 #include <array>
@@ -78,29 +78,15 @@ std::uint8_t energonRandomByte(Rng& rng) {
   return static_cast<std::uint8_t>(dist(rng));
 }
 
-void energonSetByteAt(EnergonBlob& blob, int index, std::uint8_t value) {
-  if (index < 0 || index >= blob.remaining) {
-    return;
-  }
-  blob.bytes[index] = value;
-}
-
 namespace {
 
-// The switch (review prototypes rot2/rot3; default food-economy-v1): -1 unread, else an
-// EnergonRotRule.
+// The switch (the value rules; default D242 deletion): -1 unread, else an EnergonRotRule.
 std::atomic<int> gRotRule{-1};
 
 EnergonRotRule rotRuleFromEnvironment() {
   const char* v = std::getenv("EVOLAB_ROT_RULE");
   if (v != nullptr && (std::strcmp(v, "unit") == 0 || std::strcmp(v, "1") == 0)) {
     return EnergonRotRule::PerUnitChance;
-  }
-  if (v != nullptr && (std::strcmp(v, "string") == 0 || std::strcmp(v, "2") == 0)) {
-    return EnergonRotRule::StringBreak;
-  }
-  if (v != nullptr && std::strcmp(v, "delete") == 0) {
-    return EnergonRotRule::Delete;  // PROBE (dryrot): byte deletion
   }
   if (v != nullptr && (std::strcmp(v, "floor") == 0 || std::strcmp(v, "0") == 0)) {
     return EnergonRotRule::FloorOfOne;  // the rule before food-economy-v1 (D139 as amended)
@@ -207,15 +193,15 @@ void setEnergonRotRule(EnergonRotRule rule) {
 }
 
 std::uint64_t energonRotBlobPerUnit(EnergonBlob& blob, float rate, Rng& rng) {
-  if (rate <= 0.0f || blob.remaining == 0 || blob.cornucopia) {
+  if (rate <= 0.0f || blob.empty() || blob.cornucopia) {
     return 0;
   }
   const BinomialRotTable& table = binomialRotTable(std::min(rate, 1.0f));
   std::uint64_t lost = 0;
   std::uint64_t draw = 0;
   bool half = false;  // the low 32 bits of `draw` are still unused
-  for (int i = 0; i < blob.remaining; ++i) {
-    const std::uint8_t v = blob.bytes[i];
+  for (std::uint8_t& byte : blob.bytes) {
+    const std::uint8_t v = byte;
     if (v == 0) {
       continue;
     }
@@ -229,20 +215,18 @@ std::uint64_t energonRotBlobPerUnit(EnergonBlob& blob, float rate, Rng& rng) {
       half = true;
     }
     const std::uint32_t loss = table.sample(v, u);
-    blob.bytes[i] = static_cast<std::uint8_t>(v - loss);
+    byte = static_cast<std::uint8_t>(v - loss);
     lost += loss;
   }
+  blob.value -= lost;
   return lost;
 }
 
 std::uint64_t energonThinBlob(EnergonBlob& blob, double p, Rng& rng) {
-  if (!(p > 0.0) || blob.remaining == 0 || blob.cornucopia) {
+  if (!(p > 0.0) || blob.empty() || blob.cornucopia) {
     return 0;
   }
-  std::uint64_t total = 0;
-  for (int i = 0; i < blob.remaining; ++i) {
-    total += blob.bytes[i];
-  }
+  const std::uint64_t total = blob.value;
   if (total == 0) {
     return 0;
   }
@@ -262,7 +246,7 @@ std::uint64_t energonThinBlob(EnergonBlob& blob, double p, Rng& rng) {
   }
   std::uint64_t lost = 0;
   std::uint64_t start = 0;  // the first unit of byte i
-  for (int i = 0; i < blob.remaining && next < static_cast<double>(total); ++i) {
+  for (std::size_t i = 0; i < blob.bytes.size() && next < static_cast<double>(total); ++i) {
     const std::uint8_t v = blob.bytes[i];
     const std::uint64_t end = start + v;
     std::uint32_t loss = 0;
@@ -274,17 +258,8 @@ std::uint64_t energonThinBlob(EnergonBlob& blob, double p, Rng& rng) {
     lost += loss;
     start = end;
   }
+  blob.value -= lost;
   return lost;
-}
-
-int energonStringBreakDraw(const EnergonBlob& blob, float rate, Rng& rng) {
-  if (rate <= 0.0f || blob.remaining == 0 || blob.cornucopia) {
-    return -1;
-  }
-  if (!rng.chance(rate)) {
-    return -1;
-  }
-  return rng.range(0, static_cast<int>(blob.remaining) - 1);
 }
 
 std::uint64_t energonRotBlob(EnergonBlob& blob, float rate, Rng& rng) {
@@ -296,18 +271,15 @@ std::uint64_t energonRotBlob(EnergonBlob& blob, float rate, Rng& rng) {
   if (rule == EnergonRotRule::PerUnitChance) {
     return energonRotBlobPerUnit(blob, rate, rng);
   }
-  if (rule == EnergonRotRule::StringBreak) {
-    return 0;  // values never cool; the field breaks strings (EnergonField::breakStrings)
-  }
   if (rule == EnergonRotRule::Delete) {
     return 0;  // values never cool; the field deletes bytes (EnergonField::deleteBytes)
   }
-  if (rate <= 0.0f || blob.remaining == 0 || blob.cornucopia) {
+  if (rate <= 0.0f || blob.empty() || blob.cornucopia) {
     return 0;
   }
   std::uint64_t lost = 0;
-  for (int i = 0; i < blob.remaining; ++i) {
-    const std::uint8_t v = energonByteAt(blob, i);
+  for (std::uint8_t& byte : blob.bytes) {
+    const std::uint8_t v = byte;
     if (v == 0) {
       continue;
     }
@@ -317,9 +289,10 @@ std::uint64_t energonRotBlob(EnergonBlob& blob, float rate, Rng& rng) {
     const float share = rate * static_cast<float>(v);
     const std::uint32_t loss =
         std::min<std::uint32_t>(v, share <= 1.0f ? 1u : rng.roundStochastic(share));
-    energonSetByteAt(blob, i, static_cast<std::uint8_t>(v - loss));
+    byte = static_cast<std::uint8_t>(v - loss);
     lost += loss;
   }
+  blob.value -= lost;
   return lost;
 }
 

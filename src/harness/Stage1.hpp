@@ -78,7 +78,7 @@ struct ReproFeedAccount {
   float patchForward = 0.0f;   // the parent's forward axis at spawn (world yaw)
   double patchGapStart = 0.0;  // the parent's mouth at spawn to the patch's edge
   double patchGapMin = 0.0;
-  std::uint64_t stringsLaid = 0;  // over the whole run
+  std::uint64_t blobsLaid = 0;  // over the whole run
   double patchLaid = 0.0;
   // The parent, over the run length (the ticks its homeostasis is scored on).
   std::uint64_t runTicks = 0;

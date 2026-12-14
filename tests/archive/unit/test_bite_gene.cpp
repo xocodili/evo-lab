@@ -11,7 +11,7 @@
 #include "sim/CellConstants.hpp"
 #include "sim/Chaos.hpp"
 #include "sim/Energon.hpp"
-#include "sim/EnergonString.hpp"
+#include "sim/EnergonBlob.hpp"
 #include "sim/Genome.hpp"
 #include "sim/GenomeIO.hpp"
 #include "sim/Organism.hpp"
@@ -164,7 +164,7 @@ TEST_CASE("bite gene 1: seed 32; a copy jitters it, never below 1 or above 64; i
       evolab::capacity::runIngestion(o, field, kCell, biteRng);
       int left = 0;
       for (const evolab::EnergonBlob& b : field.blobs()) {
-        left += b.remaining;
+        left += b.size();
       }
       INFO("gene " << gene);
       CHECK(60 - left == static_cast<int>(gene));

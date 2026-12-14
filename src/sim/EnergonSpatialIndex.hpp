@@ -1,7 +1,7 @@
 #pragma once
 
 #include "sim/Energon.hpp"
-#include "sim/EnergonString.hpp"
+#include "sim/EnergonBlob.hpp"
 
 #include <cmath>
 #include <cstdint>
@@ -10,7 +10,9 @@
 
 namespace evolab {
 
-// Uniform grid for broad-phase energon blob queries (rebuilt each sim tick).
+// Uniform grid for broad-phase energon blob queries (rebuilt each sim tick): each grounded wet
+// blob is registered in the cells its disk overlaps; a query visits the cells its own circle's
+// box covers and keeps the blobs whose rim lies within its radius.
 class EnergonSpatialIndex {
 public:
   void rebuild(const std::vector<EnergonBlob>& blobs, float gridCellSize, float worldHalfExtent);
@@ -23,24 +25,14 @@ public:
     }
 
     const float radiusSq = radius * radius;
-    // Nothing indexed (never rebuilt, or the last rebuild found no grounded wet string): scan
-    // every string. The buckets themselves are kept between rebuilds, so their count says nothing.
+    // Nothing indexed (never rebuilt, or the last rebuild found no grounded wet blob): scan
+    // every blob. The buckets themselves are kept between rebuilds, so their count says nothing.
     if (!anyIndexed_) {
       for (const EnergonBlob& blob : blobs) {
         if (!blob.grounded || !blob.onWet) {
           continue;
         }
-        const float dx = blob.x - x;
-        const float dz = blob.z - z;
-        const float spanX = std::abs(blob.headX - blob.tailX);
-        const float spanZ = std::abs(blob.headZ - blob.tailZ);
-        const float span = std::max(spanX, spanZ);
-        const float rejectRadius = radius + span + blob.diskRadius;  // (a disk: its rim)
-        if (dx * dx + dz * dz > rejectRadius * rejectRadius) {
-          continue;
-        }
-        float t = 0.0f;
-        if (energonPointSegmentDistanceSq(x, z, blob, t) > radiusSq) {
+        if (energonRimDistanceSq(x, z, blob) > radiusSq) {
           continue;
         }
         fn(blob);
@@ -65,7 +57,7 @@ public:
           continue;
         }
         for (const std::size_t idx : it->second) {
-          // The index can outlive the vector it was built on (strings removed since the last
+          // The index can outlive the vector it was built on (blobs removed since the last
           // rebuild); never read past the end.
           if (idx >= blobs.size()) {
             continue;
@@ -76,18 +68,7 @@ public:
           visitStamp_[idx] = visitGeneration_;
 
           const EnergonBlob& blob = blobs[idx];
-          const float dx = blob.x - x;
-          const float dz = blob.z - z;
-          const float spanX = std::abs(blob.headX - blob.tailX);
-          const float spanZ = std::abs(blob.headZ - blob.tailZ);
-          const float span = std::max(spanX, spanZ);
-          const float rejectRadius = radius + span + blob.diskRadius;  // (a disk: its rim)
-          if (dx * dx + dz * dz > rejectRadius * rejectRadius) {
-            continue;
-          }
-
-          float t = 0.0f;
-          if (energonPointSegmentDistanceSq(x, z, blob, t) > radiusSq) {
+          if (energonRimDistanceSq(x, z, blob) > radiusSq) {
             continue;
           }
           fn(blob);
@@ -110,7 +91,7 @@ private:
   float originZ_ = 0.0f;
   float cellSize_ = 1.2f;
   std::unordered_map<std::int64_t, std::vector<std::size_t>> cells_;
-  bool anyIndexed_ = false;  // the last rebuild put at least one string in a bucket
+  bool anyIndexed_ = false;  // the last rebuild put at least one blob in a bucket
   mutable std::vector<std::uint32_t> visitStamp_;
   mutable std::uint32_t visitGeneration_ = 0;
 };

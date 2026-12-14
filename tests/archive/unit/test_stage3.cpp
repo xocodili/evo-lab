@@ -1120,7 +1120,7 @@ TEST_CASE("stage3 9: patch-fed stage 3: no bag, the test-A patch ahead of the pa
     CHECK(r.feed.feed == h::ReproFeed::Bag);
     CHECK(r.feed.bagAttached);
     CHECK_FALSE(r.feed.patchPlaced);
-    CHECK(r.feed.stringsLaid == 0);
+    CHECK(r.feed.blobsLaid == 0);
     CHECK(r.feed.runTicks == 3000);
     CHECK(r.feed.parentIntake > 0.0);
     CHECK(r.feed.parentAtPatchTicks == 0);
@@ -1140,7 +1140,7 @@ TEST_CASE("stage3 9: patch-fed stage 3: no bag, the test-A patch ahead of the pa
     CHECK(r.feed.feed == h::ReproFeed::Patch);
     CHECK_FALSE(r.feed.bagAttached);
     REQUIRE(r.feed.patchPlaced);
-    CHECK(r.feed.stringsLaid == r.ticksRun);
+    CHECK(r.feed.blobsLaid == r.ticksRun);
     // Where: the parent's pose at spawn in the same room (an independent build), test A: the
     // patch's centre 4 units from the mouth along actuator -> mouth.
     h::CleanRoom same(room, p.terrainFor(room), 0.03f);

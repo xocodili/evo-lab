@@ -4,7 +4,7 @@
 #include "sim/CellConstants.hpp"
 #include "sim/CellPopulation.hpp"
 #include "sim/Energon.hpp"
-#include "sim/EnergonString.hpp"
+#include "sim/EnergonBlob.hpp"
 #include "sim/NeuronStem.hpp"
 #include "sim/Organism.hpp"
 #include "sim/StemPhysics.hpp"
@@ -58,7 +58,7 @@ void FoodPatch::place(const Organism& body, std::uint64_t seed, const PatchParam
   forward = actuator != nullptr ? std::atan2(mouth->worldX - actuator->worldX,
                                              mouth->worldZ - actuator->worldZ)
                                 : body.bodyDynamics.rootWorldYaw;
-  // The bearing is drawn in both tests (so the strings' stream is the same for A and B).
+  // The bearing is drawn in both tests (so the blobs' stream is the same for A and B).
   const double drawn = uniform() * kTwoPi - kTwoPi * 0.5;
   bearing = params.test == BehaviourTest::FindBearing ? static_cast<float>(drawn) : 0.0f;
   const float yaw = forward + bearing;
@@ -69,7 +69,7 @@ void FoodPatch::place(const Organism& body, std::uint64_t seed, const PatchParam
   gapMin = gapStart;
   gapEnd = gapStart;
   laidValue = 0.0;
-  stringsLaid = 0;
+  blobsLaid = 0;
   intake = 0.0;
   zoneDrop = 0.0;
   eaten_ = 0.0;
@@ -90,10 +90,10 @@ void FoodPatch::supply(EnergonField& field) {
   const float z = centreZ + static_cast<float>(std::cos(a) * r);
   const EnergonBlob blob =
       makeWetFeedBlob(x, z, static_cast<int>(kChompFieldBytes), kFeedbagFoodByte);
-  for (int i = 0; i < static_cast<int>(blob.remaining); ++i) {
-    laidValue += stem::maxUnitsFromFieldByte(blob.bytes[i]);
+  for (const std::uint8_t byte : blob.bytes) {
+    laidValue += stem::maxUnitsFromFieldByte(byte);
   }
-  ++stringsLaid;
+  ++blobsLaid;
   field.injectBlob(blob);
 }
 
@@ -101,7 +101,7 @@ double FoodPatch::zoneValue(const EnergonField& field) const {
   double v = 0.0;
   const double r2 = static_cast<double>(zoneRadius) * zoneRadius;
   for (const EnergonBlob& b : field.blobs()) {
-    if (b.remaining == 0 || b.cornucopia) {
+    if (b.empty() || b.cornucopia) {
       continue;
     }
     const double dx = static_cast<double>(b.x) - centreX;
@@ -109,9 +109,8 @@ double FoodPatch::zoneValue(const EnergonField& field) const {
     if (dx * dx + dz * dz > r2) {
       continue;
     }
-    const std::uint8_t* bytes = field.bytesOf(b);  // (PROBE poem objects: a long object's store)
-    for (int i = 0; i < static_cast<int>(b.remaining); ++i) {
-      v += stem::maxUnitsFromFieldByte(bytes[i]);
+    for (const std::uint8_t byte : b.bytes) {
+      v += stem::maxUnitsFromFieldByte(byte);
     }
   }
   return v;

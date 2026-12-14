@@ -8,28 +8,21 @@
 
 namespace evolab::game {
 
-// One vertex of the energon line batch (drawn as GL lines with the energon shader).
+// One coloured vertex of a line batch (the energon shader). The legend's chrome uses it; blobs
+// are discs (appendEnergonDisc).
 struct EnergonVertex {
   float x, y, z;
   float r, g, b, a;
 };
 
-// The byte whose palette colour a string shows: the mean of its remaining bytes (Paul,
-// 2026-12-10: display only). A split under the string-break rot rule exposes new end bytes but
-// moves no byte's value, so a string's colour must not jump when it breaks. A string with no
-// bytes left shows its first stored byte.
-std::uint8_t energonStringMeanByte(const EnergonBlob& blob);
-
-// Append one string as the world view draws it: on water, on dry land (greyed) or not yet
-// grounded (a vertical streak). Used by the world renderer and by the HUD legend.
-void appendEnergonString(std::vector<EnergonVertex>& verts, const EnergonBlob& blob);
-// A poem object (a long object: its bytes in the field's store, EnergonBlob::longBytes) as a filled
-// disc at its centre (Paul 2026-12-14, display only): its current radius (diskRadius, at least one
-// byte pitch so it stays visible), coloured by the palette at the mean value of the bytes it holds
-// now (summed value / remaining: a whole poem glows hot, a bitten or rotted one cools); greyed on
-// dry land as a string is. Triangles for the cell shader.
-inline constexpr int kPoemDiscSegments = 24;
-void appendPoemDisc(std::vector<CellVertex>& verts, const EnergonBlob& blob, std::uint64_t value);
+// A blob as the world view draws it (Paul 2026-12-14, one energon model; display only): a filled
+// disc at its centre of its current radius (at least one byte pitch, so a small blob stays
+// visible), coloured by the palette at the mean byte it holds now (energonMeanByte: a rich blob
+// glows hot, a bitten or rotted one cools); greyed and faded on dry land. Triangles for the cell
+// shader. Used by the world renderer and by the HUD legend. An attached poop also gets its strand:
+// a thin pale line from its socket point to its rim (when the rim is off the socket point).
+inline constexpr int kEnergonDiscSegments = 24;
+void appendEnergonDisc(std::vector<CellVertex>& verts, const EnergonBlob& blob);
 
 // A sea vent's map marker (display only, Paul 2026-12-13): a small volcano, a four-sided cone of
 // `radius` and `height` standing on (x, yBase, z), dark at its foot and red at its tip. Triangles

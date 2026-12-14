@@ -1851,6 +1851,39 @@ bool clipRigidMoveAtShore(Organism& organism, const ShoreBoundary& shore,
   return true;
 }
 
+engine::core::collision::Vec2 moveRigidAtShore(Organism& organism, const ShoreBoundary* shore,
+                                               engine::core::collision::Vec2 move,
+                                               const BarrenWorld& world, float cellSize,
+                                               float heightScale) {
+  if (organism.nodes.empty() || (move.x == 0.0f && move.z == 0.0f)) {
+    return {0.0f, 0.0f};
+  }
+  col::Vec2 allowed = move;
+  if (shore != nullptr && shore->valid()) {
+    NodeStartPose start;
+    start.capture(organism);
+    bool clipped = false;
+    allowed = clipRigidTranslation(organism, *shore, start, move, cellSize, clipped);
+  }
+  if (allowed.x == 0.0f && allowed.z == 0.0f) {
+    return allowed;
+  }
+  // A rigid translation: every cell and every free bone tip by the same vector; the root yaw and
+  // the joint state are unchanged; the cells' surface heights follow the new place.
+  for (SkeletonNode& node : organism.nodes) {
+    node.worldX += allowed.x;
+    node.worldZ += allowed.z;
+  }
+  for (NeuralAxon& axon : organism.neuralAxons) {
+    if (axonHasFreeTip(organism, axon)) {
+      axon.uncappedWorldX += allowed.x;
+      axon.uncappedWorldZ += allowed.z;
+    }
+  }
+  refreshAllNodeSurfaceHeights(organism, world, cellSize, heightScale);
+  return allowed;
+}
+
 bool Organism::sampleArticulatedRenderPoses(const BarrenWorld& /*world*/, float /*cellSize*/,
                                             float /*heightScale*/,
                                             RenderNodePoseMap& outPoses) const {

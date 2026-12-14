@@ -15,7 +15,7 @@ Public **work-in-progress**: experimental, fun to run, behaviour and APIs will c
 
 Physics first, evolution tunes: no fitness function in the world, every operation paid for, entropy on everything. Details and decision numbers: [docs/RESEARCH-LOG.md](docs/RESEARCH-LOG.md).
 
-- **World:** procedural heightmap terrain with global tides; the shore is a collision boundary that only blocks (D97); tide drag per wet cell. A day is 24 hours of 1,800 ticks (D142). Sea vents are the only input (D244): every pit of the heightmap under water extrudes energon strings (up to 64 bytes, then they break off and drift), a constant flux set by the world's supply dial (D141; seed 408,000 / pi value units a tick, D243) shared equally among the open vents, day and night; each open vent pushes water outward as a plume (`EVOLAB_VENT_PLUME=0` turns it off). Free energon (food) rots on land and in water, whatever made it, by its own first-order decay: a half-life of 1 day at the default entropy rate, scaled by the entropy dial (food-economy-v1 step 1, 2026-12-12: each unit of a byte has an entropy rate x kFoodRotShare chance a tick of going, no floor); a byte that rots to 0 splits its string, touching strings ligate (up to 64 bytes). Earlier rules stay selectable by `EVOLAB_ROT_RULE`, all at the entropy rate itself (`floor`: each byte loses max(1, the entropy rate's share of its worth), D139; `unit`: each byte loses a binomial share; `string`: values never cool, a string loses one whole byte at a random place).
+- **World:** procedural heightmap terrain with global tides; the shore is a collision boundary that only blocks (D97); tide drag per wet cell. A day is 24 hours of 1,800 ticks (D142). Sea vents are the only input (D244): every pit of the heightmap under water ejects whole poems (each a blob of the poem's bytes), a constant flux set by the world's supply dial (D141; seed 408,000 / pi value units a tick, D243) shared equally among the open vents as credit, day and night; each open vent pushes water outward as a plume (`EVOLAB_VENT_PLUME=0` turns it off). All free energon is one model (2026-12-14): a blob, bytes in order, a ball of one byte pitch cubed a byte, touched as the disk of its radius; bites take from byte 0; nothing splits or joins (ligation, D75, is retired). Free energon rots on land and in water, whatever made it, by byte deletion (D242): each byte goes with a chance a tick, a half-life of `kFoodHalfLifeDays` wet and `kFoodDryHalfLifeHours` dry at the default entropy rate, scaled by the entropy dial; a deletion leaves a hole; an empty blob is removed. The field's byte cap (D245) evicts whole blobs, least value first. The older value-erosion rules stay selectable by `EVOLAB_ROT_RULE` (`value`: D241's first-order decay; `floor`: max(1, the entropy rate's share of a byte's worth), D139; `unit`: a binomial share at the entropy rate), a byte that reaches 0 being deleted.
 - **Campers (CAMP):** four specialised stem cells (Mouth, Actuator, Perceptor, Computer). Gen-0 is the **kite** (D79): mouth north, perceptor west, computer east, actuator south; every pair wired one axon each way (12 axons, each a bone), built from its genome in order M, A, P, C. A camper is a body with all four cell types alive.
 - **Local frames (D98):** every cell counts its sockets from the cell it grew from, in its handedness; sockets sit 360/n apart and their count is heritable (D92, D100). Socket types: junction, vent, bud site, flagellum (D71).
 - **Energy:** one ledger per body, exact every tick. Every cost and every conversion's dial loss is entropy (D107). Building costs days of maintenance, by Dynamic Energy Budget theory: a cell 6,600 (3.67 days of its upkeep, Daphnia magna), every frame (bones, axons, the mouth's gape of cartilage) by its volume against a cell's (D143, D147); frames rent the entropy rate's share of a cell's basal per cell's worth of volume. A cell or axon may run up debt to a heritable multiple of its upkeep (D133, D134). Gen-0 is endowed as if born (D117).
@@ -29,7 +29,7 @@ Physics first, evolution tunes: no fitness function in the world, every operatio
 - **Seed search, stage 3 (reproduction):** two objectives, birth progress (D211: half the child's build following the parent's plan, half the share of the 3 days after birth that the child's own four cell types are alive, unfed, D229) and the parent's homeostasis. Because half of it rewards a faithful copy, the objective works against heritable variation; this is stated as method. Rooms are drawn fresh every generation from operating-system entropy (`--fresh-rooms N`, D226): fixed rooms replay the same copy errors and the search overfits them. Baseline 3 fresh rooms x 8 generations (D228). Breeder 5 raised the median birth score from 0.05 to 0.40 with parent health improving alongside; Breeder 6 and 7 ran on the 3-day bar (Breeder 7: 65 room-evaluations with a 3-day child, from 46 distinct genomes, in 22 of 39 rooms). Room noise is large: the same genome re-scored on fresh rooms correlates only r = 0.26-0.54, so 3 rooms a generation select mostly on luck. Winners in `data/genomes/library/stage3-breeder*-*.json`; a shortlist of 13, the coven, in the library README.
 - **Scoring panel (2026-12-11, panel/2 after QA qa6):** `evo-lab-panel` measures complexity three ways, each reported on its own, never blended: Kolmogorov (compressed size of a canonical byte encoding of the genome, alone and given the seed or the founders; the minimum over xz and zstd for the conditional, bzip2 only for C(x)), placed between its own layout's all-zero and random-value controls; Adami physical complexity of a population by site group ((a) the searchable genes, aligned by path; (b) the other heritable sites; (c) structure fixed by construction, a constant), plug-in and Miller-Madow, with a random-genome control and the real-gene bin sensitivity; MODES knockout complexity (searchable sites whose null lowers repro progress or homeostasis, each on its own, in a majority of the genome's selection rooms plus held-out rooms, by more than a delta reported as a sweep). `neutral` builds no-selection control runs from a search's gen 0 (the world's copy, or the search's own operators with random selection) for side-by-side histories; the history also reports each generation's nearest founder and how many fixed sites the founders already shared. Persistence counts descendants only. Every scorecard row carries `panel_version` and `encoding_version` and the build stamp. Research log 2026-12-11 (b) and (d).
 - **Two world dials:** entropy (`--entropy-rate`, default 3%: every conversion loss, entropy-priced cost, rot and the chaos of copying, D138) and supply (`--supply`: the sea vents' flux, D141), both per world and swept between worlds; the thesis question is the impact of entropy on evolutionary systems. Each cell's activation reads its own state byte through a heritable weight (D148).
-- **Tests:** Catch2, three gates (tests/TEST_PLAN.md): gate1 parts and fast laws, gate2 life rungs, gate3 world laws, plus hidden measurement runs and the hidden aspirational reproduction suite `[aspire]` (D170). Known failures are listed in the research log.
+- **Tests:** the Catch2 suite is archived in `tests/archive/` (2026-12-14) and not built. The baseline test of the vent world is the barnacle test (`tools/barnacle`, see `tests/README.md`).
 - Interactive SDL + OpenGL viewer (about 60 campers on wet terrain; inspector shows cell ids, origin and generation); a drawn legend at the top left (each row is the world's own drawing of a cell, bone, overlay, energon string or sea vent); each sea vent drawn as a small volcano; energon coloured by the mean worth of its bytes; headless smoke test; genome files `evolab.genome/8` (JSON, bit-exact; older formats convert; SEP needs /8).
 
 **Not yet:** a self-sustaining population (life 6); foraging (food eaten, D168; the behaviour that would free campers from the feed bag): with food straight ahead 8 of the 12 distinct shortlist genomes swim to it and bite but none stops, four do not move, and a one-template actuator cannot stop its flagellum (research log 2026-12-10 (b)); steering; a held-out test set of rooms for stage 3; sexual reproduction.
@@ -136,9 +136,10 @@ For contributors, testers, or if the itch zip is incomplete.
 git clone <repo-url> evo-lab
 cd evo-lab
 cmake -B build -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release
-cmake --build build --target evo-lab evo-lab-tests
-ctest --test-dir build --output-on-failure
+cmake --build build --target evo-lab
 ```
+
+The unit tests are archived in `tests/archive/` and are not built (see `tests/README.md`).
 
 Run the built game (assets are copied next to the exe by CMake):
 
@@ -153,14 +154,7 @@ Run the built game (assets are copied next to the exe by CMake):
 
 ## Tests
 
-Requires a local build (`evo-lab-tests` target):
-
-```powershell
-.\build\tests\evo-lab-tests.exe "[hgt]"
-.\build\tests\evo-lab-tests.exe "[death_feast]"   # rub-until-fire INSERTION calibration
-.\build\tests\evo-lab-tests.exe "[camper]"
-.\build\tests\evo-lab-tests.exe "[water]"
-```
+The barnacle test (`tools/barnacle`) is the baseline; the old Catch2 suite is archived in `tests/archive/` (see `tests/README.md`).
 
 Headless (no GPU), from a build tree:
 
@@ -192,7 +186,7 @@ Start a headless run from a saved genome and save every live organism's genome a
 
 ## Contributing
 
-Issues and PRs welcome. Prefer small, tested changes — run `ctest` before opening a PR. Do not commit secrets or machine-specific paths.
+Issues and PRs welcome. Prefer small changes, measured with the barnacle test (`tools/barnacle`). Do not commit secrets or machine-specific paths.
 
 ## Credits
 

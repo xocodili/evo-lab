@@ -12,7 +12,7 @@
 #include "sim/NeuronCoordinator.hpp"
 #include "sim/CellPopulation.hpp"
 #include "sim/Energon.hpp"
-#include "sim/EnergonString.hpp"
+#include "sim/EnergonBlob.hpp"
 #include "sim/Organism.hpp"
 #include "sim/NeuronFuel.hpp"
 #include "sim/NeuronMusculature.hpp"

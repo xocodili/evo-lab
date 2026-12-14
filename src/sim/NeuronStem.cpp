@@ -4,7 +4,7 @@
 #include "sim/CampTopology.hpp"
 #include "sim/CellConstants.hpp"
 #include "sim/Chaos.hpp"
-#include "sim/EnergonString.hpp"
+#include "sim/EnergonBlob.hpp"
 #include "sim/WorldConstants.hpp"
 
 #include "engine/core/kinematics/Math.hpp"

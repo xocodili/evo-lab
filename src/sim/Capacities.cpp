@@ -13,7 +13,7 @@
 #include "sim/Energon.hpp"
 #include "sim/Genome.hpp"
 #include "sim/EnergonReceptor.hpp"
-#include "sim/EnergonString.hpp"
+#include "sim/EnergonBlob.hpp"
 #include "sim/NeuronSignal.hpp"
 #include "sim/Organism.hpp"
 #include "sim/ShoreBoundary.hpp"
@@ -96,7 +96,7 @@ void taste(Organism& organism, SkeletonNode& cell, const EnergonField& energon, 
 
 // --- Mouth ----------------------------------------------------------------------------------
 
-enum class ContactKind : std::uint8_t { None, Food, EmptyString };
+enum class ContactKind : std::uint8_t { None, Food, EmptyBlob };
 
 struct Contact {
   ContactKind kind = ContactKind::None;
@@ -111,18 +111,17 @@ Contact findContact(const EnergonField& field, float wx, float wz, float radius)
     if (!blob.grounded || !blob.onWet) {
       return;
     }
-    float t = 0.0f;
-    const float distSq = energonPointSegmentDistanceSq(wx, wz, blob, t);
+    const float distSq = energonRimDistanceSq(wx, wz, blob);
     if (distSq > bestDistSq) {
       return;
     }
-    if (blob.remaining > 0) {
+    if (!blob.empty()) {
       bestDistSq = distSq;
       best = {ContactKind::Food, blob.id};
       foundFood = true;
     } else if (!foundFood) {
       bestDistSq = distSq;
-      best = {ContactKind::EmptyString, blob.id};
+      best = {ContactKind::EmptyBlob, blob.id};
     }
   });
   return best;
@@ -135,19 +134,19 @@ void payOrOwe(Organism& organism, SkeletonNode& node, std::uint32_t units) {
 }
 
 // The largest chomp whose bytes, after the chew tax, fit in the mouth's room at their highest
-// possible yield. The span can shift near the string end, so each size is peeked on its own.
+// possible yield. A blob shorter than the bite gives what it has, so each size is peeked on its own.
 int bytesThatFit(const Organism& organism, const SkeletonNode& mouth, const EnergonField& field,
                  std::uint32_t blobId) {
   const std::size_t cap = storeCapacity(organism, mouth);
   const std::size_t room = cap > mouth.store.size() ? cap - mouth.store.size() : 0;
   std::uint8_t candidate[kEnergonMaxBytesPerBlob]{};
   for (int n = biteBytes(mouth); n > 0; --n) {
-    const int count = field.peekBite(blobId, mouth.worldX, mouth.worldZ, n, candidate);
+    const int count = field.peekBite(blobId, n, candidate);
     if (count <= 0) {
       return 0;
     }
     if (count < n) {
-      n = count + 1;  // the string is shorter than n: try its full length next
+      n = count + 1;  // the blob is shorter than n: try its full length next
       continue;
     }
     std::size_t net = 0;
@@ -177,7 +176,7 @@ void bite(Organism& organism, SkeletonNode& mouth, EnergonField& field, float ce
     organism.lastMouthFeedSuppressed = true;
     return;
   }
-  if (contact.kind == ContactKind::EmptyString) {
+  if (contact.kind == ContactKind::EmptyBlob) {
     payOrOwe(organism, mouth, kEmptyStringMasticationCost);
     return;
   }
@@ -187,7 +186,7 @@ void bite(Organism& organism, SkeletonNode& mouth, EnergonField& field, float ce
   if (fit <= 0) {
     return;
   }
-  const auto result = field.biteAt(contact.blobId, mouth.worldX, mouth.worldZ, fit);
+  const auto result = field.biteAt(contact.blobId, fit);
   if (!result.tookByte || result.byteCount == 0) {
     return;
   }

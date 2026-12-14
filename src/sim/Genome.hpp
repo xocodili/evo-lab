@@ -368,7 +368,7 @@ struct LocusGenes {
   // own per cell forked from the copy's stream (no other gene's draw moved).
   float storeCeiling = 0.0f;
 };
-// The bite gene's range (bytes): one byte to the world's string cap.
+// The bite gene's range (bytes): one byte to kEnergonMaxBytesPerBlob.
 inline constexpr float kBiteBytesMin = 1.0f;
 inline constexpr float kBiteBytesMax = static_cast<float>(kEnergonMaxBytesPerBlob);
 

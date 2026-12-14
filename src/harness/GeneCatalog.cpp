@@ -262,7 +262,7 @@ struct Walker {
       real(p + ".emission[" + std::to_string(b) + "]", emission[b], CopyRule::Signed, 1.0f,
            255.0f,
            cellFixed,
-           "the emission pattern's byte value (D73, D107): how bright its vented pellets are");
+           "the emission pattern's byte value (D73, D107): how bright its vented blobs are");
     }
   }
 
@@ -660,7 +660,7 @@ std::vector<WorldConstantEntry> stage1WorldConstants(float entropyRate, int stag
        "axon rent: physics, x length / 1.26 a tick (was kAxonTransitBasalCostPerTick, 1)"},
       {"kAxonChannelCapacity", n(kAxonChannelCapacity), "axon channel size: physics"},
       {"kEnergonMaxBytesPerBlob", n(kEnergonMaxBytesPerBlob),
-       "the world's string cap: physics (D110 moves it to 64)"},
+       "the bite's ceiling: physics (D110 moves it to 64)"},
       {"kNeuronStoreMaxBytes", n(kNeuronStoreMaxBytes),
        "base peripheral store of the legacy rule (the mouth's floor); since D194 a cell's "
        "capacity is its own store ceiling (recipe and SET ceiling)"},

@@ -18,25 +18,27 @@ inline constexpr std::uint32_t kStemCellReserveUnitBytes = 48u * kStemCellBasalB
 inline constexpr std::uint32_t kStemCellStorageMaxBytes = kStemCellReserveUnitBytes * 4u;
 // Ticks a neuron may run basal-arrears before death (conveyance/refill happens same frame after viability).
 inline constexpr std::uint32_t kNeuronBasalGraceTicks = 8u;
-// Field energon string capacity: the world's string cap equals one axon channel
-// (kAxonChannelCapacity), approved by Paul 2026-11-29 (was 32, the mouth's chomp width, which
-// stays kChompFieldBytes).
+// The most field bytes one bite takes (the bite gene's ceiling), equal to one axon channel
+// (kAxonChannelCapacity), approved by Paul 2026-11-29 (D110; was 32, the mouth's chomp width,
+// which stays kChompFieldBytes). Also the cornucopia's length and the D239 recoil's per-byte drag
+// (a cell's drag over a byte pitch of this many bytes). (Until 2026-12-14 also the length of a
+// field string; there are no strings since: one energon model.)
 inline constexpr int kEnergonMaxBytesPerBlob = 64;
+// The byte pitch, in cells: the side of one byte's cube in a blob's ball (energonBallRadius), and
+// a byte's extrusion distance (D239).
 inline constexpr float kEnergonSegmentUnitFactor = 0.22f;
-// Visual-only scale for blob pillars/streaks (field quanta are 32 B; render stays readable).
-inline constexpr float kEnergonRenderSizeScale = 0.5f;
 
-// Mouth: each field byte in a wet energon string yields this many energon units before bite tax.
+// Mouth: each field byte in a wet energon blob yields this many energon units before bite tax.
 // Feedbag equilibrium: 9 gross − 1 mastication tax = 8 net B/field-byte (matches crawl ceiling).
 inline constexpr std::uint32_t kEnergonUnitsPerByte = 9u;
 // Mastication tax — paid per field byte when food is present.
 inline constexpr std::uint32_t kBiteCost = 1u;
-// Empty-string contact: same tax, paid from organism body storage.
+// Empty-blob contact: same tax, paid from organism body storage.
 inline constexpr std::uint32_t kMouthLocalStoreMaxBytes = 32u;
 inline constexpr std::uint32_t kNeuronStoreMaxBytes = kMouthLocalStoreMaxBytes;
 // Bigmouth: one chomp reads up to 32 field bytes (256-bit consumer).
 inline constexpr std::uint32_t kChompFieldBytes = kMouthLocalStoreMaxBytes;
-// Empty-string contact: one mastication tax (no field bytes consumed — not a full chomp).
+// Empty-blob contact: one mastication tax (no field bytes consumed — not a full chomp).
 inline constexpr std::uint32_t kEmptyStringMasticationCost = kBiteCost;
 // Mouth wallet kept local for basal + chew; remainder conveyed downstream each tick.
 inline constexpr std::uint32_t kMouthConveyReserveBytes = kChompFieldBytes;

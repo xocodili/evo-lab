@@ -7,7 +7,7 @@
 #include "sim/Energon.hpp"
 #include "sim/EnergonConveyance.hpp"
 #include "sim/EnergonRain.hpp"
-#include "sim/EnergonString.hpp"
+#include "sim/EnergonBlob.hpp"
 #include "sim/NeuronSignal.hpp"
 #include "sim/NeuronCoordinator.hpp"
 #include "sim/NeuronTick.hpp"

@@ -27,7 +27,7 @@
 #include "sim/CellPopulation.hpp"
 #include "sim/Energon.hpp"
 #include "sim/EnergonReceptor.hpp"
-#include "sim/EnergonString.hpp"
+#include "sim/EnergonBlob.hpp"
 #include "sim/Genome.hpp"
 #include "sim/SimConfig.hpp"
 #include "sim/StemPhysics.hpp"
@@ -170,7 +170,7 @@ std::map<std::uint32_t, std::uint8_t> stateBytes(const evolab::Organism& organis
 int remainingOf(const evolab::EnergonField& field, std::uint32_t blobId) {
   for (const evolab::EnergonBlob& blob : field.blobs()) {
     if (blob.id == blobId) {
-      return blob.remaining;
+      return blob.size();
     }
   }
   return 0;
@@ -421,7 +421,7 @@ TEST_CASE("taste 4: a non-mouth cell touching food never ingests", "[taste][part
         }
         bool touching = false;
         room.energon.forEachBlobNear(n.worldX, n.worldZ, kCell * kMouthContactRadiusFactor,
-                                     [&](const EnergonBlob& b) { touching |= b.remaining > 0; });
+                                     [&](const EnergonBlob& b) { touching |= !b.empty(); });
         if (!touching) {
           room.energon.injectBlob(
               makeWetFeedBlob(n.worldX, n.worldZ, kChompFieldBytes, kFoodByte));

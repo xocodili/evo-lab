@@ -3,7 +3,7 @@
 #include "sim/DayCycle.hpp"
 #include "sim/Energon.hpp"
 #include "sim/EnergonConveyance.hpp"
-#include "sim/EnergonString.hpp"
+#include "sim/EnergonBlob.hpp"
 #include "sim/NeuralAxon.hpp"
 #include "sim/NeuronFuel.hpp"
 #include "sim/NeuronCoordinator.hpp"

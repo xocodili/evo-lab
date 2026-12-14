@@ -21,7 +21,7 @@ add_library(evolab_sim STATIC
   sim/BarrenWorld.cpp
   sim/DayCycle.cpp
   sim/Energon.cpp
-  sim/EnergonString.cpp
+  sim/EnergonBlob.cpp
   sim/EnergonInformation.cpp
   sim/EnergonSpatialIndex.cpp
   sim/EnergonStats.cpp
@@ -104,9 +104,6 @@ add_executable(evo-lab
   app/VisualApp.cpp
 )
 target_link_libraries(evo-lab PRIVATE evolab_harness evolab_sim evolab_game engine::core evolab_platform)
-# The smoke's world state hash (app/SmokeTest.cpp) is the tests' (tests/support/WorldStateHash.hpp,
-# header only).
-target_include_directories(evo-lab PRIVATE ${CMAKE_SOURCE_DIR}/tests)
 
 add_custom_command(
   TARGET evo-lab POST_BUILD

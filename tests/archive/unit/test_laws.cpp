@@ -292,7 +292,7 @@ TEST_CASE("law 2: order-independence: reordering the organisms before a tick giv
     if (orgSame) {
       contactTicksBefore += a.cells.lastStericReport().contactPairs > 0 ? 1 : 0;
     }
-    const bool fieldSame = ts::fieldStringsById(a.energon) == ts::fieldStringsById(b.energon);
+    const bool fieldSame = ts::fieldBlobsById(a.energon) == ts::fieldBlobsById(b.energon);
     organismsDiffer += orgSame ? 0 : 1;
     stringsDiffer += fieldSame ? 0 : 1;
     fieldOrderDiffers += ts::fieldStateHash(a.energon) == ts::fieldStateHash(b.energon) ? 0 : 1;

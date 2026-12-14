@@ -7,11 +7,11 @@ EnergonStats computeEnergonStats(const EnergonField& field) {
   stats.blobCount = field.activeCount();
 
   for (const EnergonBlob& blob : field.blobs()) {
-    stats.totalBytes += blob.remaining;
-    if (blob.grounded && blob.onWet && blob.remaining > 0) {
+    stats.totalBytes += static_cast<std::uint64_t>(blob.size());
+    if (blob.grounded && blob.onWet && !blob.empty()) {
       if (blob.origin == EnergonOrigin::Vent || blob.origin == EnergonOrigin::Feed ||
           blob.origin == EnergonOrigin::Fragment) {
-        stats.wetEdibleBytes += blob.remaining;
+        stats.wetEdibleBytes += blob.size();
       }
     }
     if (!blob.grounded) {

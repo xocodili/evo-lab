@@ -2,11 +2,11 @@
 
 // The clean room (D19) of the life tests and the seed search, as a harness: still water (no tide,
 // tide advection off for the body), constant sun (1.0), supply 0 (no vent flux; the feed bag is the only food:
-// a food string kept at the mouth on the ticks its schedule feeds, FeedbagHarness.hpp), a single
+// a food blob kept at the mouth on the ticks its schedule feeds, FeedbagHarness.hpp), a single
 // body at the open-water site with the most clearance. The world ledger (PopulationEnergyAudit) and
 // every cell ledger are checked on every tick.
 //
-// The same tank as tests/support/CleanTank.hpp (same world, field, site search and tick order), so
+// The same tank as tests/archive/support/CleanTank.hpp (same world, field, site search and tick order), so
 // a run here reproduces a run there tick for tick at room seed 42; this one lives in the harness
 // library so the seed search (evo-lab-search) can run it without the tests.
 //

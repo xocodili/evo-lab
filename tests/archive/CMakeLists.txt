@@ -45,7 +45,6 @@ add_executable(evo-lab-tests
   unit/test_handedness.cpp
   unit/test_wiring_rent.cpp
   unit/test_socket_types.cpp
-  unit/test_energon_ligation.cpp
   unit/test_gen0_kite.cpp
   unit/test_local_frames.cpp
   unit/test_socket_count.cpp

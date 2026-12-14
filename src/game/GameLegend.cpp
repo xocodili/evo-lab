@@ -11,7 +11,7 @@
 #include "sim/CellConstants.hpp"
 #include "sim/CollisionRules.hpp"
 #include "sim/EnergonInformation.hpp"
-#include "sim/EnergonString.hpp"
+#include "sim/EnergonBlob.hpp"
 #include "sim/Organism.hpp"
 #include "sim/WorldConstants.hpp"
 
@@ -60,9 +60,9 @@ enum class Icon {
   Taste,
   Cone,
   WorthStrip,
-  WetString,
-  WastePellet,
-  DryString,
+  WetBlob,
+  WasteBlob,
+  DryBlob,
   Vent,
 };
 
@@ -97,9 +97,9 @@ const Row kTableOverlay[] = {
     {Icon::Cone, "perceptor cone; bright = food"},
     {Icon::Header, "Energon"},
     {Icon::WorthStrip, "average byte worth: poor -> rich"},
-    {Icon::WetString, "string on water"},
-    {Icon::WastePellet, "waste pellet"},
-    {Icon::DryString, "on dry land"},
+    {Icon::WetBlob, "blob on water"},
+    {Icon::WasteBlob, "a body's emission"},
+    {Icon::DryBlob, "on dry land"},
     {Icon::Vent, "sea vent (the food source)"},
 };
 
@@ -122,18 +122,16 @@ int maxRowCount() {
 }
 
 // How an icon is framed: at the body scale (the same pixels per world unit for every body row, so
-// sizes compare) or fitted to the icon box (energon, whose pillars and streaks are many cells tall,
-// the birth burst, the cone).
+// sizes compare) or fitted to the icon box (energon blobs, the birth burst, the cone).
 enum class Framing { BodyScale, Fit };
 
 constexpr float kBodyPxPerWorld = 14.0f;
 constexpr float kFarPxPerWorld = 3.5f;  // zoomed out: the cell is smaller than its marker
 constexpr float kBodyPitch = 1.15f;     // looking mostly down, as when zoomed in
-constexpr float kEnergonPitch = 0.6f;   // lower, so vertical pillars and streaks show
+constexpr float kEnergonPitch = 0.6f;   // lower, as the energon rows were first framed
 
 struct IconScene {
   std::vector<CellVertex> cells;
-  std::vector<EnergonVertex> lines;
   std::vector<OrganismSpriteInstance> sprites;
 };
 
@@ -153,9 +151,9 @@ IconSetup iconSetup(Icon icon) {
     case Icon::Cone:
       s.framing = Framing::Fit;
       break;
-    case Icon::WetString:
-    case Icon::WastePellet:
-    case Icon::DryString:
+    case Icon::WetBlob:
+    case Icon::WasteBlob:
+    case Icon::DryBlob:
     case Icon::Vent:
       s.framing = Framing::Fit;
       s.pitch = kEnergonPitch;
@@ -203,43 +201,31 @@ void appendWorthStrip(std::vector<CellVertex>& verts, float halfLength, float ha
   }
 }
 
-// A chomp-sized string of a vent's, of mixed worth, laid along x.
-EnergonBlob legendString(bool onWet) {
+// A chomp-sized blob of mixed worth at the origin.
+EnergonBlob legendBlob(bool onWet) {
   const int count = static_cast<int>(kChompFieldBytes);
-  std::uint8_t bytes[kEnergonMaxBytesPerBlob]{};
-  for (int i = 0; i < count; ++i) {
-    bytes[i] = static_cast<std::uint8_t>(60 + (i * 53) % 160);
-  }
   EnergonBlob blob;
-  energonBlobAssignBytes(blob, bytes, count);
-  blob.initialBytes = static_cast<std::uint8_t>(count);
+  for (int i = 0; i < count; ++i) {
+    blob.bytes.push_back(static_cast<std::uint8_t>(60 + (i * 53) % 160));
+    blob.value += blob.bytes.back();
+  }
+  blob.radius = energonBallRadius(count, kWorldCellSize);
   blob.origin = EnergonOrigin::Vent;
   blob.grounded = true;
   blob.onWet = onWet;
-  blob.x = 0.0f;
-  blob.y = 0.0f;
-  blob.z = 0.0f;
-  energonBlobLayoutSegment(blob, kWorldCellSize, 0.0f);
   return blob;
 }
 
-// A vent's waste pellet: gen-0's tape bytes (1s, about 14 per unit), one byte pitch long.
-EnergonBlob legendWastePellet() {
+// A vent's waste: gen-0's tape bytes (1s, about 14 per unit), one blob.
+EnergonBlob legendWasteBlob() {
   constexpr int kCount = 14;
-  std::uint8_t bytes[kCount];
-  std::fill(std::begin(bytes), std::end(bytes), std::uint8_t{1});
   EnergonBlob blob;
-  energonBlobAssignBytes(blob, bytes, kCount);
-  blob.initialBytes = static_cast<std::uint8_t>(kCount);
+  blob.bytes.assign(kCount, std::uint8_t{1});
+  blob.value = kCount;
+  blob.radius = energonBallRadius(kCount, kWorldCellSize);
   blob.origin = EnergonOrigin::Fragment;
   blob.grounded = true;
   blob.onWet = true;
-  const float pitch = kWorldCellSize * kEnergonSegmentUnitFactor;
-  blob.tailX = -pitch * 0.5f;
-  blob.headX = pitch * 0.5f;
-  blob.tailZ = 0.0f;
-  blob.headZ = 0.0f;
-  energonBlobSyncCenter(blob);
   return blob;
 }
 
@@ -354,14 +340,14 @@ void buildIcon(Icon icon, IconScene& scene, float eyeX, float eyeY, float eyeZ, 
     case Icon::WorthStrip:
       appendWorthStrip(scene.cells, 2.0f, 0.45f);
       break;
-    case Icon::WetString:
-      appendEnergonString(scene.lines, legendString(true));
+    case Icon::WetBlob:
+      appendEnergonDisc(scene.cells, legendBlob(true));
       break;
-    case Icon::WastePellet:
-      appendEnergonString(scene.lines, legendWastePellet());
+    case Icon::WasteBlob:
+      appendEnergonDisc(scene.cells, legendWasteBlob());
       break;
-    case Icon::DryString:
-      appendEnergonString(scene.lines, legendString(false));
+    case Icon::DryBlob:
+      appendEnergonDisc(scene.cells, legendBlob(false));
       break;
     case Icon::Vent:
       appendVentIcon(scene.cells, 0.0f, 0.0f, 0.0f);
@@ -686,9 +672,6 @@ void GameLegend::draw(GameRenderer& renderer, int viewportW, int viewportH) {
         for (const CellVertex& v : scene.cells) {
           grow(v.x, v.y, v.z, 0.0f);
         }
-        for (const EnergonVertex& v : scene.lines) {
-          grow(v.x, v.y, v.z, 0.0f);
-        }
         for (const OrganismSpriteInstance& s : scene.sprites) {
           grow(s.draw.worldX, s.draw.worldY, s.draw.worldZ, s.draw.halfSizeWorld);
         }
@@ -708,10 +691,9 @@ void GameLegend::draw(GameRenderer& renderer, int viewportW, int viewportH) {
       const Mat4 mvp = engine::core::gfx::mat4Multiply(
           iconScreenMatrix(iconCx, iconCy, k, ccx, ccy, viewportW, viewportH), view);
 
-      // The world's order: energon lines, then cell geometry, then sprites.
+      // The world's order: cell geometry (energon discs among it), then sprites.
       g.bindVertexArray(vao_);
       g.bindBuffer(gl::GlEnum::kArrayBuffer, vbo_);
-      drawColoured(scene.lines, gl::GlEnum::kLines, mvp);
       drawCells(scene.cells, mvp);
       if (!scene.sprites.empty()) {
         renderer.drawOrganismSprites(scene.sprites, mvp, eyeX, eyeY, eyeZ);

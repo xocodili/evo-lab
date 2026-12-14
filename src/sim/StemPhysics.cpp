@@ -4,7 +4,7 @@
 #include "sim/CellConstants.hpp"
 #include "sim/Chaos.hpp"
 #include "sim/EnergonInformation.hpp"
-#include "sim/EnergonString.hpp"
+#include "sim/EnergonBlob.hpp"
 #include "sim/NeuralAxon.hpp"
 #include "sim/Capacities.hpp"
 #include "sim/NeuronSignal.hpp"
@@ -15,6 +15,7 @@
 #include "sim/GrowthPlacement.hpp"
 #include "sim/BarrenWorld.hpp"
 #include "sim/CollisionRules.hpp"
+#include "sim/ShoreBoundary.hpp"
 
 #include <algorithm>
 #include <bit>
@@ -280,29 +281,17 @@ void releaseUnitsToFieldAt(Organism& organism, float x, float y, float z, Energo
     return;
   }
   // Value is energy: units carry kStorageUnitFieldValue each (unitsToFieldValue), packed into
-  // hot bytes (255) with one partial byte.
-  const std::vector<std::uint8_t> bytes = hotBytesOfUnits(units, rng);
-  std::size_t offset = 0;
-  while (offset < bytes.size()) {
-    const int chunk =
-        static_cast<int>(std::min<std::size_t>(bytes.size() - offset, kEnergonMaxBytesPerBlob));
-    EnergonBlob blob;
-    energonBlobAssignBytes(blob, bytes.data() + offset, chunk);
-    blob.initialBytes = static_cast<std::uint8_t>(chunk);
-    blob.origin = EnergonOrigin::Fragment;
-    blob.x = x;
-    blob.z = z;
-    blob.y = y;
-    blob.grounded = true;
-    blob.onWet = true;
-    if (chunk > 1) {
-      energonBlobLayoutSegment(blob, kWorldCellSize, rng.range(0.0f, kTwoPi));
-    } else {
-      energonBlobInitPoint(blob);
-    }
-    field.injectBlob(blob);
-    offset += static_cast<std::size_t>(chunk);
-  }
+  // hot bytes (255) with one partial byte, as one blob at the point (one energon model, Paul
+  // 2026-12-14).
+  EnergonBlob blob;
+  blob.bytes = hotBytesOfUnits(units, rng);
+  blob.origin = EnergonOrigin::Fragment;
+  blob.x = x;
+  blob.z = z;
+  blob.y = y;
+  blob.grounded = true;
+  blob.onWet = true;
+  field.injectBlob(std::move(blob));
   organism.ledgerReleasedToField += units;
 }
 
@@ -1547,7 +1536,7 @@ void push(Organism& organism, std::uint64_t simTick, float entropyRate, Rng& rng
   //    sockets in order, then by key), so its tape's cycle does not depend on the flow list. A
   //    vent: no wire, no hop; the dial's share (kEntropyRate) is entropy and the rest leaves at
   //    the socket as tape. An open axon: its length's hop loss is entropy, then the dial's share
-  //    of what reaches the tip, and the rest leaves there as tape (no pump, no thrust; its pellets'
+  //    of what reaches the tip, and the rest leaves there as tape (no pump, no thrust; its blob's
   //    recoil, D239, at release). A
   //    flagellum: every unit is work, entropy; the emission phase gives the stroke its thrust.
   std::sort(emitting.begin(), emitting.end(), [&](std::size_t a, std::size_t b) {
@@ -1585,6 +1574,7 @@ void push(Organism& organism, std::uint64_t simTick, float entropyRate, Rng& rng
       organism.ledgerEntropy += carried - arrived;
       organism.neuralAxons[flow.axon].lastDeliveredBytes = arrived;
       parcel.kind = EmissionKind::Bleed;
+      parcel.axonId = axon.id;
       float tipX = axon.uncappedWorldX;
       float tipZ = axon.uncappedWorldZ;
       if (const SkeletonNode* end = organism.findNode(axon.dstNodeId); end != nullptr) {
@@ -2573,84 +2563,133 @@ DisposalReport disposeDeadCells(Organism& organism, EnergonField& field, float e
 
 namespace {
 
-// A tape's bytes (D73) as strings into the water at (x, z), along `yaw` (out of the cell), in
-// tape order, kEnergonMaxBytesPerBlob at most to a string. Every byte exists (1..255): a tape holds
-// no zero.
-//   compact (pellets, Paul 2026-11-29: a vent's tape, an open axon's bleed at its tip, a sac's
-//     leak at its socket): each string is a pellet one byte pitch long
-//     (cellSize x kEnergonSegmentUnitFactor) whatever its byte count, its tail at the socket
-//     point; each further pellet of the tick one pitch further out (its tail at the last one's
-//     head). Its bytes sit along its own length like any string's.
-//   laid out (unused since every emission pellets; kept for the shape's definition): each string
-//     as energonBlobLayoutSegment lays it (n pitches), each further one from the last one's head.
-// Ligation (D75) may knit touching ends afterwards.
+// A tape's bytes (D73) into the water as one blob (one energon model, Paul 2026-12-14: one blob a
+// producer event), in tape order (byte 0 first), its rim at (x, z) and its centre one radius out
+// along `yaw` (out of the cell). Every byte exists (1..255): a tape holds no zero. A vent's tape,
+// an open axon's bleed at its tip, a sac's leak at its socket.
+EnergonBlob tapeBlobAt(float x, float y, float z, float yaw, const std::vector<std::uint8_t>& tape) {
+  const float radius = energonBallRadius(static_cast<int>(tape.size()), kWorldCellSize);
+  EnergonBlob blob;
+  blob.bytes = tape;
+  blob.origin = EnergonOrigin::Fragment;
+  blob.x = x + std::sin(yaw) * radius;
+  blob.z = z + std::cos(yaw) * radius;
+  blob.y = y;
+  blob.grounded = true;
+  blob.onWet = true;
+  return blob;
+}
+
 void injectTapeAt(float x, float y, float z, float yaw, EnergonField& field,
-                  const std::vector<std::uint8_t>& tape, bool compact) {
-  const float dirX = std::sin(yaw);
-  const float dirZ = std::cos(yaw);
-  const float pitch = kWorldCellSize * kEnergonSegmentUnitFactor;
-  float atX = x;
-  float atZ = z;
-  std::size_t offset = 0;
-  while (offset < tape.size()) {
-    const int chunk =
-        static_cast<int>(std::min<std::size_t>(tape.size() - offset, kEnergonMaxBytesPerBlob));
-    EnergonBlob blob;
-    energonBlobAssignBytes(blob, tape.data() + offset, chunk);
-    blob.initialBytes = static_cast<std::uint8_t>(chunk);
-    blob.origin = EnergonOrigin::Fragment;
-    blob.y = y;
-    blob.grounded = true;
-    blob.onWet = true;
-    float length = 0.0f;
-    if (compact) {
-      length = pitch;
-      blob.tailX = atX;
-      blob.tailZ = atZ;
-      blob.headX = atX + dirX * length;
-      blob.headZ = atZ + dirZ * length;
-      energonBlobSyncCenter(blob);
-    } else {
-      // As energonBlobLayoutSegment lays a string of this many bytes.
-      length = chunk > 1 ? std::max(kWorldCellSize * 0.18f, static_cast<float>(chunk) * pitch)
-                         : 0.0f;
-      blob.x = atX + dirX * length * 0.5f;
-      blob.z = atZ + dirZ * length * 0.5f;
-      if (chunk > 1) {
-        energonBlobLayoutSegment(blob, kWorldCellSize, std::atan2(dirZ, dirX));
-      } else {
-        energonBlobInitPoint(blob);
-      }
+                  const std::vector<std::uint8_t>& tape) {
+  if (tape.empty()) {
+    return;
+  }
+  field.injectBlob(tapeBlobAt(x, y, z, yaw, tape));
+}
+
+// The strand key of an emission (poop, Paul 2026-12-14): a vent tape's or a sac leak's cell and
+// socket; an open axon's bleed by its axon (its point is the axon's tip).
+struct StrandKey {
+  std::uint8_t kind = 0;
+  std::uint32_t node = 0;
+  std::uint8_t socket = 0xFFu;
+};
+
+StrandKey strandKeyOf(const EmissionParcel& parcel) {
+  StrandKey k;
+  k.kind = static_cast<std::uint8_t>(parcel.kind);
+  if (parcel.kind == EmissionKind::Bleed) {
+    k.node = parcel.axonId;
+    k.socket = 0xFFu;
+  } else {
+    k.node = parcel.nodeId;
+    k.socket = parcel.socket;
+  }
+  return k;
+}
+
+bool strandIs(const EnergonBlob& blob, std::uint32_t organismId, const StrandKey& k) {
+  return blob.strandOrganism == organismId && blob.strandKind == k.kind &&
+         blob.strandNode == k.node && blob.strandSocket == k.socket;
+}
+
+// Poop construction (Paul 2026-12-14): the socket's bytes go onto its attached poop if it has one
+// (appended at the end; the rim's offset from the socket point kept as the ball grows: the centre
+// moves out along socket -> centre by the radius' growth), else into a new blob as every tape
+// (rim at the socket point, centre one radius out along `yaw`), attached at that socket.
+// `strands`: the indices in field.blobs() of the organism's attached poops (a new poop's added).
+void emitIntoPoop(Organism& organism, const EmissionParcel& parcel,
+                  const std::vector<std::uint8_t>& bytes, EnergonField& field,
+                  std::vector<std::size_t>& strands, std::uint64_t tick) {
+  if (bytes.empty()) {
+    return;
+  }
+  const StrandKey key = strandKeyOf(parcel);
+  const std::vector<EnergonBlob>& blobs = field.blobs();
+  for (const std::size_t i : strands) {
+    if (i >= blobs.size() || !strandIs(blobs[i], organism.id, key)) {
+      continue;
     }
-    field.injectBlob(blob);
-    // The next string starts at this one's head.
-    atX += dirX * length;
-    atZ += dirZ * length;
-    offset += static_cast<std::size_t>(chunk);
+    const std::uint32_t id = blobs[i].id;
+    const float rOld = blobs[i].radius;
+    EnergonBlob* poop = field.appendBytes(id, i, bytes);
+    if (poop == nullptr) {
+      break;
+    }
+    float dx = poop->x - parcel.x;
+    float dz = poop->z - parcel.z;
+    float d = std::sqrt(dx * dx + dz * dz);
+    if (!(d > 1.0e-6f)) {
+      dx = std::sin(parcel.yaw);
+      dz = std::cos(parcel.yaw);
+      d = 0.0f;
+    } else {
+      dx /= d;
+      dz /= d;
+    }
+    poop->strandX = parcel.x;  // display only
+    poop->strandZ = parcel.z;
+    const float out = d + (poop->radius - rOld);
+    poop->x = parcel.x + dx * out;
+    poop->z = parcel.z + dz * out;
+    return;
+  }
+  EnergonBlob blob = tapeBlobAt(parcel.x, parcel.y, parcel.z, parcel.yaw, bytes);
+  blob.strandOrganism = organism.id;
+  blob.strandKind = key.kind;
+  blob.strandNode = key.node;
+  blob.strandSocket = key.socket;
+  blob.strandSince = static_cast<std::uint32_t>(tick);
+  blob.strandX = parcel.x;  // display only
+  blob.strandZ = parcel.z;
+  if (field.injectBlobReturnId(std::move(blob)) != 0) {
+    strands.push_back(field.blobs().size() - 1);
+    ++field.strandTelemetryMut().made;
   }
 }
 
 // `units` as the bytes every hot release packs (hot bytes, 255, and one partial byte, carrying
-// unitsToFieldValue exactly, as releaseUnitsToFieldAt), laid as compact pellets from (x, z) along
-// `yaw` (injectTapeAt). A sac's leak (D70, D118) and a broken bone's holdings (D124). Returns the
+// unitsToFieldValue exactly, as releaseUnitsToFieldAt), as one blob from (x, z) along `yaw`
+// (injectTapeAt). A sac's leak (D70, D118) and a broken bone's holdings (D124). Returns the
 // bytes laid (a sac leak's recoil counts them, D239).
-std::size_t releaseUnitsAsPelletsAt(Organism& organism, float x, float y, float z, float yaw,
+std::size_t releaseUnitsAsBlobAt(Organism& organism, float x, float y, float z, float yaw,
                                     EnergonField& field, std::uint64_t units, Rng& rng) {
   if (units == 0) {
     return 0;
   }
   const std::vector<std::uint8_t> bytes = hotBytesOfUnits(units, rng);
-  injectTapeAt(x, y, z, yaw, field, bytes, true);
+  injectTapeAt(x, y, z, yaw, field, bytes);
   organism.ledgerReleasedToField += units;
   return bytes.size();
 }
 
-// The recoil of an emission's pellets (D239, Paul 2026-12-11): the force that extruded `bytes`
-// bytes into the water as pellets from (parcel.x, parcel.z) along parcel.yaw is taken by the
-// emitting cell (parcel.nodeId), equal and opposite, queued for the next body step like a
-// stroke's thrust (ventTapeRecoil). Only while the point the pellets leave from is wet (as the
-// flagellum, D97 (3)), and not with the harness's locomotion off. No cost and no wake: the
-// pellets just placed are the reaction partner; the ledger is unchanged. Returns the force queued.
+// The recoil of an emission (D239, Paul 2026-12-11): the force that extruded `bytes` bytes into
+// the water from (parcel.x, parcel.z) along parcel.yaw is taken by the emitting cell
+// (parcel.nodeId), equal and opposite, queued for the next body step like a stroke's thrust
+// (ventTapeRecoil). Only while the point the blob leaves from is wet (as the flagellum, D97 (3)),
+// and not with the harness's locomotion off. No cost and no wake: the blob just placed is the
+// reaction partner; the ledger is unchanged. Returns the force queued.
 float queueEmissionRecoil(Organism& organism, const BarrenWorld& world,
                           const EmissionParcel& parcel, std::size_t bytes) {
   if (organism.disableNurseryLocomotion || !world.isWetWorld(parcel.x, parcel.z, kWorldCellSize)) {
@@ -2666,30 +2705,187 @@ float queueEmissionRecoil(Organism& organism, const BarrenWorld& world,
 
 }  // namespace
 
+void tendStrands(Organism& organism, const BarrenWorld& world, EnergonField& field,
+                 std::vector<std::size_t>& strands, float entropyRate, const Rng& base,
+                 const ShoreBoundary* shore, float cellSize, float heightScale) {
+  // The strand (poop, Paul 2026-12-14): flexible mucus, not bone. Bending and turning are free;
+  // only stretch strains it: how far the poop's rim has been carried beyond the socket point
+  // (by water this tick, by the body's own motion), over the poop's radius. Two passes over the
+  // attached poops, each in blobs() order:
+  //  A. (the pose as the body's step, the shove and the shore left it; nothing moves in this
+  //     pass, so every strain is read from that one pose)
+  //   1. its socket point now (a vent's or a sac's: the cell's socket on its surface; a bleed's:
+  //      its axon's tip); the socket gone (cell, axon): the strand is released, nothing drawn;
+  //   2. one draw u: the strand breaks if u < rate x strain + rate (D124's bone-break rule on
+  //      stretch only, plus the floor of the rate: a still body drops a poop every 1 / rate ticks
+  //      on average); u < rate is the floor's share, the rest the strain's.
+  //  B. the tether, in the same tick (QA9 B1, M2; Paul 2026-12-14): each kept strand's excess d
+  //     (from the socket point where the body is now: an earlier strand's pull this pass moves
+  //     it) is closed now, split by drag as two overdamped (D159) bodies on a rope, each end moving
+  //     in inverse proportion to its drag:
+  //       Dp, the poop's: n x the per-byte drag (D239: kCellWaterDrag x kEnergonSegmentUnitFactor
+  //         / kEnergonMaxBytesPerBlob), x kCellLandDragFactor if the poop is dry (D161);
+  //       Db, the body's: kCellWaterDrag a cell, x kCellLandDragFactor a dry cell (D159, D161, as
+  //         the body step weighs them: every node, wet or dry by the world's own test);
+  //     the body moves rigidly d x Dp / (Dp + Db) toward the poop now (a translation of the whole
+  //     body, as a shove: stopped at the shore by clipRigidMoveAtShore's rule, moveRigidAtShore),
+  //     then the poop closes what is left, d x Db / (Dp + Db) (all of the rest where the shore held
+  //     the body: the shore takes that part of the pull, as it takes any body's push). Equal and
+  //     opposite: the body's move x Db = the poop's move x Dp = the strand's force. Wet or dry
+  //     socket alike (a strand needs no water, unlike a flagellum's recoil). With the harness's
+  //     locomotion off (disableNurseryLocomotion: the body takes no force), neither end moves: the
+  //     strand stays stretched and its strain is drawn next tick.
+  organism.lastStrandPull = 0.0f;
+  const std::uint64_t tick = world.tickCount();
+  const float byteDrag =
+      kCellWaterDrag * kEnergonSegmentUnitFactor / static_cast<float>(kEnergonMaxBytesPerBlob);
+  EnergonStrandTelemetry& tel = field.strandTelemetryMut();
+  // The socket point of an attached poop on the body's pose now; false: the socket is gone.
+  const auto socketOf = [&organism](const EnergonBlob& poop, float& sx, float& sz) {
+    if (poop.strandKind == static_cast<std::uint8_t>(EmissionKind::Bleed)) {
+      const NeuralAxon* axon = nullptr;
+      for (const NeuralAxon& a : organism.neuralAxons) {
+        if (a.id == poop.strandNode) {
+          axon = &a;
+          break;
+        }
+      }
+      const SkeletonNode* sender = axon != nullptr ? organism.findNode(axon->srcNodeId) : nullptr;
+      if (sender == nullptr) {
+        return false;
+      }
+      // The tip as the push finds it (an open end still at its dead cell, else the free bone's).
+      sx = axon->uncappedWorldX;
+      sz = axon->uncappedWorldZ;
+      if (const SkeletonNode* end = organism.findNode(axon->dstNodeId); end != nullptr) {
+        sx = end->worldX;
+        sz = end->worldZ;
+      } else {
+        freeBoneTipPose(organism, *axon, sx, sz);
+      }
+      return true;
+    }
+    const SkeletonNode* cell = organism.findNode(poop.strandNode);
+    if (cell == nullptr) {
+      return false;
+    }
+    socketPoint(*cell, socketWorldYaw(organism, *cell, poop.strandSocket), sx, sz);
+    return true;
+  };
+  // Pass A: strain and the shear draw.
+  std::size_t keep = 0;
+  for (std::size_t s = 0; s < strands.size(); ++s) {
+    const std::size_t i = strands[s];
+    if (i >= field.blobs().size()) {
+      continue;
+    }
+    EnergonBlob* poop = field.blobById(field.blobs()[i].id, i);
+    if (poop == nullptr || poop->strandOrganism != organism.id || poop->empty()) {
+      continue;
+    }
+    float sx = 0.0f;
+    float sz = 0.0f;
+    if (!socketOf(*poop, sx, sz)) {
+      field.releaseStrand(*poop, EnergonField::StrandEnd::AnchorLost, tick);
+      continue;
+    }
+    poop->strandX = sx;  // display only
+    poop->strandZ = sz;
+    const float dx = poop->x - sx;
+    const float dz = poop->z - sz;
+    const float dist = std::sqrt(dx * dx + dz * dz);
+    const float excess = std::max(0.0f, dist - poop->radius);
+    const float strain = poop->radius > 0.0f ? excess / poop->radius : 0.0f;
+    Rng stream = base.fork(engine::core::random::derive(
+        poop->strandKind,
+        engine::core::random::derive(poop->strandNode, poop->strandSocket)));
+    const float u = stream.unit();
+    ++tel.draws;
+    tel.strainSum += static_cast<double>(strain);
+    if (u < entropyRate * strain + entropyRate) {
+      field.releaseStrand(*poop,
+                          u < entropyRate ? EnergonField::StrandEnd::ShearFloor
+                                          : EnergonField::StrandEnd::ShearStrain,
+                          tick);
+      continue;
+    }
+    strands[keep++] = i;
+  }
+  strands.resize(keep);
+  if (organism.disableNurseryLocomotion) {
+    return;
+  }
+  // Pass B: the tether, split by drag, in the same tick.
+  for (const std::size_t i : strands) {
+    EnergonBlob* found = field.blobById(field.blobs()[i].id, i);  // kept by pass A: present
+    if (found == nullptr) {
+      continue;
+    }
+    EnergonBlob& poop = *found;
+    float sx = 0.0f;
+    float sz = 0.0f;
+    if (!socketOf(poop, sx, sz)) {
+      continue;  // cannot happen: a rigid move removes no cell or axon
+    }
+    float dx = poop.x - sx;
+    float dz = poop.z - sz;
+    float dist = std::sqrt(dx * dx + dz * dz);
+    const float excess = std::max(0.0f, dist - poop.radius);
+    if (!(excess > 0.0f) || !(dist > 0.0f)) {
+      continue;
+    }
+    dx /= dist;
+    dz /= dist;
+    const bool dry = poop.grounded && !poop.onWet;
+    const float poopDrag =
+        static_cast<float>(poop.size()) * byteDrag * (dry ? kCellLandDragFactor : 1.0f);
+    float bodyDrag = 0.0f;
+    for (const SkeletonNode& node : organism.nodes) {
+      bodyDrag += world.isWetWorld(node.worldX, node.worldZ, cellSize)
+                      ? kCellWaterDrag
+                      : kCellWaterDrag * kCellLandDragFactor;
+    }
+    const float bodyShare = excess * poopDrag / (poopDrag + bodyDrag);
+    const engine::core::collision::Vec2 moved = moveRigidAtShore(
+        organism, shore, {dx * bodyShare, dz * bodyShare}, world, cellSize, heightScale);
+    // The poop closes what is left, from the socket point where the body now is.
+    if (moved.x != 0.0f || moved.z != 0.0f) {
+      socketOf(poop, sx, sz);
+      poop.strandX = sx;  // display only
+      poop.strandZ = sz;
+      dx = poop.x - sx;
+      dz = poop.z - sz;
+      dist = std::sqrt(dx * dx + dz * dz);
+      if (!(dist > 0.0f)) {
+        continue;
+      }
+      dx /= dist;
+      dz /= dist;
+    }
+    const float rest = std::max(0.0f, dist - poop.radius);
+    poop.x -= dx * rest;
+    poop.z -= dz * rest;
+    const float force = rest * poopDrag;  // the strand's pull (the poop's move x its drag)
+    organism.lastStrandPull += force;
+    tel.tetherForceSum += static_cast<double>(force);
+  }
+}
+
 float ventTapeRecoil(std::size_t tapeBytes) {
   // D239. Overdamped (D159): a thing of drag k moved a distance d in one tick takes a force d x k
   // (velocity = force / drag), in the units of a stroke's impulse (the body step moves a body of
-  // n wet cells by force / (n x kCellWaterDrag)). A pellet is kEnergonSegmentUnitFactor of a cell
-  // long, so a full one (kEnergonMaxBytesPerBlob bytes) drags kCellWaterDrag x that factor, and a
-  // pellet of b bytes b / kEnergonMaxBytesPerBlob of it (less matter). Each is extruded one byte
-  // pitch (kWorldCellSize x kEnergonSegmentUnitFactor), the pellets as injectTapeAt cuts them.
+  // n wet cells by force / (n x kCellWaterDrag)). Per byte emitted: each byte is extruded one byte
+  // pitch (kWorldCellSize x kEnergonSegmentUnitFactor) against the drag of its matter,
+  // kCellWaterDrag x kEnergonSegmentUnitFactor / kEnergonMaxBytesPerBlob (a cell's drag over a
+  // pitch-long run of kEnergonMaxBytesPerBlob bytes, the D239 derivation). Linear in the bytes.
   const float pitch = kWorldCellSize * kEnergonSegmentUnitFactor;
-  const float fullPelletDrag = kCellWaterDrag * kEnergonSegmentUnitFactor;
-  float recoil = 0.0f;
-  std::size_t offset = 0;
-  while (offset < tapeBytes) {
-    const std::size_t chunk =
-        std::min<std::size_t>(tapeBytes - offset, static_cast<std::size_t>(kEnergonMaxBytesPerBlob));
-    const float drag = fullPelletDrag * static_cast<float>(chunk) /
-                       static_cast<float>(kEnergonMaxBytesPerBlob);
-    recoil += pitch * drag;
-    offset += chunk;
-  }
-  return recoil;
+  const float byteDrag =
+      kCellWaterDrag * kEnergonSegmentUnitFactor / static_cast<float>(kEnergonMaxBytesPerBlob);
+  return pitch * byteDrag * static_cast<float>(tapeBytes);
 }
 
 void releaseEmissions(Organism& organism, const BarrenWorld& world, EnergonField& field,
-                      Rng& rng) {
+                      Rng& rng, std::vector<std::size_t>* strandsIn) {
   organism.lastFlagellumUnits = 0;
   organism.lastThrustImpulse = 0.0f;
   organism.lastVentRecoil = 0.0f;
@@ -2697,7 +2893,7 @@ void releaseEmissions(Organism& organism, const BarrenWorld& world, EnergonField
   organism.lastSacLeakRecoil = 0.0f;
   organism.lastVentedUnits = 0;
   organism.lastBledUnits = 0;
-  organism.lastWakeParcelStrings = 0;
+  organism.lastWakeParcelBlobs = 0;
   organism.lastStrokePaid = false;
   organism.lastStrokeBytesPaid = 0;
   organism.lastIntendedThrust = 0.0f;
@@ -2709,31 +2905,44 @@ void releaseEmissions(Organism& organism, const BarrenWorld& world, EnergonField
   const std::vector<EmissionParcel> parcels = std::move(organism.emissions);
   organism.emissions.clear();
   const float radius = cellColliderRadius(kWorldCellSize);
+  // The organism's attached poops (indices in field.blobs()); found here if the caller has not.
+  std::vector<std::size_t> ownStrands;
+  if (strandsIn == nullptr) {
+    for (std::size_t i = 0; i < field.blobs().size(); ++i) {
+      if (field.blobs()[i].strandOrganism == organism.id && !field.blobs()[i].empty()) {
+        ownStrands.push_back(i);
+      }
+    }
+  }
+  std::vector<std::size_t>& strands = strandsIn != nullptr ? *strandsIn : ownStrands;
+  const std::uint64_t tick = world.tickCount();
   for (const EmissionParcel& parcel : parcels) {
     switch (parcel.kind) {
       case EmissionKind::SacLeak: {
         // The bytes every hot release packs (hot bytes, 255, and one partial byte, carrying the
-        // units' value, unitsToFieldValue), laid as pellets from the socket outward (Paul
-        // 2026-11-29: the shape only; the values and rates are unchanged).
+        // units' value, unitsToFieldValue), as one blob from the socket outward.
         // Its recoil (D239, Paul 2026-12-11: sac leaks too) on the sac's cell, away from the
         // socket the leak leaves at.
-        const std::size_t bytes = releaseUnitsAsPelletsAt(organism, parcel.x, parcel.y, parcel.z,
-                                                          parcel.yaw, field, parcel.units, rng);
-        organism.lastSacLeakRecoil += queueEmissionRecoil(organism, world, parcel, bytes);
+        // Poop (Paul 2026-12-14): onto the socket's attached poop, or a new one.
+        const std::vector<std::uint8_t> leak = hotBytesOfUnits(parcel.units, rng);
+        emitIntoPoop(organism, parcel, leak, field, strands, tick);
+        organism.ledgerReleasedToField += parcel.units;
+        organism.lastSacLeakRecoil += queueEmissionRecoil(organism, world, parcel, leak.size());
         break;
       }
       case EmissionKind::Tape:
       case EmissionKind::Bleed: {
         // The tape carries the units' value exactly (layTape).
-        // A vent's tape and an open axon's bleed leave as compact pellets (Paul 2026-11-29).
-        injectTapeAt(parcel.x, parcel.y, parcel.z, parcel.yaw, field, parcel.tape, true);
+        // A vent's tape and an open axon's bleed go onto the socket's attached poop, or a new one
+        // (poop, Paul 2026-12-14).
+        emitIntoPoop(organism, parcel, parcel.tape, field, strands, tick);
         organism.ledgerReleasedToField += parcel.units;
         (parcel.kind == EmissionKind::Tape ? organism.lastVentedUnits : organism.lastBledUnits) +=
             parcel.units;
         // Their recoil (D239, Paul 2026-12-11: Newton for vents, then for bleeds). A vent's on its
         // cell, away from the socket; an open axon's on its sender (the axon's live end), away
         // from the tip along the axon (parcel.yaw points from the sender to the tip, and the
-        // pellets lie outward from the tip along it).
+        // blob lies outward from the tip along it).
         const float recoil = queueEmissionRecoil(organism, world, parcel, parcel.tape.size());
         (parcel.kind == EmissionKind::Tape ? organism.lastVentRecoil : organism.lastBleedRecoil) +=
             recoil;
@@ -2763,7 +2972,7 @@ void releaseEmissions(Organism& organism, const BarrenWorld& world, EnergonField
         // through one cell's drag, F / kCellWaterDrag: for a body of n cells that moves
         // d = F / (n x drag), n d, as D103 states it.
         const float parcelMove = impulse / kCellWaterDrag;
-        organism.lastWakeParcelStrings +=
+        organism.lastWakeParcelBlobs +=
             field.carryFreeEnergonBehind(parcel.x, parcel.z, dirX, dirZ, radius, parcelMove);
         organism.lastThrustImpulse += impulse;
         organism.lastStrokePaid = true;
@@ -2822,8 +3031,8 @@ float axonBoneStrain(const Organism& organism, const NeuralAxon& axon) {
 std::uint64_t releaseBrokenAxon(Organism& organism, NeuralAxon& axon, EnergonField& field,
                                 Rng& rng) {
   // Its content: none (see StemPhysics.hpp). Its structure: all of it into the water (D124:
-  // everything it holds and its structure go into the water as energon), laid as pellets where
-  // the bone was.
+  // everything it holds and its structure go into the water as energon), as one blob where the
+  // bone was.
   const std::uint64_t units = axon.structuralMass;
   axon.structuralMass = 0;
   axon.upkeepDebtBytes = 0;
@@ -2843,7 +3052,7 @@ std::uint64_t releaseBrokenAxon(Organism& organism, NeuralAxon& axon, EnergonFie
   } else {
     axonReleasePoint(organism, axon, x, y, z);
   }
-  releaseUnitsAsPelletsAt(organism, x, y, z, yaw, field, units, rng);
+  releaseUnitsAsBlobAt(organism, x, y, z, yaw, field, units, rng);
   return units;
 }
 

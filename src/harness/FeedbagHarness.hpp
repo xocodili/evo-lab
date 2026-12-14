@@ -21,8 +21,8 @@ struct SkeletonNode;
 
 namespace evolab::harness {
 
-// The byte the bag's strings are made of (moved here from FeedbagHarness.cpp, 2026-12-01, so the
-// stage-2 food patch lays the same string; value unchanged).
+// The byte the bag's blobs are made of (moved here from FeedbagHarness.cpp, 2026-12-01, so the
+// stage-2 food patch lays the same blob; value unchanged).
 inline constexpr std::uint8_t kFeedbagFoodByte = 0xAA;
 
 // When the harness supplies food. Default: always. With offTicks > 0, food is on for onTicks,
@@ -35,7 +35,7 @@ struct FoodSchedule {
   bool foodOn(std::uint64_t tick) const;
 };
 
-// Place one Bigmouth-sized (kChompFieldBytes) wet food string at the mouth if no food is already
+// Place one Bigmouth-sized (kChompFieldBytes) wet food blob at the mouth if no food is already
 // within contact range. Touches only the energon field.
 void placeFoodAtMouth(EnergonField& field, const SkeletonNode& mouth, float cellSize);
 

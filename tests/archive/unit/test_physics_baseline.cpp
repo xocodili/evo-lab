@@ -251,11 +251,7 @@ TEST_CASE("Indifferent vents: the vents' flux does not depend on how many organi
   evolab::EnergonField full(3, e);
   for (int k = 0; k < 2000; ++k) {
     evolab::EnergonBlob blob;
-    blob.remaining = 4;
-    blob.initialBytes = 4;
-    for (int b = 0; b < 4; ++b) {
-      blob.bytes[b] = 200;
-    }
+    blob.bytes.assign(4, std::uint8_t{200});
     blob.grounded = true;
     blob.onWet = true;
     full.injectBlob(blob);

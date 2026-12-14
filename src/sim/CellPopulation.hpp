@@ -152,6 +152,8 @@ private:
   NonFiniteWatch nonFinite_;
   // Every body's pose after its own move, before the cross-body pass shoves it (by index).
   std::vector<NodeStartPose> preShove_;
+  // The strand pass's attached poops by organism id (poop; rebuilt every tick).
+  std::unordered_map<std::uint32_t, std::vector<std::size_t>> strandsScratch_;
   ParthenogenesisPassOptions reproductionOptions_{};
 };
 

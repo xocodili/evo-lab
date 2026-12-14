@@ -24,6 +24,7 @@
 
 namespace evolab {
 class BarrenWorld;
+class ShoreBoundary;
 }
 
 namespace evolab::stem {
@@ -427,10 +428,9 @@ float axonBoneStrain(const Organism& organism, const NeuralAxon& axon);
 // axon bleeds waits in Organism::emissions, which is empty outside the push and emission phases;
 // so 0 in this model) and its structure (its booked structural mass, D55), all of it (D124:
 // everything it holds and its structure go into the water; no entropy-rate cut), packed as every
-// hot release packs (hot bytes, 255, and one partial byte, carrying unitsToFieldValue) and laid
-// as compact pellets (D110, D118) from its source cell's surface along the bone toward its
-// destination cell (where the bone was). Draws only on `rng` (the value's stochastic rounding and
-// the pellets' layout). Its unpaid upkeep debt goes with it (as a pruned axon's). Returns the units
+// hot release packs (hot bytes, 255, and one partial byte, carrying unitsToFieldValue), as one
+// blob from its source cell's surface along the bone toward its destination cell (where the bone
+// was). Draws only on `rng` (the value's stochastic rounding). Its unpaid upkeep debt goes with it (as a pruned axon's). Returns the units
 // released. The axon is left in the body with nothing booked; the caller removes it.
 std::uint64_t releaseBrokenAxon(Organism& organism, NeuralAxon& axon, EnergonField& field,
                                 Rng& rng);
@@ -470,33 +470,53 @@ std::vector<std::uint8_t> layTape(SkeletonNode& node, const RegisterTemplate* t,
                                   std::uint64_t units, Rng& rng);
 // An emission's recoil (D239, Paul 2026-12-11: vents, open axons' bleeds, sacs' leaks): the
 // force, in the units of a stroke's impulse
-// (Organism::queuedImpulses), that extrudes a tape of `tapeBytes` bytes into the water as its
-// pellets (up to kEnergonMaxBytesPerBlob bytes each): per pellet, its extrusion distance (one byte
-// pitch, kWorldCellSize x kEnergonSegmentUnitFactor) x its drag (kCellWaterDrag x
-// kEnergonSegmentUnitFactor x bytes / kEnergonMaxBytesPerBlob), overdamped (D159). A full pellet
-// ~0.00032. Derived from existing constants only.
+// (Organism::queuedImpulses), that extrudes `tapeBytes` bytes into the water: per byte, its
+// extrusion distance (one byte pitch, kWorldCellSize x kEnergonSegmentUnitFactor) x its drag
+// (kCellWaterDrag x kEnergonSegmentUnitFactor / kEnergonMaxBytesPerBlob), overdamped (D159); 64
+// bytes ~0.00032. Derived from existing constants only.
 float ventTapeRecoil(std::size_t tapeBytes);
 // Units held in the body's emissions (left a store, not yet in the water).
 std::uint64_t organismEmissionUnits(const Organism& organism);
 // The emission phase, once per tick for every organism right after its push
-// (CellPopulation::tick): the emissions go into the water. A vent's tape (D73) as compact pellets
-// of up to kEnergonMaxBytesPerBlob bytes, each one byte pitch long whatever its byte count, the
-// first at the socket point and each further one a pitch further out along the socket's
-// direction; an open axon's the same at its tip, along the axon; a sac's leak as the bytes every
-// release packs (hot 255s and one partial byte, carrying unitsToFieldValue), as pellets from
-// its socket outward. A flagellum's stroke (D74, D97 (3), D103): while its socket's own point
+// (CellPopulation::tick): the emissions go into the water, one blob each (one energon model, Paul
+// 2026-12-14). A vent's tape (D73) as one blob, its rim at the socket point and its centre one
+// radius out along the socket's direction; an open axon's the same at its tip, along the axon; a
+// sac's leak as the bytes every release packs (hot 255s and one partial byte, carrying
+// unitsToFieldValue), as one blob from its socket outward. A flagellum's stroke (D74, D97 (3), D103): while its socket's own point
 // is wet, an impulse of its units x kActuatorThrustPerStrokeByte x kFlagellumThrustEfficiency,
 // away from the socket, queued for the next body step
 // (Organism::queuedImpulses); the water takes the equal and opposite impulse in a parcel of one
-// cell: the free strings within one cell radius behind the socket move nodes x the body's move
+// cell: the free blobs within one cell radius behind the socket move nodes x the body's move
 // along the socket's direction. Its units were entropy at the push; nothing is released for it.
-// Recoil (D239): while the point an emission's pellets leave from is wet (and the harness's
+// Recoil (D239): while the point an emission's blob leaves from is wet (and the harness's
 // locomotion is on), the emitting cell takes the force that extruded them, ventTapeRecoil of
 // their bytes, opposite their outward direction, queued with the strokes: a vent's cell away
 // from its socket, an open axon's sender away from its tip along the axon, a sac's cell away
 // from its socket (Organism::lastVentRecoil, lastBleedRecoil, lastSacLeakRecoil). No cost, no
 // wake.
+//
+// Poop (Paul 2026-12-14): a vent's tape, a bleed and a sac's leak do not make a new blob a tick:
+// they go onto the one poop attached at their socket (appended at its end; the centre moves out
+// so the rim keeps its offset from the socket point), or start one there (as above) attached by a
+// strand (stem::tendStrands). `strands`: the indices in field.blobs() of the organism's attached
+// poops (tendStrands' list; nullptr: found here); a new poop's index is added.
 void releaseEmissions(Organism& organism, const BarrenWorld& world, EnergonField& field,
-                      Rng& rng);
+                      Rng& rng, std::vector<std::size_t>* strands = nullptr);
+
+// The strand pass for one body (poop, Paul 2026-12-14), after its push and before its emission
+// phase: for each of its attached poops (`strands`, indices in field.blobs()), its socket point
+// now (gone: released); strain = the rim's distance beyond the socket point / the poop's radius;
+// one draw on `base.fork(derive(kind, derive(node, socket)))`: it breaks with chance
+// entropyRate x strain + entropyRate (released, a free blob). Then (QA9 B1, M2, Paul 2026-12-14)
+// each kept strand's excess is closed in the same tick, split by drag as two overdamped bodies on
+// a rope (D159): the body moves rigidly toward the poop by excess x Dp / (Dp + Db) (Dp the poop's
+// drag, D239's per byte, x kCellLandDragFactor dry; Db the body's, kCellWaterDrag a cell,
+// x kCellLandDragFactor a dry cell, D161), stopped at `shore` as a shove is; the poop then closes
+// what is left (excess x Db / (Dp + Db), or more where the shore held the body). Wet or dry
+// socket alike; with the harness's locomotion off, neither moves. `strands` keeps only the still
+// attached.
+void tendStrands(Organism& organism, const BarrenWorld& world, EnergonField& field,
+                 std::vector<std::size_t>& strands, float entropyRate, const Rng& base,
+                 const ShoreBoundary* shore, float cellSize, float heightScale);
 
 }  // namespace evolab::stem

@@ -1,5 +1,7 @@
 # EvoLab test protocol
 
+**Archived for milestone check-ins (Paul, 2026-12-14).** The default build no longer builds the suite; build it with `-DEVOLAB_BUILD_TESTS=ON` at a milestone. Since D242–D246 (byte deletion, vents, poems, no splits) several tests are known to be stale; they are brought up to date at the next milestone check-in. Day-to-day baselines are measured runs (the barnacle-on-a-vent test is the new feed-bag test).
+
 Settled with Paul on 2026-11-27 (D87). This replaces the old tier plan. That plan's marathon and nursery gates matched no tests, and it named files that are now in `tests/retired/`.
 
 ## The idea

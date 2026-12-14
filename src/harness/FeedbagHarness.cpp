@@ -3,7 +3,7 @@
 #include "sim/CellConstants.hpp"
 #include "sim/CellPopulation.hpp"
 #include "sim/Energon.hpp"
-#include "sim/EnergonString.hpp"
+#include "sim/EnergonBlob.hpp"
 #include "sim/NeuronStem.hpp"
 #include "sim/Organism.hpp"
 
@@ -21,8 +21,8 @@ bool FoodSchedule::foodOn(std::uint64_t tick) const {
   return phase < onTicks;
 }
 
-// Fed means fed (Paul, 2026-11-30): on every fed tick the bag lays one fresh string at the mouth,
-// whatever is already within its reach (the body's own pellets, earlier food rotting under D139).
+// Fed means fed (Paul, 2026-11-30): on every fed tick the bag lays one fresh blob at the mouth,
+// whatever is already within its reach (the body's own emissions, earlier food rotting).
 // Until 2026-11-30 it refilled only when nothing at all was in contact range (QA 2026-11-29 minor 11).
 void placeFoodAtMouth(EnergonField& field, const SkeletonNode& mouth, float /*cellSize*/) {
   field.injectBlob(

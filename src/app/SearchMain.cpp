@@ -86,7 +86,7 @@ void printUsage() {
          "  --behaviour A|B     stage 2's test: A first steps (patch straight ahead of the mouth,\n"
          "                      default), B find the bearing (patch on a bearing drawn per room)\n"
          "  --patch-distance X  stage 2: the mouth at spawn to the patch's centre (default 4)\n"
-         "  --patch-radius X    stage 2: the disk the patch's strings land in (default 1.2)\n"
+         "  --patch-radius X    stage 2: the disk the patch's blobs land in (default 1.2)\n"
          "  --ticks-behaviour N stage 2: the behaviour run's length (default 1800 = 1 day)\n"
          "  --ticks-repro N     stage 3: the reproduction run's length (default 5400 = 3 days);\n"
          "                      a child born within it is followed for the child horizon\n"
@@ -429,8 +429,8 @@ int main(int argc, char** argv) {
                   << (f.bagAttached ? "yes" : "no");
         if (f.patchPlaced) {
           std::cout << "; patch at (" << f.patchCentreX << ", " << f.patchCentreZ << "), gap "
-                    << f.patchGapStart << " -> min " << f.patchGapMin << ", " << f.stringsLaid
-                    << " strings laid (" << f.patchLaid << " units)";
+                    << f.patchGapStart << " -> min " << f.patchGapMin << ", " << f.blobsLaid
+                    << " blobs laid (" << f.patchLaid << " units)";
         }
         std::cout << "); parent intake " << f.intakePerTick() << " a tick over "
                   << f.runTicks << " ticks (" << f.parentIntake << " units; from the patch "
@@ -517,7 +517,7 @@ int main(int argc, char** argv) {
                  "buds,births,birth_tick,child_healthy_at_horizon,child_age,child_alive,"
                  "parent_alive,homeostasis,parent_intake_per_tick,parent_intake,"
                  "parent_patch_eaten_per_tick,parent_at_patch_share,run_ticks,bag_attached,"
-                 "patch_x,patch_z,patch_gap_start,patch_gap_min,strings_laid,patch_laid,"
+                 "patch_x,patch_z,patch_gap_start,patch_gap_min,blobs_laid,patch_laid,"
                  "child_ticks,child_intake,child_patch_eaten,child_ate_patch,"
                  "child_first_patch_eat_age,child_at_patch_ticks,audit_bad_ticks,"
                  "ledger_bad_cell_ticks\n";
@@ -536,7 +536,7 @@ int main(int argc, char** argv) {
                 << f.intakePerTick() << ',' << f.parentIntake << ',' << f.patchEatenPerTick()
                 << ',' << f.atPatchShare() << ',' << f.runTicks << ',' << (f.bagAttached ? 1 : 0)
                 << ',' << f.patchCentreX << ',' << f.patchCentreZ << ',' << f.patchGapStart << ','
-                << f.patchGapMin << ',' << f.stringsLaid << ',' << f.patchLaid << ','
+                << f.patchGapMin << ',' << f.blobsLaid << ',' << f.patchLaid << ','
                 << f.childTicks << ',' << f.childIntake << ',' << f.childPatchEaten << ','
                 << (f.childAtePatch() ? 1 : 0) << ',' << f.childFirstPatchEatTick << ','
                 << f.childAtPatchTicks << ',' << r.auditBadTicks << ',' << r.ledgerBadCellTicks

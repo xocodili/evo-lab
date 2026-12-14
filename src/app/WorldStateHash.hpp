@@ -249,45 +249,45 @@ inline std::uint64_t organismStateHash(const Organism& o) {
   return h.digest();
 }
 
-// Every energon string of the field, in the field's own order.
+// Every energon blob of the field, in the field's own order: its bytes (every one, in order),
+// value, place, radius and state.
+inline void hashBlob(StateHasher& h, const EnergonBlob& b) {
+  h.value(b.bytes.size());
+  if (!b.bytes.empty()) {
+    h.bytes(b.bytes.data(), b.bytes.size());
+  }
+  h.value(b.value);
+  h.value(b.origin);
+  h.f(b.x);
+  h.f(b.y);
+  h.f(b.z);
+  h.f(b.radius);
+  h.f(b.vy);
+  h.value(b.grounded);
+  h.value(b.onWet);
+  h.value(b.strandOrganism);  // poop: the strand (0 = free) and its socket
+  h.value(b.strandNode);
+  h.value(b.strandSocket);
+  h.value(b.strandKind);
+  h.value(b.strandSince);
+}
+
 inline std::uint64_t fieldStateHash(const EnergonField& field) {
   StateHasher h;
   h.value(field.blobs().size());
   for (const EnergonBlob& b : field.blobs()) {
     h.value(b.id);
-    h.value(b.remaining);
-    h.bytes(b.bytes, sizeof b.bytes);
-    h.value(b.origin);
-    h.f(b.x);
-    h.f(b.y);
-    h.f(b.z);
-    h.f(b.headX);
-    h.f(b.headZ);
-    h.f(b.tailX);
-    h.f(b.tailZ);
-    h.f(b.vy);
-    h.value(b.grounded);
+    hashBlob(h, b);
   }
   return h.digest();
 }
 
-// The field's strings by id (insensitive to the order of the field's vector).
-inline std::map<std::uint32_t, std::uint64_t> fieldStringsById(const EnergonField& field) {
+// The field's blobs by id (insensitive to the order of the field's vector).
+inline std::map<std::uint32_t, std::uint64_t> fieldBlobsById(const EnergonField& field) {
   std::map<std::uint32_t, std::uint64_t> out;
   for (const EnergonBlob& b : field.blobs()) {
     StateHasher h;
-    h.value(b.remaining);
-    h.bytes(b.bytes, sizeof b.bytes);
-    h.value(b.origin);
-    h.f(b.x);
-    h.f(b.y);
-    h.f(b.z);
-    h.f(b.headX);
-    h.f(b.headZ);
-    h.f(b.tailX);
-    h.f(b.tailZ);
-    h.f(b.vy);
-    h.value(b.grounded);
+    hashBlob(h, b);
     out[b.id] = h.digest();
   }
   return out;

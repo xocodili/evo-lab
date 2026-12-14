@@ -1192,6 +1192,8 @@ Changed assertions:
 
 ### 2026-11-27 (f) — Free energon strings clump by contact: ligation (D75)
 
+**Retired 2026-12-14 (one energon model, Paul): blobs do not join; ligation is removed. See the 2026-12-14 entry.**
+
 **Approved by Paul (D75).** Passive physics (D12): joining costs nothing. No constant was added or changed.
 
 **The rule** (`EnergonField::ligateTouchingStrings`, called once per `EnergonField::tick` after decay and before the world's food spawns):
@@ -3616,3 +3618,14 @@ Generations 0-2 collapsed before recovering (Paul: the integration cost of a new
 **D245 (Paul, 2026-12-13): the field's cap counts bytes, not strings.** `EnergonConfig::maxBytes` = the old string count x `kEnergonMaxBytesPerBlob` (`energonByteCap`; the worlds use max(4,000, 100 x campers) strings' worth, 384,000 bytes at 60 campers). Derived, not tuned. Over the cap the field evicts whole strings, least value first (the older on a tie), until it is back under; strings still growing at a vent and the cornucopia are exempt; eviction is booked as decay. Seed 42, 600 frames: the smoke state becomes `9ab9db7e599da8ad` (plumes off `c1ee3a42405f4933`). In that run the cap binds from tick 100 and evicts 239,291 strings (4.8 million value units); the field peaks at about 38,700 strings (most of them short pieces), against at most 6,000 under the string cap, and the smoke takes about 2.7x as long. A string's record is the same size whatever its length, so the byte cap bounds the field's bytes, not its memory or its cost.
 
 **Viewer (2026-12-13).** Each sea vent is drawn on the sea floor as a small volcano (a dark four-sided cone with a red tip), built once per vent set, display only; the legend has a row for it. The HUD shows the supply, the vents open and the bytes they extruded last tick, and the byte cap.
+
+## 2026-12-14 — One energon model: every free energon is a blob
+
+**Paul (2026-12-14): "We can't be running two systems."** Poem objects (a side store, a disk) and ordinary strings (a 64-byte array, a head/tail segment, ligation) are replaced by one model, the blob:
+- **Shape.** Variable-length bytes in order (byte 0 the reading start), stored alike for every blob and sized to what it holds. A ball of one byte pitch cubed a byte: radius = pitch x cbrt(3n / 4 pi), pitch = cellSize x `kEnergonSegmentUnitFactor`; drawn and touched as the disk of that radius at its centre (distances to its rim).
+- **Eating and rot.** Bites take from byte 0; nothing splits a blob; rot (D242 byte deletion, wet `kFoodHalfLifeDays`, dry `kFoodDryHalfLifeHours`) leaves holes; an empty blob is removed.
+- **Ruling consequence: ligation (D75, D75a) is retired.** Blobs do not join; the code is removed.
+- **Producers.** Vents eject poems (credit and eject, unchanged); bodies' releases (`releaseUnitsToFieldAt`: dying cells, refunds), vent-socket tapes, bleeds, sac leaks and broken bones' structure (`injectTapeAt`) each make one blob per event, the same bytes as before (hot-byte packing, pattern tapes), no longer cut into 64-byte strings or pellets. A tape's blob lies with its rim at the socket and its centre one radius out. The feed bag, the food patch and the cornucopia make one blob each, as before.
+- **Unchanged.** Vents, plumes, tide, wake, the D245 byte cap (eviction takes whole blobs, least value first), taste (a blob's whole worth at its rim's distance), mouth hold (the centre's offset, at most the radius), recoil (D239, per byte emitted).
+- **Removed.** The 64-byte array and segment layout, the extrusion (`EVOLAB_VENT_PAYLOAD=strings`), `EVOLAB_ENERGON_NOSPLIT`, the remnant-to-string rule, splits and snips, ligation, the string rot rule (`EVOLAB_ROT_RULE=string`: one break per string a tick has no meaning for a blob of any length). The value rules (`value`, `unit`, `floor`) stay: they act per byte; a byte that reaches 0 is deleted (a hole). `kEnergonMaxBytesPerBlob` (64) stays as the bite's ceiling (the bite gene), the cornucopia's length and the D239 recoil's per-byte drag.
+- **Hash.** The state hash now includes every blob's bytes. Seed-42 600-frame smoke: `975ed8a8b640d138` -> `220b5c73f1af734b`.

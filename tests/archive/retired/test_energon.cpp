@@ -5,7 +5,7 @@
 #include "sim/DayCycle.hpp"
 #include "sim/Energon.hpp"
 #include "sim/EnergonRain.hpp"
-#include "sim/EnergonString.hpp"
+#include "sim/EnergonBlob.hpp"
 #include "sim/NeuronStem.hpp"
 #include "sim/Organism.hpp"
 #include "sim/Tide.hpp"

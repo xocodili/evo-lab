@@ -116,7 +116,7 @@ ReproRun runReproduction(const Genome& genome, const Stage1Params& params, std::
   }
   room.patch = nullptr;
   out.ticksRun = horizon;
-  feed.stringsLaid = patch.stringsLaid;
+  feed.blobsLaid = patch.blobsLaid;
   feed.patchLaid = patch.laidValue;
   feed.patchGapMin = patch.gapMin;
   feed.childPatchEaten = patch.secondEaten;

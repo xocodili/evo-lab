@@ -18,7 +18,7 @@
 #include "sim/CollisionRules.hpp"
 #include "sim/DayCycle.hpp"
 #include "sim/Energon.hpp"
-#include "sim/EnergonString.hpp"
+#include "sim/EnergonBlob.hpp"
 #include "sim/Genome.hpp"
 #include "sim/GenomeIO.hpp"
 #include "sim/LocalFrames.hpp"

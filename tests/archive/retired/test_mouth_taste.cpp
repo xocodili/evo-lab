@@ -5,7 +5,7 @@
 #include "sim/BarrenWorld.hpp"
 #include "sim/CellConstants.hpp"
 #include "sim/Energon.hpp"
-#include "sim/EnergonString.hpp"
+#include "sim/EnergonBlob.hpp"
 #include "sim/OrganismMouth.hpp"
 #include "sim/Organism.hpp"
 #include "sim/NeuronSignal.hpp"

@@ -421,6 +421,7 @@ struct EmissionParcel {
   EmissionKind kind = EmissionKind::Tape;
   std::uint32_t nodeId = 0;      // the cell it leaves
   std::uint8_t socket = 0xFFu;   // the socket it leaves by
+  std::uint32_t axonId = 0;      // Bleed: the open axon it leaves by (its poop's strand key)
   float x = 0.0f;                // where it enters the water (fixed when booked)
   float y = 0.0f;
   float z = 0.0f;
@@ -583,7 +584,7 @@ public:
   };
   std::vector<QueuedImpulse> queuedImpulses;
   // Telemetry of the last emission phase: units driven into flagella, the thrust impulse queued,
-  // free strings the wake parcels carried, units vented as tape, bled at open tips, leaked by sacs,
+  // free blobs the wake parcels carried, units vented as tape, bled at open tips, leaked by sacs,
   // and the entropy of the emission dial (vents and bleeds).
   std::uint64_t lastFlagellumUnits = 0;
   float lastThrustImpulse = 0.0f;
@@ -593,7 +594,10 @@ public:
   float lastVentRecoil = 0.0f;
   float lastBleedRecoil = 0.0f;
   float lastSacLeakRecoil = 0.0f;
-  int lastWakeParcelStrings = 0;
+  // The strands' pull in the last strand pass (poop, stem::tendStrands; applied that tick, split
+  // by drag, QA9 B1), the sum of the tether forces' magnitudes, in the units of lastThrustImpulse.
+  float lastStrandPull = 0.0f;
+  int lastWakeParcelBlobs = 0;
   std::uint64_t lastVentedUnits = 0;
   std::uint64_t lastBledUnits = 0;
   std::uint64_t lastSacLeakUnits = 0;

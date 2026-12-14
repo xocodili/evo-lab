@@ -33,7 +33,7 @@
 #include "sim/DayCycle.hpp"
 #include "sim/Energon.hpp"
 #include "sim/EnergonInformation.hpp"
-#include "sim/EnergonString.hpp"
+#include "sim/EnergonBlob.hpp"
 #include "sim/Genome.hpp"
 #include "sim/GrowthPlacement.hpp"
 #include "sim/NeuralAxon.hpp"
@@ -651,7 +651,7 @@ TEST_CASE("emission 5: a flagellum spends its units as work; 2% is thrust away f
     CHECK(at(behind).second == Catch::Approx(behind0.second + dz * parcelMove).margin(1e-5));
     CHECK(at(far) == far0);
     CHECK(at(front) == front0);
-    CHECK(kite.lastWakeParcelStrings == 1);
+    CHECK(kite.lastWakeParcelBlobs == 1);
     // The body step applies the thrust: the body moves forward, away from the socket.
     const float x0 = kite.findNode(kite.rootNodeId)->worldX;
     const float z0 = kite.findNode(kite.rootNodeId)->worldZ;
@@ -682,7 +682,7 @@ TEST_CASE("emission 5: a flagellum spends its units as work; 2% is thrust away f
     CHECK(kite.queuedImpulses.empty());
     CHECK(kite.lastThrustImpulse == 0.0f);
     CHECK(kite.lastFlagellumUnits == units);
-    CHECK(kite.lastWakeParcelStrings == 0);
+    CHECK(kite.lastWakeParcelBlobs == 0);
     CHECK(field.activeCount() == 0);
     CHECK(evolab::stem::organismLedgerDrift(kite) == 0);
   }
@@ -1069,294 +1069,6 @@ TEST_CASE("emission 8b (review prototype, rot2): the per-unit-chance rot samples
   CHECK(std::equal(a.bytes, a.bytes + a.remaining, b.bytes));
 }
 
-TEST_CASE("emission 8c (review prototype, rot3): the string rule breaks a string by losing one "
-          "whole byte, values never cool; an interior loss leaves the removed byte's place empty",
-          "[emission][energon][decay][part][gate1]") {
-  const float rate = evolab::kEntropyRate;
-  SECTION("the draw: a break with probability rate, the byte uniform over the string, "
-          "deterministic from the string's stream") {
-    constexpr int kDraws = 200000;
-    constexpr int kBytes = 10;
-    evolab::EnergonBlob blob;
-    const std::vector<std::uint8_t> bytes(kBytes, 50);
-    evolab::energonBlobAssignBytes(blob, bytes.data(), kBytes);
-    std::array<int, kBytes> at{};
-    int breaks = 0;
-    for (int d = 0; d < kDraws; ++d) {
-      evolab::Rng rng(engine::core::random::derive(5, static_cast<std::uint64_t>(d)));
-      const int index = evolab::energonStringBreakDraw(blob, rate, rng);
-      REQUIRE(index < kBytes);
-      if (index >= 0) {
-        ++breaks;
-        ++at[static_cast<std::size_t>(index)];
-      }
-    }
-    const double p = static_cast<double>(rate);
-    const double share = static_cast<double>(breaks) / kDraws;
-    std::cout << "[emission 8c] break share " << share << " (" << p << ")\n";
-    CHECK(share == Catch::Approx(p).margin(5.0 * std::sqrt(p * (1.0 - p) / kDraws)));
-    for (const int c : at) {
-      // About 600 per index: within 5 standard errors of breaks / kBytes.
-      const double e = static_cast<double>(breaks) / kBytes;
-      CHECK(static_cast<double>(c) == Catch::Approx(e).margin(5.0 * std::sqrt(e)));
-    }
-    evolab::Rng ra(11);
-    evolab::Rng rb(11);
-    for (int d = 0; d < 1000; ++d) {
-      CHECK(evolab::energonStringBreakDraw(blob, rate, ra) ==
-            evolab::energonStringBreakDraw(blob, rate, rb));
-    }
-    evolab::EnergonBlob cornucopia = blob;
-    cornucopia.cornucopia = true;
-    evolab::Rng rc(3);
-    CHECK(evolab::energonStringBreakDraw(cornucopia, 1.0f, rc) == -1);
-  }
-
-  SECTION("in the field: one byte leaves as decay, the rest keep their values; an end loss "
-          "shortens the string, an interior loss splits it with the facing ends at least two "
-          "pitches apart (not re-ligated); a one-byte string that breaks is gone") {
-    struct RuleGuard {
-      evolab::EnergonRotRule old = evolab::energonRotRule();
-      ~RuleGuard() { evolab::setEnergonRotRule(old); }
-    } guard;
-    evolab::setEnergonRotRule(evolab::EnergonRotRule::StringBreak);
-    evolab::SimConfig config;
-    const evolab::BarrenWorld world(config.seed, config.resolution, evolab::Tide(stillWater()));
-    const auto site = findSite(world, true, 6.0f);
-    REQUIRE(site.has_value());
-    const float pitch = kCell * evolab::kEnergonSegmentUnitFactor;
-    int interior = 0;
-    int ends = 0;
-    int singlesGone = 0;
-    for (std::uint32_t trial = 1; trial <= 40; ++trial) {
-      // An 8-byte compact pellet (one pitch long, as a vent lays it): a split must open the gap.
-      evolab::EnergonField field(trial, noSupply());
-      evolab::EnergonBlob pellet;
-      std::vector<std::uint8_t> bytes(8);
-      for (int i = 0; i < 8; ++i) {
-        bytes[static_cast<std::size_t>(i)] = static_cast<std::uint8_t>(10 + i);
-      }
-      evolab::energonBlobAssignBytes(pellet, bytes.data(), 8);
-      pellet.initialBytes = 8;
-      pellet.origin = evolab::EnergonOrigin::Fragment;
-      pellet.grounded = true;
-      pellet.onWet = true;
-      pellet.tailX = site->first;
-      pellet.tailZ = site->second;
-      pellet.headX = site->first + pitch;
-      pellet.headZ = site->second;
-      evolab::energonBlobSyncCenter(pellet);
-      field.injectBlob(pellet);
-      const std::uint64_t value0 = field.freeValue();
-      evolab::BarrenWorld clock(config.seed, config.resolution, evolab::Tide(stillWater()));
-      int t = 0;
-      for (; t < 2000 && field.valueLedger().decayedOut == 0; ++t) {
-        clock.tick();
-        field.tick(clock, kCell, kHeight);
-      }
-      REQUIRE(field.valueLedger().decayedOut > 0);
-      CHECK(field.freeValue() + field.valueLedger().decayedOut == value0);
-      // Which byte went: the one value missing from the survivors (all values distinct, none
-      // cooled).
-      std::vector<int> left;
-      for (const evolab::EnergonBlob& b : field.blobs()) {
-        for (int i = 0; i < b.remaining; ++i) {
-          left.push_back(b.bytes[i]);
-        }
-      }
-      REQUIRE(left.size() == 7u);
-      int gone = -1;
-      for (int i = 0; i < 8 && gone < 0; ++i) {
-        if (std::find(left.begin(), left.end(), 10 + i) == left.end()) {
-          gone = i;
-        }
-      }
-      REQUIRE(gone >= 0);
-      CHECK(field.valueLedger().decayedOut == static_cast<std::uint64_t>(10 + gone));
-      if (gone == 0 || gone == 7) {
-        ++ends;
-        REQUIRE(field.activeCount() == 1);
-        const evolab::EnergonBlob& b = field.blobs().front();
-        CHECK(b.remaining == 7);
-        for (int i = 0; i < 7; ++i) {
-          CHECK(b.bytes[i] == 10 + i + (gone == 0 ? 1 : 0));
-        }
-      } else {
-        ++interior;
-        REQUIRE(field.activeCount() == 2);  // not re-ligated this tick
-        const evolab::EnergonBlob* tail = &field.blobs()[0];
-        const evolab::EnergonBlob* head = &field.blobs()[1];
-        if (tail->bytes[0] != 10) {
-          std::swap(tail, head);
-        }
-        CHECK(tail->remaining == gone);
-        CHECK(head->remaining == 7 - gone);
-        CHECK(head->bytes[0] == 11 + gone);
-        const float gap = std::hypot(head->tailX - tail->headX, head->tailZ - tail->headZ);
-        CHECK(gap == Catch::Approx(2.0f * pitch).margin(1e-4));
-        CHECK(gap > pitch);  // ligation needs ends within one pitch
-        CHECK(head->tailX > tail->headX);  // in order along the old string
-        // One more tick: still two strings (the gap holds in still water).
-        clock.tick();
-        field.tick(clock, kCell, kHeight);
-        int bytesNow = 0;
-        for (const evolab::EnergonBlob& b : field.blobs()) {
-          bytesNow += b.remaining;
-        }
-        if (bytesNow == 7) {
-          CHECK(field.activeCount() == 2);
-        }
-      }
-
-      // A lone byte: never cools, then is gone at once, its whole value booked as decay.
-      evolab::EnergonField single(trial, noSupply());
-      evolab::EnergonBlob one;
-      const std::uint8_t v = 127;
-      evolab::energonBlobAssignBytes(one, &v, 1);
-      one.initialBytes = 1;
-      one.origin = evolab::EnergonOrigin::Fragment;
-      one.grounded = true;
-      one.onWet = true;
-      one.x = site->first;
-      one.z = site->second;
-      evolab::energonBlobInitPoint(one);
-      single.injectBlob(one);
-      evolab::BarrenWorld clock2(config.seed, config.resolution, evolab::Tide(stillWater()));
-      for (int k = 0; k < 2000 && single.activeCount() > 0; ++k) {
-        clock2.tick();
-        single.tick(clock2, kCell, kHeight);
-        if (single.activeCount() > 0) {
-          CHECK(single.blobs().front().bytes[0] == 127);
-          CHECK(single.valueLedger().decayedOut == 0u);
-        }
-      }
-      CHECK(single.activeCount() == 0);
-      CHECK(single.valueLedger().decayedOut == 127u);
-      singlesGone += single.activeCount() == 0 ? 1 : 0;
-    }
-    std::cout << "[emission 8c] 40 pellets: " << interior << " interior breaks, " << ends
-              << " end breaks; lone bytes gone " << singlesGone << "\n";
-    CHECK(interior > 0);
-    CHECK(ends > 0);
-  }
-}
-
-TEST_CASE("emission 9: a pellet is a string like any other: bitten, split and ligated along its "
-          "own compact length",
-          "[emission][energon][pellet][part][gate1]") {
-  evolab::SimConfig config;
-  const evolab::BarrenWorld world(config.seed, config.resolution, evolab::Tide(stillWater()));
-  const auto site = findSite(world, true, 6.0f);
-  REQUIRE(site.has_value());
-  const float pitch = kCell * evolab::kEnergonSegmentUnitFactor;
-  // One tick of a vent at the site (one pellet): at drive 0.25, 16 units less the dial, about 220
-  // of value (22 bytes of 10).
-  const auto ventOnce = [&](evolab::EnergonField& water, std::array<float, 3> pattern,
-                            float drive) {
-    evolab::Organism o = bodyOf({cellAt(1, site->first, site->second, 200000)});
-    o.nodes.front().energyRegister.templates = {venting({{2, drive}}, pattern)};
-    evolab::Rng rng(9);
-    evolab::stem::push(o, 1, evolab::kEntropyRate, rng);
-    evolab::stem::releaseEmissions(o, world, water, rng);
-    REQUIRE(water.blobs().size() == 1);
-    return water.blobs().front();
-  };
-  const auto within = [&](const evolab::EnergonBlob& piece, const evolab::EnergonBlob& pellet) {
-    // Both ends of the piece lie on the pellet's own length.
-    for (const auto& [x, z] : {std::make_pair(piece.tailX, piece.tailZ),
-                              std::make_pair(piece.headX, piece.headZ)}) {
-      float t = 0.0f;
-      evolab::EnergonBlob probe = pellet;
-      CHECK(evolab::energonPointSegmentDistanceSq(x, z, probe, t) < 1.0e-8f);
-    }
-  };
-
-  SECTION("a bite takes bytes around the mouth's projection and snips the pellet in place") {
-    evolab::EnergonField water(3, noSupply());
-    const evolab::EnergonBlob pellet = ventOnce(water, {10, 10, 10}, 0.25f);
-    REQUIRE(pellet.remaining >= 20);
-    const int n = pellet.remaining;
-    const float mx = 0.5f * (pellet.tailX + pellet.headX);
-    const float mz = 0.5f * (pellet.tailZ + pellet.headZ);
-    const evolab::EnergonBiteResult bite = water.biteAt(pellet.id, mx, mz, 8);
-    CHECK(bite.byteCount == 8);
-    CHECK(bite.snipped);
-    REQUIRE(water.blobs().size() == 2);
-    int left = 0;
-    for (const evolab::EnergonBlob& piece : water.blobs()) {
-      left += piece.remaining;
-      within(piece, pellet);
-    }
-    CHECK(left == n - 8);
-  }
-
-  SECTION("a byte that rots to 0 splits the pellet; the pieces' ends touch, so ligation rejoins "
-          "them") {
-    evolab::EnergonField water(3, noSupply());
-    const evolab::EnergonBlob pellet = ventOnce(water, {2, 1, 2}, 0.1f);  // about 50 bytes
-    const int n = pellet.remaining;
-    int ones = 0;
-    for (int i = 0; i < n; ++i) {
-      ones += pellet.bytes[i] == 1 ? 1 : 0;
-    }
-    REQUIRE(ones >= 2);
-    evolab::BarrenWorld clock(config.seed, config.resolution, evolab::Tide(stillWater()));
-    std::uint64_t ligations = 0;
-    // Until bytes have rotted away: one tick (D139 as amended: every byte loses at least
-    // one unit, so the 1s are gone and the 2s are 1s).
-    int bytes = n;
-    int ticks = 0;
-    for (; ticks < 1000 && bytes == n; ++ticks) {
-      clock.tick();
-      water.tick(clock, kCell, kHeight);
-      ligations += static_cast<std::uint64_t>(water.lastLigationCount());
-      bytes = 0;
-      for (const evolab::EnergonBlob& piece : water.blobs()) {
-        bytes += piece.remaining;
-      }
-    }
-    const int dead = n - bytes;
-    std::cout << "[emission 9] pellet of " << n << " bytes with " << ones << " 1s: " << dead
-              << " bytes gone after " << ticks << " ticks, " << water.blobs().size()
-              << " strings, " << ligations << " ligations\n";
-    REQUIRE(dead >= 2);
-    CHECK(ticks == 1);
-    CHECK(dead == ones);  // the 1s, and only they
-    for (const evolab::EnergonBlob& piece : water.blobs()) {
-      for (int i = 0; i < piece.remaining; ++i) {
-        CHECK(piece.bytes[i] == 1);  // the 2s lost one unit
-      }
-    }
-    // The dead bytes' pieces lay a fraction of a pitch apart and knit again: fewer strings than
-    // the pieces the splits made.
-    CHECK(ligations > 0u);
-    CHECK(water.blobs().size() < static_cast<std::size_t>(dead) + 1u);
-    CHECK(water.freeValue() + water.valueLedger().decayedOut == [&] {
-      std::uint64_t v = 0;
-      for (int i = 0; i < n; ++i) {
-        v += pellet.bytes[i];
-      }
-      return v;
-    }());
-  }
-
-  SECTION("two pellets end to end, together within the cap, ligate into one string") {
-    evolab::EnergonField water(3, noSupply());
-    const evolab::EnergonBlob first = ventOnce(water, {10, 10, 10}, 0.25f);
-    evolab::EnergonBlob second = first;
-    second.id = 0;
-    energonTranslateBlob(second, first.headX - first.tailX, first.headZ - first.tailZ);
-    water.injectBlob(second);
-    REQUIRE(first.remaining * 2 <= evolab::kEnergonMaxBytesPerBlob);
-    CHECK(water.ligateTouchingStrings(kCell) == 1);
-    REQUIRE(water.blobs().size() == 1);
-    const evolab::EnergonBlob& joined = water.blobs().front();
-    CHECK(joined.remaining == 2 * first.remaining);
-    CHECK(std::hypot(joined.headX - joined.tailX, joined.headZ - joined.tailZ) ==
-          Catch::Approx(2.0f * pitch).margin(1e-4));
-  }
-}
-
 namespace {
 
 // D239, derived in the test from the constants (not from ventTapeRecoil): a vent's tape of `bytes`
@@ -1465,7 +1177,7 @@ TEST_CASE("emission 10: a vent recoils (D239): each pellet pushes its cell away 
     CHECK(j.z == Catch::Approx(-dz * f).margin(1e-8));
     CHECK(kite.lastVentRecoil == Catch::Approx(f).epsilon(1e-5));
     CHECK(kite.lastThrustImpulse == 0.0f);  // a vent is not a stroke
-    CHECK(kite.lastWakeParcelStrings == 0);  // no wake
+    CHECK(kite.lastWakeParcelBlobs == 0);  // no wake
     CHECK(field.blobs().size() == 1);       // the pellet, and nothing else
     // The body step: overdamped (D159), the kite of n wet cells moves f / (n x kCellWaterDrag)
     // away from the socket.

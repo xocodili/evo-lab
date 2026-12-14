@@ -5,13 +5,10 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-option(EVOLAB_BUILD_TESTS "Build unit tests" ON)
-
 add_subdirectory(platform)
 add_subdirectory(engine)
 add_subdirectory(src)
+add_subdirectory(tools/barnacle)
 
-if(EVOLAB_BUILD_TESTS)
-  enable_testing()
-  add_subdirectory(tests)
-endif()
+# The unit tests are archived (Paul, 2026-12-14): tests/archive is kept for inspiration and is not
+# built. The baseline test of the vent world is the barnacle (tools/barnacle).

@@ -4,7 +4,7 @@
 #include "app/CliArgs.hpp"
 #include "app/PopulationSeed.hpp"
 #include "app/StartupTrace.hpp"
-#include "support/WorldStateHash.hpp"
+#include "app/WorldStateHash.hpp"
 #include "engine/core/time/FixedTimestepClock.hpp"
 #include "engine/core/gfx/Viewport.hpp"
 #include "engine/core/gfx/Camera.hpp"
@@ -358,7 +358,7 @@ int runVisualApp(const CliArgs& args) {
         feedbag.supply(cells, energon, kWorldCellSize, world.tickCount());
         cells.tick(world, energon, kWorldCellSize, kTerrainHeightScale, sun);
         if (args.hashAtTick != 0 && world.tickCount() == args.hashAtTick) {
-          // --hash-at: the headless smoke's hash after the same tick (tests/support/WorldStateHash).
+          // --hash-at: the headless smoke's hash after the same tick (app/WorldStateHash).
           std::cout << "visual hash: seed=" << config.seed << " tick=" << world.tickCount()
                     << " state=" << std::hex << std::setw(16) << std::setfill('0')
                     << testsupport::worldStateHash(cells, energon) << std::dec << std::endl;
@@ -436,7 +436,7 @@ int runVisualApp(const CliArgs& args) {
     if (frameIndex >= 1) {
       const int energonCap =
           renderer.renderDebug() ? game::GameRenderer::kRenderDebugEnergonCap : 0;
-      renderer.drawEnergon(energon.blobs(), camera, viewW, viewH, viewX, viewY, energonCap, &energon);
+      renderer.drawEnergon(energon.blobs(), camera, viewW, viewH, viewX, viewY, energonCap);
       renderer.drawOrganisms(cells.organisms(), camera, viewW, viewH, world.tickCount(),
                              config.fixedSimHz, &world, viewX, viewY);
 
