@@ -50,6 +50,7 @@ add_library(evolab_sim STATIC
   sim/OrganismParthenogenesis.cpp
   sim/Genome.cpp
   sim/GenomeIO.cpp
+  sim/CamperCheckpoint.cpp
   sim/CellPopulation.cpp
   sim/StemPhysics.cpp
   sim/Capacities.cpp

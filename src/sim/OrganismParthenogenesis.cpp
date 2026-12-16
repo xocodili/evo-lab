@@ -1070,6 +1070,13 @@ BudReleaseResult releaseBud(Organism& parent, std::size_t budIndex, std::vector<
     }
   }
   parent.kinematicsSkeletonScratchValid_ = false;
+  // The parent's own death check (Paul, 2026-12-15: no husks). While the bud gestated, its
+  // placenta and cells counted as the parent's live cells, so a parent whose own body died kept
+  // living through them. With the bud and placenta gone, a parent with no live differentiated
+  // cell left is dead by the organism-death rule, as on every other death path.
+  if (parent.alive) {
+    stem::settleOrganismDeath(parent, field, entropyRate, tissue);
+  }
   return result;
 }
 

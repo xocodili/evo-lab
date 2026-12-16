@@ -147,12 +147,65 @@ struct Stage1Params {
   // Stage 3 (D182, reproduction; Stage3.hpp): one reproduction run per room and rate, budding
   // NOT blocked (blockBudding is not read), the parent fed every tick; objectives the graded
   // reproductive progress and the parent's homeostasis on the same run.
+  // Stage 4 (survival, 2026-12-15, D250: having a child is not fatal; SeedSearch.hpp,
+  // runSurvival): one reproduction run per room and rate, budding not blocked, the parent wearing
+  // the feed bag on life 2's schedule (life2Schedule: fed, then hungry); objectives the parent's
+  // survival through gestation and childHorizonTicks after it, and the child's survival over
+  // childHorizonTicks, both by live cells. reproTicks is the time a bud may start in, and caps a
+  // gestation's length in the window.
   int stage = 1;
   PatchParams patch{};                       // stage 2: the food patch (test, distance, radius)
   std::uint64_t behaviourTicks = kTicksPerDay;  // stage 2: the behaviour run's horizon (1 day)
   std::uint64_t reproTicks = 3ull * kTicksPerDay;    // stage 3: the run's length (3 days)
   std::uint64_t childHorizonTicks = kTicksPerDay;    // stage 3: the child's horizon (D151; 1 day)
   ReproFeed reproFeed = ReproFeed::Bag;  // stage 3: how the parent is fed (2026-12-10)
+};
+
+// Stage 4 (2026-12-15): one survival run's outcome (SeedSearch.hpp, runSurvival). "Alive" is a
+// body found by its lineage with at least one live cell of its own (a bud's placenta and cells,
+// nodeInBud, are not its own); the alive flag is not read.
+// D250 (2026-12-15, the pair criterion): both objectives are scored on a parent-and-child pair: a
+// child of the parent born within params.reproTicks, and the gestation it came from. No child:
+// both 0. Several children: the best pair (the highest parent + child sum; the earliest on a tie).
+struct SurvivalOutcome {
+  // The first gestation (a report: how a parent with no child fared).
+  bool budded = false;
+  std::uint64_t budStartTick = 0;      // the first tick the parent carried a bud (0: never)
+  std::uint64_t gestationEndTick = 0;  // the first bud gone, or the parent's own death
+  // How the first gestation ended: "none" (no bud), "birth", "released" (gone with no birth:
+  // resorbed or unviable), "parent_died" (its own cells first), "open" (still carried at the
+  // run's end).
+  std::string gestationEnd = "none";
+  // The scored pair (0: no child). pair = which of the parent's births (1-based).
+  int pair = 0;
+  int ownBirths = 0;                   // the parent's children born within reproTicks
+  std::uint64_t pairBudStart = 0;      // the pair's bud's first tick (S)
+  std::uint64_t windowFirst = 0;       // the parent's scored window S .. birth + H, inclusive
+  std::uint64_t windowLast = 0;
+  std::uint64_t parentAliveTicks = 0;  // in the window
+  std::uint64_t parentDeathTick = 0;   // first tick with no live own cell (0: never seen)
+  double parentSurvival = 0.0;         // objective 1 term: parentAliveTicks / window length
+  std::uint64_t birthTick = 0;         // the pair's child's birth (0: none)
+  std::uint64_t childAliveTicks = 0;   // ticks of birth+1 .. birth+horizon with a live own cell
+  std::uint64_t childDeathTick = 0;    // 0: not seen dead within its horizon
+  double childSurvival = 0.0;          // objective 2 term: childAliveTicks / horizon
+  int births = 0;                      // every birth in the room (the recorder's count)
+  int budsStarted = 0;
+  int resorbed = 0;
+  int birthsUnviable = 0;
+  double birthScore = 0.0;             // stage 3's birth score on this run (a report)
+  double parentIntake = 0.0;           // the parent's bites over the run (units)
+  std::uint64_t ticksRun = 0;
+  // The hub (the cell the first bud hangs from, BudState::hubNodeId) at the first bud's start, as
+  // the sim holds it (a report: the factor genes' tracking reads it): its id, its fill-sense
+  // threshold (senseThresholds[0], 0..63) and its store capacity. -1: never budded.
+  long hubNode = -1;
+  long hubFillThreshold = -1;
+  long hubCapacity = -1;
+  // Its templates 0 and 1 at the same tick: care and expected level on its own fill, and the valve
+  // on the cord's socket and on socket 0 (-1: none). hubCordSocket: the cord's socket on the hub.
+  long hubCordSocket = -1;
+  long hubTemplate[2][4] = {{-1, -1, -1, -1}, {-1, -1, -1, -1}};  // care, expected, cord, s0
 };
 
 // A rate as it names a column or a file ("0.03"; %g: distinct for the rates a search takes).
@@ -190,6 +243,7 @@ struct Stage1Room {
   ReproOutcome repro;        // stage 3 only: the reproduction run's breakdown
   RegulationScore parent;    // stage 3 only: the parent's homeostasis on that run
   ReproFeedAccount feed;     // stage 3 only: the feeding accounts of that run
+  SurvivalOutcome survival;  // stage 4 only
   // The laws over both runs (every tick): world ledger drift and cell ledger imbalances.
   std::uint64_t auditBadTicks = 0;
   std::uint64_t ledgerBadCellTicks = 0;
@@ -214,6 +268,12 @@ struct Stage1Evaluation {
   double homeostasis = 0.0;  // the lowest parent regulation score over rooms x rates
   std::size_t progressWorstRoom = 0;
   std::size_t homeostasisWorstRoom = 0;
+  // Stage 4 (2026-12-15): the parent's survival and the child's, each the MEAN over rooms x rates
+  // (Paul 2026-12-15, pair search; D250 pair criterion).
+  double parentSurvival = 0.0;
+  double childSurvival = 0.0;
+  std::size_t parentSurvivalWorstRoom = 0;
+  std::size_t childSurvivalWorstRoom = 0;  // the lowest room (for the breakdown)
   std::size_t life1WorstRoom = 0;  // the entry of `rooms` that gave it (the first, on a tie)
   std::size_t life2WorstRoom = 0;
   // The laws, summed over every room and both runs.

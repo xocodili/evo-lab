@@ -4,7 +4,7 @@
 //                  [--resume DIR/gen-gggg] [--genome PATH] [--genes PATH]
 //                  [--supply X] [--ticks1 N] [--ticks2 N] [--feed-on N] [--feed-off N]
 //                  [--seeds N | --rooms S1,S2,... | --fresh-rooms N] [--entropy-rates X1,X2,... | --entropy-rate X]
-//                  [--stage 1|2|3] [--behaviour A|B] [--patch-distance X] [--patch-radius X]
+//                  [--stage 1|2|3|4] [--behaviour A|B] [--patch-distance X] [--patch-radius X]
 //                  [--ticks-behaviour N] [--ticks-repro N] [--child-horizon N] [--feed bag|patch]
 //                  [--seed-pool PATH[,PATH...]]
 //   evo-lab-search --write-gene-list PATH [--genome PATH] [--stage N]   the draft gene list, then exit
@@ -21,6 +21,7 @@
 #include "sim/GenomeIO.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <exception>
@@ -36,7 +37,8 @@ void printUsage() {
   std::cout
       << "evo-lab-search: the seed search (NSGA-II over the gene list, values only). Stage 1:\n"
          "objectives life 1 and life 2 regulation scores, budding blocked; stage 2: behaviour;\n"
-         "stage 3: reproduction (budding on)\n"
+         "stage 3: reproduction (budding on); stage 4: survival (parent and child, budding on,\n"
+         "the parent fed on life 2's schedule)\n"
          "  --population N      population size (default 32)\n"
          "  --generations G     offspring generations after the first population (default 10)\n"
          "  --threads T         evaluation threads (default 1)\n"
@@ -130,6 +132,7 @@ int main(int argc, char** argv) {
   std::vector<std::string> seedPoolPaths;  // D214
   bool seedsGiven = false;  // --seeds (D226: excludes --fresh-rooms)
   bool feedGiven = false;   // --feed (stage 3 only)
+  bool horizonGiven = false;  // --child-horizon (stage 4's default is 3 days)
   try {
     for (int i = 1; i < argc; ++i) {
       const std::string arg = argv[i];
@@ -245,8 +248,8 @@ int main(int argc, char** argv) {
         }
       } else if (arg == "--stage") {
         options.stage1.stage = std::stoi(value());
-        if (options.stage1.stage < 1 || options.stage1.stage > 3) {
-          throw std::runtime_error("--stage must be 1, 2 or 3");
+        if (options.stage1.stage < 1 || options.stage1.stage > 4) {
+          throw std::runtime_error("--stage must be 1, 2, 3 or 4");
         }
       } else if (arg == "--behaviour") {
         const std::string v = value();
@@ -286,6 +289,7 @@ int main(int argc, char** argv) {
         }
       } else if (arg == "--child-horizon") {
         options.stage1.childHorizonTicks = std::stoull(value());
+        horizonGiven = true;
         if (options.stage1.childHorizonTicks == 0) {
           throw std::runtime_error("--child-horizon must be above 0");
         }
@@ -327,6 +331,10 @@ int main(int argc, char** argv) {
   if (feedGiven && options.stage1.stage != 3) {
     std::cerr << "evo-lab-search: --feed is a stage-3 option (--stage 3)\n";
     return 2;
+  }
+  // Stage 4 (2026-12-15): the child horizon is 3 days unless given.
+  if (options.stage1.stage == 4 && !horizonGiven) {
+    options.stage1.childHorizonTicks = 3ull * evolab::kTicksPerDay;
   }
   // D135: the rooms, resolved once (drawn from --seed unless --rooms gave them). D226: fresh rooms
   // are drawn by the search, every generation.
@@ -392,6 +400,100 @@ int main(int argc, char** argv) {
     std::cout << "gene list written: " << writeGeneList << " (" << genes.size() << " entries, "
               << searchable << " searchable)\n";
     return out ? 0 : 1;
+  }
+
+  if (measure && options.stage1.stage == 4) {
+    // 2026-12-15: the survival run per room and rate (runSurvival); --csv PREFIX writes
+    // PREFIX_room<S>_e<rate>_survival.csv (a row every 25 ticks) and PREFIX_rooms.csv.
+    h::Stage1Evaluation e;
+    const auto start = std::chrono::steady_clock::now();
+    for (const std::uint64_t room : options.stage1.roomSeeds) {
+      for (const float rate : options.stage1.entropyRates) {
+        h::Stage1Room r;
+        r.roomSeed = room;
+        r.entropyRate = rate;
+        const std::string trace =
+            csvPrefix.empty() ? std::string()
+                              : csvPrefix + "_room" + std::to_string(room) + "_e" +
+                                    h::entropyRateLabel(rate) + "_survival.csv";
+        r.survival = h::runSurvival(seed, options.stage1, room, rate, &r, &r.repro, trace);
+        e.rooms.push_back(r);
+      }
+    }
+    h::finishStage1(e);
+    h::finishSurvival(e);
+    e.milliseconds =
+        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start)
+            .count();
+    std::cout << "stage 4 (survival): run length " << options.stage1.reproTicks
+              << " (the time to give birth in; D250 pair criterion), child horizon "
+              << options.stage1.childHorizonTicks << ", feed bag on "
+              << options.stage1.life2Schedule.onTicks << " / off "
+              << options.stage1.life2Schedule.offTicks << "\n";
+    std::ofstream rooms;
+    if (!csvPrefix.empty()) {
+      rooms.open(csvPrefix + "_rooms.csv", std::ios::trunc);
+      rooms << "room,rate,parent_survival,child_survival,budded,bud_start,gestation_end_tick,"
+               "gestation_end,window_first,window_last,parent_alive_ticks,parent_death_tick,"
+               "birth_tick,child_alive_ticks,child_death_tick,births,buds,resorbed,"
+               "births_unviable,birth_score,parent_intake,ticks_run,audit_bad_ticks,"
+               "ledger_bad_cell_ticks,pair,own_births,hub_node,hub_fill_thr,hub_cap,hub_cord_socket,"
+               "t0_care_fill,t0_exp_fill,t0_cord,t0_s0,t1_care_fill,t1_exp_fill,t1_cord,t1_s0\n";
+    }
+    for (const h::Stage1Room& r : e.rooms) {
+      const h::SurvivalOutcome& v = r.survival;
+      std::cout << "  room " << r.roomSeed << " at " << h::entropyRateLabel(r.entropyRate)
+                << ": parent_survival " << v.parentSurvival << " (" << v.parentAliveTicks
+                << " of ticks " << v.windowFirst << ".." << v.windowLast << "; "
+                << (v.budded ? "first bud at " + std::to_string(v.budStartTick) +
+                                   ", its gestation ended " + v.gestationEnd + " at " +
+                                   std::to_string(v.gestationEndTick) + ", hub " +
+                                   std::to_string(v.hubNode) + " fill threshold " +
+                                   std::to_string(v.hubFillThreshold) + " cap " +
+                                   std::to_string(v.hubCapacity)
+                             : std::string("never budded"))
+                << ", parent death "
+                << (v.parentDeathTick ? std::to_string(v.parentDeathTick) : std::string("-"))
+                << "), child_survival " << v.childSurvival << " ("
+                << (v.birthTick ? "pair " + std::to_string(v.pair) + " of " +
+                                      std::to_string(v.ownBirths) + " births, born " +
+                                      std::to_string(v.birthTick) + ", alive " +
+                                      std::to_string(v.childAliveTicks) + " ticks, died " +
+                                      (v.childDeathTick ? std::to_string(v.childDeathTick)
+                                                        : std::string("-"))
+                                : std::string("no child"))
+                << "); buds " << v.budsStarted << ", births " << v.births << ", resorbed "
+                << v.resorbed << ", unviable " << v.birthsUnviable << ", birth score "
+                << v.birthScore << ", intake " << v.parentIntake << ", ran " << v.ticksRun
+                << " ticks; audit drift on " << r.auditBadTicks << " ticks, ledgers off "
+                << r.ledgerBadCellTicks << "\n";
+      if (rooms.is_open()) {
+        rooms << r.roomSeed << ',' << h::entropyRateLabel(r.entropyRate) << ','
+              << v.parentSurvival << ',' << v.childSurvival << ',' << (v.budded ? 1 : 0) << ','
+              << v.budStartTick << ',' << v.gestationEndTick << ',' << v.gestationEnd << ','
+              << v.windowFirst << ',' << v.windowLast << ',' << v.parentAliveTicks << ','
+              << v.parentDeathTick << ',' << v.birthTick << ',' << v.childAliveTicks << ','
+              << v.childDeathTick << ',' << v.births << ',' << v.budsStarted << ','
+              << v.resorbed << ',' << v.birthsUnviable << ',' << v.birthScore << ','
+              << v.parentIntake << ',' << v.ticksRun << ',' << r.auditBadTicks << ','
+              << r.ledgerBadCellTicks << ',' << v.pair << ',' << v.ownBirths << ','
+              << v.hubNode << ',' << v.hubFillThreshold << ',' << v.hubCapacity << ','
+              << v.hubCordSocket;
+        for (const auto& t : v.hubTemplate) {
+          for (const long x : t) {
+            rooms << ',' << x;
+          }
+        }
+        rooms << '\n';
+      }
+    }
+    std::cout << "objectives: parent_survival " << e.parentSurvival << " (mean over rooms x rates; worst room "
+              << e.rooms[e.parentSurvivalWorstRoom].roomSeed << " at "
+              << h::entropyRateLabel(e.rooms[e.parentSurvivalWorstRoom].entropyRate)
+              << "), child_survival " << e.childSurvival << " (mean over rooms x rates)"
+              << (e.flagged() ? "; FLAGGED" : "") << "\ncost: " << e.ticks << " ticks in "
+              << e.milliseconds << " ms, one thread\n";
+    return 0;
   }
 
   if (measure) {
@@ -577,7 +679,7 @@ int main(int argc, char** argv) {
   }
 
   h::SearchSpace space;
-  if (options.stage1.stage == 3 && !genesGiven) {
+  if (options.stage1.stage >= 3 && !genesGiven) {
     // D182: stage 3's default list is the seed's own stage-3 draft (the budding genes and the
     // program's SET and ADD values open, D190), read back through the same loader.
     evolab::Genome copy = seed;

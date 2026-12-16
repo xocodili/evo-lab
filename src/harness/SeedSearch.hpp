@@ -101,6 +101,28 @@ bool varyIndividual(const Genome& parent, const SearchSpace& space, std::vector<
 // engine::core::random::freshSeed()), different on every call. For the search only.
 std::vector<std::uint64_t> drawFreshRoomSeeds(int count);
 
+// Stage 4 (2026-12-15, D250: having a child is not fatal): one survival run of `genome` in room
+// `roomSeed` at `entropyRate`. The clean room of stage 3 (budding not blocked), the parent wearing
+// the feed bag on params.life2Schedule (life 2's intermittent feed: no vents, supply 0); the
+// child is not fed. "Alive" counts live cells, never the alive flag: a body found by its lineage
+// with at least one live cell of its own (a bud's placenta and cells excluded, nodeInBud).
+// D250 (Paul 2026-12-15, the pair criterion): a parent with no child scores 0 on both. Each child
+// of the parent born within params.reproTicks (at B, from a bud first carried at S) makes a pair:
+//   parent survival: the share of S .. B + H (H = params.childHorizonTicks) the parent is alive;
+//   child survival: the share of B + 1 .. B + H the child is alive.
+// Several children: the pair with the highest parent + child sum (the earliest on a tie).
+// The run lasts reproTicks, longer while a child's horizon is open (a birth at reproTicks still gets
+// its full H), and stops early once nothing can change (the parent with no live cell and no bud,
+// no child within its horizon with a live cell).
+// `traceCsv` non-empty: a row every `traceEvery` ticks (the parent's and child's live cells).
+// `repro`: if given, the stage-3 recorder's outcome of the same run (reports).
+SurvivalOutcome runSurvival(const Genome& genome, const Stage1Params& params,
+                            std::uint64_t roomSeed, float entropyRate,
+                            Stage1Room* lawsOut = nullptr, ReproOutcome* repro = nullptr,
+                            const std::string& traceCsv = {}, int traceEvery = 25);
+// Stage 4's objectives over an evaluation's rooms (both the mean; Paul 2026-12-15).
+void finishSurvival(Stage1Evaluation& e);
+
 // Evaluate a batch of genomes on `threads` threads (results in input order; every room of every
 // genome is one job).
 std::vector<Stage1Evaluation> evaluateBatch(const std::vector<Genome>& genomes,

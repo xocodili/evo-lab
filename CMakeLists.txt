@@ -9,6 +9,7 @@ add_subdirectory(platform)
 add_subdirectory(engine)
 add_subdirectory(src)
 add_subdirectory(tools/barnacle)
+add_subdirectory(tools/longrun)
 
 # The unit tests are archived (Paul, 2026-12-14): tests/archive is kept for inspiration and is not
 # built. The baseline test of the vent world is the barnacle (tools/barnacle).
