@@ -123,6 +123,13 @@ struct Options {
   // alive flag: own live cells by type, viable = the four types among its own live cells, as
   // releaseBud's hasFourTypes) and DIR/viable/ind-<id>.json (carriedGenome) for each viable body.
   bool endDump = false;
+  // --trace-buds (2026-12-17, ARK 5 trace brief; measurement only): DIR/buds.csv, one row per bud
+  // when it ends (or is still carried at the run's end), and DIR/sacs.csv, one row per bud sac when
+  // it ends (built into a placenta, or gone).
+  bool traceBuds = false;
+  // --checkpoint-at-end (2026-12-17, ARK 5 trace brief; measurement only): a checkpoint at the
+  // last tick, as a wall stop writes one, so a replay can resume at an exact tick.
+  bool checkpointAtEnd = false;
   // Checkpoints (2026-12-16).
   int checkpointEvery = 0;
   std::string checkpointDir;
@@ -194,6 +201,10 @@ Options parseArgs(int argc, char** argv) {
       o.traceLife = std::max(1, std::stoi(next()));
     } else if (arg == "--bodies") {
       o.bodies = next();
+    } else if (arg == "--trace-buds") {
+      o.traceBuds = true;
+    } else if (arg == "--checkpoint-at-end") {
+      o.checkpointAtEnd = true;
     } else if (arg == "--end-dump") {
       o.endDump = true;
     } else if (arg == "--trace-husks") {
@@ -521,7 +532,7 @@ int main(int argc, char** argv) {
     const long long nextGen = numbersAfter(resumeInfo.extraJson, "snap_gen").at(0);
     const int s = truncateCsvAfter(fs::path(opt.out) / "snapshots.csv", 0,
                                    static_cast<std::uint64_t>(std::max(0LL, nextGen - 1)));
-    for (const char* trace : {"mothers.csv", "mother_deaths.csv", "life.csv"}) {
+    for (const char* trace : {"mothers.csv", "mother_deaths.csv", "life.csv", "buds.csv", "sacs.csv"}) {
       truncateCsvAfter(fs::path(opt.out) / trace, 0, startTick);
     }
     std::cout << "resume: dropped rows past tick " << startTick << ": days " << d << ", events "
@@ -807,7 +818,8 @@ int main(int argc, char** argv) {
   if (opt.traceLife > 0) {
     life.open(fs::path(opt.out) / "life.csv", csvMode);
     if (!resuming) life << "tick,org,founder,generation,origin,parent,live,own_live,buds,bud_start,bud_step,"
-            "bud_steps,own_store,bud_store,ingested,cx,cz,vent_d,wet_frac,cord_cum,sacs,sac_held,sac_need\n";
+            "bud_steps,own_store,bud_store,ingested,cx,cz,vent_d,wet_frac,cord_cum,sacs,sac_held,sac_need,"
+            "spent,entropy,hub_store,hub_cap,hub_fill,tmpl,bsite_drive\n";
   }
   // Checkpoints (--checkpoint-every): the campers and, in "extra", this tool's own state.
   int checkpointsWritten = 0;
@@ -881,6 +893,87 @@ int main(int argc, char** argv) {
               << std::endl;
   };
   std::unordered_map<std::uint32_t, std::uint64_t> cordCum;  // --trace-life: cord bytes carried, all ticks
+  // --trace-buds (ARK 5 trace, measurement only): each bud and each bud sac followed from first
+  // sight to its end; keyed without the organism id (a split renames the root).
+  struct BudTrack {
+    std::uint32_t mother = 0, hub = 0, placenta = 0;
+    int founder = -1, generation = 0;
+    std::uint64_t start = 0, firstSeen = 0, lastSeen = 0, lastProgress = 0;
+    long steps = 0, nextStep = 0, builtAlive = 0;
+    int executed = 0, fizzled = 0, waits = 0, roomWaits = 0, growthWaits = 0, lastPc = -1;
+    bool halted = false, unseated = false;
+    int copyDiff = -1;
+    std::uint64_t ticks = 0, cordOpen = 0;
+    double fillSum = 0.0, hubStoreSum = 0.0;
+    long hubStoreMin = -1, plStore = -1, motherOwn = 0;
+    int plStage = -1;
+    long budCellsLive = 0, budCellsMax = 0;
+    std::uint32_t wireHold = 0;
+    int wireState = -1;
+    bool seenNow = false;
+  };
+  struct SacTrack {
+    std::uint32_t mother = 0, cell = 0;
+    int socket = 0, founder = -1, generation = 0;
+    std::uint64_t start = 0, firstSeen = 0, lastSeen = 0, lastFed = 0;
+    std::uint64_t maxHeld = 0, lastHeld = 0, need = 0;
+    bool seenNow = false;
+  };
+  std::map<std::string, BudTrack> budTracks;
+  std::map<std::string, SacTrack> sacTracks;
+  std::ofstream budsCsv, sacsCsv;
+  if (opt.traceBuds) {
+    budsCsv.open(fs::path(opt.out) / "buds.csv", csvMode);
+    sacsCsv.open(fs::path(opt.out) / "sacs.csv", csvMode);
+    if (!resuming) {
+      budsCsv << "end_tick,outcome,mother,founder,generation,hub,placenta,start_tick,first_seen,"
+                 "last_progress,steps,next_step,built_alive,executed,fizzled,waits,room_waits,"
+                 "growth_waits,last_pc,halted,unseated,copy_diff,ticks,cord_open_share,"
+                 "hub_fill_mean,hub_store_mean,hub_store_min,placenta_store_last,placenta_stage_last,"
+                 "mother_own_last,child,child_live,bud_cells_live,bud_cells_max,wire_hold,wire_state\n";
+      sacsCsv << "end_tick,outcome,mother,founder,generation,cell,socket,start_tick,first_seen,"
+                 "last_fed,max_held,last_held,need\n";
+    }
+  }
+  // Copy differs from the budding cell's plan (bit mask; 0 = same structure): 1 program length,
+  // 2 an instruction's op/a/b, 4 locus count, 8 axon gene count, 16 a locus's socket count.
+  const auto copyDiffers = [](const Genome& a, const Genome* b) -> int {
+    if (b == nullptr) return -1;
+    int m = 0;
+    if (a.program.size() != b->program.size()) m |= 1;
+    for (std::size_t i = 0; i < std::min(a.program.size(), b->program.size()); ++i) {
+      if (a.program[i].op != b->program[i].op || a.program[i].a != b->program[i].a ||
+          a.program[i].b != b->program[i].b) {
+        m |= 2;
+      }
+    }
+    if (a.loci.size() != b->loci.size() || a.morphology.loci.size() != b->morphology.loci.size()) m |= 4;
+    if (a.axons.size() != b->axons.size()) m |= 8;
+    for (std::size_t i = 0; i < std::min(a.loci.size(), b->loci.size()); ++i) {
+      if (a.loci[i].socketTypes.size() != b->loci[i].socketTypes.size()) m |= 16;
+    }
+    return m;
+  };
+  const auto writeBud = [&](std::uint64_t endTick, const std::string& outcome, const BudTrack& k,
+                            std::uint32_t child, int childLive) {
+    budsCsv << endTick << ',' << outcome << ',' << k.mother << ',' << k.founder << ',' << k.generation
+            << ',' << k.hub << ',' << k.placenta << ',' << k.start << ',' << k.firstSeen << ','
+            << k.lastProgress << ',' << k.steps << ',' << k.nextStep << ',' << k.builtAlive << ','
+            << k.executed << ',' << k.fizzled << ',' << k.waits << ',' << k.roomWaits << ','
+            << k.growthWaits << ',' << k.lastPc << ',' << k.halted << ',' << k.unseated << ','
+            << k.copyDiff << ',' << k.ticks << ','
+            << fmt(k.ticks ? static_cast<double>(k.cordOpen) / k.ticks : 0.0, 4) << ','
+            << fmt(k.ticks ? k.fillSum / k.ticks : 0.0, 4) << ','
+            << fmt(k.ticks ? k.hubStoreSum / k.ticks : 0.0, 1) << ',' << k.hubStoreMin << ','
+            << k.plStore << ',' << k.plStage << ',' << k.motherOwn << ',' << child << ','
+            << childLive << ',' << k.budCellsLive << ',' << k.budCellsMax << ',' << k.wireHold << ','
+            << k.wireState << '\n';
+  };
+  const auto writeSac = [&](std::uint64_t endTick, const std::string& outcome, const SacTrack& k) {
+    sacsCsv << endTick << ',' << outcome << ',' << k.mother << ',' << k.founder << ',' << k.generation
+            << ',' << k.cell << ',' << k.socket << ',' << k.start << ',' << k.firstSeen << ','
+            << k.lastFed << ',' << k.maxHeld << ',' << k.lastHeld << ',' << k.need << '\n';
+  };
   try {
     for (t = startTick + 1; t <= opt.ticks; ++t) {
       if (!opt.probeOrgs.empty()) {
@@ -1165,7 +1258,38 @@ int main(int argc, char** argv) {
                     }
                     return h;
                   }()
-               << ',' << placentaBuildBytes(o.fruiting, world.entropyRate()) << '\n';
+               << ',' << placentaBuildBytes(o.fruiting, world.entropyRate()) << ',' << [&] {
+                    // (ARK 5 trace, measurement only) cumulative spent over the cells now in the
+                    // body, the organism's entropy ledger, its first live computer's store,
+                    // capacity, fill reading and last template, and the most that template drives
+                    // on any bud-site socket of a live computer (0..63).
+                    std::uint64_t spent = 0;
+                    for (const SkeletonNode& n : o.nodes) spent += n.ledgerSpent;
+                    long hs = -1, hc = -1;
+                    double hf = -1.0;
+                    int tm = -2, bsd = -1;
+                    for (const SkeletonNode& n : o.nodes) {
+                      if (!n.alive || n.neuron != NeuronType::Computer) continue;
+                      if (std::find(bud.begin(), bud.end(), n.id) != bud.end()) continue;
+                      if (hs < 0) {
+                        hs = static_cast<long>(n.store.size());
+                        hc = static_cast<long>(stem::cellCapacity(o, n));
+                        hf = stem::stemSenseReadings(o, n)[0];
+                        tm = n.lastTemplate;
+                      }
+                      const auto& tps = n.energyRegister.templates;
+                      if (n.lastTemplate >= 0 && static_cast<std::size_t>(n.lastTemplate) < tps.size()) {
+                        const auto& dr = tps[static_cast<std::size_t>(n.lastTemplate)].drive;
+                        for (std::size_t s = 0; s < n.socketTypes.size() && s < dr.size(); ++s) {
+                          if (n.socketTypes[s] == SocketType::BudSite) bsd = std::max(bsd, static_cast<int>(dr[s]));
+                        }
+                      }
+                    }
+                    std::ostringstream x;
+                    x << spent << ',' << o.ledgerEntropy << ',' << hs << ',' << hc << ',' << fmt(hf, 4)
+                      << ',' << tm << ',' << bsd;
+                    return x.str();
+                  }() << '\n';
         }
       }
 
@@ -1233,6 +1357,191 @@ int main(int argc, char** argv) {
                << ',' << tg.founder << ',' << tg.generation << '\n';
       }
       maxIdSeen = newMax;
+      if (opt.traceBuds) {
+        for (auto& kv : budTracks) kv.second.seenNow = false;
+        for (auto& kv : sacTracks) kv.second.seenNow = false;
+        std::unordered_map<std::uint32_t, const Organism*> byId;
+        for (const Organism& o : cells.organisms()) {
+          byId[o.id] = &o;
+          if (!o.alive) continue;
+          if (o.buds.empty() && o.sacs.empty()) continue;
+          const Tag& tg = tags[o.id];
+          int own = 0;
+          if (!o.buds.empty()) {
+            const std::vector<std::uint32_t> budIds = budNodeIds(o);
+            for (const SkeletonNode& n : o.nodes) {
+              own += n.alive && std::find(budIds.begin(), budIds.end(), n.id) == budIds.end();
+            }
+          }
+          for (const BudState& b : o.buds) {
+            const std::string key = std::to_string(tg.founder) + "|" + std::to_string(b.startTick) +
+                                    "|" + std::to_string(b.hubNodeId) + "|" +
+                                    std::to_string(b.placentaNodeId);
+            auto it = budTracks.find(key);
+            const SkeletonNode* hub = o.findNode(b.hubNodeId);
+            if (it == budTracks.end()) {
+              BudTrack k;
+              k.hub = b.hubNodeId;
+              k.placenta = b.placentaNodeId;
+              k.start = b.startTick;
+              k.firstSeen = t;
+              k.lastProgress = t;
+              k.unseated = b.unseatedCell;
+              k.copyDiff = copyDiffers(b.genome, hub != nullptr ? hub->plan.get() : nullptr);
+              it = budTracks.emplace(key, k).first;
+            }
+            BudTrack& k = it->second;
+            k.seenNow = true;
+            k.mother = o.id;
+            k.founder = tg.founder;
+            k.generation = tg.generation;
+            k.lastSeen = t;
+            if (b.builder.executed != k.executed) k.lastProgress = t;
+            k.steps = static_cast<long>(b.genome.fruiting.buildOrder.size());
+            k.nextStep = static_cast<long>(b.nextStep);
+            long ba = 0;
+            for (const std::uint32_t id : b.builtNodeIds) {
+              const SkeletonNode* c = id ? o.findNode(id) : nullptr;
+              ba += (c != nullptr && c->alive) ? 1 : 0;
+            }
+            k.builtAlive = ba;
+            k.executed = b.builder.executed;
+            k.fizzled = b.builder.fizzled;
+            k.waits = b.builder.waits;
+            k.roomWaits = b.builder.roomWaits;
+            k.growthWaits = b.builder.growthWaits;
+            k.lastPc = b.builder.lastPc;
+            k.halted = b.builder.halted;
+            k.unseated = b.unseatedCell;
+            const SkeletonNode* pl = o.findNode(b.placentaNodeId);
+            k.plStore = pl != nullptr ? static_cast<long>(pl->store.size()) : -1;
+            k.plStage = pl != nullptr ? (pl->alive ? 0 : 1 + static_cast<int>(pl->deathStage)) : -1;
+            k.motherOwn = own;
+            {
+              // (ARK 5 trace) the bud's live cells other than its placenta, and the WIRE the head
+              // waits on: -1 none, 0 axon gone, 1 source cell dead or gone, 2 target dead, gone or
+              // open, 3 still growing, 4 grown (to be checked next step).
+              long bc = 0;
+              for (const std::uint32_t id : budNodeIds(o)) {
+                const SkeletonNode* c = o.findNode(id);
+                bc += (id != b.placentaNodeId && c != nullptr && c->alive) ? 1 : 0;
+              }
+              k.budCellsLive = bc;
+              k.budCellsMax = std::max(k.budCellsMax, bc);
+              k.wireHold = b.builder.wireHoldAxon;
+              k.wireState = -1;
+              if (k.wireHold != 0) {
+                const NeuralAxon* w = o.findNeuralAxonById(k.wireHold);
+                if (w == nullptr) {
+                  k.wireState = 0;
+                } else {
+                  const SkeletonNode* src = o.findNode(w->srcNodeId);
+                  const SkeletonNode* dst = w->uncappedNodeId == 0 ? o.findNode(w->dstNodeId) : nullptr;
+                  k.wireState = (src == nullptr || !src->alive) ? 1
+                                : (dst == nullptr || !dst->alive) ? 2
+                                : w->growing ? 3 : 4;
+                }
+              }
+            }
+            const NeuralAxon* cordAx = o.findNeuralAxonById(b.cordAxonId);
+            if (t % 10 != 0) {
+              continue;  // the rest is sampled every 10 ticks (cord open share, fill, stores)
+            }
+            ++k.ticks;
+            k.cordOpen += (cordAx != nullptr && cordAx->lastCarriedBytes > 0) ? 1 : 0;
+            if (hub != nullptr && hub->alive) {
+              k.fillSum += stem::stemSenseReadings(o, *hub)[0];
+              const long hs = static_cast<long>(hub->store.size());
+              k.hubStoreSum += hs;
+              k.hubStoreMin = k.hubStoreMin < 0 ? hs : std::min(k.hubStoreMin, hs);
+            }
+          }
+          for (const BudSac& sc : o.sacs) {
+            const std::string key = std::to_string(tg.founder) + "|" + std::to_string(sc.startTick) +
+                                    "|" + std::to_string(sc.cellId) + "|" + std::to_string(sc.socket);
+            auto it = sacTracks.find(key);
+            if (it == sacTracks.end()) {
+              SacTrack k;
+              k.cell = sc.cellId;
+              k.socket = sc.socket;
+              k.start = sc.startTick;
+              k.firstSeen = t;
+              it = sacTracks.emplace(key, k).first;
+            }
+            SacTrack& k = it->second;
+            k.seenNow = true;
+            k.mother = o.id;
+            k.founder = tg.founder;
+            k.generation = tg.generation;
+            k.lastSeen = t;
+            k.lastFed = sc.lastFedTick;
+            k.lastHeld = sc.built + sc.store.size();
+            k.maxHeld = std::max(k.maxHeld, k.lastHeld);
+            k.need = placentaBuildBytes(o.fruiting, world.entropyRate());
+          }
+        }
+        const auto motherLiving = [&](std::uint32_t id) {
+          const auto f = byId.find(id);
+          if (f == byId.end() || !f->second->alive) return false;
+          return std::any_of(f->second->nodes.begin(), f->second->nodes.end(),
+                             [](const SkeletonNode& n) { return n.alive; });
+        };
+        for (auto it = budTracks.begin(); it != budTracks.end();) {
+          const BudTrack& k = it->second;
+          if (k.seenNow) {
+            ++it;
+            continue;
+          }
+          std::uint32_t child = 0;
+          int childLive = -1;
+          for (const Organism* f : fresh) {
+            if (f->origin == OrganismOrigin::Birth && f->parentOrganismId == k.mother) {
+              child = f->id;
+              childLive = 0;
+              for (const SkeletonNode& n : f->nodes) childLive += n.alive ? 1 : 0;
+              break;
+            }
+          }
+          std::string outcome;
+          if (child != 0) {
+            outcome = childLive > 0 ? "born" : "unviable_child";
+          } else if (!motherLiving(k.mother)) {
+            outcome = "mother_died";
+          } else {
+            const Organism* m = byId[k.mother];
+            const SkeletonNode* pl = m->findNode(k.placenta);
+            if (pl != nullptr && pl->alive) {
+              outcome = "colony";
+            } else if (k.unseated) {
+              outcome = "unseated";
+            } else if (k.plStage > 0 || k.plStore == 0) {
+              outcome = "placenta_died";
+            } else {
+              outcome = "cut_loose";  // the hub could not pay the cord (D236), or unknown
+            }
+          }
+          writeBud(t, outcome, k, child, childLive);
+          it = budTracks.erase(it);
+        }
+        for (auto it = sacTracks.begin(); it != sacTracks.end();) {
+          const SacTrack& k = it->second;
+          if (k.seenNow) {
+            ++it;
+            continue;
+          }
+          std::string outcome = "gone";
+          const auto f = byId.find(k.mother);
+          if (!motherLiving(k.mother)) {
+            outcome = "mother_died";
+          } else if (f != byId.end()) {
+            for (const BudState& b : f->second->buds) {
+              if (b.hubNodeId == k.cell && b.startTick == t) outcome = "placenta_built";
+            }
+          }
+          writeSac(t, outcome, k);
+          it = sacTracks.erase(it);
+        }
+      }
       // Deaths: living last tick (a live cell), not living now (gone, or a husk with no live
       // cell), and not ended by a split into new organisms.
       for (const std::uint32_t id : aliveIds) {
@@ -1251,6 +1560,11 @@ int main(int argc, char** argv) {
         if (opt.checkpointEvery > 0 &&
             t % (static_cast<std::uint64_t>(opt.checkpointEvery) * kTicksPerDay) == 0) {
           checkpoint(t);
+        }
+        if (opt.checkpointAtEnd && t == opt.ticks &&
+            (opt.checkpointEvery <= 0 ||
+             t % (static_cast<std::uint64_t>(opt.checkpointEvery) * kTicksPerDay) != 0)) {
+          checkpoint(t);  // --checkpoint-at-end (measurement only): resume here exactly
         }
         if (aliveIds.empty()) {
           std::cout << "the world is empty at tick " << t << "; stopping" << std::endl;
@@ -1297,6 +1611,12 @@ int main(int argc, char** argv) {
     snapshot(endTick);
   }
 
+  if (opt.traceBuds) {
+    for (const auto& kv : budTracks) writeBud(endTick, "open_at_end", kv.second, 0, -1);
+    for (const auto& kv : sacTracks) writeSac(endTick, "open_at_end", kv.second);
+    budsCsv.flush();
+    sacsCsv.flush();
+  }
   int viableEnd = 0;
   if (opt.endDump) {
     const fs::path vdir = fs::path(opt.out) / "viable";

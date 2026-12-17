@@ -7,6 +7,7 @@
 #include "sim/EnergonSpatialIndex.hpp"
 #include "sim/EnergonBlob.hpp"
 #include "sim/Organism.hpp"
+#include "sim/OrganismParthenogenesis.hpp"
 #include "sim/StemPhysicsConstants.hpp"
 #include "sim/TideAdvection.hpp"
 #include "sim/WaterColumn.hpp"
@@ -578,6 +579,11 @@ void EnergonField::applyMouthStickiness(std::span<const Organism> organisms, flo
 
     for (const SkeletonNode& node : organism.nodes) {
       if (!node.alive || node.neuron != NeuronType::Mouth) {
+        continue;
+      }
+      // A gestating child's mouth is anchored to the placenta, its feed source (Paul,
+      // 2026-12-17): free food never sticks to it until birth.
+      if (!organism.buds.empty() && nodeInBud(organism, node.id)) {
         continue;
       }
 

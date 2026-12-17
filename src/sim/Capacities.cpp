@@ -1,6 +1,7 @@
 #include "sim/Capacities.hpp"
 #include "sim/LocalFrames.hpp"
 #include "sim/NonFiniteWatch.hpp"
+#include "sim/OrganismParthenogenesis.hpp"
 
 #include "engine/core/kinematics/ForwardKinematics.hpp"
 #include "engine/core/kinematics/Math.hpp"
@@ -711,6 +712,11 @@ void runIngestion(Organism& organism, EnergonField& energon, float cellSize, Rng
   organism.lastMouthHadFoodContact = false;
   for (SkeletonNode& node : organism.nodes) {
     if (isLiveCell(node) && node.neuron == NeuronType::Mouth) {
+      // A gestating child's mouth is anchored to its feed source, the placenta (Paul, 2026-12-17):
+      // until birth it takes only what the placenta feeds it and never bites free food.
+      if (!organism.buds.empty() && nodeInBud(organism, node.id)) {
+        continue;
+      }
       bite(organism, node, energon, cellSize, rng);
     }
   }
