@@ -327,8 +327,9 @@ void BuildMachine::bindGestation(const Gestation& gestation) {
 }
 
 // BIRTH: record it and stop the head. Building a bud (Gestation), first the D155 hook on the
-// bud's cells, then the release path a completed bud takes today (releaseBud): the child leaves
-// as its own organism, the placenta dies and is reabsorbed with its cord and feed (D45).
+// bud's cells, then the release path a completed bud takes today (releaseBud): the child lets go
+// of the cord at its mouth and leaves as its own organism; the cord and the placenta are withdrawn
+// into the mother through the placenta's join (D236, Paul 2026-12-19).
 void BuildMachine::execBirth() {
   birth_ = true;
   halted_ = true;
@@ -1085,7 +1086,7 @@ void BuildMachine::commitGrow(GrowPlan& plan, Rng* draw, InstructionBill& bill) 
     stem::bookCellStructure(cell, kParthenogenesisStepBasalCost + capacityMass);
     axon.structuralMass += axonMass;
     // The starting store (D33, D176): one hop along the joining wire when the payer is the cell
-    // it grows from (the placenta growing the first cell along its feed), else along the nominal
+    // it grows from (the placenta growing the first cell along its cord), else along the nominal
     // bone (tryBuildStep's feedLength).
     const float hop = payer_ == head_.cursor ? stem::axonBoneLength(axon)
                                              : nominalBoneLength(kWorldCellSize);
@@ -1113,14 +1114,23 @@ void BuildMachine::commitGrow(GrowPlan& plan, Rng* draw, InstructionBill& bill) 
   }
   const std::uint32_t cellId = cell.id;
   lengths_[cellId] = plan.lengths;
+  BudState* cordBud = nullptr;
   if (plan.bud && gestation_.budIndex < body_.buds.size()) {
     BudState& bud = body_.buds[gestation_.budIndex];
     ++bud.nextStep;  // prepareGrow refused a locus already grown
     bud.builtNodeIds[plan.locusSlot] = cellId;
+    // The cord (Paul 2026-12-19): the joining axon of the first cell grown off the placenta (the
+    // child's first cell, its mouth on the kite) is the bud's one feed line, paid by the placenta.
+    if (bud.cordAxonId == 0 && head_.cursor == bud.placentaNodeId) {
+      cordBud = &bud;
+    }
   }
   body_.nodes.push_back(std::move(cell));
   lastCell_ = cellId;
   lastAxon_ = body_.addNeuralAxon(std::move(axon)).id;
+  if (cordBud != nullptr) {
+    cordBud->cordAxonId = lastAxon_;
+  }
   body_.kinematicsSkeletonScratchValid_ = false;
 }
 

@@ -41,7 +41,7 @@ float axonBoneLength(const NeuralAxon& axon);
 // length / nominalBoneLength(kWorldCellSize).
 float boneLengthRatio(float length);
 // D143 (2026-11-30; supersedes D84's 8 x length / 1.26): what a placed thing with a length costs
-// to build (a bone, an axon, the cord, a grafted or re-docked axon's bone), by its volume against
+// to build (a bone, an axon, the cord, a fused or re-docked axon's bone), by its volume against
 // a cell's (2D: area): kParthenogenesisStepBasalCost x capsule area (2 r L + pi r^2, r =
 // kBoneColliderRadius) / cell disc area (pi R^2, R = cellColliderRadius(kWorldCellSize)); about
 // 14% of a cell at the nominal 1.26, 20% on a 1.78 diagonal. A cell itself costs the flat step
@@ -310,8 +310,8 @@ void killCell(Organism& organism, SkeletonNode& node, EnergonField& field, float
 void killCells(Organism& organism, const std::vector<std::uint32_t>& nodeIds, EnergonField& field,
                float entropyRate, Rng& rng);
 
-// The organism-death rule, shared by every path that removes a cell (killCells, a graft that
-// moves a cell away): an organism left with no live functional cell is dead, and what its nodes
+// The organism-death rule, shared by every path that removes a cell (killCells and the
+// other death paths): an organism left with no live functional cell is dead, and what its nodes
 // still hold is released to the field. Returns true if the organism is dead by this rule.
 bool settleOrganismDeath(Organism& organism, EnergonField& field, float entropyRate, Rng& rng);
 
@@ -352,7 +352,7 @@ std::uint64_t organismStructuralMass(const Organism& organism);
 // entropy + cumulative releases to the field.
 std::int64_t organismEnergy(const Organism& organism);
 // organismEnergy - endowment - taken from the field: zero for a body that has not traded energy
-// with another body (a birth, a split, a graft move energy between bodies; summed over the
+// with another body (a birth, a split, a fusion move energy between bodies; summed over the
 // population those cancel).
 std::int64_t organismLedgerDrift(const Organism& organism);
 // D236 (Paul 2026-12-11; withering is driven by income and can be reversed): every axon marked
@@ -365,16 +365,18 @@ std::int64_t organismLedgerDrift(const Organism& organism);
 // deleted. It is then growing toward its reach (D206, D207: its reach kept as its gene), so it
 // stops shrinking and may grow and re-dock (D205) once its maker pays again. A never-joined
 // growing cone, and an axon whose maker is dead or dying, is pruned as before: its structure into
-// the water, the axon deleted. A cord being withdrawn is left to withdrawPlacentas. Draws on
+// the water, the axon deleted. A join being withdrawn is left to withdrawPlacentas. Draws on
 // `rng.fork` keyed by the axon id. Returns the axons deleted.
 int pruneAxons(Organism& organism, EnergonField& field, float entropyRate, Rng& rng);
 
-// D236: the placentas being withdrawn (Organism::withdrawals), one tick each: up to
-// kAxonRetractSpeedup x the cord's bandwidth units (at most the hub's room) ride up the cord to the
-// hub, by the ordinary landing (the cord's hop loss is entropy; booked axon in on the hub and axon
-// out or structure out on the placenta): the placenta's store first (its bytes), then its
-// structure; when nothing is left of it the placenta is removed and the cord, a free stick on the
-// hub, refunds its own structure the same way, shortening with it, and is deleted at 0. With its
+// D236: the placentas being withdrawn (Organism::withdrawals), one tick each, through the
+// placenta's join to the mother (Paul 2026-12-19; up the cord until then; the cord, folded into the
+// placenta at release, goes back as its structure): up to kAxonRetractSpeedup x the join's
+// bandwidth units (at most the hub's room) ride back through the join to the hub, by the ordinary
+// landing (the join's hop loss is entropy; booked axon in on the hub and axon out or structure out
+// on the placenta): the placenta's store first (its bytes), then its structure; when nothing is
+// left of it the placenta is removed and the join, a free stick on the hub, refunds its own
+// structure the same way, shortening with it, and is deleted at 0. With its
 // hub dead or dying nothing is refunded: everything goes into the water. Returns the withdrawals
 // finished.
 int withdrawPlacentas(Organism& organism, EnergonField& field, float entropyRate, Rng& rng);
@@ -410,7 +412,7 @@ DisposalReport disposeDeadCells(Organism& organism, EnergonField& field, float e
 // everything it holds goes into the water as energon (below). A bundle of several fibres loses one
 // at a time; the rest still hold the pair. A body left in pieces is split at the end of the tick
 // by the existing rule (disposeDeadTissuePass, D55's split). No special case: the cord, a twin, a
-// graft's bond and a muscle are bones like any other, and a lone axon is a bundle of one.
+// fusion's bond and a muscle are bones like any other, and a lone axon is a bundle of one.
 // (Until D234 the chance was kEntropyRate x strain for any stretch, whatever the fibre count.)
 //
 // The strain is the bundle's: max(0, length - rest) / rest, `length` the distance between its two

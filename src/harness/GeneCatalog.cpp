@@ -457,22 +457,21 @@ struct Walker {
 
   // `placentaCell`: the placenta cell's context (its wired slots and feed socket, stage 3).
   void walk(FruitingGenes& f, const CellContext& placentaCell) {
-    auto& [cord, placenta, order] = f;
+    auto& [join, placenta, order] = f;
     {
-      auto& [length, exit, axon] = cord;
-      real("fruiting.cord.restLength", length, CopyRule::Scale, 0.0f, kInf,
-           budding() ? kWhyBone : kWhyBudding, "");
-      add("fruiting.cord.exitSocket", GeneKind::Index, CopyRule::Structural,
+      // The placenta's join to the mother (2026-12-19; key "join" since genome /10): no length gene.
+      auto& [exit, axon] = join;
+      add("fruiting.join.exitSocket", GeneKind::Index, CopyRule::Structural,
           std::to_string(exit), false, kWhyBudding);
-      walk("fruiting.cord.axon", axon, false);
+      walk("fruiting.join.axon", axon, false);
     }
     {
-      auto& [capacity, cell, feedAxon] = placenta;
+      auto& [capacity, cell, cordAxon] = placenta;
       real("fruiting.placenta.storeCapacity", capacity, CopyRule::Scale, 1.0f, kInf,
            budding() ? "" : kWhyBudding,
            "the placenta's store capacity: what it can hold to pay its bud's program");
       walk("fruiting.placenta.cell", cell, placentaCell);
-      walk("fruiting.placenta.feedAxon", feedAxon, false);
+      walk("fruiting.placenta.cord", cordAxon, false);
     }
     std::string text;
     for (std::size_t i = 0; i < order.size(); ++i) {

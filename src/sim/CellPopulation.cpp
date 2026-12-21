@@ -552,7 +552,7 @@ void CellPopulation::tick(const BarrenWorld& world, EnergonField& energon, float
   }
   strandsScratch_.clear();
   // The passes below take the population as a whole and resolve it in vector order (buds and
-  // pieces given the next ids, docks and grafts, deletions releasing to the field), so the
+  // pieces given the next ids, docks and fusions, deletions releasing to the field), so the
   // vector is put in id order first. Newborns and pieces get higher ids and are appended, so it
   // stays in that order and this is one check a tick, except after a caller has reordered it.
   const auto idLess = [](const Organism& a, const Organism& b) { return a.id < b.id; };
@@ -565,20 +565,23 @@ void CellPopulation::tick(const BarrenWorld& world, EnergonField& energon, float
                                               simTick, nextId_, reproductionOptions_);
   nonFinite_.checkAll(organisms_, simTick, "reproduction");
   energon.purgeDepletedBlobs();
-  lastHgt_ = tickHgtDockPass(organisms_, energon, cellSize, entropyRate, world.random());
+  // HGT is fusion (D259): a loose axon tip docking into another body joins the two into one,
+  // under a new id (both old ones end, their books to the world ledger below).
+  lastHgt_ = tickHgtDockPass(organisms_, energon, world, cellSize, heightScale, simTick, nextId_);
   nonFinite_.checkAll(organisms_, simTick, "dock (HGT)");
   // Dead cells are deleted (D55, 2026-11-26), after every pass that can kill a cell this tick
-  // (upkeep, bud release, a graft's placeholder). D236 (2026-12-11): a cell dies in stages: it
+  // (upkeep, bud release). D236 (2026-12-11): a cell dies in stages: it
   // pushes its store out over ticks and is deleted on the tick its push moved nothing, what it
   // still holds and its structure going into the water. Before that, withering axons retract to
   // their makers and withdrawn placentas go back up their cords. A body left without a bone
-  // between two of its parts (a deletion, a graft, a dock, a withered axon: every axon is a bone)
+  // between two of its parts (a deletion, a shear, a dock, a withered axon: every axon is a bone)
   // is split by its bones.
   lastDisposal_ = disposeDeadTissuePass(organisms_, energon, world, cellSize, heightScale, simTick,
                                         nextId_);
   nonFinite_.checkAll(organisms_, simTick, "dead-tissue disposal");
   // The books of organisms a split ended stay in the world ledger (D129), as a dead one's do.
   retired_.add(lastReproduction_.endedBooks);
+  retired_.add(lastHgt_.endedBooks);
   retired_.add(lastDisposal_.endedBooks);
 
   for (Organism& organism : organisms_) {

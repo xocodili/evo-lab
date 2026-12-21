@@ -109,7 +109,7 @@ float axonReach(const NeuralAxon& axon) {
 }
 
 bool axonGrowing(const NeuralAxon& axon) {
-  return axon.growing && !axon.cord && axon.boneRestLength >= 0.0f && axon.boneReach >= 0.0f;
+  return axon.growing && !axon.placentaJoin && axon.boneRestLength >= 0.0f && axon.boneReach >= 0.0f;
 }
 
 double axonGrowthShare(const NeuralAxon& axon) {

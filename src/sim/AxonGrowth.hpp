@@ -34,7 +34,7 @@
 // nothing of its own body, D55). During gestation the bud is part of its parent's body, so the
 // parent's cells and the placenta count too. Cells of other bodies are not seen: placement is a
 // body's own act (its room test, GrowthPlacement.hpp, is judged on its own body too), and a bond
-// into another body would be a graft, which only the dock pass makes.
+// into another body would be a fusion (HGT, D259), which only the dock pass makes.
 //
 // Cost (D84): the caller prices the length actually grown (stem::axonBoneLength after growth: the
 // spanned length for a bond, D205, the grown length for a loose axon). No new constants: the reach is the bone gene, the radius the

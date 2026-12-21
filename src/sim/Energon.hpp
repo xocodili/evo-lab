@@ -335,6 +335,14 @@ public:
   // The strand of an attached blob ends (shear, or its socket gone): it is a free blob.
   enum class StrandEnd : std::uint8_t { ShearFloor, ShearStrain, AnchorLost };
   void releaseStrand(EnergonBlob& blob, StrandEnd end, std::uint64_t tick);
+  // A fusion (HGT, D259): the body `fromOrganism` goes on inside `toOrganism`, its cell ids moved
+  // up by `cellIdShift` and its axon ids by `axonIdShift`. Its attached poops stay on their
+  // sockets (strandOrganism and strandNode follow: a bleed's strand is keyed by its axon, every
+  // other by its cell; `bleedKind` is EmissionKind::Bleed's value), and its mouths keep the blobs
+  // they hold. Moves nothing.
+  void reassignOrganism(std::uint32_t fromOrganism, std::uint32_t toOrganism,
+                        std::uint32_t cellIdShift, std::uint32_t axonIdShift,
+                        std::uint8_t bleedKind);
   // PROBE (poop): the strands' telemetry. Sim code only adds to it.
   const EnergonStrandTelemetry& strandTelemetry() const { return strandTelemetry_; }
   EnergonStrandTelemetry& strandTelemetryMut() { return strandTelemetry_; }

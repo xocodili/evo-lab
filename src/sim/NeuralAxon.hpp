@@ -31,7 +31,7 @@ struct NeuralAxon {
   // gene: a body built from a genome gives its axons fresh ids.
   std::uint32_t id = 0;
   // Its world-unique id for its whole life (D129, Paul 2026-11-29): kept through splits and
-  // grafts (the axon itself moves), given by the world's identity pass (Identity.hpp; 0 until
+  // fusions (the axon itself moves), given by the world's identity pass (Identity.hpp; 0 until
   // then). Not a gene. The per-body `id` stays the body's own reference (D46).
   std::uint64_t uid = 0;
   std::uint32_t srcNodeId = 0;
@@ -53,9 +53,12 @@ struct NeuralAxon {
   float uncappedWorldZ = 0.0f;
   std::uint8_t uncappedNeuronTypeRaw = 0;
   std::uint16_t transitArrearsTicks = 0;
-  // Budding cord (hub -> placenta). Since push v2 (D57) energy moves on it as on any axon: by the
-  // hub's drive on the cord's socket.
-  bool cord = false;
+  // The placenta's join to the mother (budding cell's bud site -> placenta; Paul 2026-12-19: the
+  // placenta grows out of the mother, one cell width out). Until 2026-12-19 this flag (then `cord`)
+  // marked the long cord hub -> placenta; the cord is now the placenta's feed line to the child's
+  // first cell (BudState::cordAxonId), an ordinary axon. Since push v2 (D57) energy moves on the
+  // join as on any axon: by the hub's drive on its socket. It never grows and is never a muscle.
+  bool placentaJoin = false;
 
   // --- Bone (2026-11-26, collision-and-axon-bones-v1 step 2, approved by Paul) ---
   // Every axon is also a structural bone between its two cells (sim/AxonBones.hpp). The three
@@ -99,7 +102,7 @@ struct NeuralAxon {
   // LocalFrames.hpp): a turn from its socket 0, counted in its hand. As a turn from the body's
   // link frame it is axonBoneLinkTurn (AxonBones.hpp), the one conversion.
   float boneAngle = 0.0f;
-  // The joint on this bone follows the fibre bundle (a muscle). Passive: the cord, a graft.
+  // The joint on this bone follows the fibre bundle (a muscle). Passive: the cord, a fusion's bond.
   bool boneMuscle = false;
   // The socket each end sits in on its cell (push v2, D57; AxonBones.hpp): a gene (AxonGenes),
   // seated from the bone direction when the axon is placed (kNoSocket = not seated yet). Twins and

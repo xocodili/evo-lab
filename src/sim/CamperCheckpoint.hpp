@@ -3,10 +3,14 @@
 // Camper checkpoint (Paul 2026-12-16, BRIEF-checkpoint): save the population and restore it
 // "pretty much perfectly", so a long open-world run survives a server restart or a job cap.
 //
-// Format "evolab.campers/1": one JSON object per file (a hand-written writer and a strict reader,
+// Format "evolab.campers/4" (2026-12-20: the fruiting genes' keys renamed, "cord" -> "join" and
+// the placenta's "feedAxon" -> "cord"; /3 refused). Format /3 (2026-12-19, HGT is fusion, D259: Organism::fusionParentOrganismId
+// and the origin Fusion; a /2 checkpoint is refused). /2 (2026-12-19, placenta on the mother:
+// BudState's joinAxonId, the withdrawal's joinAxonId, the axon's placentaJoin flag and the join
+// genes without a length). Before: "evolab.campers/1". One JSON object per file (a hand-written writer and a strict reader,
 // no third-party library, as GenomeIO):
 //   {
-//     "format": "evolab.campers/1",
+//     "format": "evolab.campers/4",
 //     "tick": <the world clock>, "worldSeed", "entropyRate",
 //     "population": { nextId_, identity_, rootCellOf_, retired_ },   the population's own state
 //     "genomes": [ <genome objects, GenomeIO's writer, each distinct text once> ],
@@ -42,7 +46,7 @@ class BarrenWorld;
 class CellPopulation;
 class EnergonField;
 
-inline constexpr const char* kCamperCheckpointFormat = "evolab.campers/1";
+inline constexpr const char* kCamperCheckpointFormat = "evolab.campers/4";
 
 // What a save dropped (Paul: "clean the fish tank every now and again"): the attached poops
 // (count, bytes, value) and the free field's value, all poops included (freeValue).

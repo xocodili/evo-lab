@@ -250,7 +250,7 @@ std::uint64_t boneGraphFingerprint(const Organism& organism) {
   for (const NeuralAxon& axon : organism.neuralAxons) {
     f.add((static_cast<std::uint64_t>(axon.srcNodeId) << 32) | axon.dstNodeId);
     f.add((static_cast<std::uint64_t>(axon.uncappedNodeId) << 32) |
-          (axon.cord ? 2u : 0u) | (axon.boneMuscle ? 1u : 0u));
+          (axon.placentaJoin ? 2u : 0u) | (axon.boneMuscle ? 1u : 0u));
     f.add((static_cast<std::uint64_t>(floatBits(axon.boneRestLength)) << 32) |
           floatBits(axon.boneAngle));
   }
@@ -314,7 +314,7 @@ void buildBoneGraph(const Organism& organism, std::vector<SkeletonLink>& pairs,
     link.axonCount = static_cast<int>(pair.axons.size());
     for (std::size_t i : pair.axons) {
       const NeuralAxon& axon = organism.neuralAxons[i];
-      link.muscleBundle = link.muscleBundle || (axon.boneMuscle && !axon.cord);
+      link.muscleBundle = link.muscleBundle || (axon.boneMuscle && !axon.placentaJoin);
     }
     if (bones.empty()) {
       link.parentNodeId = first.srcNodeId;

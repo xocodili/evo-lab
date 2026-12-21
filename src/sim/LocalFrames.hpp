@@ -25,7 +25,8 @@
 //     which has no placenta, uses the same forward socket, so the kite's mouth counts from north;
 //   - the placenta: its cord (its socket 0 faces the hub, and the child's first cell hangs off its
 //     socket 4, straight along the cord; so a moved bud site cannot move its feed socket);
-//   - a grafted cell (HGT): its graft bond (the stub's socket becomes its 0);
+//   - (until 2026-12-19 a grafted cell counted from its graft bond; HGT is now fusion, D259,
+//     and no cell moves: a fused body's cells keep their frames);
 //   - a re-dock moves one axon end, not a cell, so no frame changes.
 //
 // The one conversion between a cell's count and the body's geometry is localToLinkTurn (and its
@@ -34,7 +35,7 @@
 // they follow from the build tree (genomeFrames), so a structural copy error that changes a
 // cell's attachment re-expresses that cell in its new frame, keeping the planned geometry
 // (reanchorGenome); reading a genome off a body does the same where the body has changed since it
-// was built (a dead cell, a graft).
+// was built (a dead cell).
 //
 // Even spacing (D100, 2026-11-28, Paul): a cell with n sockets (its heritable socket count, D92:
 // LocusGenes::socketTypes) has them 360/n degrees apart, socket i at the local turn i x 360/n

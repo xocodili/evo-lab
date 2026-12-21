@@ -50,7 +50,7 @@
 //               srcSocket dstSocket:Socket layout[6]:Width growthShare:Level}
 //   organism:   peripheralStoreCapFactor .. forgetTicks (8):Real handedness:Hand
 //   fruiting:   cord {restLength:Real exitSocket:Socket axon:<axon>}; placenta {storeCapacity:Real
-//               cell:<locus> feedAxon:<axon>}; n(buildOrder) {Id}
+//               cell:<locus> cordAxon:<axon>}; n(buildOrder) {Id}
 //   program:    n {op:Op [a:Int if the op reads a] [b:Int if it reads b] [gene.kind:GeneKind
 //               gene.offset:Int gene.index:Int value:Real if it reads a gene] [mode:TestMode
 //               invert:Bool if it is a test]}  (canonicalInstruction: every other field is its

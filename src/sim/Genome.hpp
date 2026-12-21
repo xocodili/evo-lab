@@ -468,13 +468,18 @@ AxonGenes axonGenesAtSeed();
 // 1.0 (level 63) on the latter, 0 on every other drive; no bud site.
 LocusGenes placentaCellGenesAtSeed();
 
-struct CordGenes {
-  // Cord bone rest length. Seed: the nominal bone length of a world cell, as before.
-  float restLength = nominalBoneLength(kWorldCellSize);
-  // The hub socket the cord tries first; it binds to the first free socket from here upward
+// The placenta's join to the mother (placenta on the mother, Paul 2026-12-19): the placenta grows
+// out of the budding cell at its bud site, held there by a bone plus an axon fixed at one world
+// cell width (kWorldCellSize, touching; no length gene: the cord's restLength gene of budding-v1 is
+// dropped). File key "join" (genome format /10; "cord" in /9 and before, when it was named for the
+// long cord of budding-v1). The cord proper (placenta -> the child's first cell) is
+// PlacentaGenes::cord.
+struct JoinGenes {
+  // The hub socket the join tries first; it binds to the first free socket from here upward
   // (cyclic). Seed 0: the lowest free socket, which is the old rule.
   std::uint8_t exitSocket = 0;
-  // The cord axon's genes (src/dst unused). Seed: the axon gene seeds.
+  // The join axon's genes (src/dst unused): its bandwidth, layout, grace and rules. Seed: the axon
+  // gene seeds. (Until 2026-12-19 the genes of the long cord hub -> placenta.)
   AxonGenes axon = axonGenesAtSeed();
 };
 
@@ -485,13 +490,15 @@ struct PlacentaGenes {
   // Its per-cell genes (locusId and startingStore unused). Seed: a default stem cell with the
   // computer's register pair, every drive 0 (placentaCellGenesAtSeed).
   LocusGenes cell = placentaCellGenesAtSeed();
-  // The placenta -> cell axon it builds when no built cell feeds a new cell (src/dst unused).
-  // Seed: the axon gene seeds.
-  AxonGenes feedAxon = axonGenesAtSeed();
+  // The cord (Paul 2026-12-19): the one feed line from the placenta to the child's first cell
+  // (its mouth), built by the program's first GROW off the placenta and paid by the placenta (the
+  // sender, D86). Its genes and length (boneRestLength: the feed length, placentaFeedLength). File
+  // key "cord" (genome format /10; "feedAxon" in /9 and before). (Src/dst unused.) Seed: the axon gene seeds.
+  AxonGenes cord = axonGenesAtSeed();
 };
 
 struct FruitingGenes {
-  CordGenes cord;
+  JoinGenes join;
   PlacentaGenes placenta;
   // Build order: the locus ids in the order the placenta builds them (a permutation of the
   // morphology's loci once normalised). Seed: the body's node order, the old order. On a body
@@ -504,7 +511,7 @@ struct FruitingGenes {
 // parent is one cohort), with that plan's id as its parent. The plan id is world-unique, given
 // when the plan first enters a world (0 until then: CellPopulation's identity pass, Identity.hpp);
 // a plan loaded with an id keeps it. Not genes: a copy keeps them (budGenome writes a bud's), a
-// split or a graft changes no plan. Saved and loaded with the genome (GenomeIO).
+// split or a fusion changes no plan. Saved and loaded with the genome (GenomeIO).
 struct PlanLineage {
   std::uint32_t generation = 0;
   std::uint64_t planId = 0;
@@ -727,7 +734,7 @@ void normaliseSocketTypes(Genome& genome);
 // boneRestLength; the organism genes
 // peripheralStoreCapFactor, hubStoreCapFactor, tumbleRateFactor, tumbleTurnFactor,
 // tumbleChiralityBias, perceptorLightWeight, eligibilityTicks, forgetTicks; the fruiting genes
-// cord.restLength and placenta.storeCapacity; the legacy assembly records' restLength and
+// placenta.storeCapacity; the legacy assembly records' restLength and
 // segmentAngleOffset. No draws.
 void holdGeneDecimals(Genome& genome);
 // D121 at a gen-0 spawn (Organism::finalizeSpawn): the same genes as the body carries them (each

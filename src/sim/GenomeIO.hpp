@@ -36,8 +36,9 @@
 //                  read with it checked as a number and ignored: a bone runs along its socket)
 //                  "component": { believeWeightGene .. upkeepGraceGene } } ],
 //     "organism": { peripheralStoreCapFactor .. forgetTicks, "handedness" },
-//     "fruiting": { "buildOrder": [..], "cord": { restLength, exitSocket, "axon" },
-//                   "placenta": { storeCapacity, "cell", "feedAxon" } },
+//     "fruiting": { "buildOrder": [..], "cord": { restLength, exitSocket, "axon" },  (/9: no
+//                   restLength; "cord" holds the placenta's join, "cordAxon" the cord, 2026-12-19)
+//                   "placenta": { storeCapacity, "cell", "cordAxon" } },
 //     "assemblyRecords": { "binds": [..], "chains": [..] }   (the legacy plan records; a Genome
 //                                                              from a body holds none)
 //   }
@@ -74,7 +75,17 @@
 
 namespace evolab {
 
-inline constexpr const char* kGenomeFormat = "evolab.genome/8";
+inline constexpr const char* kGenomeFormat = "evolab.genome/10";
+// The format before the fruiting keys were renamed (2026-12-20): a /9 file is a /10 file whose
+// placenta's join is under "cord" and whose cord (placenta -> the child's mouth) is the
+// placenta's "feedAxon". Read with those names; never written.
+inline constexpr const char* kGenomeFormat9 = "evolab.genome/9";
+// The format before the placenta sat on the mother (2026-12-19): a /9 file is a /8 file whose
+// fruiting "cord" (now the placenta's join to the mother, fixed at one cell width) has no
+// "restLength". A /8 file (or older) is read with its cord's restLength checked as a number and
+// dropped; its cord's axon genes are the join's and its placenta's "cordAxon" the cord's (the
+// spec's load mapping, the same fields). Never written.
+inline constexpr const char* kGenomeFormat8 = "evolab.genome/8";
 // The format before SEP (D238): read as it is (the same keys as /8), never written; a SEP in it is
 // refused, naming the version.
 inline constexpr const char* kGenomeFormat7 = "evolab.genome/7";
@@ -133,7 +144,7 @@ inline constexpr const char* kGenomeFormatLegacy = "evolab.genome/2";
 //                 fruiting.placenta.cell, its name "placenta")
 //       "axons": [ { "name", "src", "dst", "assembly", "component" } ]    one per axon gene, in
 //                 order (the /3 axon, its recipe name first; the feed recipe is
-//                 fruiting.placenta.feedAxon, its name "feed")
+//                 fruiting.placenta.cord, its name "feed")
 //     },
 //     "program": [ "PTR 4 ; 1", "GROW mouth feed ; 2", ... ],   one instruction per string
 //     "organism", "fruiting", "assemblyRecords", "lineage"       as in /3

@@ -20,8 +20,7 @@
 // exactly in contact are touching, not overlapping.
 //
 // Every place a new cell is put into a body uses it: a sac's placenta (and a push into an empty
-// socket, which fills a sac only where its placenta would fit), each fruiting build step, and a
-// graft's cell.
+// socket, which fills a sac only where its placenta would fit) and each fruiting build step.
 
 #include "sim/Genome.hpp"
 
@@ -72,16 +71,19 @@ void socketGrowthSpot(const Organism& organism, std::uint32_t cellId, std::uint8
 bool socketAvailableForGrowth(const Organism& organism, std::uint32_t cellId, std::uint8_t socket,
                               float restLength, float cellSize);
 
-// The bone a placenta would grow on from a socket: the body's own cord length gene (nominal if
-// unset). A push into an empty socket judges the socket by it.
+// The placenta's join to the mother (Paul 2026-12-19): one world cell width (kWorldCellSize,
+// touching; D47), no gene. Until then the placenta hung one cord length gene out.
+float placentaJoinLength();
+// The bone a placenta would grow on from a socket: its join, placentaJoinLength (since 2026-12-19;
+// before, the body's own cord length gene). A push into an empty socket judges the socket by it.
 float placentaBoneLength(const Organism& organism);
 // The factory genes a cell fruits by (D123: no organism-wide genome): its own plan's; a cell never
 // given a plan (a body assembled by hand, tests) the body's, as budGenome reads its plan from the
 // body.
 const FruitingGenes& cellFruitingGenes(const Organism& organism, const SkeletonNode& cell);
-// The bone a placenta would grow on from a socket of `cell`: its own plan's cord length gene
-// (cellFruitingGenes; nominal if unset). The push into its empty bud site and the sac's pre-check
-// judge the socket by it.
+// The bone a placenta would grow on from a socket of `cell`: its join, placentaJoinLength (since
+// 2026-12-19; before, its own plan's cord length gene). The push into its empty bud site and the
+// sac's pre-check judge the socket by it.
 float placentaBoneLength(const Organism& organism, const SkeletonNode& cell);
 
 // The planned layout of a genome (D67, 2026-11-27): the body the genome describes
@@ -122,7 +124,7 @@ inline constexpr std::uint32_t kPlannedPlacentaId = 0xFFFFFF00u;
 // independent of the bud site the cord leaves. False if the genome has no locus; `feed` is
 // kNoSocket if the plan has no feed socket within the placenta's count.
 struct PlacentaSockets {
-  std::uint8_t cord = 0xFFu;
+  std::uint8_t join = 0xFFu;  // socket 0: the join to the mother (the cord's end until 2026-12-19)
   std::uint8_t feed = 0xFFu;
 };
 bool plannedPlacentaSockets(const Genome& genome, PlacentaSockets& out);

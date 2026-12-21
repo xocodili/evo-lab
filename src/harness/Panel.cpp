@@ -328,15 +328,14 @@ void encodeAll(Encoder& e, const Genome& g) {
     e.enumByte(handedness, "organism.handedness", SiteClass::Hand);
   }
   {
-    const auto& [cord, placenta, buildOrder] = fruiting;  // exact field count
-    const auto& [cordLength, exitSocket, cordAxon] = cord;  // exact field count
-    e.real(cordLength, "fruiting.cord.restLength");
-    e.u8(exitSocket, "fruiting.cord.exitSocket", SiteClass::Socket);
-    encodeAxon(e, cordAxon, "fruiting.cord.axon");
-    const auto& [storeCapacity, cell, feedAxon] = placenta;  // exact field count
+    const auto& [join, placenta, buildOrder] = fruiting;  // exact field count
+    const auto& [exitSocket, joinAxon] = join;  // exact field count (the join, 2026-12-19)
+    e.u8(exitSocket, "fruiting.join.exitSocket", SiteClass::Socket);
+    encodeAxon(e, joinAxon, "fruiting.join.axon");
+    const auto& [storeCapacity, cell, cordAxon] = placenta;  // exact field count
     e.real(storeCapacity, "fruiting.placenta.storeCapacity");
     encodeLocus(e, cell, "fruiting.placenta.cell");
-    encodeAxon(e, feedAxon, "fruiting.placenta.feedAxon");
+    encodeAxon(e, cordAxon, "fruiting.placenta.cord");
     e.length(buildOrder.size(), "fruiting.buildOrder.n");
     for (std::size_t i = 0; i < buildOrder.size(); ++i) {
       e.id(buildOrder[i], "fruiting.buildOrder[" + std::to_string(i) + "]");

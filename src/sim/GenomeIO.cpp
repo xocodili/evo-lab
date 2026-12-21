@@ -272,9 +272,9 @@ void writeOrganism(std::string& out, int indent, const OrganismGenes& g) {
 }
 
 void writeFruiting(std::string& out, int indent, const FruitingGenes& f) {
-  const auto& [cord, placenta, buildOrder] = f;  // exact field counts (law 3)
-  const auto& [cordLength, exitSocket, cordAxon] = cord;
-  const auto& [storeCapacity, cell, feedAxon] = placenta;
+  const auto& [join, placenta, buildOrder] = f;  // exact field counts (law 3)
+  const auto& [exitSocket, joinAxon] = join;
+  const auto& [storeCapacity, cell, cordAxon] = placenta;
   Obj o(out, indent);
   {
     std::string order = "[";
@@ -283,13 +283,12 @@ void writeFruiting(std::string& out, int indent, const FruitingGenes& f) {
     }
     o.raw("buildOrder", order + "]");
   }
-  o.key("cord");
+  o.key("join");
   {
     Obj c(out, o.inner());
-    c.f("restLength", cordLength);
     c.raw("exitSocket", std::to_string(static_cast<unsigned>(exitSocket)));
     c.key("axon");
-    writeAxon(out, c.inner(), cordAxon);
+    writeAxon(out, c.inner(), joinAxon);
     c.close();
   }
   o.key("placenta");
@@ -298,8 +297,8 @@ void writeFruiting(std::string& out, int indent, const FruitingGenes& f) {
     p.f("storeCapacity", storeCapacity);
     p.key("cell");
     writeLocus(out, p.inner(), cell, nullptr);
-    p.key("feedAxon");
-    writeAxon(out, p.inner(), feedAxon);
+    p.key("cord");
+    writeAxon(out, p.inner(), cordAxon);
     p.close();
   }
   o.close();
@@ -856,6 +855,11 @@ thread_local LegacyRead* tLegacy = nullptr;
 thread_local bool tCeilings = false;
 // D202: reading a file of evolab.genome/7 or /8 (its axons carry "layout").
 thread_local bool tLayouts = false;
+// 2026-12-19: reading a file of evolab.genome/8 or before (its fruiting cord carries "restLength").
+thread_local bool tCordLength = false;
+// 2026-12-20: reading a file of evolab.genome/9 or before (the join under "cord", the cord under
+// the placenta's "feedAxon").
+thread_local bool tOldFruitKeys = false;
 // D238: the version of the file being read ("/7"), when it is older than /8 (SEP refused); empty
 // when SEP is allowed.
 thread_local const char* tNoSep = nullptr;
@@ -1117,9 +1121,9 @@ OrganismGenes readOrganism(const Json& v, const std::string& path) {
 FruitingGenes readFruiting(const Json& v, const std::string& path) {
   In in(v, path);
   FruitingGenes f;
-  auto& [cord, placenta, buildOrder] = f;  // exact field counts (law 3)
-  auto& [cordLength, exitSocket, cordAxon] = cord;
-  auto& [storeCapacity, cell, feedAxon] = placenta;
+  auto& [join, placenta, buildOrder] = f;  // exact field counts (law 3)
+  auto& [exitSocket, joinAxon] = join;
+  auto& [storeCapacity, cell, cordAxon] = placenta;
   {
     const Json& list = arrayAt(in, "buildOrder");
     buildOrder.clear();
@@ -1130,17 +1134,21 @@ FruitingGenes readFruiting(const Json& v, const std::string& path) {
     }
   }
   {
-    In c(in.at("cord"), in.path("cord"));
-    cordLength = c.f("restLength");
+    const char* joinKey = tOldFruitKeys ? "cord" : "join";
+    In c(in.at(joinKey), in.path(joinKey));
+    if (tCordLength) {
+      (void)c.f("restLength");  // /8 and older: the long cord's length gene, dropped (2026-12-19)
+    }
     exitSocket = static_cast<std::uint8_t>(c.u("exitSocket", 255));
-    cordAxon = readAxon(c.at("axon"), c.path("axon"));
+    joinAxon = readAxon(c.at("axon"), c.path("axon"));
     c.done();
   }
   {
     In p(in.at("placenta"), in.path("placenta"));
     storeCapacity = p.f("storeCapacity");
     cell = readLocus(p.at("cell"), p.path("cell"), nullptr);
-    feedAxon = readAxon(p.at("feedAxon"), p.path("feedAxon"));
+    const char* cordKey = tOldFruitKeys ? "feedAxon" : "cord";
+    cordAxon = readAxon(p.at(cordKey), p.path(cordKey));
     p.done();
   }
   in.done();
@@ -1361,7 +1369,7 @@ Instruction readInstruction(const Genome& g, const std::string& text, const std:
   if (in.op == build::Op::Sep && tNoSep != nullptr) {
     // D238: SEP is a word of format /8; an older file holding one is refused, naming its version.
     throw ReadError(path + ": SEP needs genome format " +
-                    std::string(kGenomeFormat).substr(std::string(kGenomeFormat).rfind('/')) +
+                    std::string(kGenomeFormat8).substr(std::string(kGenomeFormat8).rfind('/')) +
                     "; this file is " + tNoSep);
   }
   if (test != build::opIsTest(in.op)) {
@@ -1491,7 +1499,9 @@ bool genomeFromJson(std::string_view text, Genome& out, std::string* error,
     // D173: formats 6, 5 and 4 hold the recipes and the program (5 and 6 also the store ceilings,
     // D194; 6 the mouth's too and the D195 valve seed); 5 and 4 are upgraded and 3 and 2
     // converted (below).
-    const bool v8 = format == kGenomeFormat;  // D238: SEP
+    const bool v10 = format == kGenomeFormat;  // 2026-12-20: keys "join" and "cord"
+    const bool v9 = v10 || format == kGenomeFormat9;  // 2026-12-19: no cord length
+    const bool v8 = v9 || format == kGenomeFormat8;  // D238: SEP
     const bool v7 = v8 || format == kGenomeFormat7;  // D202: the axon layouts
     const bool v6 = v7 || format == kGenomeFormat6;
     const bool v5 = v6 || format == kGenomeFormat5;
@@ -1503,6 +1513,8 @@ bool genomeFromJson(std::string_view text, Genome& out, std::string* error,
     }
     tCeilings = v5;
     tLayouts = v7;
+    tCordLength = !v9;
+    tOldFruitKeys = !v10;
     const std::string version = format.substr(format.rfind('/') == std::string::npos
                                                   ? 0
                                                   : format.rfind('/'));
@@ -1512,6 +1524,8 @@ bool genomeFromJson(std::string_view text, Genome& out, std::string* error,
         tLegacy = nullptr;
         tCeilings = false;
         tLayouts = false;
+        tCordLength = false;
+        tOldFruitKeys = false;
         tNoSep = nullptr;
       }
     } reset;
@@ -1736,7 +1750,7 @@ bool convertGenomeFile(const std::string& inPath, const std::string& outPath,
   // SETs before BIRTH restoring them); one already on the seeds comes out with its program as it
   // was. A /6 file is never upgraded on read (a search's tuned gestation values are kept).
   if (format == kGenomeFormat4 || format == kGenomeFormat5 || format == kGenomeFormat6 ||
-      format == kGenomeFormat7 || format == kGenomeFormat) {
+      format == kGenomeFormat7 || format == kGenomeFormat8 || format == kGenomeFormat) {
     const ProgramConversion conv = upgradeProgramGenome(genome);
     if (!conv.converted) {
       if (error != nullptr) *error = inPath + ": cannot upgrade it: " + conv.why;
@@ -1748,7 +1762,8 @@ bool convertGenomeFile(const std::string& inPath, const std::string& outPath,
     std::string note = oldNote;
     note += note.empty() ? "" : " ";
     const bool current = format == kGenomeFormat6 || format == kGenomeFormat7 ||
-                         format == kGenomeFormat;  // D202: /6 = /7; D238: /7 = /8
+                         format == kGenomeFormat8 ||
+                         format == kGenomeFormat;  // D202: /6 = /7; D238: /7 = /8; /8 = /9
     note += (current ? std::string("Upgraded from the ") + format + " file "
                      : "Converted to " + std::string(kGenomeFormat) + " from the " +
                            format.substr(format.find_last_of('/')) + " file ") +

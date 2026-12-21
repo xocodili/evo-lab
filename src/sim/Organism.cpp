@@ -374,7 +374,7 @@ void Organism::endowGen0Structure(float entropyRate) {
     return src != nullptr && src->alive;
   };
   for (std::size_t k = 0; k < neuralAxons.size(); ++k) {
-    if (liveSource(neuralAxons[k]) && !neuralAxons[k].cord) {
+    if (liveSource(neuralAxons[k]) && !neuralAxons[k].placentaJoin) {
       axonPrice[k] = static_cast<double>(
           stem::axonBuildCost(neuralAxons[k], stem::axonBoneLength(neuralAxons[k])));  // D202
     }

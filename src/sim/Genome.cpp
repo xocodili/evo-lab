@@ -284,16 +284,15 @@ void holdOrganism(OrganismGenes& g) {
 }
 
 void holdFruiting(FruitingGenes& f) {
-  auto& [cord, placenta, buildOrder] = f;  // exact field counts
-  auto& [cordLength, exitSocket, cordAxon] = cord;
-  auto& [storeCapacity, cell, feedAxon] = placenta;
+  auto& [join, placenta, buildOrder] = f;  // exact field counts
+  auto& [exitSocket, joinAxon] = join;
+  auto& [storeCapacity, cell, cordAxon] = placenta;
   (void)buildOrder;
   (void)exitSocket;
-  hold(cordLength);
-  holdAxon(cordAxon);
+  holdAxon(joinAxon);
   hold(storeCapacity);
   holdLocus(cell);
-  holdAxon(feedAxon);
+  holdAxon(cordAxon);
 }
 
 void holdRecords(StemAssemblyPlan& plan) {
@@ -608,11 +607,11 @@ void copyFruitingGenes(Genome& copy, const GenomeCopyRates& rates, Rng& rng) {
   const float r = rates.jitter;
   FruitingGenes& f = copy.fruiting;
   // Positive genes: multiplicative jitter.
-  f.cord.restLength = std::max(0.0f, jitterScale(f.cord.restLength, r, rng));
-  jitterAxonGenes(f.cord.axon, r, rng);
+  // The join has no length gene (fixed at one cell width, 2026-12-19): only its axon genes.
+  jitterAxonGenes(f.join.axon, r, rng);
   f.placenta.storeCapacity = std::max(1.0f, jitterScale(f.placenta.storeCapacity, r, rng));
   jitterLocusGenes(f.placenta.cell, r, rng);
-  jitterAxonGenes(f.placenta.feedAxon, r, rng);
+  jitterAxonGenes(f.placenta.cord, r, rng);
   for (LocusGenes& locus : copy.loci) {
     locus.startingStore = std::max(0.0f, jitterScale(locus.startingStore, r, rng));
   }
@@ -621,9 +620,9 @@ void copyFruitingGenes(Genome& copy, const GenomeCopyRates& rates, Rng& rng) {
   normaliseBuildOrder(copy);  // loci deleted, duplicated or inserted by the structural errors
   const float s = rates.structural;
   if (s > 0.0f && kWorldHubSocketCount > 1 && rng.chance(s)) {
-    // The cord's first-tried socket moves to any other socket.
+    // The join's first-tried bud site (the cord's until 2026-12-19) moves to any other socket.
     const int shift = rng.range(1, static_cast<int>(kWorldHubSocketCount) - 1);
-    f.cord.exitSocket = static_cast<std::uint8_t>((f.cord.exitSocket + shift) % kWorldHubSocketCount);
+    f.join.exitSocket = static_cast<std::uint8_t>((f.join.exitSocket + shift) % kWorldHubSocketCount);
   }
   std::vector<std::uint32_t>& order = f.buildOrder;
   if (s > 0.0f && order.size() >= 2 && rng.chance(s)) {
@@ -1361,7 +1360,7 @@ bool locusSocketOccupied(const Genome& genome, std::uint32_t locusId, std::uint8
     }
   }
   // The placenta's feed bond (D122): its feed-axon gene leaves locus 0 at its planned socket.
-  const AxonGenes& feed = genome.fruiting.placenta.feedAxon;
+  const AxonGenes& feed = genome.fruiting.placenta.cord;
   return feed.srcLocusId == locusId && feed.srcSocket == socket;
 }
 
@@ -1453,7 +1452,7 @@ void rebuildCellSockets(Genome& genome, LocusGenes& cell, std::uint32_t locusId,
   }
   // The placenta's feed bond follows its socket too (D122): the child's first cell hangs off it,
   // so the child swings with it like any limb (its own frame faces the feed, so no gene turns).
-  AxonGenes& feed = genome.fruiting.placenta.feedAxon;
+  AxonGenes& feed = genome.fruiting.placenta.cord;
   if (feed.srcLocusId == locusId && feed.srcSocket < oldCount) {
     const int moved = newOf[feed.srcSocket];
     if (deltaOf(feed.srcSocket, moved) != 0.0f && report != nullptr) {
@@ -1719,7 +1718,7 @@ Genome extractGenome(const Organism& organism, const std::vector<std::uint32_t>&
     // An open axon whose source is gone has no socket to grow from and is not read (as before).
     const bool unended = axon.uncappedNodeId != 0 && axon.uncappedNodeId == axon.dstNodeId &&
                          ids.count(axon.srcNodeId) != 0 && axonHasFreeTip(organism, axon);
-    if (axon.cord || (axon.uncappedNodeId != 0 && !unended) || ids.count(axon.srcNodeId) == 0 ||
+    if (axon.placentaJoin || (axon.uncappedNodeId != 0 && !unended) || ids.count(axon.srcNodeId) == 0 ||
         (!unended && ids.count(axon.dstNodeId) == 0)) {
       continue;
     }
@@ -1911,10 +1910,10 @@ Genome copyGenomeWithEntropy(const Genome& source, Rng& rng, const GenomeCopyRat
   for (AxonGenes& a : copy.axons) {
     a.upkeepGraceGene = std::max(0.0f, jitterScale(a.upkeepGraceGene, r, rng));
   }
-  copy.fruiting.cord.axon.upkeepGraceGene =
-      std::max(0.0f, jitterScale(copy.fruiting.cord.axon.upkeepGraceGene, r, rng));
-  copy.fruiting.placenta.feedAxon.upkeepGraceGene =
-      std::max(0.0f, jitterScale(copy.fruiting.placenta.feedAxon.upkeepGraceGene, r, rng));
+  copy.fruiting.join.axon.upkeepGraceGene =
+      std::max(0.0f, jitterScale(copy.fruiting.join.axon.upkeepGraceGene, r, rng));
+  copy.fruiting.placenta.cord.upkeepGraceGene =
+      std::max(0.0f, jitterScale(copy.fruiting.placenta.cord.upkeepGraceGene, r, rng));
   // Socket count (D92, D100): one chance per socket per cell at the structural rate, appended
   // after every other draw of the copy (the loci in genome order, then the placenta's cell), so
   // no other gene's draw moved when they were added. None at rate 0. No re-anchoring: the build
@@ -1987,18 +1986,18 @@ Genome copyGenomeWithEntropy(const Genome& source, Rng& rng, const GenomeCopyRat
     for (AxonGenes& a : copy.axons) {
       copySignalLayout(a.layout, r, layoutRng);
     }
-    copySignalLayout(copy.fruiting.cord.axon.layout, r, layoutRng);
-    copySignalLayout(copy.fruiting.placenta.feedAxon.layout, r, layoutRng);
+    copySignalLayout(copy.fruiting.join.axon.layout, r, layoutRng);
+    copySignalLayout(copy.fruiting.placenta.cord.layout, r, layoutRng);
     // Growth shares (D207): levels, copied like a valve (jitterLevel at the rate, one draw per
     // axon gene: genome order, then the cord's, then the placenta's feed axon), on the layouts'
     // stream after every layout draw (no earlier draw moved).
     for (AxonGenes& a : copy.axons) {
       a.growthShare = jitterLevel(a.growthShare, r, layoutRng);
     }
-    copy.fruiting.cord.axon.growthShare =
-        jitterLevel(copy.fruiting.cord.axon.growthShare, r, layoutRng);
-    copy.fruiting.placenta.feedAxon.growthShare =
-        jitterLevel(copy.fruiting.placenta.feedAxon.growthShare, r, layoutRng);
+    copy.fruiting.join.axon.growthShare =
+        jitterLevel(copy.fruiting.join.axon.growthShare, r, layoutRng);
+    copy.fruiting.placenta.cord.growthShare =
+        jitterLevel(copy.fruiting.placenta.cord.growthShare, r, layoutRng);
   }
   holdGeneDecimals(copy);  // D121: the copy's real genes held to 6 decimals
   return copy;
@@ -2624,7 +2623,7 @@ void seedGen0FruitingGenes(Organism& organism) {
   int budSite = -1;
   const std::size_t hubCount = socketCount(*hub);
   for (std::size_t k = 0; k < hubCount && budSite < 0; ++k) {
-    const std::size_t s = (organism.fruiting.cord.exitSocket + k) % hubCount;
+    const std::size_t s = (organism.fruiting.join.exitSocket + k) % hubCount;
     if (hub->socketTypes[s] == SocketType::BudSite) {
       budSite = static_cast<int>(s);
     }
@@ -2636,11 +2635,11 @@ void seedGen0FruitingGenes(Organism& organism) {
   // site the cord leaves: a moved bud site keeps the feed (QA M1, 2026-11-27). The feed socket is
   // a gene of the plan (D122), seeded here by today's geometry (placentaFeedSeedSocket).
   LocusGenes& placenta = organism.fruiting.placenta.cell;
-  organism.fruiting.placenta.feedAxon.srcSocket = placentaFeedSeedSocket(socketCount(placenta));
-  const PlacentaSockets planned{0, organism.fruiting.placenta.feedAxon.srcSocket};
+  organism.fruiting.placenta.cord.srcSocket = placentaFeedSeedSocket(socketCount(placenta));
+  const PlacentaSockets planned{0, organism.fruiting.placenta.cord.srcSocket};
   placenta.socketTypes.fill(SocketType::Vent);
-  if (planned.cord < placenta.socketTypes.size()) {
-    placenta.socketTypes[planned.cord] = SocketType::Junction;
+  if (planned.join < placenta.socketTypes.size()) {
+    placenta.socketTypes[planned.join] = SocketType::Junction;
   }
   for (RegisterTemplate& t : placenta.energyRegister.templates) {
     t.drive.fill(valveLevel(kPushEmptySocketDriveSeed));
@@ -2917,7 +2916,7 @@ std::vector<float> recipePlannedLengths(const Genome& genome, std::size_t recipe
 AxonGenes axonRecipeGenes(const Genome& genome, std::size_t recipe) {
   AxonGenes genes = axonGenesAtSeed();
   if (recipe == feedRecipeIndex(genome)) {
-    genes = genome.fruiting.placenta.feedAxon;
+    genes = genome.fruiting.placenta.cord;
     genes.boneRestLength = placentaFeedLength(genome);
     genes.boneMuscle = false;  // a feed bone is never a muscle (as tryBuildStep builds it)
   } else if (recipe < genome.axons.size()) {

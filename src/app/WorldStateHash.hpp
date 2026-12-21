@@ -148,7 +148,7 @@ inline void hashAxon(StateHasher& h, const NeuralAxon& a) {
   h.value(a.srcSocket);
   h.value(a.dstSocket);
   h.value(a.uncappedNodeId);
-  h.value(a.cord);
+  h.value(a.placentaJoin);
   h.f(a.boneRestLength);
   h.f(a.boneAngle);
   h.value(a.boneMuscle);
@@ -182,6 +182,7 @@ inline std::uint64_t organismStateHash(const Organism& o) {
   StateHasher h;
   h.value(o.id);
   h.value(o.parentOrganismId);  // its origin (D129)
+  h.value(o.fusionParentOrganismId);  // a fusion's second parent (D259)
   h.value(o.origin);
   h.value(o.originTick);
   h.value(o.alive);
@@ -233,6 +234,7 @@ inline std::uint64_t organismStateHash(const Organism& o) {
   for (const BudState& b : o.buds) {
     h.value(b.hubNodeId);
     h.value(b.placentaNodeId);
+    h.value(b.joinAxonId);
     h.value(b.cordAxonId);
     h.value(b.startTick);
     h.vec(b.builtNodeIds);

@@ -182,7 +182,8 @@ SurvivalOutcome runSurvival(const Genome& genome, const Stage1Params& params,
         if (const SkeletonNode* hub = parent->findNode(b.hubNodeId)) {
           out.hubFillThreshold = static_cast<long>(hub->senseThresholds[0]);
           out.hubCapacity = static_cast<long>(stem::cellCapacity(*parent, *hub));
-          const NeuralAxon* cord = parent->findNeuralAxonById(b.cordAxonId);
+          // The hub's line to its bud: the placenta's join (the cord until 2026-12-19).
+          const NeuralAxon* cord = parent->findNeuralAxonById(b.joinAxonId);
           out.hubCordSocket = cord != nullptr ? static_cast<long>(cord->srcSocket) : -1;
           const auto& tps = hub->energyRegister.templates;
           for (std::size_t t = 0; t < 2 && t < tps.size(); ++t) {

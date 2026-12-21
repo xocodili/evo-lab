@@ -68,7 +68,7 @@ CSVs to the working directory. Protocol and gate table: [tests/TEST_PLAN.md](tes
   only used by some test morphologies.
 - **Sockets are counted in local frames** (D98, 2026-11-28, `src/sim/LocalFrames.hpp`): there is no
   body-wide socket numbering. A cell's socket 0 faces the cell it grew from (its build attachment;
-  the first cell's faces the placenta, the placenta's its cord, a grafted cell's its graft bond;
+  the first cell's faces the placenta, the placenta's its join;
   gen-0's mouth faces the body's forward), and it counts clockwise if right-handed, anticlockwise
   (widdershins) if left-handed; clockwise runs right, north -> east as the body's own compass shows
   it (a positive link-frame turn; `countSign`). A cell's socket count is its own heritable gene (D92,

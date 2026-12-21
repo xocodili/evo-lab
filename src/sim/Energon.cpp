@@ -763,6 +763,27 @@ void EnergonField::collectStrands(
   }
 }
 
+void EnergonField::reassignOrganism(std::uint32_t fromOrganism, std::uint32_t toOrganism,
+                                   std::uint32_t cellIdShift, std::uint32_t axonIdShift,
+                                   std::uint8_t bleedKind) {
+  if (fromOrganism == 0) {
+    return;
+  }
+  for (EnergonBlob& blob : blobs_) {
+    if (blob.strandOrganism != fromOrganism) {
+      continue;
+    }
+    blob.strandOrganism = toOrganism;
+    blob.strandNode += blob.strandKind == bleedKind ? axonIdShift : cellIdShift;
+  }
+  for (EnergonMouthAnchor& anchor : mouthAnchors_) {
+    if (anchor.organismId == fromOrganism) {
+      anchor.organismId = toOrganism;
+      anchor.mouthNodeId += cellIdShift;
+    }
+  }
+}
+
 void EnergonField::releaseStrand(EnergonBlob& blob, StrandEnd end, std::uint64_t tick) {
   if (!blob.attached()) {
     return;

@@ -37,7 +37,7 @@ struct CellPopulationStats {
 // population has held (dead ones included): what bodies hold (stores + structural mass + sacs +
 // emissions on their way to the water) plus everything they turned to entropy (D107: every cost
 // and every conversion's dial loss) or returned to the field equals what they were endowed with at
-// gen-0 plus what they took from the field. Births, splits and grafts move energy between bodies
+// gen-0 plus what they took from the field. Births, splits and fusions move energy between bodies
 // and cancel in the sums. drift() must be zero.
 struct PopulationEnergyAudit {
   std::int64_t held = 0;

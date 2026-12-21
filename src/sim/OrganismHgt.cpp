@@ -11,13 +11,18 @@
 #include "sim/CollisionRules.hpp"
 #include "sim/GrowthPlacement.hpp"
 #include "sim/LocalFrames.hpp"
+#include "sim/BarrenWorld.hpp"
+#include "sim/StemPhysics.hpp"
 
 #include "engine/core/collision/Collision.hpp"
 #include "engine/core/kinematics/Math.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <map>
 #include <random>
+#include <unordered_map>
+#include <unordered_set>
 
 namespace evolab {
 
@@ -31,7 +36,7 @@ float distSqXZ(float ax, float az, float bx, float bz) {
 
 // `owner` holds the open axon. Node ids are unique only within one organism, so the self-loop
 // check (an open end re-docking onto its own live-end cell) applies only to an internal dock; for
-// a cross-organism graft a recipient id equal to the donor's live-end id means nothing. The
+// a fusion a touched id equal to the owner's live-end id means nothing. The
 // axon's own live cell is never a candidate: an autapse (D76) comes only as the entropy share of
 // a re-dock onto another cell of the body that the tip touches.
 bool compatibleDockTarget(const NeuralAxon& axon, const Organism& owner,
@@ -56,11 +61,11 @@ bool compatibleDockTarget(const NeuralAxon& axon, const Organism& owner,
 // The insertion is building (D55; D145, Paul 2026-11-30: an attachment needs a bone). The bone is
 // built at the moment of contact at the full bone price (D143: stem::lengthBuildCost on its
 // length), in whole bytes by stochastic rounding on a stream forked from `rng` by `key`, so no
-// other draw moves. D145 as amended by Paul 2026-12-06 ("a bare computer with one axon hanging
-// off brushes against a live organism, and the computer pays the cost to dock"): the ARRIVING
-// cell pays, the cell that brings the axon, at the axon's live end (for a re-dock: the live end
-// of the open axon; for a graft: the grafted cell, the donor's cell that held the stub), never
-// the cell it lands on (until 2026-12-06 the receiving cell paid). `node` is that payer. It pays
+// other draw moves. `node` is the payer. For a re-dock, D145 as amended by Paul 2026-12-06 ("a
+// bare computer with one axon hanging off brushes against a live organism, and the computer pays
+// the cost to dock"): the ARRIVING cell pays, the live end of the open axon (until 2026-12-06 the
+// receiving cell paid). A fusion (D259) pays by the same rule: the arriving cell, the live end of
+// the loose axon that docks, never the touched cell. It pays
 // up front from its store, and that is the bone's structural mass; what it cannot pay becomes its
 // debt by the usual rule (payOrOwe; D3, D134: the debt may kill it). No affordability gate.
 // Returns the bytes paid into the bone; the caller books them on the axon as structural mass. (A
@@ -75,11 +80,12 @@ std::uint32_t payInsertionCost(Organism& organism, SkeletonNode& node, float len
   return paid;
 }
 
-// A docked or grafted axon is an ordinary energy axon, whatever it was before (a former cord, an
-// open cord left by a failed cut, is no bud's cord any more). Its telemetry is cleared; it carries
+// A docked or fused axon is an ordinary energy axon, whatever it was before (a former placenta
+// join, the cord's role until 2026-12-19, or an open one left by a failed cut, is no bud's join any
+// more). Its telemetry is cleared; it carries
 // whatever its sender's register drives on its socket (push v2).
 void becomeOrdinaryEnergyAxon(NeuralAxon& axon) {
-  axon.cord = false;
+  axon.placentaJoin = false;
   axon.lastDrive = 0.0f;
   axon.lastCarriedBytes = 0;
   axon.lastDeliveredBytes = 0;
@@ -166,200 +172,357 @@ RedockOutcome redockOpenEnd(Organism& owner, NeuralAxon& axon, SkeletonNode& tar
   return RedockOutcome::Docked;
 }
 
-NeuralAxon cloneAxonMotif(const NeuralAxon& stub, std::uint32_t newSrc, std::uint32_t newDst) {
-  NeuralAxon edge = stub;
-  edge.srcNodeId = newSrc;
-  edge.dstNodeId = newDst;
-  edge.uncappedNodeId = 0;
-  edge.uncappedNeuronTypeRaw = 0;
-  edge.transitArrearsTicks = 0;
-  edge.pendingSend = {};
-  edge.lastReceived = {};
-  edge.lastSentWord = 0;
-  becomeOrdinaryEnergyAxon(edge);
-  return edge;
-}
+// --- Fusion (HGT is fusion, D259, Paul 2026-12-19) -------------------------------------------
+// Replaced the one-cell graft (D22, D24: the cell holding the stub's live end left its body and
+// joined the touched one). Now no cell moves: the two bodies become one. The rule is in
+// OrganismHgt.hpp (tickHgtDockPass).
 
-// A literal graft (horizontal transfer of a cell): the donor cell that holds the stub's live end
-// moves, whole, onto the recipient. It keeps its store, genes and debt; the stub becomes the axon
-// joining it to the recipient cell it touched. The grafted cell, which brings the stub, pays the
-// insertion (D145 amended, Paul 2026-12-06; the recipient's touching cell paid until then), and
-// the move itself is a conversion, so the grafted store pays the world entropy rate as entropy.
-struct GraftRequest {
-  std::size_t donorIndex = 0;
-  std::size_t recipientIndex = 0;
-  std::uint32_t stubAxonId = 0;  // the stub itself (a twin shares its end cells, not its id)
-  std::uint32_t dockNodeId = 0;
+struct FusionRequest {
+  std::uint32_t ownerId = 0;   // the body whose loose axon touched, as the pass began
+  std::uint32_t axonId = 0;    // that axon, in the owner's ids as the pass began
+  std::uint32_t targetOrganismId = 0;
+  std::uint32_t targetNodeId = 0;
+  float tipX = 0.0f;  // the open end's tip at the pose the tick ended in
+  float tipZ = 0.0f;
+  Rng rng;  // the open end's dock stream, after its draw (the insertion forks it)
 };
 
-bool applyGraft(std::vector<Organism>& population, EnergonField& field,
-                const GraftRequest& request, const engine::core::random::WorldRandom& random,
-                float cellSize, float entropyRate) {
-  Organism& donor = population[request.donorIndex];
-  Organism& recipient = population[request.recipientIndex];
-  if (!donor.alive || !recipient.alive || &donor == &recipient) {
-    return false;
+// Where a body of the pass start is now: its id, and how far its cell and axon ids were moved up
+// by the fusions that took it in (0 for the docking body's own ids).
+struct Forward {
+  std::uint32_t id = 0;
+  std::uint32_t cellShift = 0;
+  std::uint32_t axonShift = 0;
+};
+
+Forward forwarded(const std::unordered_map<std::uint32_t, Forward>& forward, std::uint32_t id) {
+  const auto it = forward.find(id);
+  return it != forward.end() ? it->second : Forward{id, 0, 0};
+}
+
+std::size_t indexOfLive(const std::vector<Organism>& population, std::uint32_t id) {
+  for (std::size_t i = 0; i < population.size(); ++i) {
+    if (population[i].id == id && population[i].alive) {
+      return i;
+    }
   }
-  NeuralAxon* stub = donor.findNeuralAxonById(request.stubAxonId);
-  if (stub == nullptr || !axonIsDangling(*stub)) {
-    return false;  // already used, or rewired earlier in this pass
+  return population.size();
+}
+
+void noteMax(std::uint32_t& max, std::uint32_t id) { max = std::max(max, id); }
+
+// The highest cell id and axon id anything of `organism` names (its cells, its axons' ends, its
+// buds, sacs, withdrawals, emissions and impulses), so ids shifted past them meet none of them.
+void highestIds(const Organism& organism, std::uint32_t& cell, std::uint32_t& axon) {
+  cell = 0;
+  axon = organism.lastAxonId;
+  for (const SkeletonNode& node : organism.nodes) {
+    noteMax(cell, node.id);
   }
-  const std::uint32_t liveEndId = axonLiveEndNodeId(donor, *stub);
-  SkeletonNode* donorCell = donor.findNode(liveEndId);
-  SkeletonNode* dockNode = recipient.findNode(request.dockNodeId);
-  if (donorCell == nullptr || !donorCell->alive || donorCell->neuron == NeuronType::None ||
-      dockNode == nullptr || !dockNode->alive || dockNode->neuron == NeuronType::None) {
-    return false;
+  for (const NeuralAxon& a : organism.neuralAxons) {
+    noteMax(axon, a.id);
+    noteMax(cell, a.srcNodeId);
+    noteMax(cell, a.dstNodeId);
+    noteMax(cell, a.uncappedNodeId);
   }
-  if (recipient.nodes.size() >= kOrganismCellCeiling ||
-      recipient.neuralAxons.size() >= kOrganismAxonCeiling) {
-    return false;
+  for (const BudState& bud : organism.buds) {
+    noteMax(cell, bud.hubNodeId);
+    noteMax(cell, bud.placentaNodeId);
+    for (std::uint32_t id : bud.builtNodeIds) {
+      noteMax(cell, id);
+    }
+    noteMax(cell, bud.builder.head.cursor);
+    noteMax(cell, bud.builder.lastCell);
+    for (const auto& [id, lengths] : bud.builder.lengths) {
+      noteMax(cell, id);
+    }
+    noteMax(axon, bud.joinAxonId);
+    noteMax(axon, bud.cordAxonId);
+    noteMax(axon, bud.builder.wireHoldAxon);
+    noteMax(axon, bud.builder.lastAxon);
+  }
+  for (const BudSac& sac : organism.sacs) {
+    noteMax(cell, sac.cellId);
+  }
+  for (const PlacentaWithdrawal& w : organism.withdrawals) {
+    noteMax(cell, w.hubNodeId);
+    noteMax(cell, w.placentaNodeId);
+    noteMax(axon, w.joinAxonId);
+  }
+  for (const EmissionParcel& p : organism.emissions) {
+    noteMax(cell, p.nodeId);
+    noteMax(axon, p.axonId);
+  }
+  for (const Organism::QueuedImpulse& q : organism.queuedImpulses) {
+    noteMax(cell, q.nodeId);
+  }
+  noteMax(cell, organism.rootNodeId);
+  noteMax(cell, organism.computerNodeId);
+  noteMax(cell, organism.pendingImpulseNodeId);
+}
+
+void shiftId(std::uint32_t& id, std::uint32_t by) {
+  if (id != 0) {
+    id += by;
+  }
+}
+
+// The body `b` as it goes into C: every cell id it names moved up by `cellShift` and every axon id
+// by `axonShift`, and every turn it holds in its own link frame re-expressed in C's (`frameTurn`:
+// its link frame less C's). A cell's frame turn is a turn from the link frame (D98), so it takes
+// the difference; every other turn of a cell (bones, cone, sockets) is in the cell's own frame and
+// is unchanged. A bone whose source cell is not in the body (an open axon whose maker was deleted)
+// is in the link frame itself (AxonBones.cpp nodeFrame) and takes it too. Nothing moves in the
+// world: every bone's direction and every cell's facing stay as they were.
+void shiftBodyIds(Organism& b, std::uint32_t cellShift, std::uint32_t axonShift, float frameTurn) {
+  std::unordered_set<std::uint32_t> present;
+  for (SkeletonNode& node : b.nodes) {
+    present.insert(node.id);
+    shiftId(node.id, cellShift);
+    node.socketFrameTurn =
+        engine::core::kinematics::normalizeAngle(node.socketFrameTurn + frameTurn);
+  }
+  for (NeuralAxon& axon : b.neuralAxons) {
+    if (present.count(axon.srcNodeId) == 0) {
+      const SocketFrame none{};
+      axon.boneAngle =
+          linkToLocalTurn(none, localToLinkTurn(none, axon.boneAngle) + frameTurn);
+    }
+    shiftId(axon.id, axonShift);
+    shiftId(axon.srcNodeId, cellShift);
+    shiftId(axon.dstNodeId, cellShift);
+    shiftId(axon.uncappedNodeId, cellShift);
+  }
+  for (BudState& bud : b.buds) {
+    shiftId(bud.hubNodeId, cellShift);
+    shiftId(bud.placentaNodeId, cellShift);
+    for (std::uint32_t& id : bud.builtNodeIds) {
+      shiftId(id, cellShift);
+    }
+    shiftId(bud.builder.head.cursor, cellShift);
+    shiftId(bud.builder.lastCell, cellShift);
+    std::map<std::uint32_t, std::vector<float>> lengths;
+    for (auto& [id, planned] : bud.builder.lengths) {
+      lengths[id != 0 ? id + cellShift : 0] = std::move(planned);
+    }
+    bud.builder.lengths = std::move(lengths);
+    shiftId(bud.joinAxonId, axonShift);
+    shiftId(bud.cordAxonId, axonShift);
+    shiftId(bud.builder.wireHoldAxon, axonShift);
+    shiftId(bud.builder.lastAxon, axonShift);
+  }
+  for (BudSac& sac : b.sacs) {
+    shiftId(sac.cellId, cellShift);
+  }
+  for (PlacentaWithdrawal& w : b.withdrawals) {
+    shiftId(w.hubNodeId, cellShift);
+    shiftId(w.placentaNodeId, cellShift);
+    shiftId(w.joinAxonId, axonShift);
+  }
+  for (EmissionParcel& p : b.emissions) {
+    shiftId(p.nodeId, cellShift);
+    shiftId(p.axonId, axonShift);
+  }
+  for (Organism::QueuedImpulse& q : b.queuedImpulses) {
+    shiftId(q.nodeId, cellShift);
+  }
+  for (StemChainRecord& r : b.stemAssembly.chains) {
+    shiftId(r.parentNodeId, cellShift);
+    shiftId(r.childNodeId, cellShift);
+  }
+  for (StemBindRecord& r : b.stemAssembly.binds) {
+    shiftId(r.hubNodeId, cellShift);
+    shiftId(r.peripheralNodeId, cellShift);
+  }
+  shiftId(b.rootNodeId, cellShift);
+  shiftId(b.computerNodeId, cellShift);
+  b.lastAxonId += b.lastAxonId != 0 ? axonShift : 0;
+}
+
+enum class FusionOutcome { Fused, NoSocket, NoRoom, Ceiling, Stale };
+
+// One fusion: the open `axonId` of population[ia] (A) docks into cell `targetNodeId` of
+// population[ib] (B), its tip at (tipX, tipZ). On Fused, C is in A's slot and B's slot is an empty
+// husk (no cells, not alive; removed with the dead at the end of the tick), and `shiftOut` says
+// where B's ids went.
+FusionOutcome fuse(std::vector<Organism>& population, std::size_t ia, std::size_t ib,
+                   std::uint32_t axonId, std::uint32_t targetNodeId, float tipX, float tipZ,
+                   const Rng& rng, EnergonField& field, const BarrenWorld& world, float cellSize,
+                   float heightScale, std::uint64_t simTick, std::uint32_t& nextOrganismId,
+                   EndedOrganismBooks& ended, Forward& shiftOut) {
+  Organism& a = population[ia];
+  Organism& b = population[ib];
+  const NeuralAxon* open = a.findNeuralAxonById(axonId);
+  if (open == nullptr || !axonIsDangling(*open)) {
+    return FusionOutcome::Stale;
+  }
+  const std::uint32_t liveEndId = axonLiveEndNodeId(a, *open);
+  const SkeletonNode* live = a.findNode(liveEndId);
+  const bool openAtSrc = open->uncappedNodeId == open->srcNodeId;
+  if (live == nullptr || !live->alive ||
+      (!openAtSrc && open->uncappedNodeId != open->dstNodeId)) {
+    return FusionOutcome::Stale;
+  }
+  const SkeletonNode* touched = b.findNode(targetNodeId);
+  if (touched == nullptr || !touched->alive || touched->neuron == NeuronType::None) {
+    return FusionOutcome::Stale;
+  }
+  // The tip goes into a free junction socket of the touched cell (a receptor, Paul 2026-12-19:
+  // plug and socket), the one nearest the tip, as a re-dock's (D76, D101).
+  const std::uint8_t socket = freeJunctionNearest(b, *touched, tipX, tipZ);
+  if (socket == kNoSocket) {
+    return FusionOutcome::NoSocket;
+  }
+  // One body is held to the organism ceilings like any other (CellConstants.hpp).
+  if (a.nodes.size() + b.nodes.size() > kOrganismCellCeiling ||
+      a.neuralAxons.size() + b.neuralAxons.size() > kOrganismAxonCeiling) {
+    return FusionOutcome::Ceiling;
   }
 
-  // Where the grafted cell sits (2026-11-27): at the stub's tip end, on the side away from the
-  // toucher. The stub's tip docks on the touching cell; the stub, at its own rest length, runs
-  // from there toward where the donor cell actually is. Its bone's direction is that measured
-  // direction (before: a random direction, which FK then snapped the cell to). With no room for
-  // the cell there in the recipient's body (GrowthPlacement.hpp), the graft does not happen this
-  // tick and nothing is paid.
-  const float restLength =
-      stub->boneRestLength >= 0.0f ? stub->boneRestLength : nominalBoneLength(kWorldCellSize);
-  const float awayX = donorCell->worldX - dockNode->worldX;
-  const float awayZ = donorCell->worldZ - dockNode->worldZ;
-  const float away = std::hypot(awayX, awayZ);
-  if (away <= 1.0e-5f) {
-    return false;  // no side to be on
+  // C: A as it is, with B's ids moved up past every id A names.
+  std::uint32_t cellShift = 0;
+  std::uint32_t axonShift = 0;
+  highestIds(a, cellShift, axonShift);
+  Organism incoming = b;
+  shiftBodyIds(incoming, cellShift, axonShift,
+               engine::core::kinematics::normalizeAngle(b.linkFrameYaw - a.linkFrameYaw));
+  Organism c = a;
+  const bool tideByCell = a.nodeTideVelX.size() == a.nodes.size() &&
+                          a.nodeTideVelZ.size() == a.nodes.size() &&
+                          b.nodeTideVelX.size() == b.nodes.size() &&
+                          b.nodeTideVelZ.size() == b.nodes.size();
+  for (SkeletonNode& node : incoming.nodes) {
+    c.nodes.push_back(std::move(node));
   }
-  const float seatX = dockNode->worldX + awayX / away * restLength;
-  const float seatZ = dockNode->worldZ + awayZ / away * restLength;
-  if (!growthSpotClear(recipient, dockNode->id, seatX, seatZ, cellSize)) {
-    return false;
+  for (NeuralAxon& axon : incoming.neuralAxons) {
+    c.neuralAxons.push_back(std::move(axon));
   }
-  // The bone's direction dock -> grafted as a turn from the recipient's link frame, at the dock
-  // cell as it lies (the inverse of frameTurnToWorldDirection).
-  const float worldDirection = std::atan2(awayX, awayZ);
-  const float offset = engine::core::kinematics::normalizeAngle(
-      worldDirection - frameTurnToWorldDirection(recipient, dockNode->id, 0.0f));
+  for (BudState& bud : incoming.buds) {
+    c.buds.push_back(std::move(bud));
+  }
+  for (BudSac& sac : incoming.sacs) {
+    c.sacs.push_back(std::move(sac));
+  }
+  for (const PlacentaWithdrawal& w : incoming.withdrawals) {
+    c.withdrawals.push_back(w);
+  }
+  for (EmissionParcel& p : incoming.emissions) {
+    c.emissions.push_back(std::move(p));
+  }
+  for (const Organism::QueuedImpulse& q : incoming.queuedImpulses) {
+    c.queuedImpulses.push_back(q);
+  }
+  for (const ColonyAxon& colony : incoming.colonyAxons) {
+    c.colonyAxons.push_back(colony);
+  }
+  for (const StemChainRecord& r : incoming.stemAssembly.chains) {
+    c.stemAssembly.chains.push_back(r);
+  }
+  for (const StemBindRecord& r : incoming.stemAssembly.binds) {
+    c.stemAssembly.binds.push_back(r);
+  }
+  if (tideByCell) {
+    c.nodeTideVelX.insert(c.nodeTideVelX.end(), b.nodeTideVelX.begin(), b.nodeTideVelX.end());
+    c.nodeTideVelZ.insert(c.nodeTideVelZ.end(), b.nodeTideVelZ.begin(), b.nodeTideVelZ.end());
+  } else {
+    c.nodeTideVelX.clear();
+    c.nodeTideVelZ.clear();
+  }
+  c.lastAxonId = std::max(c.lastAxonId, incoming.lastAxonId);
+  c.retractRefundTotal += b.retractRefundTotal;
+  c.withdrawRefundTotal += b.withdrawRefundTotal;
+  c.boneGraphValid_ = false;
+  c.kinematicsSkeletonScratchValid_ = false;
 
-  // An id no cell and no axon end of the recipient uses (a deleted cell's id stays on its
-  // dangling axons).
-  const std::uint32_t newId = recipient.freshNodeId();
-  // The graft's own stream (its first draw is still the old random direction, below); the
-  // insertion's price is drawn on a fork of it, so its draws are unchanged.
-  Rng rng = random.stream(engine::core::random::derive(
-      (static_cast<std::uint64_t>(recipient.id) << 32) ^ newId, kChaosSaltHgtDock));
-
-  const bool liveEndIsSrc = stub->srcNodeId == liveEndId;
-  const NeuralAxon stubCopy = *stub;
-
-  // The cell, as it is. Its store moves with it (booked as graft out / graft in).
-  SkeletonNode grafted = *donorCell;
-  grafted.id = newId;
-  grafted.worldX = seatX;
-  grafted.worldZ = seatZ;
-  grafted.ledgerIngested = 0;
-  grafted.ledgerAxonIn = 0;
-  grafted.ledgerAxonOut = 0;
-  grafted.ledgerSpent = 0;
-  grafted.ledgerReleased = 0;
-  grafted.ledgerBirthIn = 0;
-  grafted.ledgerBirthOut = 0;
-  grafted.ledgerDiscarded = 0;
-  grafted.ledgerGraftOut = 0;
-  grafted.ledgerBuiltOut = 0;
-  grafted.ledgerGraftIn = grafted.store.size();
-  // Its structural mass goes with it, whole (D55).
-  grafted.ledgerStructureIn = grafted.structuralMass;
-  grafted.ledgerStructureOut = 0;
-  grafted.ateThisTick = false;
-  grafted.registerUpkeepPaidTotal = 0;
-  grafted.changeCostPaidTotal = 0;
-  // It counts from its graft bond (D98): the stub's socket at this cell becomes its socket 0,
-  // facing the dock cell, and it counts in the recipient's hand. Every per-socket gene it holds
-  // (types, register, cone) is re-indexed so each socket keeps its place on the cell's rim
-  // relative to the bond (mirrored in its order when the hands differ).
-  {
-    const std::uint8_t graftSocket = axonEndSocket(*stub, liveEndId);
-    const SocketFrame donorFrame = cellSocketFrame(*donorCell);
-    // Its rim as it lay on the donor, turned so the graft socket points along the new frame.
-    const std::size_t count = socketCount(grafted);
-    const SocketFrame from{engine::core::kinematics::normalizeAngle(
-                               -countSign(donorFrame.hand) *
-                               socketLocalTurn(graftSocket < count ? graftSocket : std::uint8_t{0},
-                                               count)),
-                           donorFrame.hand, count};
-    const SocketFrame to{0.0f, recipient.handedness, count};
-    changeCellGenes(grafted, from, to);
-    setCellSocketFrame(grafted, SocketFrame{engine::core::kinematics::normalizeAngle(offset + engine::core::kinematics::kPi),
-                                            recipient.handedness});
+  // The bond's bone needs room, as a re-dock's (the bone half of the growth-room rule): it may
+  // overlap nothing of C it would respond to.
+  SkeletonNode* arriving = c.findNode(liveEndId);
+  SkeletonNode* host = c.findNode(targetNodeId + cellShift);
+  NeuralAxon* bond = c.findNeuralAxonById(axonId);
+  if (arriving == nullptr || host == nullptr || bond == nullptr) {
+    return FusionOutcome::Stale;
+  }
+  if (distSqXZ(arriving->worldX, arriving->worldZ, host->worldX, host->worldZ) <= 1.0e-10f ||
+      !newBoneClear(c, *arriving, *host, cellSize)) {
+    return FusionOutcome::NoRoom;
   }
 
-  // The donor loses the cell: its slot stays as a dead placeholder for the rest of this tick, so
-  // the donor's other axons on it follow the ordinary death rules; the deletion pass then removes
-  // it like any dead cell (D55): dangling if their far end lives, else deleted. It holds no
-  // structural mass: the cell left whole.
-  donorCell->ledgerGraftOut += donorCell->store.size();
-  donorCell->store.clear();
-  donorCell->debtBytes = 0;
-  donorCell->ledgerStructureOut += donorCell->structuralMass;
-  donorCell->structuralMass = 0;
-  // Only the stub leaves the donor (it becomes the joining axon); a twin on the same end cells
-  // is another wire and follows the ordinary death rules below like any other axon on the cell.
-  donor.neuralAxons.erase(
-      std::remove_if(donor.neuralAxons.begin(), donor.neuralAxons.end(),
-                     [&](const NeuralAxon& axon) { return axon.id == stubCopy.id; }),
-      donor.neuralAxons.end());
-  transitionAxonsOnNeuronDeath(donor, *donorCell);
-  donorCell->alive = false;
-  donorCell->neuron = NeuronType::None;
-  donorCell->uid = 0;  // the cell (and its world id, D129) went with the graft: only the slot stays
+  // Identity (D129): A and B end, their books to the world ledger's; C starts its own.
+  const std::uint32_t idA = a.id;
+  const std::uint32_t idB = b.id;
+  c.ledgerEntropy = 0;
+  c.ledgerReleasedToField = 0;
+  c.ledgerEndowment = 0;
+  c.ledgerFromField = 0;
+  c.id = nextOrganismId++;
+  c.parentOrganismId = idA;
+  c.fusionParentOrganismId = idB;
+  c.origin = OrganismOrigin::Fusion;
+  c.originTick = simTick;
+  c.createdAtTick = simTick;
+  c.offspringSpawnedCount = 0;
+  ended.takeFrom(a);
+  ended.takeFrom(b);
 
-  // Attach: the stub becomes the joining axon, and its bone the grafted cell's bone (bones are
-  // axons, 2026-11-26): its own rest length; the direction it is seated in (above); passive, as a
-  // graft's bone was. The stream's first draw was the old random direction: it is still drawn,
-  // unused, so the move's entropy draw below is unchanged.
-  (void)rng.signedUnit();
-  recipient.nodes.push_back(grafted);
-  // D145 amended (Paul 2026-12-06): the arriving cell pays to dock. The grafted cell (it held the
-  // stub's live end) pays the insertion from the store it arrived with, in the recipient's body
-  // where the bone now is (so the recipient's ledger books both the build and the bone); what it
-  // cannot pay is its debt. Drawn on the same fork as before (keyed by the stub), so no other draw
-  // moves. Then the move's entropy is taken on what it still holds.
+  // The bond (D145, D205): seated where its two cells are now (its rest length the distance it
+  // spans, its direction measured; passive), built at contact at the full bone price on that
+  // length, paid by the ARRIVING cell (the loose axon's live end; D145 as amended by Paul
+  // 2026-12-06, as a re-dock); what its store cannot pay is its debt.
+  NeuralAxon seated = *bond;
+  (openAtSrc ? seated.srcNodeId : seated.dstNodeId) = host->id;
+  seated.uncappedNodeId = 0;
+  seated.boneRestLength = -1.0f;
+  seatAxonBone(c, seated);
   const std::uint32_t insertionMass =
-      payInsertionCost(recipient, recipient.nodes.back(), restLength, rng, stubCopy.id);  // D145
-  // The stub joins the recipient under a fresh id of the recipient's body.
-  NeuralAxon joined = liveEndIsSrc ? cloneAxonMotif(stubCopy, newId, request.dockNodeId)
-                                   : cloneAxonMotif(stubCopy, request.dockNodeId, newId);
-  // Its bone in its source's frame (D98): from the grafted cell straight along its socket 0; from
-  // the dock cell, the measured direction in the dock's frame.
-  joined.boneAngle = liveEndIsSrc ? 0.0f
-                                  : linkToLocalTurn(cellSocketFrame(*recipient.findNode(
-                                                        request.dockNodeId)),
-                                                    offset);
-  joined.boneRestLength = restLength;
-  joined.boneMuscle = false;
-  // The recipient's end is new: seated by addNeuralAxon (push v2). The grafted cell's end is its
-  // socket 0, the graft bond (D98).
-  (liveEndIsSrc ? joined.dstSocket : joined.srcSocket) = kNoSocket;
-  (liveEndIsSrc ? joined.srcSocket : joined.dstSocket) = 0;
-  joined.structuralMass += insertionMass;  // the stub's own mass came with it (D55)
-  recipient.addNeuralAxon(joined);
-  recipient.kinematicsSkeletonScratchValid_ = false;
+      payInsertionCost(c, *arriving, stem::axonBoneLength(seated), rng, bond->id);
+  (openAtSrc ? bond->srcNodeId : bond->dstNodeId) = host->id;
+  (openAtSrc ? bond->srcSocket : bond->dstSocket) = socket;
+  bond->boneRestLength = seated.boneRestLength;
+  bond->boneAngle = seated.boneAngle;
+  bond->boneMuscle = false;
+  bond->uncappedNodeId = 0;
+  bond->uncappedNeuronTypeRaw = 0;
+  bond->transitArrearsTicks = 0;
+  bond->structuralMass += insertionMass;
+  becomeOrdinaryEnergyAxon(*bond);
 
-  // Entropy of the move: the world rate of the grafted store is lost as entropy.
-  SkeletonNode& placed = recipient.nodes.back();
-  const auto loss = static_cast<std::uint32_t>(
-      rng.roundStochastic(static_cast<float>(placed.store.size()) *
-                          conversionLossRate(entropyRate)));
-  if (loss > 0) {
-    stem::trySpendFromCell(recipient, placed, std::min<std::uint32_t>(
-                                                  loss, static_cast<std::uint32_t>(placed.store.size())));
+  // The computer and the root by the existing rules: A's while they live.
+  if (const SkeletonNode* computer = c.findNode(c.computerNodeId);
+      computer == nullptr || !computer->alive) {
+    c.computerNodeId = 0;
+    for (const SkeletonNode& node : c.nodes) {
+      if (node.alive && node.neuron == NeuronType::Computer) {
+        c.computerNodeId = node.id;
+        break;
+      }
+    }
   }
+  ensureKinematicRootNodeId(c);
+  c.kinematicsSkeletonScratchValid_ = false;
+  // No cell moves: C's joint state is measured from where its cells are, as a split piece's.
+  c.adoptKinematicStateFromWorldPose(world, cellSize, heightScale);
+  c.landAdjacent = organismLandAdjacent(world, c.rootWorldX(), c.rootWorldZ(), cellSize);
 
-  // The donor lost a cell, so the organism-death rule applies to it as on any other death path:
-  // left with no live functional cell, it is dead and what its nodes still hold goes to the field.
-  stem::settleOrganismDeath(donor, field, entropyRate, rng);
-  return true;
+  // What the water holds for A and B (attached poops, mouth-held blobs) follows them into C.
+  const auto bleed = static_cast<std::uint8_t>(EmissionKind::Bleed);
+  field.reassignOrganism(idA, c.id, 0, 0, bleed);
+  field.reassignOrganism(idB, c.id, cellShift, axonShift, bleed);
+
+  shiftOut = Forward{c.id, cellShift, axonShift};
+  population[ia] = std::move(c);
+  // B is empty: everything it had is in C. Not alive, it is removed at the end of the tick.
+  Organism& husk = population[ib];
+  husk.nodes.clear();
+  husk.neuralAxons.clear();
+  husk.buds.clear();
+  husk.sacs.clear();
+  husk.withdrawals.clear();
+  husk.emissions.clear();
+  husk.queuedImpulses.clear();
+  husk.colonyAxons.clear();
+  husk.alive = false;
+  husk.boneGraphValid_ = false;
+  return FusionOutcome::Fused;
 }
 
 float effectiveDockRate(const HgtDockPassOptions& options, float entropyRate) {
@@ -391,27 +554,6 @@ struct DockCandidate {
   float distSq = 0.0f;
 };
 
-// Foreign contact is queued as a graft and applied after the pass, because a graft changes the
-// donor's and the recipient's cell and axon lists. (Contact with the axon's own body is a
-// re-dock, redockOpenEnd.)
-bool queueGraft(Organism& owner, NeuralAxon& axon, Organism& recipient,
-                SkeletonNode& dockTarget, std::vector<GraftRequest>& grafts,
-                std::size_t ownerIndex, std::size_t recipientIndex) {
-  const std::uint32_t liveEndId = axonLiveEndNodeId(owner, axon);
-  if (liveEndId == 0 || &owner == &recipient ||
-      !compatibleDockTarget(axon, owner, recipient, dockTarget, liveEndId)) {
-    return false;
-  }
-
-  GraftRequest request;
-  request.donorIndex = ownerIndex;
-  request.recipientIndex = recipientIndex;
-  request.stubAxonId = axon.id;
-  request.dockNodeId = dockTarget.id;
-  grafts.push_back(request);
-  return true;
-}
-
 // Each open end draws on its own stream, keyed by its axon id: twins on the same end cells are
 // separate wires and draw independently.
 std::uint64_t axonDockSalt(const NeuralAxon& axon) {
@@ -437,15 +579,17 @@ struct DockPairFilter {
 }  // namespace
 
 HgtDockPassReport tickHgtDockPass(std::vector<Organism>& population, EnergonField& field,
-                                  float cellSize, float entropyRate,
-                                  const engine::core::random::WorldRandom& random,
+                                  const BarrenWorld& world, float cellSize, float heightScale,
+                                  std::uint64_t simTick, std::uint32_t& nextOrganismId,
                                   const HgtDockPassOptions& options) {
   HgtDockPassReport report;
+  const float entropyRate = world.entropyRate();  // the world's (D138)
+  const engine::core::random::WorldRandom& random = world.random();
   const float dockRate = effectiveDockRate(options, entropyRate);
   const float redockRate = effectiveRedockRate(options, entropyRate);
   const float autapseRate = effectiveAutapseRate(options, entropyRate);
 
-  // Queued grafts name their stub by axon id: make every id in the pass unique first (axons
+  // Queued fusions name their open axon by id: make every id in the pass unique first (axons
   // placed directly, e.g. by a harness, may carry none).
   for (Organism& organism : population) {
     organism.ensureUniqueAxonIds();
@@ -563,7 +707,7 @@ HgtDockPassReport tickHgtDockPass(std::vector<Organism>& population, EnergonFiel
     }
   }
 
-  std::vector<GraftRequest> grafts;
+  std::vector<FusionRequest> fusions;
   for (std::size_t i = 0; i < bones.size(); ++i) {
     if (!has[i]) {
       continue;
@@ -582,8 +726,18 @@ HgtDockPassReport tickHgtDockPass(std::vector<Organism>& population, EnergonFiel
       continue;
     }
     if (!internal) {
-      queueGraft(owner, axon, *best[i].recipient, *best[i].node, grafts, bones[i].organism,
-                 best[i].recipientIndex);
+      // Another body's cell: a fusion, applied after the pass (it changes both bodies).
+      ++report.fusionEvents;
+      const col::Collider& bone = colliders[cellCount + i];
+      FusionRequest request;
+      request.ownerId = owner.id;
+      request.axonId = axon.id;
+      request.targetOrganismId = best[i].recipient->id;
+      request.targetNodeId = best[i].node->id;
+      request.tipX = bone.p1.x;
+      request.tipZ = bone.p1.z;
+      request.rng = rng;
+      fusions.push_back(request);
       continue;
     }
     // A re-dock (D76). Its autapse draw is the stream's second, made only now, so no other draw
@@ -604,8 +758,77 @@ HgtDockPassReport tickHgtDockPass(std::vector<Organism>& population, EnergonFiel
       ++report.redockNoRoom;
     }
   }
-  for (const GraftRequest& graft : grafts) {
-    report.grafts += applyGraft(population, field, graft, random, cellSize, entropyRate) ? 1 : 0;
+  if (fusions.empty()) {
+    return report;
+  }
+
+  // The fusions, in (organism id, axon id) order (ids as the pass began), so a chain in one tick
+  // resolves the same way every run. A body an earlier fusion took in is found where it went.
+  std::stable_sort(fusions.begin(), fusions.end(),
+                   [](const FusionRequest& x, const FusionRequest& y) {
+                     return x.ownerId != y.ownerId ? x.ownerId < y.ownerId : x.axonId < y.axonId;
+                   });
+  std::int64_t energyBefore = 0;
+  for (const Organism& organism : population) {
+    energyBefore += stem::organismEnergy(organism);
+  }
+  std::unordered_map<std::uint32_t, Forward> forward;
+  for (const FusionRequest& request : fusions) {
+    const Forward owner = forwarded(forward, request.ownerId);
+    const Forward target = forwarded(forward, request.targetOrganismId);
+    const std::size_t ia = indexOfLive(population, owner.id);
+    const std::size_t ib = indexOfLive(population, target.id);
+    if (owner.id == target.id || ia >= population.size() || ib >= population.size()) {
+      ++report.fusionStale;  // already one body, or gone
+      continue;
+    }
+    Forward moved;
+    const FusionOutcome outcome =
+        fuse(population, ia, ib, request.axonId + owner.axonShift,
+             request.targetNodeId + target.cellShift, request.tipX, request.tipZ, request.rng,
+             field, world, cellSize, heightScale, simTick, nextOrganismId, report.endedBooks,
+             moved);
+    switch (outcome) {
+      case FusionOutcome::Fused: {
+        ++report.fusions;
+        // Every body of the pass start that is now in A or B is now in C.
+        for (auto& [id, where] : forward) {
+          if (where.id == owner.id) {
+            where.id = moved.id;
+          } else if (where.id == target.id) {
+            where.id = moved.id;
+            where.cellShift += moved.cellShift;
+            where.axonShift += moved.axonShift;
+          }
+        }
+        forward[owner.id] = Forward{moved.id, 0, 0};
+        forward[target.id] = moved;
+        break;
+      }
+      case FusionOutcome::NoSocket:
+        ++report.fusionNoSocket;
+        break;
+      case FusionOutcome::NoRoom:
+        ++report.fusionNoRoom;
+        break;
+      case FusionOutcome::Ceiling:
+        ++report.fusionCeiling;
+        break;
+      case FusionOutcome::Stale:
+        ++report.fusionStale;
+        break;
+    }
+  }
+  if (report.fusions > 0) {
+    std::int64_t energyAfter = report.endedBooks.energy();
+    for (const Organism& organism : population) {
+      energyAfter += stem::organismEnergy(organism);
+    }
+    report.energyDrift = energyAfter - energyBefore;
+    // C took a new id in its first parent's slot: the population back in id order (the passes
+    // after this one resolve it in vector order).
+    std::stable_sort(population.begin(), population.end(),
+                     [](const Organism& x, const Organism& y) { return x.id < y.id; });
   }
   return report;
 }
@@ -620,13 +843,6 @@ int countDanglingAxons(const Organism& organism) {
     }
   }
   return count;
-}
-
-int countForeignInsertions(const Organism& recipient, std::size_t baselineAxonCount) {
-  if (recipient.neuralAxons.size() <= baselineAxonCount) {
-    return 0;
-  }
-  return static_cast<int>(recipient.neuralAxons.size() - baselineAxonCount);
 }
 
 }  // namespace evolab

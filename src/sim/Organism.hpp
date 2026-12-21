@@ -44,7 +44,7 @@ class EnergonField;
 // the moment it began dying, until a push moves nothing; then it is Dead and the deletion pass
 // removes it (stem::disposeDeadCells), its own axons with it. A withdrawn placenta is the parent's
 // machinery being taken back up its cord (stem::withdrawPlacentas): never disposed as a dead cell.
-// None on a live cell, and on a cell set dead outside that path (a graft's placeholder, a test).
+// None on a live cell, and on a cell set dead outside that path (a test).
 enum class CellDeathStage : std::uint8_t {
   None = 0,
   Dying = 1,
@@ -58,7 +58,7 @@ enum class CellDeathStage : std::uint8_t {
 struct SkeletonNode {
 
   std::uint32_t id = 0;
-  // Its world-unique id for its whole life (D129, Paul 2026-11-29): kept through splits, grafts
+  // Its world-unique id for its whole life (D129, Paul 2026-11-29): kept through splits, fusions
   // and birth (the cell itself moves), given by the world's identity pass (Identity.hpp; 0 until
   // then). The per-body `id` stays the body's own reference. A socket is (this uid, its local
   // index): stable for the cell's life, as a socket count changes only at a copy.
@@ -161,8 +161,8 @@ struct SkeletonNode {
   SocketTypes socketTypes = allVents();
   // The cell's local frame (D98, 2026-11-28, LocalFrames.hpp; generalises D88): the turn from
   // the body's link frame its socket 0 points along (toward the cell it grew from: its build
-  // attachment, the placenta for a first cell, the cord for a placenta, the graft bond for a
-  // grafted cell), and the hand it counts its sockets in (its genome's). Every socket index, bone
+  // attachment, the placenta for a first cell, the join for a placenta; a fused body's cells
+  // keep theirs, D259), and the hand it counts its sockets in (its genome's). Every socket index, bone
   // turn and cone turn the cell holds is read in it. A child's cell in its parent's body carries
   // the child's frame turned by the cord (gestation, and a colony after a failed cut); at birth it
   // takes the genome's own frame. Not a gene: geometry of where the cell was built.
@@ -223,7 +223,10 @@ struct SkeletonNode {
   std::uint64_t ledgerReleased = 0;  // to the field (death)
   std::uint64_t ledgerBirthIn = 0;
   std::uint64_t ledgerBirthOut = 0;
-  std::uint64_t ledgerGraftIn = 0;   // store this cell brought when grafted onto a new body (HGT)
+  // The one-cell graft's books (D22, D24; removed 2026-12-19, HGT is fusion, D259: no cell moves
+  // between bodies). Nothing books them any more; kept (0) for the ledger check, the checkpoint
+  // and the world-state hash.
+  std::uint64_t ledgerGraftIn = 0;   // store this cell brought when grafted onto a new body
   std::uint64_t ledgerGraftOut = 0;  // store that left with this cell when it was grafted away
   std::uint64_t ledgerDiscarded = 0;  // over-cap pushes that found no room (entropy)
   // Store this cell paid to build structure (a cell, a bone, an axon it placed, or an HGT
@@ -240,14 +243,14 @@ struct SkeletonNode {
   // organism-wide genome): the build plan it was built from, shared (immutable) by every cell
   // built from the same plan. A cell built by a placenta carries its bud's plan (the zygote: the
   // budding cell's plan copied once with entropy when the bud started); a gen-0 cell the genome
-  // its seeds made (finalizeSpawn); a cell of a body spawned from a genome that genome; a grafted
-  // cell keeps its donor's (D22). When the cell starts a bud, the bud's plan is a copy of this one
+  // its seeds made (finalizeSpawn); a cell of a body spawned from a genome that genome; a fused
+  // body's cells keep their own (D259: C carries both plans). When the cell starts a bud, the bud's plan is a copy of this one
   // (OrganismParthenogenesis.cpp, budGenome). Nothing that happens to the body reaches it (D53).
   // Empty only for a cell assembled by hand outside those paths (tests): its body is read as its
   // plan when one of its cells first fruits.
   std::shared_ptr<const Genome> plan;
-  std::uint64_t ledgerStructureIn = 0;   // booked when built (or endowed, or arrived with a graft)
-  std::uint64_t ledgerStructureOut = 0;  // released at deletion, or left with a graft
+  std::uint64_t ledgerStructureIn = 0;   // booked when built (or endowed; graft-era field)
+  std::uint64_t ledgerStructureOut = 0;  // released at deletion (graft-era: left with a graft)
 
   // Prior-tick store bytes for Black Queen equilibrium (stop sharing while draining).
   std::size_t storeBytesPriorTick = 0;
@@ -345,7 +348,15 @@ struct MachineState {
 struct BudState {
   std::uint32_t hubNodeId = 0;
   std::uint32_t placentaNodeId = 0;
-  // The cord (hub -> placenta) by its axon id.
+  // Placenta on the mother (Paul 2026-12-19):
+  //   hub ─ join ─ placenta ══ cord ══ the child's first cell (its mouth)
+  // The join (hub -> placenta) by its axon id: a bone plus an axon fixed at one cell width
+  // (kWorldCellSize, touching), paid by the hub; it can shear, which ends the pregnancy (D257).
+  std::uint32_t joinAxonId = 0;
+  // The cord (placenta -> the child's first cell) by its axon id: the axon of the first GROW off the
+  // placenta (the feed recipe), paid by the placenta (the sender, D86). 0 until that cell is grown.
+  // Once set, a cord no longer joining the placenta to that cell (sheared, withered, or open at a
+  // dead cell) is a torn cord: the child is released early (releaseBud, ruling 2).
   std::uint32_t cordAxonId = 0;
   std::uint64_t startTick = 0;
   Genome genome;
@@ -358,7 +369,8 @@ struct BudState {
   // The placenta's planned feed socket (build plans, D71; GrowthPlacement.hpp:
   // plannedPlacentaSockets): the socket of the placenta its one feed axon, into the child's first
   // cell (D89, 2026-11-27), occupies, a junction from the moment the placenta is built (kNoSocket:
-  // not planned, seated where the axon lands). The placenta counts from its cord (D98): socket 4.
+  // not planned, seated where the axon lands). Since 2026-12-19 that axon is the cord. The
+  // placenta counts from its join to the mother (D98: its socket 0): socket 4.
   std::uint8_t placentaFeedSocket = kNoSocket;
   // The copy this bud was made from could not seat a new cell (D67: no socket with room; the
   // duplication fails and the bud dies, D99, Q24, Paul 2026-11-28). Such a bud is released unborn
@@ -372,21 +384,24 @@ struct BudState {
   std::shared_ptr<const build::PartsLibrary> library;
 };
 
-// A placenta being withdrawn (D236, Paul 2026-12-11): after its bud was released (a clean birth,
-// its own death, or the hub unable to pay the cord) the placenta is the parent's machinery and goes
-// back up its cord: its store, its structure (with its joins to the bud), then the cord's own
-// structure refund to the hub at kAxonRetractSpeedup x the cord's bandwidth a tick
+// A placenta being withdrawn (D236, Paul 2026-12-11; through its join since 2026-12-19): after its
+// bud was released (a clean birth, its own death, the hub unable to pay the join, or a torn cord)
+// the placenta is the parent's machinery and goes back into the mother through its join: its
+// store, its structure (with the cord and its other joins to the bud folded in), then the join's
+// own structure refund to the hub at kAxonRetractSpeedup x the join's bandwidth a tick
 // (stem::withdrawPlacentas). Removed when nothing is left.
 struct PlacentaWithdrawal {
   std::uint32_t hubNodeId = 0;
   std::uint32_t placentaNodeId = 0;
-  std::uint32_t cordAxonId = 0;
+  // The placenta's join to the hub it goes back through (2026-12-19; the cord until then). The
+  // cord itself was folded into the placenta at release and goes back with it.
+  std::uint32_t joinAxonId = 0;
 };
 
 // A bud sac (push v2, D57, 2026-11-26): what a cell has pushed into one of its empty bud sites
 // (socket types, D71, 2026-11-27: the only socket type a sac forms on).
 // It is placenta tissue being laid down (D146, `built`) and loose bytes (`store`), not a cell yet.
-// When it holds the placenta's build cost the placenta, its cord axon and the cord bone are built
+// When it holds the placenta's build cost the placenta, its join axon and the join bone are built
 // at that socket from it, and the rest becomes the placenta's store. A sac
 // left unfed for the organism's forgetting time, or whose socket is no longer empty or whose cell
 // is gone, decays: its contents go to the field less the world entropy rate.
@@ -445,8 +460,9 @@ struct ColonyAxon {
 enum class OrganismOrigin : std::uint8_t {
   Gen0 = 0,              // seeded by the world
   Birth = 1,             // a bud released (releaseBud)
-  Split = 2,             // a piece of a body that fell apart (disposal, a graft or prune)
+  Split = 2,             // a piece of a body that fell apart (disposal, a shear or prune)
   ColonySeparation = 3,  // a piece of a colony whose placenta died and was reabsorbed (D45)
+  Fusion = 4,            // two bodies joined by a loose axon's tip docking (HGT is fusion, D259)
 };
 
 class Organism {
@@ -459,8 +475,10 @@ public:
 
   // Its origin (D129): any split ends the old id (every piece, the root's included, is a new
   // organism); each new organism records the organism it came from (0 for gen-0), how, and the
-  // tick. Not genes.
+  // tick. Not genes. A fusion (D259) has two parents: parentOrganismId is the body whose loose
+  // axon docked, fusionParentOrganismId the body it docked into (0 for every other origin).
   std::uint32_t parentOrganismId = 0;
+  std::uint32_t fusionParentOrganismId = 0;
   OrganismOrigin origin = OrganismOrigin::Gen0;
   std::uint64_t originTick = 0;
 
@@ -636,7 +654,7 @@ public:
   // step measures the joint state from where the cells are (as on a root change), not by index.
   bool kinematicStateStale_ = false;
   // Fingerprint of the skeleton the joint state was last written against (its node set, tree
-  // edges and edge rest lengths: kinematicSkeletonGraphKey). When it changes (a graft, a build
+  // edges and edge rest lengths: kinematicSkeletonGraphKey). When it changes (a fusion, a build
   // step, an internal dock, a prune, a deletion or a split changed the bone graph), the next body
   // step re-measures the joint state from the pose, as on a root change (2026-11-27). Before, the
   // state was zeroed only when the joint count changed, and kept by index otherwise.

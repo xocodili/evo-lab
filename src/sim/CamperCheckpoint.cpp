@@ -429,7 +429,7 @@ template <typename F> void fields(F&& f, StemChainRecord& v);
 template <typename F> void fields(F&& f, StemAssemblyPlan& v);
 template <typename F> void fields(F&& f, LocusGenes& v);
 template <typename F> void fields(F&& f, AxonGenes& v);
-template <typename F> void fields(F&& f, CordGenes& v);
+template <typename F> void fields(F&& f, JoinGenes& v);
 template <typename F> void fields(F&& f, PlacentaGenes& v);
 template <typename F> void fields(F&& f, FruitingGenes& v);
 template <typename F> void fields(F&& f, BudState& v);
@@ -1051,7 +1051,7 @@ template <typename F>
 void fields(F&& f, NeuralAxon& v) {
   auto& [id, uid, srcNodeId, dstNodeId, pendingSend, lastReceived, lastSentWord, layout,
          uncappedNodeId, uncappedWorldX, uncappedWorldZ, uncappedNeuronTypeRaw,
-         transitArrearsTicks, cord, boneRestLength, boneReach, growing, everJoined, withdrawing,
+         transitArrearsTicks, placentaJoin, boneRestLength, boneReach, growing, everJoined, withdrawing,
          lastRetractedBytes, growthShare, boneAngle, boneMuscle, srcSocket, dstSocket,
          structuralMass, believeWeight, believeWeightGene, believeLearnRate, ruleA, ruleB, ruleC,
          ruleD, eligibility, preMean, preMeanPrimed, senseWeight, senseEligibility, senseMean,
@@ -1070,7 +1070,7 @@ void fields(F&& f, NeuralAxon& v) {
   f("uncappedWorldZ", uncappedWorldZ);
   f("uncappedNeuronTypeRaw", uncappedNeuronTypeRaw);
   f("transitArrearsTicks", transitArrearsTicks);
-  f("cord", cord);
+  f("placentaJoin", placentaJoin);
   f("boneRestLength", boneRestLength);
   f("boneReach", boneReach);
   f("growing", growing);
@@ -1197,25 +1197,24 @@ void fields(F&& f, AxonGenes& v) {
 }
 
 template <typename F>
-void fields(F&& f, CordGenes& v) {
-  auto& [restLength, exitSocket, axon] = v;
-  f("restLength", restLength);
+void fields(F&& f, JoinGenes& v) {
+  auto& [exitSocket, axon] = v;
   f("exitSocket", exitSocket);
   f("axon", axon);
 }
 
 template <typename F>
 void fields(F&& f, PlacentaGenes& v) {
-  auto& [storeCapacity, cell, feedAxon] = v;
+  auto& [storeCapacity, cell, cordAxon] = v;
   f("storeCapacity", storeCapacity);
   f("cell", cell);
-  f("feedAxon", feedAxon);
+  f("cord", cordAxon);
 }
 
 template <typename F>
 void fields(F&& f, FruitingGenes& v) {
-  auto& [cord, placenta, buildOrder] = v;
-  f("cord", cord);
+  auto& [join, placenta, buildOrder] = v;
+  f("join", join);
   f("placenta", placenta);
   f("buildOrder", buildOrder);
 }
@@ -1253,10 +1252,11 @@ void fields(F&& f, build::MachineState& v) {
 
 template <typename F>
 void fields(F&& f, BudState& v) {
-  auto& [hubNodeId, placentaNodeId, cordAxonId, startTick, genome, builtNodeIds, nextStep,
-         placentaFeedSocket, unseatedCell, plan, builder, library] = v;
+  auto& [hubNodeId, placentaNodeId, joinAxonId, cordAxonId, startTick, genome, builtNodeIds,
+         nextStep, placentaFeedSocket, unseatedCell, plan, builder, library] = v;
   f("hubNodeId", hubNodeId);
   f("placentaNodeId", placentaNodeId);
+  f("joinAxonId", joinAxonId);
   f("cordAxonId", cordAxonId);
   f("startTick", startTick);
   GenomeRef genomeRef{&genome};
@@ -1274,10 +1274,10 @@ void fields(F&& f, BudState& v) {
 
 template <typename F>
 void fields(F&& f, PlacentaWithdrawal& v) {
-  auto& [hubNodeId, placentaNodeId, cordAxonId] = v;
+  auto& [hubNodeId, placentaNodeId, joinAxonId] = v;
   f("hubNodeId", hubNodeId);
   f("placentaNodeId", placentaNodeId);
-  f("cordAxonId", cordAxonId);
+  f("joinAxonId", joinAxonId);
 }
 
 template <typename F>
@@ -1352,8 +1352,8 @@ void fields(F&& f, kin::ArticulatedBodyState& v) {
 
 template <typename F>
 void fields(F&& f, Organism& v) {
-  auto& [id, createdAtTick, parentOrganismId, origin, originTick, rootNodeId, nodes, neuralAxons,
-         colonyAxons, landAdjacent, alive, heading, tumbleRateFactor, tumbleTurnFactor,
+  auto& [id, createdAtTick, parentOrganismId, fusionParentOrganismId, origin, originTick,
+         rootNodeId, nodes, neuralAxons, colonyAxons, landAdjacent, alive, heading, tumbleRateFactor, tumbleTurnFactor,
          tumbleChiralityBias, handedness, peripheralStoreCapFactor, hubStoreCapFactor,
          perceptorLightWeight, lastDisplacement, lastIntendedThrust, lastMechanicalThrust,
          lastTranslationEntropyLoss, lastStrokeBytesPaid, lastMouthBiteDrive,
@@ -1377,6 +1377,7 @@ void fields(F&& f, Organism& v) {
   f("id", id);
   f("createdAtTick", createdAtTick);
   f("parentOrganismId", parentOrganismId);
+  f("fusionParentOrganismId", fusionParentOrganismId);
   f("origin", origin);
   f("originTick", originTick);
   f("rootNodeId", rootNodeId);

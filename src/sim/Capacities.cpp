@@ -472,7 +472,7 @@ std::size_t plannedRegisterSlots(const Genome& plan, std::uint32_t locusId,
   }
   // The placenta's one planned bond (D122, D128): its feed-axon gene leaves locus 0 at its feed
   // socket (0, the cord's, is no feed).
-  const AxonGenes& feed = plan.fruiting.placenta.feedAxon;
+  const AxonGenes& feed = plan.fruiting.placenta.cord;
   if (feed.srcLocusId == locusId && feed.srcSocket != 0 && feed.srcSocket < count) {
     wired[feed.srcSocket] = true;
   }
