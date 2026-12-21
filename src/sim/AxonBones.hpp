@@ -142,6 +142,9 @@ void seatAxonBone(const Organism& organism, NeuralAxon& axon);
 // along the recorded bones (length and direction of the straight line; it keeps its own muscle
 // flag, false for a fresh axon). Used where gen-0 bodies are built and after their spawn jitter.
 void seatAxonBonesFromAssembly(Organism& organism);
+// Drops the stem-assembly bind and chain records with an end that is no longer one of the body's
+// cells (2026-12-21: a split or a disposal removes cells; their records go with them).
+void pruneStemRecords(Organism& organism);
 
 // A bone holds its rest angle (D156, Paul 2026-11-30: entropy prevails). A joint is passive tissue
 // in water without momentum: bent, it does not swing back, it creeps back. Each axon across the

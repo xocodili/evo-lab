@@ -9,6 +9,7 @@
 #include "engine/core/kinematics/Math.hpp"
 
 #include <algorithm>
+#include <unordered_set>
 #include <cmath>
 #include <cstring>
 #include <numeric>
@@ -532,6 +533,28 @@ void seatAxonBone(const Organism& organism, NeuralAxon& axon) {
       organism, axon,
       normalizeAngle(std::atan2(dx, dz) - organism.linkFrameYaw -
                      cellLinkToWorldYaw(organism, axon.srcNodeId)));
+}
+
+void pruneStemRecords(Organism& organism) {
+  std::unordered_set<std::uint32_t> present;
+  present.reserve(organism.nodes.size());
+  for (const SkeletonNode& n : organism.nodes) {
+    present.insert(n.id);
+  }
+  auto& chains = organism.stemAssembly.chains;
+  chains.erase(std::remove_if(chains.begin(), chains.end(),
+                              [&](const StemChainRecord& r) {
+                                return present.count(r.parentNodeId) == 0 ||
+                                       present.count(r.childNodeId) == 0;
+                              }),
+               chains.end());
+  auto& binds = organism.stemAssembly.binds;
+  binds.erase(std::remove_if(binds.begin(), binds.end(),
+                             [&](const StemBindRecord& r) {
+                               return present.count(r.hubNodeId) == 0 ||
+                                      present.count(r.peripheralNodeId) == 0;
+                             }),
+              binds.end());
 }
 
 void seatAxonBonesFromAssembly(Organism& organism) {

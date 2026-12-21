@@ -14,7 +14,8 @@
 //                a live cell within 2 units of an open vent, energon bitten that day (field value
 //                and the population's intake in units), field objects and bytes, ms a tick, the
 //                population ledger drift and the field ledger drift, RSS.
-//   events.csv   one row per new organism: tick, id, parent id, origin, founder member, generation.
+//   events.csv   one row per new organism: tick, id, parent id, origin, founder member, generation,
+//                four_types (1 when it holds all four cell types alive as it appears).
 //   history/     genome snapshots in the seed search's history format, which evo-lab-panel
 //                history reads: gen-0000 = tick 0 (the seeded population; ids 1..13 are one
 //                organism of each founder member, in member order, so the panel's "founders" are
@@ -48,6 +49,7 @@
 #include "harness/FounderSet.hpp"
 #include "sim/BarrenWorld.hpp"
 #include "sim/CamperCheckpoint.hpp"
+#include "sim/MemoryAudit.hpp"
 #include "sim/CellPopulation.hpp"
 #include "sim/DayCycle.hpp"
 #include "sim/Energon.hpp"
@@ -125,6 +127,10 @@ struct Options {
   // alive flag: own live cells by type, viable = the four types among its own live cells, as
   // releaseBud's hasFourTypes) and DIR/viable/ind-<id>.json (carriedGenome) for each viable body.
   bool endDump = false;
+  // --save-births (2026-12-21, D261; measurement only): DIR/births/ind-<id>.json (carriedGenome) for
+  // every new body of origin birth that holds all four cell types as it appears, so a breeder that
+  // dies before the end can still be a parent in a lineage-scored search.
+  bool saveBirths = false;
   // --trace-buds (2026-12-17, ARK 5 trace brief; measurement only): DIR/buds.csv, one row per bud
   // when it ends (or is still carried at the run's end), and DIR/sacs.csv, one row per bud sac when
   // it ends (built into a placenta, or gone).
@@ -207,6 +213,8 @@ Options parseArgs(int argc, char** argv) {
       o.traceBuds = true;
     } else if (arg == "--checkpoint-at-end") {
       o.checkpointAtEnd = true;
+    } else if (arg == "--save-births") {
+      o.saveBirths = true;
     } else if (arg == "--end-dump") {
       o.endDump = true;
     } else if (arg == "--trace-husks") {
@@ -544,7 +552,7 @@ int main(int argc, char** argv) {
   const auto csvMode = resuming ? std::ios::app : std::ios::trunc;
   std::ofstream events(fs::path(opt.out) / "events.csv", csvMode);
   if (!resuming) {
-    events << "tick,id,parent,origin,founder,generation\n";
+    events << "tick,id,parent,origin,founder,generation,four_types\n";
   }
   if (resuming) {
     const std::string& ex = resumeInfo.extraJson;
@@ -568,7 +576,7 @@ int main(int argc, char** argv) {
         aliveIds.insert(o.id);
       }
       maxIdSeen = std::max(maxIdSeen, o.id);
-      events << 0 << ',' << o.id << ',' << 0 << ",gen0," << t.founder << ",0\n";
+      events << 0 << ',' << o.id << ',' << 0 << ",gen0," << t.founder << ",0,1\n";
       ++k;
     }
   }
@@ -656,7 +664,11 @@ int main(int argc, char** argv) {
     days << ",share_m" << m;
   }
   days << ",share_unknown,mean_cells,near_open_vent,open_vents,bitten_value_day,intake_units_day,"
-          "field_objects,field_bytes,ms_per_tick,ledger_drift,field_drift,rss_mb,resumed_at_tick\n";
+          "field_objects,field_bytes,ms_per_tick,ledger_drift,field_drift,rss_mb,resumed_at_tick,"
+          "mem_heap_mb,mem_named_mb,mem_unnamed_mb,mem_organisms_mb,mem_nodes_mb,mem_stores_mb,"
+          "mem_axons_mb,mem_buds_mb,mem_sacs_mb,mem_org_other_mb,mem_pop_maps_mb,mem_steric_mb,"
+          "mem_blobs_mb,mem_poem_records_mb,mem_poem_bites_mb,mem_energon_other_mb,mem_plans_mb,"
+          "mem_plan_count,mem_stem_records_mb,mem_stem_record_count\n";
   }
 
   const PopulationEnergyAudit audit0 = cells.energyAudit();
@@ -792,7 +804,17 @@ int main(int argc, char** argv) {
          << fmt(pop ? cellSum / pop : 0.0, 2) << ',' << near << ',' << open.size() << ','
          << (led.bittenOut - prevBitten) << ',' << (audit.fromField - prevFromField) << ','
          << energon.blobs().size() << ',' << fieldBytes << ',' << fmt(ms, 3) << ','
-         << audit.drift() << ',' << fieldDrift << ',' << rssMb() << ',' << resumedAt << '\n';
+         << audit.drift() << ',' << fieldDrift << ',' << rssMb() << ',' << resumedAt;
+    // The memory audit (MemoryAudit.hpp, 2026-12-21): what each part holds, against the heap.
+    const MemoryAudit mem = auditMemory(cells, energon);
+    const auto mb = [](std::size_t bytes) { return fmt(static_cast<double>(bytes) / 1048576.0, 2); };
+    days << ',' << mb(mem.heapInUse) << ',' << mb(mem.named()) << ',' << mb(mem.unnamed()) << ','
+         << mb(mem.organisms) << ',' << mb(mem.nodes) << ',' << mb(mem.nodeStores) << ','
+         << mb(mem.axons) << ',' << mb(mem.buds) << ',' << mb(mem.sacs) << ','
+         << mb(mem.organismOther) << ',' << mb(mem.populationMaps) << ',' << mb(mem.stericScratch)
+         << ',' << mb(mem.energonBlobs) << ',' << mb(mem.energonPoemRecords) << ','
+         << mb(mem.energonPoemBites) << ',' << mb(mem.energonOther) << ',' << mb(mem.plans) << ','
+         << mem.planCount << ',' << mb(mem.stemRecords) << ',' << mem.stemRecordCount << '\n';
     resumedAt = 0;
     days.flush();
     events.flush();
@@ -800,7 +822,8 @@ int main(int argc, char** argv) {
               << " husks " << husks << " campers " << campers << " births " << birthsDay << " (cum " << birthsCum
               << ") deaths " << deathsDay << " maxgen " << maxGen << " lineages " << lineages
               << " ms/tick " << fmt(ms, 2) << " drift " << audit.drift() << "/" << fieldDrift
-              << std::endl;
+              << " mem " << mb(mem.heapInUse) << "MB (named " << mb(mem.named()) << ", unnamed "
+              << mb(mem.unnamed()) << ")" << std::endl;
     prevBitten = led.bittenOut;
     prevFromField = audit.fromField;
     birthsDay = deathsDay = splitsDay = 0;
@@ -1388,8 +1411,33 @@ int main(int argc, char** argv) {
           splitParents.insert(o->parentOrganismId);
         }
         tags[o->id] = tg;
+        // four_types (2026-12-20, Paul): 1 when the new body holds all four cell types alive at the
+        // tick it appears (the Grover/viability rule), so a child released early counts as a child
+        // only if it is complete. The same test as the end dump's viable column.
+        int fm = 0, fa = 0, fp = 0, fc = 0;
+        for (const SkeletonNode& n : o->nodes) {
+          if (!n.alive) continue;
+          fm += n.neuron == NeuronType::Mouth;
+          fa += n.neuron == NeuronType::Actuator;
+          fp += n.neuron == NeuronType::Perceptor;
+          fc += n.neuron == NeuronType::Computer;
+        }
+        const bool fourTypes = fm > 0 && fa > 0 && fp > 0 && fc > 0;
         events << t << ',' << o->id << ',' << o->parentOrganismId << ',' << originName(o->origin)
-               << ',' << tg.founder << ',' << tg.generation << '\n';
+               << ',' << tg.founder << ',' << tg.generation << ',' << (fourTypes ? 1 : 0) << '\n';
+        if (opt.saveBirths && fourTypes && o->origin == OrganismOrigin::Birth) {
+          const fs::path bdir = fs::path(opt.out) / "births";
+          fs::create_directories(bdir);
+          const std::string note = "longrun seed " + std::to_string(opt.seed) + ", tick " +
+                                   std::to_string(t) + ", organism " + std::to_string(o->id) +
+                                   ", body " + std::to_string(tg.founder) + ", generation " +
+                                   std::to_string(tg.generation) + ", born with four types";
+          std::string e;
+          if (!saveGenomeFile((bdir / ("ind-" + std::to_string(o->id) + ".json")).string(),
+                              carriedGenome(*o), note, &e)) {
+            std::cerr << "evo-lab-longrun: genome save failed: " << e << "\n";
+          }
+        }
         int liveCells = 0, liveNone = 0;
         for (const SkeletonNode& n : o->nodes) {
           liveCells += n.alive ? 1 : 0;

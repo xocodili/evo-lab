@@ -27,6 +27,7 @@ namespace evolab {
 
 class BarrenWorld;
 class EnergonSpatialIndex;
+struct MemoryAuditAccess;
 class Organism;
 
 
@@ -462,6 +463,7 @@ public:
 
 
 private:
+  friend struct MemoryAuditAccess;  // MemoryAudit.cpp: measurement only
 
   // Sea vents (food-economy-v2 stage 2a; Paul 2026-12-14, poems): find the vents (once per
   // terrain), then each open vent accrues its share of the flux and ejects whole poems.

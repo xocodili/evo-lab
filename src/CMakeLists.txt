@@ -21,6 +21,7 @@ add_library(evolab_sim STATIC
   sim/BarrenWorld.cpp
   sim/DayCycle.cpp
   sim/Energon.cpp
+  sim/MemoryAudit.cpp
   sim/EnergonBlob.cpp
   sim/EnergonInformation.cpp
   sim/EnergonSpatialIndex.cpp

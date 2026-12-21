@@ -19,6 +19,7 @@ namespace evolab {
 
 class BarrenWorld;
 struct CamperCheckpointAccess;
+struct MemoryAuditAccess;
 
 struct CellPopulationStats {
   int liveCells = 0;
@@ -132,6 +133,7 @@ public:
 private:
   // The camper checkpoint (CamperCheckpoint.hpp) saves and restores the state below.
   friend struct CamperCheckpointAccess;
+  friend struct MemoryAuditAccess;  // MemoryAudit.cpp: measurement only
   void seedOnWetTerrain(const BarrenWorld& world, float cellSize, float heightScale, int count,
                         std::uint64_t seedSalt, bool clearFirst, int maxAttemptsPerOrganism,
                         const std::function<Organism(float, float, float, Rng&)>& build,

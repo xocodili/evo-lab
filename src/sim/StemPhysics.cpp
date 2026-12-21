@@ -2555,6 +2555,7 @@ DisposalReport disposeDeadCells(Organism& organism, EnergonField& field, float e
   organism.nodes.erase(std::remove_if(organism.nodes.begin(), organism.nodes.end(),
                                       [&](const SkeletonNode& node) { return isDead(node.id); }),
                        organism.nodes.end());
+  pruneStemRecords(organism);  // 2026-12-21: a disposed cell's stem records go with it
   for (BudState& bud : organism.buds) {
     for (std::uint32_t& id : bud.builtNodeIds) {
       if (id != 0 && isDead(id)) {

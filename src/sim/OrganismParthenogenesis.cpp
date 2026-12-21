@@ -275,6 +275,11 @@ void eraseNodesAndEdges(Organism& organism, const std::unordered_set<std::uint32
                                         return ids.count(node.id) != 0;
                                       }),
                        organism.nodes.end());
+  // 2026-12-21 (memory audit, ARK 7 gen 2 w1): the stem-assembly records of the cells that left go
+  // with them. A split copies the whole body into each piece and only trimmed cells and axons, so
+  // every piece kept every record, and a fusion appends the partner's: the records doubled on each
+  // fuse-and-split cycle (177 -> 1.2 million for about 215 cells by day 22; 6 GB by day 55).
+  pruneStemRecords(organism);
   organism.kinematicsSkeletonScratchValid_ = false;
 }
 
