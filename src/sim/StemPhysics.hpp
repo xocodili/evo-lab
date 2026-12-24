@@ -298,12 +298,14 @@ void learn(Organism& organism, float entropyRate, Rng& rng);
 // for every check from now (alive false: viability, camper and organism-alive counts; it stops
 // eating, sensing, paying upkeep and learning) and its light goes out (D66). It keeps its store and
 // its place in the body. Every capped axon into it opens at it (D220: it bleeds; it withers only if
-// its maker stops paying, pruneAxons), except a gestating bud's cord (its placenta is withdrawn,
-// releaseBud). From the next push it pushes its store along its own capped axons into live cells,
+// its maker stops paying, pruneAxons), a placenta's join like any (Paul 2026-12-24: one rule set for
+// every cell type). From the next push it pushes its store along its own capped axons into live cells,
 // its open axons and its sockets by the drives of the template that won its last push (frozen),
 // with bandwidth, receiver room and hop loss as usual (stem::push); the first push that moves 0
 // bytes makes it Dead, and the deletion pass sends the rest of its store and its structure into the
 // water and removes it, its own axons with it (disposeDeadCells). Then the organism-death rule.
+// (A placenta whose pregnancy has ended has no live cell on its cord: releaseBud opens the cord
+// first, so all it pushes goes into the water, none of it to the child; Paul 2026-12-24.)
 void killCell(Organism& organism, SkeletonNode& node, EnergonField& field, float entropyRate,
               Rng& rng);
 // Kill several cells in one simultaneous death: each passes only to live cells outside the set.
@@ -365,25 +367,20 @@ std::int64_t organismLedgerDrift(const Organism& organism);
 // deleted. It is then growing toward its reach (D206, D207: its reach kept as its gene), so it
 // stops shrinking and may grow and re-dock (D205) once its maker pays again. A never-joined
 // growing cone, and an axon whose maker is dead or dying, is pruned as before: its structure into
-// the water, the axon deleted. A join being withdrawn is left to withdrawPlacentas. Draws on
+// the water, the axon deleted.  Draws on
 // `rng.fork` keyed by the axon id. Returns the axons deleted.
+// A placenta's join is part of the placenta (Paul 2026-12-24) and never withers into the mother:
+// unpaid, its structure goes into the water, or it waits for its dying placenta.
 int pruneAxons(Organism& organism, EnergonField& field, float entropyRate, Rng& rng);
-
-// D236: the placentas being withdrawn (Organism::withdrawals), one tick each, through the
-// placenta's join to the mother (Paul 2026-12-19; up the cord until then; the cord, folded into the
-// placenta at release, goes back as its structure): up to kAxonRetractSpeedup x the join's
-// bandwidth units (at most the hub's room) ride back through the join to the hub, by the ordinary
-// landing (the join's hop loss is entropy; booked axon in on the hub and axon out or structure out
-// on the placenta): the placenta's store first (its bytes), then its structure; when nothing is
-// left of it the placenta is removed and the join, a free stick on the hub, refunds its own
-// structure the same way, shortening with it, and is deleted at 0. With its
-// hub dead or dying nothing is refunded: everything goes into the water. Returns the withdrawals
-// finished.
-int withdrawPlacentas(Organism& organism, EnergonField& field, float entropyRate, Rng& rng);
+// The dying-join rule, in one place: `axon` is a placenta's join and that placenta, still in the
+// body, is dead or dying. Such a join belongs to the placenta (Paul 2026-12-24): pruneAxons leaves
+// it alone and disposeDeadCells sends it into the water with its placenta. (No join docks, dying or
+// not: tickHgtDockPass.)
+bool joinOfDyingPlacenta(const Organism& organism, const NeuralAxon& axon);
 
 // Dead-cell deletion (D55, 2026-11-26). Every dead cell is removed from the body: what its store
 // still holds goes to the field, its structural mass goes into the water less the world entropy
-// rate, and the node is freed. D236: a dying cell (still pushing) and a withdrawn placenta are not
+// rate, and the node is freed. D236: a dying cell (still pushing) is not
 // dead cells here. A cell that died its staged death (CellDeathStage::Dead) takes every axon of
 // its own (its source end) into the water with it. Each other axon on a removed cell with a live
 // end left becomes dangling, open at the removed end, its bone a free stick on its live cell; one

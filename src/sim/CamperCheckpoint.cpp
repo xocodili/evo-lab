@@ -391,6 +391,7 @@ struct Wr {
 // each a reference wrapper with put (save) and get (load).
 struct Rd {
   LoadCtx& c;
+  bool before6 = false;  // reading evolab.campers/5: the members of 2026-12-24 may be missing
 };
 
 template <typename T>
@@ -415,6 +416,16 @@ concept VectorLike = requires(T& v) {
 // Field lists (declared here, defined below): every member of the struct, in declaration order,
 // bound by a structured binding of its exact member count, so a member added to the struct does
 // not compile here until it is listed (the census, as GenomeIO's law 3).
+// Retired 2026-12-24 (a placenta dies like any cell; D236's withdrawal is gone). The keys stay in
+// the format (/6 too), written empty; a /5 file may hold some, and campersFromJson turns each
+// withdrawn placenta still in the body into a dying one.
+// (A join left mid-withdrawal, its placenta already gone, is not repaired: worlds paused under the
+// old rules are not reopened, Paul 2026-12-24.)
+struct RetiredWithdrawal {
+  std::uint32_t hubNodeId = 0;
+  std::uint32_t placentaNodeId = 0;
+  std::uint32_t joinAxonId = 0;
+};
 template <typename F> void fields(F&& f, SkeletonNode& v);
 template <typename F> void fields(F&& f, NeuralAxon& v);
 template <typename F> void fields(F&& f, SignalPacket& v);
@@ -435,7 +446,7 @@ template <typename F> void fields(F&& f, FruitingGenes& v);
 template <typename F> void fields(F&& f, BudState& v);
 template <typename F> void fields(F&& f, build::BuildHead& v);
 template <typename F> void fields(F&& f, build::MachineState& v);
-template <typename F> void fields(F&& f, PlacentaWithdrawal& v);
+template <typename F> void fields(F&& f, RetiredWithdrawal& v);
 template <typename F> void fields(F&& f, BudSac& v);
 template <typename F> void fields(F&& f, EmissionParcel& v);
 template <typename F> void fields(F&& f, Organism::QueuedImpulse& v);
@@ -687,6 +698,17 @@ void get(const J& j, T& v, Rd& r, const std::string& path) {
     fields(
         [&](const char* key, auto& m) {
           if (i >= j.o.size() || j.o[i].first != key) {
+            // Members added on 2026-12-24 (the read head): a /5 checkpoint from before them loads
+            // with no organ and no strand.
+            if constexpr (std::is_same_v<std::decay_t<decltype(m)>, std::int32_t>) {
+              if (r.before6 && std::strcmp(key, "headStrand") == 0) {
+                m = kNoHeadStrand;
+                return;
+              }
+            }
+            if (r.before6 && std::strcmp(key, "readHead") == 0) {
+              return;
+            }
             bad(path, std::string("expected key \"") + key + "\" at position " +
                           std::to_string(i) +
                           (i < j.o.size() ? " (found \"" + j.o[i].first + "\")" : " (missing)"));
@@ -961,21 +983,22 @@ void fields(F&& f, EnergyRegister& v) {
 
 template <typename F>
 void fields(F&& f, SkeletonNode& v) {
-  auto& [id, uid, neuron, alive, deathStage, dyingTemplate, dyingMovedBytes, worldX, worldY,
+  auto& [id, uid, lineageOrganismId, neuron, alive, deathStage, dyingTemplate, dyingMovedBytes, worldX, worldY,
          worldZ, store, tankBytes, ateThisTick, tasteSalience, lastEmitted, perceptIntensity,
          perceptConfidence, perceptDiurnalConfidence, perceptSunIntensity, coneSolidShare,
          touchReading, actuatorResistance, basalArrearsTicks, activationBias, senseThresholds,
          energyRegister, tasteRadiusFactor, senseConeDirection, senseConeHalfAngle,
          senseConeRangeFactor, biteBytesGene, cellGraceGene, selfWeight, socketTypes,
-         socketFrameTurn, socketHand, startingStoreGene, stemStoreCapacity, storeCeiling,
+         socketFrameTurn, socketHand, startingStoreGene, placentaStoreCapacity, storeCeiling,
          registerUpkeepPaidTotal, lastTemplate, lastMatch, levelBitsFlipped, valveBitsFlipped,
          changeCostPaidTotal, tasteUpkeepPaidTotal, activation, debtBytes, energyMean,
          energyMeanPrimed, selfMeanPrimed, selfSenseMean, emissionPhase, ledgerIngested,
          ledgerAxonIn, ledgerAxonOut, ledgerSpent, ledgerReleased, ledgerBirthIn, ledgerBirthOut,
          ledgerGraftIn, ledgerGraftOut, ledgerDiscarded, ledgerBuiltOut, structuralMass, plan,
-         ledgerStructureIn, ledgerStructureOut, storeBytesPriorTick, conveyInBytesTotal] = v;
+         ledgerStructureIn, ledgerStructureOut, storeBytesPriorTick, conveyInBytesTotal, readHead] = v;
   f("id", id);
   f("uid", uid);
+  f("lineageOrganismId", lineageOrganismId);
   f("neuron", neuron);
   f("alive", alive);
   f("deathStage", deathStage);
@@ -1011,7 +1034,7 @@ void fields(F&& f, SkeletonNode& v) {
   f("socketFrameTurn", socketFrameTurn);
   f("socketHand", socketHand);
   f("startingStoreGene", startingStoreGene);
-  f("stemStoreCapacity", stemStoreCapacity);
+  f("stemStoreCapacity", placentaStoreCapacity);  // the key it was first written under
   f("storeCeiling", storeCeiling);
   f("registerUpkeepPaidTotal", registerUpkeepPaidTotal);
   f("lastTemplate", lastTemplate);
@@ -1045,13 +1068,14 @@ void fields(F&& f, SkeletonNode& v) {
   f("ledgerStructureOut", ledgerStructureOut);
   f("storeBytesPriorTick", storeBytesPriorTick);
   f("conveyInBytesTotal", conveyInBytesTotal);
+  f("readHead", readHead);
 }
 
 template <typename F>
 void fields(F&& f, NeuralAxon& v) {
   auto& [id, uid, srcNodeId, dstNodeId, pendingSend, lastReceived, lastSentWord, layout,
          uncappedNodeId, uncappedWorldX, uncappedWorldZ, uncappedNeuronTypeRaw,
-         transitArrearsTicks, placentaJoin, boneRestLength, boneReach, growing, everJoined, withdrawing,
+         transitArrearsTicks, placentaJoin, boneRestLength, boneReach, growing, everJoined,
          lastRetractedBytes, growthShare, boneAngle, boneMuscle, srcSocket, dstSocket,
          structuralMass, believeWeight, believeWeightGene, believeLearnRate, ruleA, ruleB, ruleC,
          ruleD, eligibility, preMean, preMeanPrimed, senseWeight, senseEligibility, senseMean,
@@ -1075,6 +1099,7 @@ void fields(F&& f, NeuralAxon& v) {
   f("boneReach", boneReach);
   f("growing", growing);
   f("everJoined", everJoined);
+  bool withdrawing = false;  // retired (RetiredWithdrawal)
   f("withdrawing", withdrawing);
   f("lastRetractedBytes", lastRetractedBytes);
   f("growthShare", growthShare);
@@ -1205,10 +1230,11 @@ void fields(F&& f, JoinGenes& v) {
 
 template <typename F>
 void fields(F&& f, PlacentaGenes& v) {
-  auto& [storeCapacity, cell, cordAxon] = v;
+  auto& [storeCapacity, cell, cordAxon, headStrand] = v;
   f("storeCapacity", storeCapacity);
   f("cell", cell);
   f("cord", cordAxon);
+  f("headStrand", headStrand);
 }
 
 template <typename F>
@@ -1253,7 +1279,7 @@ void fields(F&& f, build::MachineState& v) {
 template <typename F>
 void fields(F&& f, BudState& v) {
   auto& [hubNodeId, placentaNodeId, joinAxonId, cordAxonId, startTick, genome, builtNodeIds,
-         nextStep, placentaFeedSocket, unseatedCell, plan, builder, library] = v;
+         nextStep, placentaFeedSocket, unseatedCell, plan, builder, library, headStrand] = v;
   f("hubNodeId", hubNodeId);
   f("placentaNodeId", placentaNodeId);
   f("joinAxonId", joinAxonId);
@@ -1270,10 +1296,11 @@ void fields(F&& f, BudState& v) {
   f("builder", builder);
   LibraryRef libraryRef{&library};
   f("library", libraryRef);
+  f("headStrand", headStrand);
 }
 
 template <typename F>
-void fields(F&& f, PlacentaWithdrawal& v) {
+void fields(F&& f, RetiredWithdrawal& v) {
   auto& [hubNodeId, placentaNodeId, joinAxonId] = v;
   f("hubNodeId", hubNodeId);
   f("placentaNodeId", placentaNodeId);
@@ -1352,7 +1379,8 @@ void fields(F&& f, kin::ArticulatedBodyState& v) {
 
 template <typename F>
 void fields(F&& f, Organism& v) {
-  auto& [id, createdAtTick, parentOrganismId, fusionParentOrganismId, origin, originTick,
+  auto& [id, createdAtTick, parentOrganismId, fusionParentOrganismId, pedigreeParentOrganismId,
+         origin, originTick,
          rootNodeId, nodes, neuralAxons, colonyAxons, landAdjacent, alive, heading, tumbleRateFactor, tumbleTurnFactor,
          tumbleChiralityBias, handedness, peripheralStoreCapFactor, hubStoreCapFactor,
          perceptorLightWeight, lastDisplacement, lastIntendedThrust, lastMechanicalThrust,
@@ -1364,11 +1392,11 @@ void fields(F&& f, Organism& v) {
          disableTerrainThreatScan, lastParthenogenesisSuccessTick, stemAssembly,
          lastPerceptConfidence, lastPerceptDiurnalConfidence, lastPerceptSunIntensity,
          lastPerceptIntensity, lastPerceptScanPaid, lastPerceptBytesPaid, computerNodeId,
-         eligibilityTicks, forgetTicks, fruiting, buds, sacs, withdrawals, linkFrameYaw,
+         eligibilityTicks, forgetTicks, fruiting, buds, sacs, linkFrameYaw,
          ledgerEntropy, ledgerReleasedToField, emissions, queuedImpulses, lastFlagellumUnits,
          lastThrustImpulse, lastVentRecoil, lastBleedRecoil, lastSacLeakRecoil, lastStrandPull,
          lastWakeParcelBlobs, lastVentedUnits, lastBledUnits, lastSacLeakUnits,
-         retractRefundTotal, lastRetractRefund, withdrawRefundTotal, ledgerEndowment,
+         retractRefundTotal, lastRetractRefund, ledgerEndowment,
          ledgerFromField, bodyDynamics, pendingImpulseX, pendingImpulseZ, pendingImpulseNodeId,
          lastTideVelX, lastTideVelZ, nodeTideVelX, nodeTideVelZ, kinematicsSkeletonScratch_,
          kinematicsSkeletonScratchValid_, kinematicsBirthApplied_, kinematicStateRootId_,
@@ -1378,6 +1406,7 @@ void fields(F&& f, Organism& v) {
   f("createdAtTick", createdAtTick);
   f("parentOrganismId", parentOrganismId);
   f("fusionParentOrganismId", fusionParentOrganismId);
+  f("pedigreeParentOrganismId", pedigreeParentOrganismId);
   f("origin", origin);
   f("originTick", originTick);
   f("rootNodeId", rootNodeId);
@@ -1429,6 +1458,7 @@ void fields(F&& f, Organism& v) {
   f("fruiting", fruiting);
   f("buds", buds);
   f("sacs", sacs);
+  std::vector<RetiredWithdrawal> withdrawals;
   f("withdrawals", withdrawals);
   f("linkFrameYaw", linkFrameYaw);
   f("ledgerEntropy", ledgerEntropy);
@@ -1447,6 +1477,7 @@ void fields(F&& f, Organism& v) {
   f("lastSacLeakUnits", lastSacLeakUnits);
   f("retractRefundTotal", retractRefundTotal);
   f("lastRetractRefund", lastRetractRefund);
+  std::uint64_t withdrawRefundTotal = 0;  // retired with them
   f("withdrawRefundTotal", withdrawRefundTotal);
   f("ledgerEndowment", ledgerEndowment);
   f("ledgerFromField", ledgerFromField);
@@ -1648,12 +1679,16 @@ bool campersFromJson(std::string_view text, CellPopulation& population, Checkpoi
       }
     }
     const J& format = member(top, "format");
-    if (format.t != J::T::Str || format.s != kCamperCheckpointFormat) {
-      throw CheckpointError("format: expected \"" + std::string(kCamperCheckpointFormat) + "\"");
+    const bool before6 = format.t == J::T::Str && format.s == kCamperCheckpointFormat5;
+    if (format.t != J::T::Str || (format.s != kCamperCheckpointFormat && !before6)) {
+      throw CheckpointError(
+          "format: this build reads \"" + std::string(kCamperCheckpointFormat) + "\" and \"" +
+          kCamperCheckpointFormat5 + "\", not " +
+          (format.t == J::T::Str ? "\"" + format.s + "\"" : std::string("a value that is no text")));
     }
     LoadCtx ctx;
     ctx.text = text;
-    Rd rd{ctx};
+    Rd rd{ctx, before6};
     const J& genomes = member(top, "genomes");
     if (genomes.t != J::T::Arr) {
       throw CheckpointError("genomes: expected an array");
@@ -1694,6 +1729,35 @@ bool campersFromJson(std::string_view text, CellPopulation& population, Checkpoi
     in.organisms = organisms.size();
     in.genomes = ctx.genomeSpans.size();
     in.plans = ctx.plans.size();
+
+    // A checkpoint from before the placenta was a type (Paul 2026-12-24) holds it as None: a bud's
+    // placenta, one being withdrawn, and one left in a colony (the far end of a join) take the type.
+    for (Organism& organism : organisms) {
+      const auto name = [&](std::uint32_t id) {
+        SkeletonNode* node = organism.findNode(id);
+        if (node != nullptr && node->neuron == NeuronType::None) {
+          node->neuron = NeuronType::Placenta;
+        }
+      };
+      for (const BudState& bud : organism.buds) name(bud.placentaNodeId);
+      for (const NeuralAxon& axon : organism.neuralAxons) {
+        if (axon.placentaJoin) name(axon.dstNodeId);
+      }
+      // A placenta that was being withdrawn (D236, retired 2026-12-24) dies like any cell from here.
+      for (SkeletonNode& node : organism.nodes) {
+        if (node.deathStage != CellDeathStage::Withdrawn) continue;
+        node.deathStage = CellDeathStage::Dying;
+        node.dyingTemplate = node.lastTemplate;
+        node.dyingMovedBytes = 0;
+        for (NeuralAxon& axon : organism.neuralAxons) {
+          if (axon.dstNodeId != node.id || axon.uncappedNodeId != 0) continue;
+          axon.uncappedNodeId = node.id;
+          axon.everJoined = true;
+          axon.uncappedWorldX = node.worldX;
+          axon.uncappedWorldZ = node.worldZ;
+        }
+      }
+    }
 
     CamperCheckpointAccess::organisms(population) = std::move(organisms);
     CamperCheckpointAccess::nextId(population) = dump.nextId_;

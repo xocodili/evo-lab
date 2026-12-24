@@ -24,3 +24,9 @@ add_executable(evo-lab-fusion-tests ../unit/test_hgt_fusion.cpp)
 target_include_directories(evo-lab-fusion-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/..)
 target_link_libraries(evo-lab-fusion-tests PRIVATE evolab_sim engine::core Catch2::Catch2WithMain)
 target_compile_definitions(evo-lab-fusion-tests PRIVATE EVOLAB_SOURCE_DIR="${PROJECT_SOURCE_DIR}")
+
+# The two-socket placenta and the price of waiting (Paul 2026-12-24), same option.
+add_executable(evo-lab-two-socket-tests ../unit/test_two_socket_placenta.cpp)
+target_include_directories(evo-lab-two-socket-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/..)
+target_link_libraries(evo-lab-two-socket-tests PRIVATE evolab_sim engine::core Catch2::Catch2WithMain)
+target_compile_definitions(evo-lab-two-socket-tests PRIVATE EVOLAB_SOURCE_DIR="${PROJECT_SOURCE_DIR}")

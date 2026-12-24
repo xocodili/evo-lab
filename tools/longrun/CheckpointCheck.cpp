@@ -87,7 +87,7 @@ std::uint64_t campersHash(const CellPopulation& p) {
 }
 
 struct Census {
-  int organisms = 0, cells = 0, buds = 0, budBuilding = 0, sacs = 0, withdrawals = 0,
+  int organisms = 0, cells = 0, buds = 0, budBuilding = 0, sacs = 0,
       emissions = 0, dying = 0, poops = 0;
   std::uint64_t storeBytes = 0, sacBytes = 0, tankBytes = 0, debtBytes = 0;
 };
@@ -101,7 +101,6 @@ Census census(const World& w) {
       c.budBuilding += b.builder.started && !b.builder.halted ? 1 : 0;
     }
     c.sacs += static_cast<int>(o.sacs.size());
-    c.withdrawals += static_cast<int>(o.withdrawals.size());
     c.emissions += static_cast<int>(o.emissions.size());
     for (const BudSac& s : o.sacs) {
       c.sacBytes += s.store.size();
@@ -230,7 +229,7 @@ int main(int argc, char** argv) {
   World w = makeWorld(seed, set, campers);
   std::size_t next = 0;
   std::cout << "tick,campers_hash_before,campers_hash_after,hash_equal,text_identical,audit_equal,"
-               "drift,bytes,organisms,cells,buds,buds_building,sacs,withdrawals,emissions,dying,"
+               "drift,bytes,organisms,cells,buds,buds_building,sacs,emissions,dying,"
                "poops_dropped,poop_value_dropped,store_bytes,sac_bytes,tank_bytes,debt_bytes,"
                "genomes,plans,save_ms,load_ms\n";
   for (std::uint64_t t = 1; t <= end; ++t) {
@@ -265,7 +264,7 @@ int main(int argc, char** argv) {
       std::cout << t << ',' << hex(before) << ',' << hex(after) << ',' << hashEq << ',' << textEq
                 << ',' << auditEq << ',' << auditAfter.drift() << ',' << text.size() << ','
                 << c.organisms << ',' << c.cells << ',' << c.buds << ',' << c.budBuilding << ','
-                << c.sacs << ',' << c.withdrawals << ',' << c.emissions << ',' << c.dying << ','
+                << c.sacs << ',' << c.emissions << ',' << c.dying << ','
                 << cleanup.poopsDropped << ',' << cleanup.poopValueDropped << ',' << c.storeBytes
                 << ',' << c.sacBytes << ',' << c.tankBytes << ',' << c.debtBytes << ','
                 << info.genomes << ',' << info.plans << ','

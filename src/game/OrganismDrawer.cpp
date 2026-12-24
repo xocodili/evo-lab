@@ -227,7 +227,7 @@ bool camperVisuallyIntact(const Organism& organism) {
     return false;
   }
   for (const SkeletonNode& node : organism.nodes) {
-    if (node.neuron != NeuronType::None && !node.alive) {
+    if (isBodyCellType(node.neuron) && !node.alive) {
       return false;
     }
   }
@@ -299,7 +299,7 @@ void campVisualNodePosition(const Organism& organism, const SkeletonNode& node,
   outY = node.worldY + kOrganismRenderLiftY;
   outZ = node.worldZ;
   if (!organismUsesCampSkeletonVisual(organism) || !node.alive ||
-      node.neuron == NeuronType::Computer || node.neuron == NeuronType::None) {
+      node.neuron == NeuronType::Computer || !isBodyCellType(node.neuron)) {
     return;
   }
   if (organismHasCampTorpedoChain(organism)) {
@@ -498,6 +498,7 @@ ViewColour cellBodyColour(NeuronType neuron) {
       return kActuatorBody;
     case NeuronType::Computer:
       return kComputerBody;
+    case NeuronType::Placenta:  // the look it always had
     case NeuronType::None:
       return kStemBody;
   }

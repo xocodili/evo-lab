@@ -94,7 +94,7 @@ evolab::SkeletonNode cellAt(std::uint32_t id, float x, float z, std::size_t stor
   node.worldZ = z;
   node.tasteRadiusFactor = 0.0f;
   node.socketTypes = evolab::allVents();
-  node.stemStoreCapacity = 1000000;
+  node.placentaStoreCapacity = 1000000;
   node.store.assign(store, evolab::kNeuronConfidenceNeutral);
   node.ledgerBirthIn = store;
   return node;

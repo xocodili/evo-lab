@@ -12,6 +12,13 @@ add_executable(evo-lab-passage-mutate
 )
 target_link_libraries(evo-lab-passage-mutate PRIVATE evolab_harness evolab_sim)
 
+# The two-socket placenta (tools/longrun/TwoSocket.cpp, Paul 2026-12-24): the genome converter and
+# its measurements. A tool: no sim behaviour changes.
+add_executable(evo-lab-two-socket
+  TwoSocket.cpp
+)
+target_link_libraries(evo-lab-two-socket PRIVATE evolab_harness evolab_sim)
+
 # The camper checkpoint's acceptance test (tools/longrun/CheckpointCheck.cpp, 2026-12-16): save,
 # load, hash, and a swap run against the reference. A test tool: no sim behaviour changes.
 add_executable(evo-lab-checkpoint-check

@@ -10,7 +10,7 @@
 //   Stem (all)     passive taste (2026-11-25): omnidirectional dissolved-energon intensity at
 //                  the cell's own position, within its heritable taste radius, paid with its
 //                  upkeep; the receptor of every cell without a specialised one (M, C,
-//                  undifferentiated). Tasting never ingests. Touch (D162, every cell): its
+//                  the placenta). Tasting never ingests. Touch (D162, every cell): its
 //                  collision circle's hard contacts, a cheap specialty (senseContacts,
 //                  SpecialtySize::touch).
 //   Perceptor (P)  a reshaped taste (2026-11-27, D94): a cone fixed to the cell (body frame; no
@@ -47,8 +47,8 @@ namespace capacity {
 // --- Store ----------------------------------------------------------------------------------
 // A cell's store capacity in bytes. The computer, actuator, perceptor and (D195) mouth: the cell's
 // own store ceiling (SkeletonNode::storeCeiling, D194), or, with none, its legacy rule (the mouth
-// legacyMouthCeiling, the others legacyStoreCeiling). A stem cell (the placenta): its
-// stemStoreCapacity.
+// legacyMouthCeiling, the others legacyStoreCeiling). The placenta: its
+// placentaStoreCapacity.
 std::size_t storeCapacity(const Organism& organism, const SkeletonNode& node);
 // The capacity rule of the organism-level cap factors (the only rule until D194): the computer
 // lround(kComputerHubStoreMaxBytes x hubStoreCapFactor), at least kStemCellBasalCostPerTick;
@@ -68,7 +68,7 @@ std::size_t legacyStoreCeiling(NeuronType kind, float peripheralStoreCapFactor,
 std::size_t legacyMouthCeiling(const Organism& organism, const SkeletonNode& mouth);
 // D194, D195 (Paul 2026-12-05): the cells whose capacity is a store ceiling of their own (a recipe
 // gene carried as cell state): the computer, the actuator, the perceptor and the mouth. A stem cell
-// (the placenta) keeps its stemStoreCapacity.
+// (the placenta) keeps its placentaStoreCapacity.
 bool hasOwnStoreCeiling(NeuronType kind);
 
 // --- Receptors ------------------------------------------------------------------------------
@@ -151,14 +151,17 @@ struct SpecialtySize {
   // D162 (1), Paul 2026-12-01: touch, every live cell, a cheap specialty too (a membrane sense
   // with no reach: it reports what already presses on the cell), the entropy rate of a cell.
   float touch = 0.0f;
+  // The read head (Paul 2026-12-24): a gestating placenta's organ, a seed sense in size, as the
+  // actuator's resistance (SkeletonNode::readHead), in the basal.
+  float readHead = 0.0f;
   float total() const {
-    return sockets + gape + sense + resistance + flagella + registers + light + touch;
+    return sockets + gape + sense + resistance + flagella + registers + light + touch + readHead;
   }
   // The part charged in the cell's basal.
   // The gape is a frame and rents by the structure rule (D147): the entropy dial's share of a
   // cell's basal per cell's worth of volume, at the world's rate (D138).
   float basal(float entropyRate) const {
-    return sockets + entropyRate * gape + resistance + flagella + light + touch;
+    return sockets + entropyRate * gape + resistance + flagella + light + touch + readHead;
   }
 };
 // The sizes of a cell's capacities with `registerSlots` register slots (a dead cell senses nothing;

@@ -21,6 +21,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <map>
 #include <set>
 #include <unordered_set>
@@ -286,7 +287,8 @@ void holdOrganism(OrganismGenes& g) {
 void holdFruiting(FruitingGenes& f) {
   auto& [join, placenta, buildOrder] = f;  // exact field counts
   auto& [exitSocket, joinAxon] = join;
-  auto& [storeCapacity, cell, cordAxon] = placenta;
+  auto& [storeCapacity, cell, cordAxon, headStrand] = placenta;
+  (void)headStrand;  // an integer gene
   (void)buildOrder;
   (void)exitSocket;
   holdAxon(joinAxon);
@@ -537,6 +539,8 @@ constexpr std::uint64_t kSaltStoreCeiling = 0x5C0BCE11ULL;
 // so no draw of the copy, of the program or of the ceilings moved, and the copy's stream is left
 // as it was: a stream key, not a tunable).
 constexpr std::uint64_t kSaltSignalLayout = 0x1A7055EDULL;
+// The read head's strand (Paul 2026-12-24): its own stream, forked from the copy's.
+constexpr std::uint64_t kSaltHeadStrand = 0x57A4D0EDULL;
 
 // D202 step 4: an axon layout's copy error: per sense (SenseBit order), one draw at the rate; when
 // it fires, the width moves one bit down or up with equal chance (jitterLevel's draw: u < rate,
@@ -1684,7 +1688,7 @@ Genome extractGenome(const Organism& organism, const std::vector<std::uint32_t>&
   Genome genome;
   std::unordered_set<std::uint32_t> ids;
   for (const SkeletonNode& node : organism.nodes) {
-    if (!node.alive || node.neuron == NeuronType::None || contains(exclude, node.id)) {
+    if (!node.alive || !isBodyCellType(node.neuron) || contains(exclude, node.id)) {
       continue;
     }
     ids.insert(node.id);
@@ -1998,6 +2002,19 @@ Genome copyGenomeWithEntropy(const Genome& source, Rng& rng, const GenomeCopyRat
         jitterLevel(copy.fruiting.join.axon.growthShare, r, layoutRng);
     copy.fruiting.placenta.cord.growthShare =
         jitterLevel(copy.fruiting.placenta.cord.growthShare, r, layoutRng);
+  }
+  // The read head's strand (Paul 2026-12-24): a size, so copied as the other size genes are, at every
+  // copy by a factor in [1 - r, 1 + r] (jitterScale's rule), in whole bytes by stochastic rounding,
+  // so a short strand moves too. No scale moves a 0: it stays 0. A genome with none stays without.
+  if (r > 0.0f && copy.fruiting.placenta.headStrand >= 0) {
+    Rng strandRng = rng.fork(kSaltHeadStrand);
+    std::int32_t& strand = copy.fruiting.placenta.headStrand;
+    const double scaled =
+        static_cast<double>(strand) * static_cast<double>(jitterScale(1.0f, r, strandRng));
+    const double whole = std::floor(scaled);
+    const double bytes = whole + strandRng.roundStochastic(static_cast<float>(scaled - whole));
+    strand = static_cast<std::int32_t>(std::min(  // the integer's own limit
+        bytes, static_cast<double>(std::numeric_limits<std::int32_t>::max())));
   }
   holdGeneDecimals(copy);  // D121: the copy's real genes held to 6 decimals
   return copy;
@@ -2467,6 +2484,10 @@ void seedGen0CellGenes(const Organism& organism, SkeletonNode& node, float entro
   }
 }
 
+float placentaTasteRadiusSeed() {
+  return geneDecimal(kStemTasteRadiusSeedFactor * std::sqrt(kEntropyRate));
+}
+
 LocusGenes placentaCellGenesAtSeed() {
   // The computer's hungry / full pair (its gen-0 patterns and widths). Drives (Paul, Question 12,
   // 2026-11-27): the convention of every gen-0 cell, a socket with no outbound axon at seed time
@@ -2475,11 +2496,16 @@ LocusGenes placentaCellGenesAtSeed() {
   // socket would move nothing anyway (no outbound axon there, and the socket is not empty). Before,
   // the hungry template drove all 8 sockets at 1.0, so a placenta pushed its store into sacs on its
   // empty sockets and every placenta fruited (2026-11-27 (c)). Unjittered.
+  // Two sockets (Paul 2026-12-24): the join and the cord, both junctions, opposite each other
+  // (where 0 and 4 of 8 were). Default values only: the count and the types are heritable (D92,
+  // D71), and a genome file's own are read as written.
   LocusGenes genes;
-  RegisterTemplate hungry;
-  RegisterTemplate full;
+  genes.socketTypes.assign(kPlacentaSocketSeed, SocketType::Junction);
+  genes.tasteRadiusFactor = placentaTasteRadiusSeed();  // dialled down (Paul 2026-12-24)
+  RegisterTemplate hungry = sizedTemplate(kPlacentaSocketSeed);
+  RegisterTemplate full = sizedTemplate(kPlacentaSocketSeed);
   // D165: every slot wired (its bud cells' return axons may land on any socket).
-  const std::vector<bool> all(kRegisterInputSlots, true);
+  const std::vector<bool> all(1 + kPlacentaSocketSeed, true);
   seedTemplateBits(hungry, kPushComputerOwnExpectedSeed, kPushComputerHungryExpectedSeed, all);
   seedTemplateBits(full, kPushComputerOwnExpectedSeed, kPushComputerFullExpectedSeed, all);
   hungry.drive.fill(valveLevel(kPushEmptySocketDriveSeed));
@@ -2595,7 +2621,7 @@ void seedGen0FruitingGenes(Organism& organism) {
   organism.fruiting.buildOrder.clear();
   for (SkeletonNode& node : organism.nodes) {
     node.startingStoreGene = -1.0f;
-    if (node.alive && node.neuron != NeuronType::None) {
+    if (node.alive && isBodyCellType(node.neuron)) {
       organism.fruiting.buildOrder.push_back(node.id);
     }
   }
@@ -2613,7 +2639,7 @@ void seedGen0FruitingGenes(Organism& organism) {
   // exit-socket gene upward). Junctions on the placenta's sockets toward its cord and toward the
   // child's first cell, the only cell it feeds (D89, 2026-11-27); the hungry template drives the
   // latter at the computer's hungry drive (1.0), every other drive 0; every other socket a vent
-  // (no bud site). An empty junction moves nothing, so the feed socket carries nothing until the
+  // (no bud site; since 2026-12-24 the default placenta has no other socket). An empty junction moves nothing, so the feed socket carries nothing until the
   // first cell exists. A body with no bud site keeps
   // the unseeded placenta genes (every drive 0, every socket a vent).
   const SkeletonNode* hub = organism.findNode(organism.computerNodeId);
@@ -2826,6 +2852,7 @@ const char* recipeKindName(NeuronType kind) {
       return "computer";
     case NeuronType::Actuator:
       return "actuator";
+    case NeuronType::Placenta:  // no locus has it (its recipe is named by cellRecipeName)
     case NeuronType::None:
       break;
   }
@@ -2995,6 +3022,57 @@ class DryRun {
     return growths_;
   }
 
+  // Every instruction the head can reach executing, with the head as it stood before and after it
+  // (Paul 2026-12-24, the two-socket placenta's converter): run() and runToBirth() follow one path;
+  // this follows both answers of every signal test (BIT, RX), which a dry run cannot know. False
+  // when more than `maxStates` distinct states are met.
+  static bool everyPath(const Genome& genome, std::size_t maxStates,
+                        std::vector<ProgramHeadStep>& out) {
+    std::set<std::vector<int>> seen;
+    std::set<std::vector<int>> noted;
+    std::vector<DryRun> open;
+    open.emplace_back(genome);
+    while (!open.empty()) {
+      DryRun run(open.back());
+      open.pop_back();
+      while (run.pc_ >= 0 && run.pc_ < static_cast<int>(run.program_.size())) {
+        if (!seen.insert(run.stateKey()).second) {
+          break;
+        }
+        if (seen.size() > maxStates) {
+          return false;
+        }
+        const Op op = run.program_[run.pc_].op;
+        if (run.signalAnswer_ < 0 && (op == Op::Bit || op == Op::Rx)) {
+          DryRun yes(run);
+          yes.signalAnswer_ = 1;
+          yes.step();
+          yes.signalAnswer_ = -1;
+          open.push_back(yes);
+          run.signalAnswer_ = 0;
+          run.step();
+          run.signalAnswer_ = -1;
+          continue;
+        }
+        ProgramHeadStep s;
+        s.pc = static_cast<std::size_t>(run.pc_);
+        s.cursorLocus = run.cells_[run.cursor_].locusId;
+        s.sockets = run.count(run.cursor_);
+        s.pointerBefore = run.pointer_;
+        const bool on = run.step();
+        s.pointerAfter = run.pointer_;
+        if (noted.insert({static_cast<int>(s.pc), static_cast<int>(s.cursorLocus),
+                          s.pointerBefore, s.pointerAfter}).second) {
+          out.push_back(s);
+        }
+        if (!on) {
+          break;  // BIRTH
+        }
+      }
+    }
+    return true;
+  }
+
   // D181: as if born, on to BIRTH (true), or false (off the end, or the state repeats).
   bool runToBirth() {
     asIfBorn_ = true;
@@ -3039,6 +3117,7 @@ class DryRun {
     const LocusGenes* genes = nullptr;
     if (recipe == placentaRecipeIndex(g_)) {
       genes = &g_.fruiting.placenta.cell;
+      c.kind = NeuronType::Placenta;  // KIND placenta (Paul 2026-12-24)
     } else {
       genes = &g_.loci[recipe];
       c.locusId = genes->locusId;
@@ -3219,6 +3298,7 @@ class DryRun {
       }
       case Op::Bit:
       case Op::Rx:
+        if (signalAnswer_ >= 0) return signalAnswer_ != 0;  // everyPath: this answer
         // No signals in a dry run; as if born (D187) the fill tests read true.
         return asIfBorn_ && in.a == static_cast<int>(SenseBit::Fill);
       default:
@@ -3370,6 +3450,7 @@ class DryRun {
   std::uint8_t pointer_ = 0;
   bool flag_ = false;
   bool asIfBorn_ = false;
+  int signalAnswer_ = -1;  // everyPath: the answer the next signal test reads (-1: the dry run's)
   int pc_ = 0;
 };
 
@@ -3391,6 +3472,15 @@ std::vector<ProgramCellValues> programBirthValues(const Genome& genome) {
     return {};
   }
   return run.cellValues();
+}
+
+bool programHeadSteps(const Genome& genome, std::size_t maxStates,
+                      std::vector<ProgramHeadStep>& out) {
+  out.clear();
+  if (genome.program.empty() || genome.loci.size() != genome.morphology.loci.size()) {
+    return false;
+  }
+  return DryRun::everyPath(genome, maxStates, out);
 }
 
 ProgramBirthHead programBirthHead(const Genome& genome) {
@@ -3454,7 +3544,7 @@ bool argBounds(const Genome& g, Op op, int& lo, int& hi) {
       return true;
     case Op::Kind:
       lo = 0;
-      hi = static_cast<int>(NeuronType::Actuator);
+      hi = static_cast<int>(NeuronType::Placenta);  // six kinds since 2026-12-24 (five before)
       return true;
     case Op::Loop:
       lo = 0;

@@ -27,6 +27,7 @@ const char* typeName(NeuronType t) {
     case NeuronType::Perceptor: return "P";
     case NeuronType::Computer: return "C";
     case NeuronType::Actuator: return "A";
+    case NeuronType::Placenta: return "Pl";
     case NeuronType::None: break;
   }
   return "-";
@@ -62,7 +63,7 @@ void CellRecorder::baseline(const CellPopulation& population) {
     return;
   }
   for (const SkeletonNode& node : organism->nodes) {
-    if (node.neuron == NeuronType::None || nodeInBud(*organism, node.id)) {
+    if (!isBodyCellType(node.neuron) || nodeInBud(*organism, node.id)) {
       continue;
     }
     Ledger& l = previous_[indexOf(node.id, node.neuron)];
@@ -80,7 +81,7 @@ void CellRecorder::sample(const CellPopulation& population, std::uint64_t tick,
   std::vector<bool> seen(cellIds_.size(), false);
   if (organism != nullptr) {
     for (const SkeletonNode& node : organism->nodes) {
-      if (node.neuron == NeuronType::None || nodeInBud(*organism, node.id)) {
+      if (!isBodyCellType(node.neuron) || nodeInBud(*organism, node.id)) {
         continue;
       }
       const std::size_t i = indexOf(node.id, node.neuron);

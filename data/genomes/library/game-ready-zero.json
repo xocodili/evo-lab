@@ -1,0 +1,1858 @@
+{
+  "format": "evolab.genome/10",
+  "note": "Game Ready Zero (Paul, 2026-12-24): the prospective organism. The kite ark8-gen09-b02 (the strongest line of ARK 9 world 1, converted for the placenta as the fifth cell type), tidied twice. (1) Every valve that fed an empty socket set to 0, womb and adult (nine settings). (2) Three values that stalled the build before the computer: the actuator-to-perceptor wire's feed weight 0.011706 -> 0.325137 (gen-0's), the computer's starting store 108774.5 -> 26617 (D199's) and its womb ceiling 281680 -> 26617 (born full, D194). Wired sockets' valves, the flagellum, the adult's bud site and the build program's structure as evolved.",
+  "recipes": {
+    "cells": [
+      {
+        "name": "mouth",
+        "id": 1,
+        "type": "mouth",
+        "assembly": {
+          "sockets": "VVJJJJVV"
+        },
+        "component": {
+          "activationBias": 0.993572,
+          "tasteRadiusFactor": 1.038373,
+          "senseConeDirection": 0.023614,
+          "senseConeHalfAngle": 0.777304,
+          "senseConeRangeFactor": 1.352772,
+          "startingStore": 37.841431,
+          "biteBytes": 23.454216,
+          "cellGraceGene": 2.498202,
+          "selfWeight": -0.00499,
+          "senseThresholds": [
+            21,
+            45,
+            21,
+            32,
+            32
+          ],
+          "storeCeiling": 29.0,
+          "energyRegister": [
+            {
+              "expected": [
+                [
+                  63,
+                  63,
+                  7,
+                  62,
+                  62,
+                  58
+                ],
+                [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                [
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0
+                ],
+                [
+                  61,
+                  60,
+                  63,
+                  2,
+                  60,
+                  60
+                ],
+                [
+                  0,
+                  59,
+                  53,
+                  62,
+                  63,
+                  62
+                ],
+                [
+                  61,
+                  60,
+                  48,
+                  60,
+                  58,
+                  63
+                ],
+                [
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ]
+              ],
+              "care": [
+                [
+                  63,
+                  63,
+                  53,
+                  63,
+                  61,
+                  52
+                ],
+                [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                [
+                  63,
+                  63,
+                  62,
+                  57,
+                  63,
+                  0
+                ],
+                [
+                  63,
+                  61,
+                  63,
+                  63,
+                  63,
+                  63
+                ],
+                [
+                  63,
+                  63,
+                  62,
+                  63,
+                  63,
+                  49
+                ],
+                [
+                  1,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ]
+              ],
+              "drive": [
+                0,
+                0,
+                0,
+                60,
+                61,
+                54,
+                0,
+                0
+              ],
+              "emission": [
+                14.374123,
+                33.546627,
+                32.426994
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "name": "actuator",
+        "id": 2,
+        "type": "actuator",
+        "assembly": {
+          "sockets": "JJVVFJVJ"
+        },
+        "component": {
+          "activationBias": 0.396196,
+          "tasteRadiusFactor": 0.676337,
+          "senseConeDirection": 0.005051,
+          "senseConeHalfAngle": 0.755999,
+          "senseConeRangeFactor": 1.36553,
+          "startingStore": 14.698657,
+          "biteBytes": 31.67967,
+          "cellGraceGene": 3.280147,
+          "selfWeight": 0.177546,
+          "senseThresholds": [
+            15,
+            34,
+            26,
+            33,
+            31
+          ],
+          "storeCeiling": 23.0,
+          "energyRegister": [
+            {
+              "expected": [
+                [
+                  1,
+                  0,
+                  1,
+                  0,
+                  0,
+                  1
+                ],
+                [
+                  0,
+                  63,
+                  0,
+                  0,
+                  4,
+                  4
+                ],
+                [
+                  60,
+                  0,
+                  0,
+                  5,
+                  0,
+                  1
+                ],
+                [
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                [
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0
+                ],
+                [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                [
+                  7,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ]
+              ],
+              "care": [
+                [
+                  0,
+                  1,
+                  0,
+                  4,
+                  0,
+                  1
+                ],
+                [
+                  1,
+                  63,
+                  3,
+                  0,
+                  0,
+                  0
+                ],
+                [
+                  63,
+                  1,
+                  0,
+                  1,
+                  0,
+                  14
+                ],
+                [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                [
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0
+                ],
+                [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1
+                ],
+                [
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  2
+                ]
+              ],
+              "drive": [
+                18,
+                12,
+                0,
+                0,
+                0,
+                0,
+                0,
+                17
+              ],
+              "emission": [
+                8.164043,
+                30.745234,
+                4.631897
+              ]
+            },
+            {
+              "expected": [
+                [
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0
+                ],
+                [
+                  0,
+                  0,
+                  0,
+                  4,
+                  0,
+                  0
+                ],
+                [
+                  0,
+                  0,
+                  6,
+                  0,
+                  0,
+                  0
+                ],
+                [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                [
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0
+                ]
+              ],
+              "care": [
+                [
+                  0,
+                  0,
+                  0,
+                  0,
+                  3,
+                  0
+                ],
+                [
+                  1,
+                  54,
+                  0,
+                  4,
+                  0,
+                  0
+                ],
+                [
+                  63,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                [
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                [
+                  1,
+                  0,
+                  1,
+                  0,
+                  0,
+                  11
+                ]
+              ],
+              "drive": [
+                15,
+                15,
+                0,
+                0,
+                0,
+                0,
+                0,
+                15
+              ],
+              "emission": [
+                1.555729,
+                2.194242,
+                3.845044
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "name": "perceptor",
+        "id": 3,
+        "type": "perceptor",
+        "assembly": {
+          "sockets": "JJJJVVVVV"
+        },
+        "component": {
+          "activationBias": 0.954688,
+          "tasteRadiusFactor": 0.694291,
+          "senseConeDirection": -1.358583,
+          "senseConeHalfAngle": 0.315008,
+          "senseConeRangeFactor": 0.82152,
+          "startingStore": 14.279617,
+          "biteBytes": 32.539047,
+          "cellGraceGene": 2.052874,
+          "selfWeight": -0.410133,
+          "senseThresholds": [
+            12,
+            40,
+            32,
+            38,
+            37
+          ],
+          "storeCeiling": 64.0,
+          "energyRegister": [
+            {
+              "expected": [
+                [
+                  62,
+                  63,
+                  61,
+                  0,
+                  63,
+                  58
+                ],
+                [
+                  60,
+                  63,
+                  59,
+                  57,
+                  62,
+                  63
+                ],
+                [
+                  4,
+                  63,
+                  63,
+                  63,
+                  62,
+                  63
+                ],
+                [
+                  63,
+                  58,
+                  60,
+                  2,
+                  62,
+                  59
+                ],
+                [
+                  63,
+                  63,
+                  60,
+                  2,
+                  63,
+                  59
+                ],
+                [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                [
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  1
+                ],
+                [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ]
+              ],
+              "care": [
+                [
+                  52,
+                  62,
+                  61,
+                  63,
+                  11,
+                  62
+                ],
+                [
+                  59,
+                  10,
+                  62,
+                  59,
+                  62,
+                  60
+                ],
+                [
+                  60,
+                  62,
+                  62,
+                  63,
+                  62,
+                  1
+                ],
+                [
+                  63,
+                  2,
+                  55,
+                  63,
+                  58,
+                  63
+                ],
+                [
+                  63,
+                  1,
+                  57,
+                  63,
+                  58,
+                  63
+                ],
+                [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                [
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ]
+              ],
+              "drive": [
+                18,
+                17,
+                15,
+                0,
+                0,
+                0,
+                0,
+                0,
+                0
+              ],
+              "emission": [
+                3.867523,
+                12.673409,
+                29.405083
+              ]
+            }
+          ]
+        }
+      },
+      {
+        "name": "computer",
+        "id": 4,
+        "type": "computer",
+        "assembly": {
+          "sockets": "JVVBVVJJ"
+        },
+        "component": {
+          "activationBias": 0.31708,
+          "tasteRadiusFactor": 0.148568,
+          "senseConeDirection": 0.376135,
+          "senseConeHalfAngle": 0.801028,
+          "senseConeRangeFactor": 1.37618,
+          "startingStore": 26617.0,
+          "biteBytes": 32.08696,
+          "cellGraceGene": 4.415495,
+          "selfWeight": 0.182606,
+          "senseThresholds": [
+            12,
+            32,
+            24,
+            32,
+            32
+          ],
+          "storeCeiling": 26617.0,
+          "energyRegister": [
+            {
+              "expected": [
+                [
+                  46,
+                  63,
+                  63,
+                  62,
+                  63,
+                  62
+                ],
+                [
+                  8,
+                  9,
+                  0,
+                  2,
+                  1,
+                  1
+                ],
+                [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                [
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0
+                ],
+                [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                [
+                  0,
+                  9,
+                  62,
+                  0,
+                  8,
+                  9
+                ],
+                [
+                  0,
+                  0,
+                  0,
+                  0,
+                  3,
+                  61
+                ]
+              ],
+              "care": [
+                [
+                  63,
+                  63,
+                  61,
+                  52,
+                  55,
+                  60
+                ],
+                [
+                  54,
+                  43,
+                  63,
+                  63,
+                  63,
+                  0
+                ],
+                [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                [
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0
+                ],
+                [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                [
+                  63,
+                  54,
+                  3,
+                  62,
+                  63,
+                  59
+                ],
+                [
+                  60,
+                  61,
+                  62,
+                  62,
+                  58,
+                  60
+                ]
+              ],
+              "drive": [
+                16,
+                0,
+                0,
+                0,
+                0,
+                0,
+                12,
+                12
+              ],
+              "emission": [
+                11.928392,
+                18.975813,
+                3.693874
+              ]
+            },
+            {
+              "expected": [
+                [
+                  0,
+                  63,
+                  63,
+                  63,
+                  63,
+                  63
+                ],
+                [
+                  1,
+                  9,
+                  1,
+                  2,
+                  0,
+                  1
+                ],
+                [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                [
+                  0,
+                  12,
+                  63,
+                  0,
+                  6,
+                  9
+                ],
+                [
+                  0,
+                  6,
+                  3,
+                  0,
+                  3,
+                  63
+                ]
+              ],
+              "care": [
+                [
+                  63,
+                  60,
+                  61,
+                  57,
+                  55,
+                  60
+                ],
+                [
+                  55,
+                  54,
+                  63,
+                  61,
+                  63,
+                  1
+                ],
+                [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                [
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0
+                ],
+                [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                [
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0
+                ],
+                [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                [
+                  63,
+                  57,
+                  2,
+                  62,
+                  62,
+                  58
+                ],
+                [
+                  60,
+                  60,
+                  59,
+                  62,
+                  58,
+                  60
+                ]
+              ],
+              "drive": [
+                16,
+                0,
+                0,
+                0,
+                0,
+                0,
+                14,
+                12
+              ],
+              "emission": [
+                19.780783,
+                43.355286,
+                16.346413
+              ]
+            }
+          ]
+        }
+      }
+    ],
+    "axons": [
+      {
+        "name": "kite",
+        "src": 1,
+        "dst": 2,
+        "assembly": {
+          "srcSocket": 4,
+          "dstSocket": 0,
+          "boneRestLength": 1.799065,
+          "boneMuscle": true,
+          "growthShare": 33
+        },
+        "component": {
+          "believeWeightGene": -0.180314,
+          "believeLearnRate": 0.013579,
+          "ruleA": 0.889363,
+          "ruleB": 0.193836,
+          "ruleC": -0.042799,
+          "ruleD": 0.325615,
+          "feedWeightGene": 0.805556,
+          "feedLearnRate": 0.01354,
+          "upkeepGraceGene": 3.705307,
+          "layout": [
+            0,
+            4,
+            0,
+            1,
+            0,
+            1
+          ]
+        }
+      },
+      {
+        "name": "axon#2",
+        "src": 1,
+        "dst": 3,
+        "assembly": {
+          "srcSocket": 5,
+          "dstSocket": 0,
+          "boneRestLength": 1.254108,
+          "boneMuscle": true,
+          "growthShare": 28
+        },
+        "component": {
+          "believeWeightGene": -0.0775,
+          "believeLearnRate": 0.005703,
+          "ruleA": 1.053084,
+          "ruleB": -0.228223,
+          "ruleC": -0.048852,
+          "ruleD": -0.182735,
+          "feedWeightGene": 0.559462,
+          "feedLearnRate": 0.200934,
+          "upkeepGraceGene": 4.059628,
+          "layout": [
+            4,
+            0,
+            1,
+            2,
+            1,
+            1
+          ]
+        }
+      },
+      {
+        "name": "axon#3",
+        "src": 1,
+        "dst": 4,
+        "assembly": {
+          "srcSocket": 3,
+          "dstSocket": 0,
+          "boneRestLength": 1.269596,
+          "boneMuscle": true,
+          "growthShare": 20
+        },
+        "component": {
+          "believeWeightGene": 0.026583,
+          "believeLearnRate": 0.011831,
+          "ruleA": 0.495932,
+          "ruleB": -0.230714,
+          "ruleC": -0.175785,
+          "ruleD": 0.42764,
+          "feedWeightGene": 0.474166,
+          "feedLearnRate": 0.042439,
+          "upkeepGraceGene": 3.705718,
+          "layout": [
+            3,
+            2,
+            1,
+            6,
+            1,
+            2
+          ]
+        }
+      },
+      {
+        "name": "axon#4",
+        "src": 2,
+        "dst": 1,
+        "assembly": {
+          "srcSocket": 0,
+          "dstSocket": 4,
+          "boneRestLength": 1.743836,
+          "boneMuscle": true,
+          "growthShare": 49
+        },
+        "component": {
+          "believeWeightGene": -0.385376,
+          "believeLearnRate": 0.010653,
+          "ruleA": 0.794604,
+          "ruleB": -0.128935,
+          "ruleC": 0.228071,
+          "ruleD": 0.128754,
+          "feedWeightGene": 0.344579,
+          "feedLearnRate": 0.06714,
+          "upkeepGraceGene": 2.6325,
+          "layout": [
+            5,
+            2,
+            1,
+            0,
+            4,
+            1
+          ]
+        }
+      },
+      {
+        "name": "axon#5",
+        "src": 2,
+        "dst": 3,
+        "assembly": {
+          "srcSocket": 7,
+          "dstSocket": 2,
+          "boneRestLength": 1.2323,
+          "boneMuscle": true,
+          "growthShare": 21
+        },
+        "component": {
+          "believeWeightGene": 0.295711,
+          "believeLearnRate": 0.005097,
+          "ruleA": 0.934633,
+          "ruleB": -0.14231,
+          "ruleC": -0.215779,
+          "ruleD": -0.140169,
+          "feedWeightGene": 0.325137,
+          "feedLearnRate": 0.299323,
+          "upkeepGraceGene": 1.903576,
+          "layout": [
+            2,
+            1,
+            0,
+            2,
+            0,
+            1
+          ]
+        }
+      },
+      {
+        "name": "axon#6",
+        "src": 2,
+        "dst": 4,
+        "assembly": {
+          "srcSocket": 1,
+          "dstSocket": 6,
+          "boneRestLength": 1.176646,
+          "boneMuscle": true,
+          "growthShare": 36
+        },
+        "component": {
+          "believeWeightGene": -0.133797,
+          "believeLearnRate": 0.0016,
+          "ruleA": 0.97034,
+          "ruleB": -0.187194,
+          "ruleC": -0.054578,
+          "ruleD": 0.244644,
+          "feedWeightGene": 0.433575,
+          "feedLearnRate": 0.286295,
+          "upkeepGraceGene": 5.18618,
+          "layout": [
+            2,
+            1,
+            3,
+            5,
+            2,
+            1
+          ]
+        }
+      },
+      {
+        "name": "axon#7",
+        "src": 3,
+        "dst": 1,
+        "assembly": {
+          "srcSocket": 0,
+          "dstSocket": 5,
+          "boneRestLength": 1.263153,
+          "boneMuscle": true,
+          "growthShare": 22
+        },
+        "component": {
+          "believeWeightGene": 0.475205,
+          "believeLearnRate": 0.013916,
+          "ruleA": 1.000978,
+          "ruleB": -0.035368,
+          "ruleC": -0.108423,
+          "ruleD": -0.138923,
+          "feedWeightGene": 0.293926,
+          "feedLearnRate": 0.056503,
+          "upkeepGraceGene": 1.314627,
+          "layout": [
+            1,
+            1,
+            0,
+            2,
+            0,
+            3
+          ]
+        }
+      },
+      {
+        "name": "axon#8",
+        "src": 3,
+        "dst": 2,
+        "assembly": {
+          "srcSocket": 2,
+          "dstSocket": 7,
+          "boneRestLength": 1.201695,
+          "boneMuscle": true,
+          "growthShare": 38
+        },
+        "component": {
+          "believeWeightGene": 0.155649,
+          "believeLearnRate": 0.009008,
+          "ruleA": 0.960343,
+          "ruleB": 0.231744,
+          "ruleC": -0.368672,
+          "ruleD": 0.022954,
+          "feedWeightGene": 0.291846,
+          "feedLearnRate": 0.028711,
+          "upkeepGraceGene": 3.080859,
+          "layout": [
+            1,
+            1,
+            1,
+            0,
+            0,
+            0
+          ]
+        }
+      },
+      {
+        "name": "axon#9",
+        "src": 3,
+        "dst": 4,
+        "assembly": {
+          "srcSocket": 1,
+          "dstSocket": 7,
+          "boneRestLength": 1.794778,
+          "boneMuscle": true,
+          "growthShare": 37
+        },
+        "component": {
+          "believeWeightGene": 0.155011,
+          "believeLearnRate": 0.009911,
+          "ruleA": 1.494825,
+          "ruleB": 0.322374,
+          "ruleC": 0.148164,
+          "ruleD": -0.09891,
+          "feedWeightGene": 0.445447,
+          "feedLearnRate": 0.135199,
+          "upkeepGraceGene": 3.660906,
+          "layout": [
+            1,
+            1,
+            1,
+            2,
+            3,
+            1
+          ]
+        }
+      },
+      {
+        "name": "axon#10",
+        "src": 4,
+        "dst": 1,
+        "assembly": {
+          "srcSocket": 0,
+          "dstSocket": 3,
+          "boneRestLength": 1.251582,
+          "boneMuscle": true,
+          "growthShare": 38
+        },
+        "component": {
+          "believeWeightGene": 0.222014,
+          "believeLearnRate": 0.006249,
+          "ruleA": 0.574949,
+          "ruleB": 0.092131,
+          "ruleC": -0.70804,
+          "ruleD": -0.353979,
+          "feedWeightGene": 0.601287,
+          "feedLearnRate": 0.03709,
+          "upkeepGraceGene": 4.590223,
+          "layout": [
+            3,
+            1,
+            2,
+            3,
+            3,
+            3
+          ]
+        }
+      },
+      {
+        "name": "axon#11",
+        "src": 4,
+        "dst": 2,
+        "assembly": {
+          "srcSocket": 6,
+          "dstSocket": 1,
+          "boneRestLength": 1.228046,
+          "boneMuscle": true,
+          "growthShare": 38
+        },
+        "component": {
+          "believeWeightGene": 0.269868,
+          "believeLearnRate": 0.012483,
+          "ruleA": 0.771012,
+          "ruleB": 0.057359,
+          "ruleC": 0.055784,
+          "ruleD": 0.06862,
+          "feedWeightGene": 0.183448,
+          "feedLearnRate": 0.058661,
+          "upkeepGraceGene": 6.200061,
+          "layout": [
+            2,
+            1,
+            1,
+            2,
+            1,
+            1
+          ]
+        }
+      },
+      {
+        "name": "axon#12",
+        "src": 4,
+        "dst": 3,
+        "assembly": {
+          "srcSocket": 7,
+          "dstSocket": 1,
+          "boneRestLength": 1.812293,
+          "boneMuscle": true,
+          "growthShare": 39
+        },
+        "component": {
+          "believeWeightGene": 0.086975,
+          "believeLearnRate": 0.005157,
+          "ruleA": 0.269627,
+          "ruleB": 0.206483,
+          "ruleC": -0.055249,
+          "ruleD": 0.055283,
+          "feedWeightGene": 0.345695,
+          "feedLearnRate": 0.068683,
+          "upkeepGraceGene": 1.940321,
+          "layout": [
+            0,
+            1,
+            1,
+            2,
+            1,
+            3
+          ]
+        }
+      }
+    ]
+  },
+  "program": [
+    "PTR 1 ; 1",
+    "SEP",
+    "GROW mouth feed ; 2",
+    "TO ; 3",
+    "PTR 4 ; 4",
+    "SEP",
+    "GROW actuator kite ; 5",
+    "TO ; 6",
+    "WIRE axon#4 ; 7",
+    "BACK ; 8",
+    "PTR 1 ; 9",
+    "SEP",
+    "GROW perceptor axon#2 ; 10",
+    "TO ; 11",
+    "WIRE axon#7 ; 12",
+    "PTR 2 ; 13",
+    "WIRE axon#8 ; 14",
+    "BACK ; 15",
+    "PTR -1 ; 16",
+    "TO ; 17",
+    "PTR -1 ; 18",
+    "WIRE axon#5 ; 19",
+    "BACK ; 20",
+    "PTR -1 ; 21",
+    "SEP",
+    "GROW computer axon#3 ; 22",
+    "TO ; 23",
+    "WIRE axon#10 ; 24",
+    "PTR -2 ; 25",
+    "WIRE axon#11 ; 26",
+    "PTR 1 ; 27",
+    "WIRE axon#12 ; 28",
+    "BACK ; 29",
+    "PTR 1 ; 30",
+    "TO ; 31",
+    "PTR 1 ; 32",
+    "WIRE axon#6 ; 33",
+    "BACK ; 34",
+    "PTR 1 ; 35",
+    "TO ; 36",
+    "PTR 1 ; 37",
+    "WIRE axon#9 ; 38",
+    "BACK ; 39",
+    "PTR -2 ; 40",
+    "SEP",
+    "LABEL 0001 ; 41",
+    "IF BIT fill ; 42",
+    "AND RX fill ; 43",
+    "PTR 1 ; 44",
+    "AND RX fill ; 45",
+    "PTR 1 ; 46",
+    "AND RX fill ; 47",
+    "PTR -2 ; 48",
+    "JMP? 1101 ; 49",
+    "JMP 1110 ; 50",
+    "LABEL 0010 ; 51",
+    "SET drive[0,@] 63.000000 ; 52",
+    "SET drive[0,@+1] 19.000000 ; 53",
+    "SET drive[0,@+2] 19.000000 ; 54",
+    "SET threshold[fill] 30.000000 ; 55",
+    "SET ceiling 113.000000 ; 56",
+    "PTR 1 ; 57",
+    "TO ; 58",
+    "SET drive[0,@] 0.000000 ; 59",
+    "SET drive[0,@+1] 63.000000 ; 60",
+    "SET drive[0,@+3] 0.000000 ; 61",
+    "SET drive[0,@+4] 0.000000 ; 62",
+    "SET drive[0,@-3] 0.000000 ; 63",
+    "SET drive[0,@-2] 0.000000 ; 64",
+    "SET drive[0,@-1] 7.000000 ; 65",
+    "SET drive[1,@] 3.000000 ; 66",
+    "SET drive[1,@+1] 63.000000 ; 67",
+    "SET drive[1,@+3] 0.000000 ; 68",
+    "SET drive[1,@+4] 1.000000 ; 69",
+    "SET drive[1,@-3] 0.000000 ; 70",
+    "SET drive[1,@-2] 0.000000 ; 71",
+    "SET drive[1,@-1] 6.000000 ; 72",
+    "SET threshold[fill] 46.000000 ; 73",
+    "SET ceiling 6.000000 ; 74",
+    "BACK ; 75",
+    "PTR 1 ; 76",
+    "TO ; 77",
+    "SET drive[0,@] 0.000000 ; 78",
+    "SET drive[0,@+1] 58.000000 ; 79",
+    "SET drive[0,@+2] 13.000000 ; 80",
+    "SET threshold[fill] 29.000000 ; 81",
+    "SET ceiling 42.000000 ; 82",
+    "BACK ; 83",
+    "PTR -2 ; 84",
+    "TO ; 85",
+    "SET drive[0,@] 63.000000 ; 86",
+    "SET drive[0,@-2] 62.000000 ; 87",
+    "SET drive[0,@-1] 50.000000 ; 88",
+    "SET drive[1,@] 63.000000 ; 89",
+    "SET drive[1,@+1] 0.000000 ; 90",
+    "SET drive[1,@+2] 0.000000 ; 91",
+    "SET drive[1,@+4] 0.000000 ; 92",
+    "SET drive[1,@-2] 54.000000 ; 93",
+    "SET drive[1,@-1] 52.000000 ; 94",
+    "SET threshold[fill] 21.000000 ; 95",
+    "SET ceiling 335268.000000 ; 96",
+    "SET drive[0,@+3] 46.000000 ; 97",
+    "BIRTH ; 98"
+  ],
+  "organism": {
+    "peripheralStoreCapFactor": 0.874707,
+    "hubStoreCapFactor": 0.988111,
+    "tumbleRateFactor": 0.943826,
+    "tumbleTurnFactor": 0.978036,
+    "tumbleChiralityBias": 0.03113,
+    "perceptorLightWeight": 0.497284,
+    "eligibilityTicks": 9.734122,
+    "forgetTicks": 1400.827393,
+    "handedness": "right"
+  },
+  "fruiting": {
+    "buildOrder": [
+      1,
+      2,
+      3,
+      4
+    ],
+    "join": {
+      "exitSocket": 0,
+      "axon": {
+        "src": null,
+        "dst": null,
+        "assembly": {
+          "srcSocket": null,
+          "dstSocket": null,
+          "boneRestLength": 1.26,
+          "boneMuscle": false,
+          "growthShare": 39
+        },
+        "component": {
+          "believeWeightGene": 0.346327,
+          "believeLearnRate": 0.005351,
+          "ruleA": 0.909064,
+          "ruleB": 0.041054,
+          "ruleC": -0.060582,
+          "ruleD": -0.406314,
+          "feedWeightGene": 0.161762,
+          "feedLearnRate": 0.040816,
+          "upkeepGraceGene": 3.976571,
+          "layout": [
+            0,
+            0,
+            0,
+            0,
+            5,
+            0
+          ]
+        }
+      }
+    },
+    "placenta": {
+      "storeCapacity": 199232.171875,
+      "headStrand": 789,
+      "cell": {
+        "id": null,
+        "assembly": {
+          "sockets": "FJ"
+        },
+        "component": {
+          "activationBias": 0.663647,
+          "tasteRadiusFactor": 0.121244,
+          "senseConeDirection": -0.025179,
+          "senseConeHalfAngle": 0.779792,
+          "senseConeRangeFactor": 1.357156,
+          "startingStore": -1.0,
+          "biteBytes": 33.274754,
+          "cellGraceGene": 0.945873,
+          "selfWeight": -0.010671,
+          "senseThresholds": [
+            38,
+            32,
+            33,
+            32,
+            32
+          ],
+          "storeCeiling": 0.0,
+          "energyRegister": [
+            {
+              "expected": [
+                [
+                  58,
+                  63,
+                  59,
+                  62,
+                  57,
+                  63
+                ],
+                [
+                  0,
+                  1,
+                  0,
+                  1,
+                  0,
+                  1
+                ],
+                [
+                  1,
+                  0,
+                  0,
+                  11,
+                  1,
+                  5
+                ]
+              ],
+              "care": [
+                [
+                  63,
+                  63,
+                  63,
+                  63,
+                  63,
+                  57
+                ],
+                [
+                  60,
+                  63,
+                  63,
+                  62,
+                  63,
+                  63
+                ],
+                [
+                  60,
+                  62,
+                  55,
+                  63,
+                  61,
+                  62
+                ]
+              ],
+              "drive": [
+                0,
+                63
+              ],
+              "emission": [
+                38.636868,
+                8.01351,
+                10.247908
+              ]
+            },
+            {
+              "expected": [
+                [
+                  63,
+                  54,
+                  62,
+                  63,
+                  63,
+                  62
+                ],
+                [
+                  60,
+                  60,
+                  52,
+                  62,
+                  62,
+                  63
+                ],
+                [
+                  63,
+                  63,
+                  54,
+                  63,
+                  63,
+                  58
+                ]
+              ],
+              "care": [
+                [
+                  53,
+                  58,
+                  62,
+                  62,
+                  63,
+                  63
+                ],
+                [
+                  63,
+                  62,
+                  63,
+                  62,
+                  55,
+                  61
+                ],
+                [
+                  62,
+                  62,
+                  63,
+                  63,
+                  63,
+                  62
+                ]
+              ],
+              "drive": [
+                0,
+                2
+              ],
+              "emission": [
+                7.653319,
+                4.286994,
+                3.777191
+              ]
+            }
+          ]
+        }
+      },
+      "cord": {
+        "src": null,
+        "dst": null,
+        "assembly": {
+          "srcSocket": 1,
+          "dstSocket": null,
+          "boneRestLength": 1.26,
+          "boneMuscle": false,
+          "growthShare": 35
+        },
+        "component": {
+          "believeWeightGene": -0.423933,
+          "believeLearnRate": 0.010874,
+          "ruleA": 0.977788,
+          "ruleB": -0.001308,
+          "ruleC": -0.004746,
+          "ruleD": -0.028256,
+          "feedWeightGene": 0.334313,
+          "feedLearnRate": 0.178012,
+          "upkeepGraceGene": 4.681,
+          "layout": [
+            2,
+            2,
+            1,
+            2,
+            1,
+            3
+          ]
+        }
+      }
+    }
+  },
+  "assemblyRecords": {
+    "binds": [],
+    "chains": []
+  },
+  "lineage": {
+    "generation": 2,
+    "planId": 187,
+    "parentPlanId": 28
+  }
+}

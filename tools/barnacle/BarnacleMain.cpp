@@ -548,7 +548,7 @@ int main(int argc, char** argv) {
     if (body != nullptr) {
       lastSeen.clear();
       for (const SkeletonNode& n : body->nodes) {
-        if (n.alive && n.neuron != NeuronType::None) {
+        if (n.alive && isBodyCellType(n.neuron)) {
           lastSeen[n.id] = {static_cast<int>(n.neuron), n.store.size()};
         }
       }

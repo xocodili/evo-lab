@@ -59,7 +59,8 @@ CSVs to the working directory. Protocol and gate table: [tests/TEST_PLAN.md](tes
 
 - **Camper**: the CAMP organism (Perceptor, Mouth, Computer, Actuator). This is the only name for
   organisms; the old name was retired on 2026-10-20, so don't reintroduce it in code, tests or docs.
-  A camper is a body with all four cell types alive. Energon is food, not a camper.
+  A camper is a body with all four cell types alive. The placenta is a fifth, temporary type
+  (`NeuronType::Placenta`, Paul 2026-12-24): it carries a bud and is never part of a body plan. Energon is food, not a camper.
 - **Gen-0 morphology** is the **kite** (diamond, D79, 2026-11-27): mouth forward (north),
   perceptor west, computer east, actuator south; every pair wired one axon each way (12 axons, each
   a bone), every bone held (four sides 1.26, diagonals M–A and P–C 1.78); built from its genome

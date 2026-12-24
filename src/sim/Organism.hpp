@@ -42,14 +42,15 @@ class EnergonField;
 // viability, camper or organism-alive count, no eating, sensing, upkeep, learning, signal); it
 // keeps its body place and pushes its store out through the ordinary push with its drives frozen at
 // the moment it began dying, until a push moves nothing; then it is Dead and the deletion pass
-// removes it (stem::disposeDeadCells), its own axons with it. A withdrawn placenta is the parent's
-// machinery being taken back up its cord (stem::withdrawPlacentas): never disposed as a dead cell.
+// removes it (stem::disposeDeadCells), its own axons with it. The placenta dies by the same
+// stages when its pregnancy ends (Paul 2026-12-24: one rule set for every cell type; from
+// 2026-12-11 until then it was withdrawn into the mother, D236).
 // None on a live cell, and on a cell set dead outside that path (a test).
 enum class CellDeathStage : std::uint8_t {
   None = 0,
   Dying = 1,
   Dead = 2,
-  Withdrawn = 3,
+  Withdrawn = 3,  // retired 2026-12-24: only read in older checkpoints, as Dying
 };
 
 // Joint / attachment site. World pose is filled each tick by engine forward kinematics
@@ -63,6 +64,14 @@ struct SkeletonNode {
   // then). The per-body `id` stays the body's own reference. A socket is (this uid, its local
   // index): stable for the cell's life, as a socket count changes only at a copy.
   std::uint64_t uid = 0;
+  // Pedigree (D263, Paul 2026-12-21; bookkeeping only, nothing the simulation reads): the creature
+  // this cell was originally made for. Set when a body is made (gen-0 and seeded bodies: their own
+  // organism id, by the identity pass; a born or early-released child's cells: the child's id,
+  // makeChild; a bud's cells in gestation: their hub's line, the identity pass) and carried
+  // unchanged through fusion, split, graft and checkpoint. 0: unknown, read as the id of the
+  // organism the cell is in (cellLineageOrganismId); fusion and split resolve it before the old id
+  // ends. Not in the world-state hash.
+  std::uint32_t lineageOrganismId = 0;
 
   NeuronType neuron = NeuronType::None;
 
@@ -171,14 +180,15 @@ struct SkeletonNode {
   // Heritable (D33 fruiting factory): the store the placenta gives this cell when it builds it
   // (LocusGenes::startingStore; negative = not seeded yet).
   float startingStoreGene = -1.0f;
-  // Store capacity of an undifferentiated stem cell (NeuronType::None, e.g. the placenta): built
+  // Store capacity of a placenta (and of a blank cell, NeuronType::None): built
   // from the bud genome's placenta capacity gene (D33). Differentiated cells take theirs from the
   // organism's cap factors and ignore it. Default: the old fixed kStemCellStorageMaxBytes.
-  std::uint32_t stemStoreCapacity = kStemCellStorageMaxBytes;
+  // (Until 2026-12-24 stemStoreCapacity; a checkpoint's key still is.)
+  std::uint32_t placentaStoreCapacity = kStemCellStorageMaxBytes;
   // Store ceiling (D194; Genome.hpp: LocusGenes::storeCeiling): the cell's own capacity in bytes,
   // built from its recipe's (gestation) ceiling and changed by the program's SET ceiling (the
   // adult size, before BIRTH). Read by capacity::storeCapacity for a computer, actuator or
-  // perceptor; inert on the mouth (symmorphosis) and on stem cells (stemStoreCapacity). 0: none
+  // perceptor; inert on the mouth (symmorphosis) and the placenta (placentaStoreCapacity). 0: none
   // (a cell no recipe ceiling built, e.g. a hand-made test body): the organism's legacy cap-factor
   // rule (capacity::legacyStoreCeiling).
   std::uint32_t storeCeiling = 0;
@@ -258,7 +268,13 @@ struct SkeletonNode {
   std::uint64_t conveyInBytesTotal = 0;
 
 
+  // The read head (Paul 2026-12-24): the placenta's organ, there while it carries a bud (made with
+  // the placenta, gone when the bud ends: birth, a colony, or any early release). Priced as a seed
+  // sense (capacity::SpecialtySize::readHead).
+  bool readHead = false;
 };
+// The placenta, dead or alive (NeuronType::Placenta).
+inline bool isPlacenta(const SkeletonNode& node) { return node.neuron == NeuronType::Placenta; }
 
 
 
@@ -342,7 +358,7 @@ struct MachineState {
 }  // namespace build
 
 // A bud in gestation (budding reproduction v1). The bud is part of the parent's body: the
-// placenta (an undifferentiated stem cell) hangs off the hub on a cord, and the child's cells are
+// placenta (a cell of its own type, NeuronType::Placenta) hangs off the hub on a cord, and the child's cells are
 // built by the placenta's builder head running the bud's program, one instruction a tick (D173,
 // D177, 2026-12-04; until then the old builder placed one plan step at a time in build order).
 struct BudState {
@@ -370,7 +386,7 @@ struct BudState {
   // plannedPlacentaSockets): the socket of the placenta its one feed axon, into the child's first
   // cell (D89, 2026-11-27), occupies, a junction from the moment the placenta is built (kNoSocket:
   // not planned, seated where the axon lands). Since 2026-12-19 that axon is the cord. The
-  // placenta counts from its join to the mother (D98: its socket 0): socket 4.
+  // placenta counts from its join to the mother (D98: its socket 0): seed socket 1 of 2 (2026-12-24).
   std::uint8_t placentaFeedSocket = kNoSocket;
   // The copy this bud was made from could not seat a new cell (D67: no socket with room; the
   // duplication fails and the bud dies, D99, Q24, Paul 2026-11-28). Such a bud is released unborn
@@ -382,20 +398,9 @@ struct BudState {
   // library it reads (the bud's genome's recipes, made once when the placenta is built).
   build::MachineState builder;
   std::shared_ptr<const build::PartsLibrary> library;
-};
-
-// A placenta being withdrawn (D236, Paul 2026-12-11; through its join since 2026-12-19): after its
-// bud was released (a clean birth, its own death, the hub unable to pay the join, or a torn cord)
-// the placenta is the parent's machinery and goes back into the mother through its join: its
-// store, its structure (with the cord and its other joins to the bud folded in), then the join's
-// own structure refund to the hub at kAxonRetractSpeedup x the join's bandwidth a tick
-// (stem::withdrawPlacentas). Removed when nothing is left.
-struct PlacentaWithdrawal {
-  std::uint32_t hubNodeId = 0;
-  std::uint32_t placentaNodeId = 0;
-  // The placenta's join to the hub it goes back through (2026-12-19; the cord until then). The
-  // cord itself was folded into the placenta at release and goes back with it.
-  std::uint32_t joinAxonId = 0;
+  // The read head's decay molecule (Paul 2026-12-24): the bytes left of its strand, held in the
+  // placenta's structure (build::decayHeadStrand). kNoHeadStrand: it has none, no timeout.
+  std::int32_t headStrand = kNoHeadStrand;
 };
 
 // A bud sac (push v2, D57, 2026-11-26): what a cell has pushed into one of its empty bud sites
@@ -461,7 +466,7 @@ enum class OrganismOrigin : std::uint8_t {
   Gen0 = 0,              // seeded by the world
   Birth = 1,             // a bud released (releaseBud)
   Split = 2,             // a piece of a body that fell apart (disposal, a shear or prune)
-  ColonySeparation = 3,  // a piece of a colony whose placenta died and was reabsorbed (D45)
+  ColonySeparation = 3,  // a piece of a colony whose placenta died (D45)
   Fusion = 4,            // two bodies joined by a loose axon's tip docking (HGT is fusion, D259)
 };
 
@@ -479,6 +484,12 @@ public:
   // axon docked, fusionParentOrganismId the body it docked into (0 for every other origin).
   std::uint32_t parentOrganismId = 0;
   std::uint32_t fusionParentOrganismId = 0;
+  // Pedigree (D263; bookkeeping only, not in the world-state hash): for a child (origin Birth, born
+  // or released early) the creature that originally owned the budding computer, the
+  // lineageOrganismId of its bud's hub cell. A colony or a split piece is never a parent in its own
+  // right: a fused body's bud is credited to A or B, whichever computer budded. 0 for every other
+  // origin. parentOrganismId stays the body the child left.
+  std::uint32_t pedigreeParentOrganismId = 0;
   OrganismOrigin origin = OrganismOrigin::Gen0;
   std::uint64_t originTick = 0;
 
@@ -580,8 +591,6 @@ public:
   std::vector<BudState> buds;
   // Bud sacs being filled by pushes into empty sockets (push v2, D57).
   std::vector<BudSac> sacs;
-  // Placentas being withdrawn up their cords (D236).
-  std::vector<PlacentaWithdrawal> withdrawals;
   // Body frame the bones' joint angles were written in (set when the body is laid out); the
   // genome stores bone angles relative to it.
   float linkFrameYaw = 0.0f;
@@ -619,12 +628,10 @@ public:
   std::uint64_t lastVentedUnits = 0;
   std::uint64_t lastBledUnits = 0;
   std::uint64_t lastSacLeakUnits = 0;
-  // Telemetry (D236): units refunded into this body's stores by withering axons and withdrawn
-  // placentas, after the hop loss: cumulative, and in the last deletion pass. The withdrawals' part
-  // alone, cumulative.
+  // Telemetry (D236): units refunded into this body's stores by withering axons, after the hop
+  // loss: cumulative, and in the last deletion pass.
   std::uint64_t retractRefundTotal = 0;
   std::uint64_t lastRetractRefund = 0;
-  std::uint64_t withdrawRefundTotal = 0;
   // World ledger inflows (D55, 2026-11-26). Gen-0 endowment: the stores its factory placed plus
   // the structural mass of its cells (finalizeSpawn). From the field: the gross units its mouths
   // took from the field (what a bite yields before its mastication cost). A body made inside the
@@ -773,6 +780,14 @@ Organism makeCamperOrganism(std::uint32_t id, float wx, float wz, float wy, std:
                              float spawnWorldYaw = 0.0f);
 
 void ensureCampDevelopmentalAxons(Organism& organism);
+
+// Pedigree (D263; bookkeeping only, no draws, nothing the simulation reads). The creature a cell of
+// `organism` was originally made for: its lineageOrganismId, or (0, unknown) the organism's own id;
+// a cell of a bud in gestation (its placenta or a cell it built) with none is its hub's.
+std::uint32_t cellLineageOrganismId(const Organism& organism, const SkeletonNode& node);
+// Writes that into every cell of `organism` that has none (lineageOrganismId 0). Run by the
+// identity pass (seeding and each tick's end) and by fusion and split before the old id ends.
+void stampCellLineage(Organism& organism);
 
 // PMCCAM chain: two computers sharing one hub, for multi-C pattern/dispatch tests.
 Organism makeDualComputerCampOrganism(std::uint32_t id, float wx, float wz, float wy,

@@ -18,6 +18,7 @@
 #include <limits>
 #include <map>
 #include <memory>
+#include <numeric>
 #include <sstream>
 #include <stdexcept>
 #include <tuple>
@@ -38,6 +39,7 @@ const char* typeName(NeuronType t) {
     case NeuronType::Perceptor: return "perceptor";
     case NeuronType::Computer: return "computer";
     case NeuronType::Actuator: return "actuator";
+    case NeuronType::Placenta: return "placenta";
   }
   throw std::invalid_argument("genome: unknown cell type");
 }
@@ -274,7 +276,7 @@ void writeOrganism(std::string& out, int indent, const OrganismGenes& g) {
 void writeFruiting(std::string& out, int indent, const FruitingGenes& f) {
   const auto& [join, placenta, buildOrder] = f;  // exact field counts (law 3)
   const auto& [exitSocket, joinAxon] = join;
-  const auto& [storeCapacity, cell, cordAxon] = placenta;
+  const auto& [storeCapacity, cell, cordAxon, headStrand] = placenta;
   Obj o(out, indent);
   {
     std::string order = "[";
@@ -295,6 +297,9 @@ void writeFruiting(std::string& out, int indent, const FruitingGenes& f) {
   {
     Obj p(out, o.inner());
     p.f("storeCapacity", storeCapacity);
+    if (headStrand >= 0) {  // Paul 2026-12-24: the read head's strand; no key, no strand
+      p.raw("headStrand", std::to_string(headStrand));
+    }
     p.key("cell");
     writeLocus(out, p.inner(), cell, nullptr);
     p.key("cord");
@@ -344,7 +349,9 @@ using build::TestMode;
 
 const char* const kSenseWords[] = {"fill", "taste", "touch", "acting", "solid", "light"};
 const char* const kSocketWords[] = {"junction", "vent", "budsite", "flagellum"};
-const char* const kKindWords[] = {"none", "mouth", "perceptor", "computer", "actuator"};
+// KIND's operand (a test may name the placenta, Paul 2026-12-24; a locus's type may not, readType).
+const char* const kKindWords[] = {"none",     "mouth",    "perceptor",
+                                  "computer", "actuator", "placenta"};
 
 template <std::size_t N>
 std::string wordOrIndex(const char* const (&words)[N], int v) {
@@ -836,6 +843,7 @@ std::vector<float> readFloatList(In& in, const char* key) {
   return out;
 }
 
+// A locus's type. Never "placenta": a body recipe cannot be one (Paul 2026-12-24).
 NeuronType readType(const std::string& s, const std::string& path) {
   for (const NeuronType t : {NeuronType::None, NeuronType::Mouth, NeuronType::Perceptor,
                              NeuronType::Computer, NeuronType::Actuator}) {
@@ -1123,7 +1131,7 @@ FruitingGenes readFruiting(const Json& v, const std::string& path) {
   FruitingGenes f;
   auto& [join, placenta, buildOrder] = f;  // exact field counts (law 3)
   auto& [exitSocket, joinAxon] = join;
-  auto& [storeCapacity, cell, cordAxon] = placenta;
+  auto& [storeCapacity, cell, cordAxon, headStrand] = placenta;
   {
     const Json& list = arrayAt(in, "buildOrder");
     buildOrder.clear();
@@ -1146,6 +1154,10 @@ FruitingGenes readFruiting(const Json& v, const std::string& path) {
   {
     In p(in.at("placenta"), in.path("placenta"));
     storeCapacity = p.f("storeCapacity");
+    headStrand = p.has("headStrand")
+                     ? static_cast<std::int32_t>(
+                           p.u("headStrand", std::numeric_limits<std::int32_t>::max()))
+                     : kNoHeadStrand;
     cell = readLocus(p.at("cell"), p.path("cell"), nullptr);
     const char* cordKey = tOldFruitKeys ? "feedAxon" : "cord";
     cordAxon = readAxon(p.at(cordKey), p.path(cordKey));
@@ -2986,6 +2998,190 @@ bool addSepsGenomeFile(const std::string& inPath, const std::string& outPath, st
           std::to_string(r.newLength) + " instructions, " + std::to_string(r.segments) +
           " segments; every other instruction verbatim.";
   return saveGenomeFile(outPath, genome, note, error);
+}
+
+PlacentaConversion twoSocketPlacenta(Genome& genome) {
+  using build::GeneKind;
+  using build::Op;
+  constexpr std::size_t kMaxStates = 200000;  // engineering guard: the paths followed
+  constexpr std::size_t kNew = kPlacentaSocketSeed;
+  PlacentaConversion r;
+  const auto refuse = [&](const std::string& why) {
+    r.why = why;
+    r.converted = false;
+    return r;
+  };
+  const LocusGenes& old = genome.fruiting.placenta.cell;
+  const std::size_t n = old.socketTypes.size();
+  r.oldSockets = n;
+  if (genome.program.empty()) return refuse("no program");
+  PlacentaSockets planned;
+  if (!plannedPlacentaSockets(genome, planned) || planned.feed == kNoSocket) {
+    return refuse("the placenta has no cord socket");
+  }
+  const std::size_t cord = planned.feed;
+  r.oldCordSocket = cord;
+  const auto newOf = [&](std::size_t s) { return s == 0 ? 0 : s == cord ? 1 : -1; };
+  const auto at = [](std::size_t pc) { return "instruction " + std::to_string(pc + 1); };
+
+  const std::vector<ProgramGrowth> oldTree = programGrowths(genome);
+  if (oldTree.empty() || oldTree.front().parentId != 0 || oldTree.front().parentSocket != cord) {
+    return refuse("the program does not grow the child off the cord socket (" +
+                  std::to_string(cord) + ")");
+  }
+  std::vector<ProgramHeadStep> steps;
+  if (!programHeadSteps(genome, kMaxStates, steps)) {
+    return refuse("the program has too many paths to follow");
+  }
+  // Per PTR that runs on the placenta: the turns it must make, (sockets, turn modulo them), on
+  // every cell it runs on.
+  std::map<std::size_t, std::vector<std::pair<int, int>>> turns;
+  for (const ProgramHeadStep& s : steps) {
+    if (s.cursorLocus != 0) continue;
+    const build::Instruction& in = genome.program[s.pc];
+    const int before = newOf(s.pointerBefore);
+    if (in.op == Op::Ptr) {
+      const int after = newOf(s.pointerAfter);
+      if (before < 0 || after < 0) {
+        return refuse(at(s.pc) + " (PTR " + std::to_string(in.a) + ") lands on the placenta's socket " +
+                      std::to_string(s.pointerAfter) + ", neither its join nor its cord");
+      }
+      turns[s.pc].push_back({static_cast<int>(kNew), after - before});
+    } else if (build::opUsesGene(in.op) &&
+               (in.gene.kind == GeneKind::Type || in.gene.kind == GeneKind::Length ||
+                in.gene.kind == GeneKind::Drive)) {
+      const auto wrap = [](int x, int m) { return ((x % m) + m) % m; };
+      const int target = newOf(static_cast<std::size_t>(
+          wrap(static_cast<int>(s.pointerBefore) + in.gene.offset, static_cast<int>(n))));
+      if (before < 0 || target < 0) {
+        return refuse(at(s.pc) + " reads or sets a gene of a placenta socket that goes");
+      }
+      if (wrap(before + in.gene.offset, static_cast<int>(kNew)) != target) {
+        return refuse(at(s.pc) + "'s own socket offset would reach the placenta's other socket");
+      }
+    }
+  }
+  for (const ProgramHeadStep& s : steps) {
+    if (s.cursorLocus == 0 || turns.count(s.pc) == 0) continue;
+    turns[s.pc].push_back({static_cast<int>(s.sockets), genome.program[s.pc].a});
+  }
+
+  Genome out = genome;
+  for (const auto& [pc, must] : turns) {
+    // The turns that fit repeat with the product of the counts: the shortest (clockwise first).
+    long long period = 1;
+    for (const auto& [sockets, turn] : must) {
+      period = std::lcm(period, static_cast<long long>(sockets));
+    }
+    const auto fits = [&](long long k) {
+      return std::all_of(must.begin(), must.end(), [&](const std::pair<int, int>& m) {
+        return (k - m.second) % m.first == 0;
+      });
+    };
+    bool found = false;
+    int turn = 0;
+    for (long long k = 0; k <= period && !found; ++k) {
+      if (fits(k) || fits(-k)) {
+        found = true;
+        turn = static_cast<int>(fits(k) ? k : -k);
+      }
+    }
+    if (!found) {
+      return refuse(at(pc) + " (PTR " + std::to_string(genome.program[pc].a) +
+                    ") also runs on another cell, and no one turn lands right on both");
+    }
+    if (turn != genome.program[pc].a) {
+      r.reaimed.push_back({pc, genome.program[pc].a, turn});
+      out.program[pc].a = turn;
+    }
+  }
+
+  LocusGenes& cell = out.fruiting.placenta.cell;
+  for (std::size_t s = 0; s < n; ++s) {
+    if (newOf(s) >= 0) continue;
+    PlacentaConversion::Dropped d;
+    d.socket = s;
+    d.type = old.socketTypes[s];
+    for (const RegisterTemplate& t : old.energyRegister.templates) {
+      d.drives.push_back(s < t.drive.size() ? t.drive[s] : std::uint8_t{0});
+    }
+    r.dropped.push_back(std::move(d));
+  }
+  cell.socketTypes = {old.socketTypes[0], old.socketTypes[cord]};
+  for (RegisterTemplate& t : cell.energyRegister.templates) {
+    if (t.drive.size() != n || t.expected.size() != 1 + n || t.care.size() != 1 + n) {
+      return refuse("a placenta template is not sized for its sockets");
+    }
+    t.drive = {t.drive[0], t.drive[cord]};
+    t.expected = {t.expected[0], t.expected[1], t.expected[1 + cord]};
+    t.care = {t.care[0], t.care[1], t.care[1 + cord]};
+  }
+  out.fruiting.placenta.cord.srcSocket = 1;
+
+  // The proof: the same dry run, the placenta's sockets renumbered.
+  const std::vector<ProgramGrowth> tree = programGrowths(out);
+  bool same = tree.size() == oldTree.size();
+  for (std::size_t i = 0; same && i < tree.size(); ++i) {
+    const int socket = oldTree[i].parentId == 0 ? newOf(oldTree[i].parentSocket)
+                                                : static_cast<int>(oldTree[i].parentSocket);
+    same = tree[i].locusId == oldTree[i].locusId && tree[i].parentId == oldTree[i].parentId &&
+           tree[i].parentSocket == socket;
+  }
+  if (!same) return refuse("the converted program grows another tree");
+  const ProgramBirthHead was = programBirthHead(genome);
+  const ProgramBirthHead now = programBirthHead(out);
+  if (was.reached != now.reached || was.pc != now.pc || was.cursorLocus != now.cursorLocus ||
+      (was.reached && now.pointer != (was.cursorLocus == 0 ? newOf(was.pointer) : was.pointer))) {
+    return refuse("the converted program reaches BIRTH elsewhere");
+  }
+  const std::vector<ProgramCellValues> a = programBirthValues(genome);
+  const std::vector<ProgramCellValues> b = programBirthValues(out);
+  same = a.size() == b.size();
+  for (std::size_t i = 0; same && i < a.size(); ++i) {
+    same = a[i].locusId == b[i].locusId && a[i].types == b[i].types && a[i].drives == b[i].drives &&
+           a[i].thresholds == b[i].thresholds && a[i].ceiling == b[i].ceiling;
+  }
+  if (!same) return refuse("the converted program leaves other values at BIRTH");
+  genome = std::move(out);
+  r.converted = true;
+  return r;
+}
+
+void giveReadHeadDefaults(Genome& genome, std::int32_t strand) {
+  PlacentaGenes& placenta = genome.fruiting.placenta;
+  if (placenta.headStrand < 0) {
+    placenta.headStrand = strand;
+  }
+  placenta.cell.tasteRadiusFactor =
+      std::min(placenta.cell.tasteRadiusFactor, placentaTasteRadiusSeed());
+}
+
+bool twoSocketGenomeFile(const std::string& inPath, const std::string& outPath, std::string* error,
+                         PlacentaConversion* report, std::optional<std::int32_t> strand) {
+  const auto fail = [&](const std::string& why) {
+    if (error != nullptr) *error = inPath + ": " + why;
+    return false;
+  };
+  std::ifstream file(inPath, std::ios::binary);
+  if (!file) return fail("cannot open");
+  std::ostringstream text;
+  text << file.rdbuf();
+  std::string note;
+  Genome genome;
+  std::string why;
+  try {
+    const Json doc = Parser(text.str()).document();
+    In top(doc, "genome");
+    if (top.has("note")) note = top.s("note");
+  } catch (const std::exception& e) {
+    return fail(e.what());
+  }
+  if (!genomeFromJson(text.str(), genome, &why)) return fail(why);
+  const PlacentaConversion r = twoSocketPlacenta(genome);
+  if (report != nullptr) *report = r;
+  if (!r.converted) return fail("refused: " + r.why);
+  if (strand.has_value()) giveReadHeadDefaults(genome, *strand);
+  return outPath.empty() || saveGenomeFile(outPath, genome, note, error);
 }
 
 }  // namespace evolab

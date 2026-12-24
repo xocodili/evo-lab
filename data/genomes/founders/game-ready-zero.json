@@ -1,0 +1,7 @@
+{
+  "name": "game-ready-zero",
+  "note": "Every spawned organism is Game Ready Zero (../library/game-ready-zero.json).",
+  "members": [
+    "../library/game-ready-zero.json"
+  ]
+}

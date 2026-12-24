@@ -129,6 +129,8 @@ PartsLibrary partsLibraryFromGenome(const Genome& genome) {
     if (i < g.morphology.loci.size()) {
       recipe.locusId = g.morphology.loci[i].nodeId;
       recipe.kind = g.morphology.loci[i].type;
+    } else {
+      recipe.kind = NeuronType::Placenta;
     }
     recipe.plannedLengths = recipePlannedLengths(g, i);
     library.cells.push_back(std::move(recipe));
@@ -328,8 +330,8 @@ void BuildMachine::bindGestation(const Gestation& gestation) {
 
 // BIRTH: record it and stop the head. Building a bud (Gestation), first the D155 hook on the
 // bud's cells, then the release path a completed bud takes today (releaseBud): the child lets go
-// of the cord at its mouth and leaves as its own organism; the cord and the placenta are withdrawn
-// into the mother through the placenta's join (D236, Paul 2026-12-19).
+// of the cord at its mouth and leaves as its own organism; the placenta dies like any cell (Paul
+// 2026-12-24).
 void BuildMachine::execBirth() {
   birth_ = true;
   halted_ = true;
@@ -425,6 +427,33 @@ bool BuildMachine::wireAxonComplete(std::uint32_t axonId) const {
   return false;  // pruned or broken: it can never complete
 }
 
+// Waiting costs (Paul 2026-12-24): a step on which the head waits (an axon still growing, D213;
+// no room, D208; an instruction its payer cannot afford) pays the instruction price as an executed
+// instruction does: from the payer's store, whole units by stochastic rounding, entropy
+// (stem::spendFromCell). The machine's one rule for a cost not in the payer's store holds here
+// too: nothing is taken and nothing is owed, the head waits on. Its draw is its own: an executed
+// instruction's stream is forked by the executed serial, which does not move while the head
+// waits, so a wait's is forked once more by the count of waits before it. No executed
+// instruction's draw moves.
+void BuildMachine::payWait() {
+  if (mode_ != CostMode::Pay) {
+    return;
+  }
+  SkeletonNode* payer = body_.findNode(payer_);
+  if (payer == nullptr || !payer->alive || payer->store.size() < ceilUnits(price_)) {
+    return;
+  }
+  const auto waited = static_cast<std::uint64_t>(totals_.waits) +
+                      static_cast<std::uint64_t>(totals_.roomWaits) +
+                      static_cast<std::uint64_t>(totals_.growthWaits);
+  Rng draw = costRng_.fork(static_cast<std::uint64_t>(executed_)).fork(waited);
+  const std::uint32_t units = stem::spendFromCell(body_, *payer, draw.roundStochastic(price_));
+  bill_.entropy += units;
+  bill_.paid += units;
+  totals_.entropy += units;
+  totals_.paid += units;
+}
+
 StepOutcome BuildMachine::step() {
   lastGrowthWait_ = false;
   if (halted_) {
@@ -432,14 +461,15 @@ StepOutcome BuildMachine::step() {
   }
   if (wireHold_ != 0) {
     // D213 (Paul 2026-12-08): the head stays on the WIRE until the axon it started is fully grown.
-    // Re-checked each step; nothing is paid while it waits (it grows meanwhile in the push, D206,
-    // D207). An axon that can never complete keeps it waiting: entropy halts it (D173).
+    // Re-checked each step; a waiting step pays the instruction price (payWait, Paul 2026-12-24;
+    // the axon grows meanwhile in the push, D206, D207). An axon that can never complete keeps it waiting: entropy halts it (D173).
     if (!wireAxonComplete(wireHold_)) {
       bill_ = InstructionBill{};
       bill_.op = Op::Wire;
       bill_.waited = true;
       lastGrowNoRoom_ = false;
       lastGrowthWait_ = true;
+      payWait();
       ++totals_.growthWaits;
       return StepOutcome::Waited;
     }
@@ -478,16 +508,18 @@ StepOutcome BuildMachine::step() {
   lastGrowNoRoom_ = in.op == Op::Grow && grow.noRoom;
   if (lastGrowNoRoom_ && !growthComplete()) {
     // D208 (Paul 2026-12-07, replaces D186's no-room fizzle): a GROW whose cell has no room waits
-    // until it fits, exactly as an instruction its payer cannot afford: nothing paid, the head
-    // stays, retried next tick; entropy is the halting condition (D173). Counted apart from the
+    // until it fits, exactly as an instruction its payer cannot afford: the instruction price
+    // paid (payWait, Paul 2026-12-24), the head stays, retried next tick; entropy is the halting condition (D173). Counted apart from the
     // payment waits. A build with growth complete (as if born) has no ticks in which room could
     // open (its cells sit at their planned lengths): there a GROW with no room still fizzles.
     bill_.waited = true;
+    payWait();
     ++totals_.roomWaits;
     return StepOutcome::Waited;
   }
 
-  // Pay: the ceiling must be in the payer's store, or the instruction waits (nothing paid).
+  // Pay: the ceiling must be in the payer's store, or the instruction waits (only the wait's own
+  // price is paid, payWait, Paul 2026-12-24).
   Rng draw = costRng_.fork(static_cast<std::uint64_t>(executed_));
   if (mode_ == CostMode::Pay) {
     double entropyPrice = 0.0;
@@ -496,6 +528,7 @@ StepOutcome BuildMachine::step() {
     SkeletonNode* payer = body_.findNode(payer_);
     if (payer == nullptr || !payer->alive || payer->store.size() < ceiling) {
       bill_.waited = true;
+      payWait();
       ++totals_.waits;
       return StepOutcome::Waited;
     }
@@ -826,6 +859,7 @@ bool BuildMachine::test(const Instruction& in) const {
       return head_.pointer < cell->socketTypes.size() &&
              static_cast<int>(cell->socketTypes[head_.pointer]) == in.a;
     case Op::Kind:
+      // The placenta reads as a placenta (Paul 2026-12-24; as "none" until then).
       return static_cast<int>(cell->neuron) == in.a;
     case Op::Rx: {
       if (in.a < 0 || in.a >= static_cast<int>(kSignalBits)) {
@@ -1363,6 +1397,7 @@ BudStep stepBud(Organism& organism, std::size_t budIndex, float entropyRate, con
     machine.bindGestation(g);  // the bud's cells are recorded; BIRTH has no release context
   }
   const int fizzledBefore = machine.fizzled();
+  const std::uint32_t heldBefore = machine.wireHoldAxon();
   const int pc = machine.head().pc;
   out.op = pc >= 0 && pc < static_cast<int>(bud.genome.program.size()) ? bud.genome.program[pc].op
                                                                         : Op::Label;
@@ -1374,8 +1409,13 @@ BudStep stepBud(Organism& organism, std::size_t budIndex, float entropyRate, con
     out.op = machine.program()[static_cast<std::size_t>(machine.lastPc())].op;
   }
   out.fizzled = machine.fizzled() > fizzledBefore;
+  // (A WIRE that has only just laid its cone is not done: it holds the head.)
+  out.succeeded = (heldBefore != 0 && machine.wireHoldAxon() != heldBefore) ||
+                  (out.outcome == StepOutcome::Executed && !out.fizzled &&
+                   (out.op != Op::Wire || machine.wireHoldAxon() == 0));
   out.noRoom = machine.lastGrowNoRoom();
   out.growthWait = machine.lastGrowthWait();
+  out.waitPaid = out.outcome == StepOutcome::Waited ? machine.lastBill().paid : 0u;
   if (machine.birthReached() && out.outcome == StepOutcome::Executed) {
     out.birth = gestation != nullptr;
     out.release = machine.release();
@@ -1385,6 +1425,47 @@ BudStep stepBud(Organism& organism, std::size_t budIndex, float entropyRate, con
   }
   organism.buds[budIndex].builder = machine.state();
   return out;
+}
+
+namespace {
+constexpr std::uint64_t kSaltStrandRot = 0x57A4D207ULL;
+}  // namespace
+
+void decayHeadStrand(Organism& organism, std::size_t budIndex, float entropyRate,
+                     const Rng& costRng) {
+  BudState& bud = organism.buds[budIndex];
+  SkeletonNode* placenta = organism.findNode(bud.placentaNodeId);
+  if (bud.headStrand <= 0 || placenta == nullptr) {
+    return;
+  }
+  Rng rot = costRng.fork(kSaltStrandRot);
+  const float chance = foodRotRate(entropyRate);
+  std::uint32_t lost = 0;
+  for (std::int32_t i = 0; i < bud.headStrand; ++i) {
+    lost += rot.unit() < chance ? 1u : 0u;
+  }
+  bud.headStrand -= static_cast<std::int32_t>(lost);
+  // Never more than the structure there is (a dying placenta's tissue goes by other rules).
+  const std::uint32_t units = std::min(lost, placenta->structuralMass);
+  placenta->structuralMass -= units;
+  placenta->ledgerStructureOut += units;
+  organism.ledgerEntropy += units;
+}
+
+void restoreHeadStrand(Organism& organism, std::size_t budIndex) {
+  BudState& bud = organism.buds[budIndex];
+  SkeletonNode* placenta = organism.findNode(bud.placentaNodeId);
+  if (bud.headStrand < 0 || placenta == nullptr || !placenta->alive) {
+    return;
+  }
+  const std::int32_t missing =
+      std::max<std::int32_t>(0, bud.genome.fruiting.placenta.headStrand - bud.headStrand);
+  const auto units = static_cast<std::uint32_t>(
+      std::min<std::size_t>(static_cast<std::size_t>(missing), placenta->store.size()));
+  if (units > 0 && stem::tryBuildFromCell(organism, *placenta, units)) {
+    stem::bookCellStructure(*placenta, units);
+    bud.headStrand += static_cast<std::int32_t>(units);
+  }
 }
 
 std::uint64_t budNextNeed(const Organism& organism, std::size_t budIndex, float entropyRate) {

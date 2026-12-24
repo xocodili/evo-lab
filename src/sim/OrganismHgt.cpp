@@ -42,6 +42,8 @@ float distSqXZ(float ax, float az, float bx, float bz) {
 bool compatibleDockTarget(const NeuralAxon& axon, const Organism& owner,
                           const Organism& recipient, const SkeletonNode& target,
                           std::uint32_t liveEndId) {
+  // Any live cell of any type, the placenta included (Paul 2026-12-24: "a free socket is a risk for
+  // every cell"; it was no target until then). A blank cell has no type to dock to.
   if (!target.alive || target.neuron == NeuronType::None) {
     return false;
   }
@@ -212,7 +214,7 @@ std::size_t indexOfLive(const std::vector<Organism>& population, std::uint32_t i
 void noteMax(std::uint32_t& max, std::uint32_t id) { max = std::max(max, id); }
 
 // The highest cell id and axon id anything of `organism` names (its cells, its axons' ends, its
-// buds, sacs, withdrawals, emissions and impulses), so ids shifted past them meet none of them.
+// buds, sacs, emissions and impulses), so ids shifted past them meet none of them.
 void highestIds(const Organism& organism, std::uint32_t& cell, std::uint32_t& axon) {
   cell = 0;
   axon = organism.lastAxonId;
@@ -243,11 +245,6 @@ void highestIds(const Organism& organism, std::uint32_t& cell, std::uint32_t& ax
   }
   for (const BudSac& sac : organism.sacs) {
     noteMax(cell, sac.cellId);
-  }
-  for (const PlacentaWithdrawal& w : organism.withdrawals) {
-    noteMax(cell, w.hubNodeId);
-    noteMax(cell, w.placentaNodeId);
-    noteMax(axon, w.joinAxonId);
   }
   for (const EmissionParcel& p : organism.emissions) {
     noteMax(cell, p.nodeId);
@@ -314,11 +311,6 @@ void shiftBodyIds(Organism& b, std::uint32_t cellShift, std::uint32_t axonShift,
   for (BudSac& sac : b.sacs) {
     shiftId(sac.cellId, cellShift);
   }
-  for (PlacentaWithdrawal& w : b.withdrawals) {
-    shiftId(w.hubNodeId, cellShift);
-    shiftId(w.placentaNodeId, cellShift);
-    shiftId(w.joinAxonId, axonShift);
-  }
   for (EmissionParcel& p : b.emissions) {
     shiftId(p.nodeId, cellShift);
     shiftId(p.axonId, axonShift);
@@ -384,9 +376,12 @@ FusionOutcome fuse(std::vector<Organism>& population, std::size_t ia, std::size_
   std::uint32_t axonShift = 0;
   highestIds(a, cellShift, axonShift);
   Organism incoming = b;
+  // D263: every cell keeps the creature it was made for (A's or B's) before their ids end.
+  stampCellLineage(incoming);
   shiftBodyIds(incoming, cellShift, axonShift,
                engine::core::kinematics::normalizeAngle(b.linkFrameYaw - a.linkFrameYaw));
   Organism c = a;
+  stampCellLineage(c);
   const bool tideByCell = a.nodeTideVelX.size() == a.nodes.size() &&
                           a.nodeTideVelZ.size() == a.nodes.size() &&
                           b.nodeTideVelX.size() == b.nodes.size() &&
@@ -402,9 +397,6 @@ FusionOutcome fuse(std::vector<Organism>& population, std::size_t ia, std::size_
   }
   for (BudSac& sac : incoming.sacs) {
     c.sacs.push_back(std::move(sac));
-  }
-  for (const PlacentaWithdrawal& w : incoming.withdrawals) {
-    c.withdrawals.push_back(w);
   }
   for (EmissionParcel& p : incoming.emissions) {
     c.emissions.push_back(std::move(p));
@@ -430,7 +422,6 @@ FusionOutcome fuse(std::vector<Organism>& population, std::size_t ia, std::size_
   }
   c.lastAxonId = std::max(c.lastAxonId, incoming.lastAxonId);
   c.retractRefundTotal += b.retractRefundTotal;
-  c.withdrawRefundTotal += b.withdrawRefundTotal;
   c.boneGraphValid_ = false;
   c.kinematicsSkeletonScratchValid_ = false;
 
@@ -516,7 +507,6 @@ FusionOutcome fuse(std::vector<Organism>& population, std::size_t ia, std::size_
   husk.neuralAxons.clear();
   husk.buds.clear();
   husk.sacs.clear();
-  husk.withdrawals.clear();
   husk.emissions.clear();
   husk.queuedImpulses.clear();
   husk.colonyAxons.clear();
@@ -633,7 +623,8 @@ HgtDockPassReport tickHgtDockPass(std::vector<Organism>& population, EnergonFiel
     }
     for (std::size_t k = 0; k < organism.neuralAxons.size(); ++k) {
       const NeuralAxon& axon = organism.neuralAxons[k];
-      if (!axonIsDangling(axon)) {
+      // (A placenta's join is part of the placenta, open or not: no loose end.)
+      if (!axonIsDangling(axon) || axon.placentaJoin) {
         continue;
       }
       const std::uint32_t liveEndId = axonLiveEndNodeId(organism, axon);

@@ -1,0 +1,9 @@
+{
+  "name": "kite-crew",
+  "note": "Kite crew (2026-12-24, Paul): the best breeders that all have one identical kite structure: four cells, twelve axons, one flagellum, one bud site, a two-socket placenta with the read head (strand 789). They differ only in heritable values. Converted for the placenta as the fifth cell type. --founders draws one member per site.",
+  "members": [
+    "../library/kites/kite-ark8-gen09-b02.json",
+    "../library/kites/kite-ark7-gold-gen02-b14.json",
+    "../library/kites/kite-ark9-w1-ind1190.json"
+  ]
+}

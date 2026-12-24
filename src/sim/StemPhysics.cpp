@@ -159,8 +159,7 @@ float cellBasalPerTick(const SkeletonNode& node, float entropyRate) {
 
 namespace {
 
-// Every live cell is a cell, whatever its type, including an undifferentiated stem cell (a
-// placenta): it pays basal, conveys and learns like any other. A dead cell is not.
+// Every live cell is a cell, whatever its type, the placenta included: it pays basal, conveys and learns like any other. A dead cell is not.
 bool isCell(const SkeletonNode& node) {
   return node.alive;
 }
@@ -1068,7 +1067,7 @@ void push(Organism& organism, std::uint64_t simTick, float entropyRate, Rng& rng
   for (std::size_t k = 0; k < axonCount; ++k) {
     // D236: only a live cell builds (a dying one pushes, it does not grow its axons).
     const SkeletonNode* grower = organism.findNode(organism.neuralAxons[k].srcNodeId);
-    if (axonGrowing(organism.neuralAxons[k]) && !organism.neuralAxons[k].withdrawing &&
+    if (axonGrowing(organism.neuralAxons[k]) &&
         grower != nullptr && isCell(*grower)) {
       growth[k] = planAxonGrowth(organism, organism.neuralAxons[k], kWorldCellSize);
       anyGrowing = anyGrowing || growth[k].growing;
@@ -1096,9 +1095,6 @@ void push(Organism& organism, std::uint64_t simTick, float entropyRate, Rng& rng
     if (SkeletonNode* owner = organism.findNode(axon.srcNodeId);
         owner != nullptr && axon.srcSocket < outboundAt[indexOf(owner)].size()) {
       outboundAt[indexOf(owner)][axon.srcSocket] = true;
-    }
-    if (axon.withdrawing) {
-      continue;  // D236: a join being withdrawn carries nothing
     }
     SkeletonNode* src = nullptr;
     SkeletonNode* dst = nullptr;
@@ -1717,10 +1713,6 @@ namespace {
 // (unchanged). 0 with `free` set: an open axon with no live end (dead tissue, costs nothing).
 std::uint32_t axonRentPayerId(const Organism& organism, const NeuralAxon& axon, bool& free) {
   free = false;
-  if (axon.withdrawing) {
-    free = true;  // D236: a join being withdrawn pays no rent
-    return 0;
-  }
   if (axon.uncappedNodeId == 0) {
     return axon.srcNodeId;
   }
@@ -2028,21 +2020,13 @@ void killCells(Organism& organism, const std::vector<std::uint32_t>& nodeIds, En
       }
     }
     // Every capped axon INTO the dying cell opens at it (D220: joined, so it bleeds; its maker
-    // keeps paying its rent or it withers, D236). The join of a gestating bud's placenta stays
-    // capped: the placenta is withdrawn through it (releaseBud; up the cord until 2026-12-19). The
+    // keeps paying its rent or it withers, D236), a placenta's join with the rest
+    // (it stayed capped for the withdrawal until 2026-12-24). The
     // cord into a dying child's cell opens like any axon: a torn cord (ruling 2). Its own capped
     // axons into live cells stay capped: it pushes along them while it dies, and they go into the
     // water with it.
     for (NeuralAxon& axon : organism.neuralAxons) {
-      if (axon.dstNodeId != node->id || axon.uncappedNodeId != 0 || axon.withdrawing) {
-        continue;
-      }
-      const bool budJoin =
-          axon.placentaJoin && std::any_of(organism.buds.begin(), organism.buds.end(),
-                                           [&](const BudState& bud) {
-                                             return bud.joinAxonId == axon.id;
-                                           });
-      if (budJoin) {
+      if (axon.dstNodeId != node->id || axon.uncappedNodeId != 0) {
         continue;
       }
       axon.uncappedNodeId = node->id;
@@ -2051,7 +2035,9 @@ void killCells(Organism& organism, const std::vector<std::uint32_t>& nodeIds, En
       axon.uncappedWorldZ = node->worldZ;
     }
     node->alive = false;
-    node->neuron = NeuronType::None;
+    if (!isPlacenta(*node)) {
+      node->neuron = NeuronType::None;  // (a placenta is one until it is gone, 2026-12-24)
+    }
     node->ateThisTick = false;
     node->lastEmitted = OwnSignal{};
     node->debtBytes = 0;
@@ -2084,7 +2070,6 @@ bool settleOrganismDeath(Organism& organism, EnergonField& field, float entropyR
   for (NeuralAxon& axon : organism.neuralAxons) {
     releaseAxonStructure(organism, axon, field, entropyRate, rng);
   }
-  organism.withdrawals.clear();  // D236: a withdrawn placenta's mass went with the rest
   organism.alive = false;
   return true;
 }
@@ -2271,6 +2256,14 @@ void detachFarEnd(Organism& organism, NeuralAxon& axon) {
 
 }  // namespace
 
+bool joinOfDyingPlacenta(const Organism& organism, const NeuralAxon& axon) {
+  if (!axon.placentaJoin) {
+    return false;
+  }
+  const SkeletonNode* placenta = organism.findNode(axon.dstNodeId);
+  return placenta != nullptr && !placenta->alive;
+}
+
 int pruneAxons(Organism& organism, EnergonField& field, float entropyRate, Rng& rng) {
   // D236 (Paul 2026-12-11; supersedes D95/D133's prune into the water): an axon whose rent went
   // unpaid past grace this tick (marked by payUpkeep) withers. Its far end detaches; this tick it
@@ -2289,13 +2282,19 @@ int pruneAxons(Organism& organism, EnergonField& field, float entropyRate, Rng& 
   for (std::size_t k = 0; k < organism.neuralAxons.size(); ++k) {
     NeuralAxon& axon = organism.neuralAxons[k];
     axon.lastRetractedBytes = 0;
-    if (axon.withdrawing || !axonMarkedForPruning(axon)) {
+    if (!axonMarkedForPruning(axon)) {
       continue;
     }
     axon.transitArrearsTicks = 0;
     SkeletonNode* maker = organism.findNode(axon.srcNodeId);
     const bool cone = !axon.everJoined && axon.growing;
-    if (cone || maker == nullptr || !isCell(*maker)) {
+    // The placenta's join is part of the placenta (Paul 2026-12-19, 2026-12-24): it does not wither
+    // back into the mother. While its placenta is dying it stays, and goes into the water with it
+    // (disposeDeadCells); a colony's, unpaid, goes at once.
+    if (joinOfDyingPlacenta(organism, axon)) {
+      continue;
+    }
+    if (cone || axon.placentaJoin || maker == nullptr || !isCell(*maker)) {
       releaseAxonStructure(organism, axon, field, entropyRate, rng);
       erase[k] = true;
       ++removed;
@@ -2336,138 +2335,13 @@ int pruneAxons(Organism& organism, EnergonField& field, float entropyRate, Rng& 
   return removed;
 }
 
-int withdrawPlacentas(Organism& organism, EnergonField& field, float entropyRate, Rng& rng) {
-  int finished = 0;
-  for (std::size_t w = organism.withdrawals.size(); w-- > 0;) {
-    const PlacentaWithdrawal job = organism.withdrawals[w];
-    SkeletonNode* hub = organism.findNode(job.hubNodeId);
-    SkeletonNode* placenta = organism.findNode(job.placentaNodeId);
-    // Placenta on the mother (2026-12-19): the placenta goes back through its join (up its cord
-    // until then); the cord itself was folded into the placenta at release.
-    NeuralAxon* join = organism.findNeuralAxonById(job.joinAxonId);
-    // What is still held on the placenta's side: the placenta's store and structure, every axon on
-    // it but the join (its axons to the bud, the cord among them, folded in at release; none is
-    // expected).
-    const auto onPlacenta = [&](const NeuralAxon& axon) {
-      return axon.id != job.joinAxonId && placenta != nullptr &&
-             (axon.srcNodeId == placenta->id || axon.dstNodeId == placenta->id);
-    };
-    bool done = false;
-    if (hub == nullptr || !isCell(*hub)) {
-      // The hub is dead or dying: nothing is refunded, everything goes into the water.
-      if (placenta != nullptr) {
-        const std::uint64_t rest = placenta->store.size();
-        placenta->store.clear();
-        placenta->ledgerReleased += rest;
-        releaseUnitsToField(organism, *placenta, field, rest, rng);
-        for (NeuralAxon& axon : organism.neuralAxons) {
-          if (onPlacenta(axon)) {
-            releaseAxonStructure(organism, axon, field, entropyRate, rng);
-          }
-        }
-        releaseNodeStructure(organism, *placenta, field, entropyRate, rng);
-      }
-      if (join != nullptr) {
-        releaseAxonStructure(organism, *join, field, entropyRate, rng);
-      }
-      done = true;
-    } else {
-      std::uint32_t budget = join != nullptr ? retractBudget(*join) : 0;
-      const float length = join != nullptr ? axonBoneLength(*join) : 0.0f;
-      Rng jobRng = rng.fork((1ULL << 57) | job.joinAxonId);
-      std::uint32_t room = storeRoom(organism, *hub);
-      if (placenta != nullptr) {
-        // Its store first, byte for byte (the bytes ride back through the join).
-        const std::uint32_t fromStore = std::min<std::uint32_t>(
-            {budget, room, static_cast<std::uint32_t>(placenta->store.size())});
-        std::vector<std::uint8_t> bytes;
-        bytes.reserve(fromStore);
-        for (std::uint32_t i = 0; i < fromStore; ++i) {
-          bytes.push_back(placenta->store.back());
-          placenta->store.pop_back();
-        }
-        placenta->ledgerAxonOut += fromStore;
-        budget -= fromStore;
-        room -= fromStore;
-        const std::uint32_t landedStore =
-            landRefund(organism, *hub, fromStore, bytes, length, entropyRate, jobRng);
-        organism.withdrawRefundTotal += landedStore;
-        // Then its structure (its own tissue, its tank and the joins folded into it).
-        const std::uint32_t fromStructure =
-            std::min<std::uint32_t>({budget, room, placenta->structuralMass});
-        placenta->structuralMass -= fromStructure;
-        placenta->ledgerStructureOut += fromStructure;
-        budget -= fromStructure;
-        room -= fromStructure;
-        organism.withdrawRefundTotal +=
-            landRefund(organism, *hub, fromStructure, {}, length, entropyRate, jobRng);
-        const bool joinsLeft =
-            std::any_of(organism.neuralAxons.begin(), organism.neuralAxons.end(), onPlacenta);
-        if (placenta->store.empty() && placenta->structuralMass == 0 && !joinsLeft) {
-          // Nothing is left of it: the join is a free stick on the hub, withdrawn on.
-          const std::uint32_t placentaId = placenta->id;
-          if (join != nullptr) {
-            detachFarEnd(organism, *join);
-          }
-          organism.nodes.erase(std::remove_if(organism.nodes.begin(), organism.nodes.end(),
-                                              [&](const SkeletonNode& node) {
-                                                return node.id == placentaId;
-                                              }),
-                               organism.nodes.end());
-          hub = organism.findNode(job.hubNodeId);
-          join = organism.findNeuralAxonById(job.joinAxonId);
-          placenta = nullptr;
-          organism.kinematicStateStale_ = true;
-        }
-      }
-      if (placenta == nullptr && join != nullptr && hub != nullptr) {
-        // Then the join's own structure; it shortens with it.
-        const std::uint32_t fromCord = std::min<std::uint32_t>({budget, room, join->structuralMass});
-        join->structuralMass -= fromCord;
-        join->lastRetractedBytes = fromCord;
-        organism.withdrawRefundTotal +=
-            landRefund(organism, *hub, fromCord, {}, length, entropyRate, jobRng);
-        shrinkToStructure(*join);
-        done = join->structuralMass == 0;
-      } else if (placenta == nullptr && join == nullptr) {
-        done = true;
-      }
-    }
-    if (done) {
-      const std::uint32_t placentaId = job.placentaNodeId;
-      organism.neuralAxons.erase(
-          std::remove_if(organism.neuralAxons.begin(), organism.neuralAxons.end(),
-                         [&](const NeuralAxon& axon) {
-                           return axon.id == job.joinAxonId || axon.srcNodeId == placentaId ||
-                                  axon.dstNodeId == placentaId;
-                         }),
-          organism.neuralAxons.end());
-      organism.nodes.erase(std::remove_if(organism.nodes.begin(), organism.nodes.end(),
-                                          [&](const SkeletonNode& node) {
-                                            return node.id == placentaId;
-                                          }),
-                           organism.nodes.end());
-      organism.withdrawals.erase(organism.withdrawals.begin() + static_cast<std::ptrdiff_t>(w));
-      organism.kinematicStateStale_ = true;
-      ++finished;
-    }
-    organism.kinematicsSkeletonScratchValid_ = false;
-  }
-  if (!organism.withdrawals.empty() || finished > 0) {
-    updateFreeBoneTips(organism);
-  }
-  return finished;
-}
-
 DisposalReport disposeDeadCells(Organism& organism, EnergonField& field, float entropyRate,
                                 Rng& rng) {
   DisposalReport report;
   std::vector<std::uint32_t> dead;
   for (const SkeletonNode& node : organism.nodes) {
-    // D236: a dying cell is still pushing, and a withdrawn placenta goes back through its join
-    // (withdrawPlacentas): neither is removed here.
-    if (!node.alive && node.deathStage != CellDeathStage::Dying &&
-        node.deathStage != CellDeathStage::Withdrawn) {
+    // D236: a dying cell is still pushing: it is not removed here.
+    if (!node.alive && node.deathStage != CellDeathStage::Dying) {
       dead.push_back(node.id);
     }
   }
@@ -2503,7 +2377,11 @@ DisposalReport disposeDeadCells(Organism& organism, EnergonField& field, float e
     if (!srcDead && !dstDead) {
       continue;
     }
-    const std::uint32_t liveEnd = diedStaged(axon.srcNodeId) ? 0 : axonLiveEndNodeId(organism, axon);
+    // A dead placenta's join is part of it (Paul 2026-12-24) and goes with it: no loose join is left
+    // on the mother, and her bud site is free.
+    const bool join = dstDead && joinOfDyingPlacenta(organism, axon);
+    const std::uint32_t liveEnd =
+        diedStaged(axon.srcNodeId) || join ? 0 : axonLiveEndNodeId(organism, axon);
     if (liveEnd != 0) {
       if (axon.uncappedNodeId == 0) {
         // Opened at death by transitionAxonsOnNeuronDeath; this only guards a cell marked dead

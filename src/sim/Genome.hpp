@@ -29,7 +29,16 @@ class Organism;
 struct SkeletonNode;
 struct NeuralAxon;
 
-enum class NeuronType : std::uint8_t { None = 0, Mouth, Perceptor, Computer, Actuator };
+// The cell types. None: no cell type (a blank cell, or a dead one: stem::killCells). Placenta (the
+// fifth type, Paul 2026-12-24; the numbers of the others are in saved files and do not move): the
+// temporary cell that carries a bud and runs its program with its read head, from being built
+// until it is gone (building, dying, left over in a colony). It is built from its
+// factory genes (PlacentaGenes), never by a body recipe: no locus of a genome has the type.
+enum class NeuronType : std::uint8_t { None = 0, Mouth, Perceptor, Computer, Actuator, Placenta };
+// One of the four types a body plan builds (the CAMP set): not blank and not a placenta.
+constexpr bool isBodyCellType(NeuronType t) {
+  return t != NeuronType::None && t != NeuronType::Placenta;
+}
 
 // Heritable stem assembly (stem BIND replay — docs/WORLD-BINDING-GRAMMAR.md).
 enum class StemFace : std::uint8_t { North = 0, East = 1, South = 2, West = 3 };
@@ -460,13 +469,23 @@ struct OrganismGenes {
 
 // Axon genes at their gen-0 seed values (unjittered); src/dst unset.
 AxonGenes axonGenesAtSeed();
+// The placenta's default socket count (Paul 2026-12-24; until then every cell's base, 8): the two
+// it uses, socket 0 the join to the mother and socket 1 the cord. A seed only: heritable, and
+// mutation adds, removes and retypes sockets as on any cell (D92, D71). Every other cell's base
+// stays kRegisterSocketCount.
+inline constexpr std::size_t kPlacentaSocketSeed = 2;
 // The placenta's per-cell genes before a gen-0 body seeds them: a default stem cell whose
-// register is the computer's hungry / full pair with every drive 0 and every socket a vent.
+// register is the computer's hungry / full pair with every drive 0 and its two sockets junctions.
 // A spawned gen-0 body seeds them from its own plan (seedGen0FruitingGenes, Question 12 revisited
 // with socket types, 2026-11-27): junctions on the placenta's sockets toward its cord and toward
 // the child's first cell, the only cell it feeds (D89; plannedPlacentaSockets), the hungry drive
 // 1.0 (level 63) on the latter, 0 on every other drive; no bud site.
 LocusGenes placentaCellGenesAtSeed();
+// Its default taste radius (Paul 2026-12-24: taste dialled down in the default plan): the seed
+// radius x sqrt(kEntropyRate), so its disc, and what it pays, is the entropy rate's share of a seed
+// sense: the price of the cheap specialties (D136, D162). Not 0: the gene copies by
+// multiplication, so 0 could never grow back.
+float placentaTasteRadiusSeed();
 
 // The placenta's join to the mother (placenta on the mother, Paul 2026-12-19): the placenta grows
 // out of the budding cell at its bud site, held there by a bone plus an axon fixed at one world
@@ -483,9 +502,18 @@ struct JoinGenes {
   AxonGenes axon = axonGenesAtSeed();
 };
 
+// The read head's decay molecule (Paul 2026-12-24): a strand of N bytes on the placenta's read head,
+// a heritable timeout (BudState::headStrand; build::decayHeadStrand). N counts bytes. A genome
+// with none (kNoHeadStrand: every file written before the gene) has no timeout and gains none by
+// copying.
+inline constexpr std::int32_t kNoHeadStrand = -1;
+// Seed (Paul 2026-12-24, his two-thirds rule on measured pregnancies): the strand whose mean time to
+// zero is nearest shortest + 2/3 x (longest - shortest) of the longest gap between commands done in
+// 122 four-type births (four 56-day worlds of the voyage crew): 10.46 days.
+inline constexpr std::int32_t kHeadStrandSeed = 789;
 struct PlacentaGenes {
   // The placenta's own store capacity (bytes). Seed: kStemCellStorageMaxBytes, the capacity an
-  // undifferentiated stem cell had before (4 reserve units = 4 x 48 stem-cell days = 345,600 B).
+  // placenta had before it was a gene (4 reserve units = 4 x 48 stem-cell days = 345,600 B).
   float storeCapacity = static_cast<float>(kStemCellStorageMaxBytes);
   // Its per-cell genes (locusId and startingStore unused). Seed: a default stem cell with the
   // computer's register pair, every drive 0 (placentaCellGenesAtSeed).
@@ -495,6 +523,11 @@ struct PlacentaGenes {
   // sender, D86). Its genes and length (boneRestLength: the feed length, placentaFeedLength). File
   // key "cord" (genome format /10; "feedAxon" in /9 and before). (Src/dst unused.) Seed: the axon gene seeds.
   AxonGenes cord = axonGenesAtSeed();
+  // The strand's length N, bytes (kNoHeadStrand: none). Copy: a factor in [1 - r, 1 + r] at every
+  // copy, whole bytes by stochastic rounding, never below 0 (a 0 stays 0); on a
+  // stream of its own. Its price rises with it: N units when it is built, and every rotted byte made
+  // again (build::restoreHeadStrand). File key "headStrand", written only when there is one.
+  std::int32_t headStrand = kHeadStrandSeed;
 };
 
 struct FruitingGenes {
@@ -692,6 +725,20 @@ struct ProgramBirthHead {
   std::uint8_t pointer = 0;
 };
 ProgramBirthHead programBirthHead(const Genome& genome);
+// Paul 2026-12-24 (the two-socket placenta's converter): every instruction the program's head can
+// reach executing in that dry run, following both answers of every signal test (BIT, RX), each with
+// the cell it ran on (its locus, 0: the placenta; its socket count) and the pointer before and
+// after; each distinct step once. False (no program, or more than `maxStates` states met: the
+// list is then incomplete). No draws.
+struct ProgramHeadStep {
+  std::size_t pc = 0;
+  std::uint32_t cursorLocus = 0;
+  std::size_t sockets = 0;
+  std::uint8_t pointerBefore = 0;
+  std::uint8_t pointerAfter = 0;
+};
+bool programHeadSteps(const Genome& genome, std::size_t maxStates,
+                      std::vector<ProgramHeadStep>& out);
 
 // Entropy of the copy: the world's rates (worldCopyRates, D138); tests may pass zero (no
 // entropy). No default: a copy's rates are always given (a world's, or a test's).

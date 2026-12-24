@@ -10,12 +10,14 @@
 
 #include "support/BudProgram.hpp"
 
+#include "sim/AxonBones.hpp"
 #include "sim/BarrenWorld.hpp"
 #include "sim/CellPopulation.hpp"
 #include "sim/Energon.hpp"
 #include "sim/Genome.hpp"
 #include "sim/GenomeIO.hpp"
 #include "sim/GrowthPlacement.hpp"
+#include "sim/OrganismHgt.hpp"
 #include "sim/OrganismParthenogenesis.hpp"
 #include "sim/StemPhysics.hpp"
 #include "sim/Tide.hpp"
@@ -26,6 +28,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <string>
 #include <vector>
 
 namespace {
@@ -169,7 +172,7 @@ TEST_CASE("placenta 1: the bud is laid out hub - join - placenta = cord = mouth"
   CHECK(std::find(grown.builtNodeIds.begin(), grown.builtNodeIds.end(), mouth->id) !=
         grown.builtNodeIds.end());
   // The mouth hangs on along the line out of the mother: hub -> placenta -> mouth run one way
-  // (the feed socket 4 of 8 is opposite the join's socket 0).
+  // (the cord's socket, 1 of 2, is opposite the join's socket 0).
   const SkeletonNode& h = *o.findNode(bud.hubNodeId);
   const SkeletonNode& p = *o.findNode(bud.placentaNodeId);
   const float ax = p.worldX - h.worldX, az = p.worldZ - h.worldZ;
@@ -199,14 +202,16 @@ TEST_CASE("placenta 2: the placenta pays the cord's rent, the hub the join's",
   const auto upkeep = [&](const Organism& body, std::uint32_t id) {
     return stem::cellUpkeepPerTick(body, *body.findNode(id), kRate);
   };
-  // The same body with that one axon's rent waived (a withdrawing axon pays none, D236), so only
+  // The same body with that one axon's rent waived (a bone of no length pays almost none), so only
   // its rent moves: every register slot and socket stays as it is.
   Organism noCord = o;
-  noCord.findNeuralAxonById(cord.id)->withdrawing = true;
+  noCord.findNeuralAxonById(cord.id)->boneRestLength = 0.0f;
   Organism noJoin = o;
-  noJoin.findNeuralAxonById(join.id)->withdrawing = true;
-  const float cordRent = stem::axonRentPerTick(cord, kRate);
-  const float joinRent = stem::axonRentPerTick(join, kRate);
+  noJoin.findNeuralAxonById(join.id)->boneRestLength = 0.0f;
+  const float cordRent = stem::axonRentPerTick(cord, kRate) -
+                         stem::axonRentPerTick(*noCord.findNeuralAxonById(cord.id), kRate);
+  const float joinRent = stem::axonRentPerTick(join, kRate) -
+                         stem::axonRentPerTick(*noJoin.findNeuralAxonById(join.id), kRate);
   REQUIRE(cordRent > 0.0f);
   REQUIRE(joinRent > 0.0f);
   const std::uint32_t mouthId = cord.dstNodeId;
@@ -220,7 +225,7 @@ TEST_CASE("placenta 2: the placenta pays the cord's rent, the hub the join's",
   CHECK(upkeep(o, bud.placentaNodeId) == upkeep(noJoin, bud.placentaNodeId));
 }
 
-TEST_CASE("placenta 3: BIRTH cuts at the mouth; cord and placenta go back through the join",
+TEST_CASE("placenta 3: BIRTH cuts at the mouth; the placenta dies like any cell",
           "[placenta][part][gate1]") {
   // A clean cut needs the passive cut to hold (it fails at the world rate): the first stream seed
   // whose cut holds.
@@ -233,6 +238,8 @@ TEST_CASE("placenta 3: BIRTH cuts at the mouth; cord and placenta go back throug
     const BudState bud = o.buds.front();
     const NeuralAxon cord = *o.findNeuralAxonById(bud.cordAxonId);
     const std::uint32_t mouthId = cord.dstNodeId;
+    // The template that won its last push: the fed drive on the cord, as in a pregnancy.
+    o.findNode(bud.placentaNodeId)->lastTemplate = 0;
     const std::uint64_t placentaMassBefore = o.findNode(bud.placentaNodeId)->structuralMass;
     const std::int64_t energyBefore = stem::organismEnergy(o);
     std::vector<Organism> newborns;
@@ -255,35 +262,235 @@ TEST_CASE("placenta 3: BIRTH cuts at the mouth; cord and placenta go back throug
     for (const NeuralAxon& a : child.neuralAxons) {
       CHECK(a.id != cord.id);
     }
-    // The cord is no longer an axon of the mother: its structure is in the placenta.
-    CHECK(o.findNeuralAxonById(cord.id) == nullptr);
+    // The cord stays the placenta's own axon, open where the mouth let go.
+    const NeuralAxon* left = o.findNeuralAxonById(cord.id);
+    REQUIRE(left != nullptr);
+    CHECK(left->srcNodeId == bud.placentaNodeId);
+    CHECK(left->uncappedNodeId != 0);
+    CHECK(left->everJoined);
+    CHECK(o.findNode(mouthId) == nullptr);  // the bud's cells left with the child
     const SkeletonNode* placenta = o.findNode(bud.placentaNodeId);
     REQUIRE(placenta != nullptr);
-    CHECK(placenta->structuralMass >= placentaMassBefore + cord.structuralMass);
-    CHECK(placenta->deathStage == CellDeathStage::Withdrawn);
-    CHECK(o.findNode(mouthId) == nullptr);  // the bud's cells left with the child
-    // Withdrawn through the join.
-    REQUIRE(o.withdrawals.size() == 1);
-    CHECK(o.withdrawals.front().joinAxonId == bud.joinAxonId);
-    CHECK(o.withdrawals.front().placentaNodeId == bud.placentaNodeId);
+    CHECK(placenta->structuralMass == placentaMassBefore);
+    CHECK_FALSE(placenta->alive);
+    CHECK(placenta->deathStage == CellDeathStage::Dying);  // the generic death (Paul 2026-12-24)
+    // The join is part of the placenta, open at the dying cell.
     const NeuralAxon* join = o.findNeuralAxonById(bud.joinAxonId);
     REQUIRE(join != nullptr);
-    CHECK(join->withdrawing);
-    const std::uint64_t hubInBefore = o.findNode(bud.hubNodeId)->ledgerAxonIn;
-    Rng withdrawRng(3);
+    CHECK(join->placentaJoin);
+    const std::uint8_t budSite = join->srcSocket;
+    CHECK(join->uncappedNodeId == bud.placentaNodeId);
+    const std::uint64_t sentBefore = placenta->ledgerAxonOut;
+    const std::size_t storeBefore = placenta->store.size();
+    REQUIRE(storeBefore > 0);
+    const std::uint32_t joinId = bud.joinAxonId;
+    Rng pushRng(3);
     int ticks = 0;
-    while (!o.withdrawals.empty() && ticks < 100000) {
-      stem::withdrawPlacentas(o, w.field, kRate, withdrawRng);
+    std::uint64_t toChild = 0, delivered = 0, sent = 0;
+    w.population.push_back(child);
+    while (const SkeletonNode* dying = w.population.front().findNode(bud.placentaNodeId)) {
+      REQUIRE(ticks < 100000);
+      // What it pushes down its open cord bleeds into the water: no cell gets it.
+      const NeuralAxon* open = w.population.front().findNeuralAxonById(cord.id);
+      delivered += open != nullptr ? open->lastDeliveredBytes : 0u;
+      sent = dying->ledgerAxonOut - sentBefore + dying->ledgerReleased;
+      stem::push(w.population.front(), 10 + static_cast<std::uint64_t>(ticks), kRate, pushRng);
+      const TissueDisposalPassReport d = disposeDeadTissuePass(
+          w.population, w.field, w.world, kCell, kHeight, 10 + static_cast<std::uint64_t>(ticks),
+          w.nextId);
+      REQUIRE(d.energyDrift == 0);
       ++ticks;
     }
-    CHECK(o.withdrawals.empty());
-    CHECK(o.findNode(bud.placentaNodeId) == nullptr);
-    CHECK(o.findNeuralAxonById(bud.joinAxonId) == nullptr);
-    CHECK(o.findNode(bud.hubNodeId)->ledgerAxonIn > hubInBefore);  // refunded to the computer
-    CHECK(o.withdrawRefundTotal > 0);
-    CHECK(stem::organismEnergy(o) + childEnergy == energyBefore);
+    INFO("ticks to go " << ticks);
+    const Organism& after = w.population.front();
+    CHECK(after.findNode(bud.placentaNodeId) == nullptr);
+    CHECK(after.findNeuralAxonById(cord.id) == nullptr);  // its own axons went with it
+    std::uint64_t bled = 0;  // on its way to the water (this loop never releases emissions)
+    for (const EmissionParcel& p : after.emissions) {
+      bled += p.kind == EmissionKind::Bleed && p.axonId == cord.id ? p.units : 0u;
+    }
+    CHECK(bled <= delivered);
+    CHECK(static_cast<double>(bled) > 0.95 * static_cast<double>(delivered));  // less the dial's 3%
+    CHECK(sent > 0);
+    CHECK(ticks > 10);  // it bled its store out of the open cord, drive by drive
+    for (const SkeletonNode& n : w.population.back().nodes) {
+      toChild += n.ledgerAxonIn;
+    }
+    CHECK(toChild == 0);  // nor to the child: it had let go
+    // The join went with it (Paul 2026-12-24): nothing left on the mother, her bud site free.
+    CHECK(after.findNeuralAxonById(joinId) == nullptr);
+    CHECK(socketEmpty(after, bud.hubNodeId, budSite));
+    CHECK(stem::organismEnergy(after) + stem::organismEnergy(w.population.back()) == energyBefore);
   }
   CHECK(tested);
+}
+
+TEST_CASE("placenta 3b: a dying placenta's join neither docks nor withers into the mother",
+          "[placenta][part][gate1]") {
+  Womb w;
+  w.startBud();
+  Organism& o = w.mother();
+  const BudState bud = o.buds.front();
+  fill(*o.findNode(bud.placentaNodeId), 1000);
+  Rng rng(3);
+  stem::killCell(o, *o.findNode(bud.placentaNodeId), w.field, kRate, rng);
+  NeuralAxon* join = o.findNeuralAxonById(bud.joinAxonId);
+  REQUIRE(axonIsDangling(*join));
+  // Unpaid past grace, as payUpkeep marks it.
+  join->transitArrearsTicks = static_cast<std::uint16_t>(kNeuronBasalGraceTicks);
+  const std::uint32_t mass = join->structuralMass;
+  const std::size_t hubStore = o.findNode(bud.hubNodeId)->store.size();
+  CHECK(stem::pruneAxons(o, w.field, kRate, rng) == 0);
+  REQUIRE(o.findNeuralAxonById(bud.joinAxonId) != nullptr);
+  CHECK(o.findNeuralAxonById(bud.joinAxonId)->structuralMass == mass);
+  CHECK(o.findNode(bud.hubNodeId)->store.size() == hubStore);
+  HgtDockPassOptions options;
+  options.dockRateOverride = 1.0f;
+  const HgtDockPassReport docks =
+      tickHgtDockPass(w.population, w.field, w.world, kCell, kHeight, 1, w.nextId, options);
+  CHECK(docks.candidates == 0);
+  CHECK(w.mother().findNeuralAxonById(bud.joinAxonId)->uncappedNodeId == bud.placentaNodeId);
+}
+
+namespace {
+
+// A womb whose BIRTH failed its cut: the first stream seed that makes a colony. Returns the bud as
+// it was.
+BudState makeColony(Womb& w) {
+  for (std::uint64_t seed = 1; seed < 500; ++seed) {
+    Womb t;
+    t.startBud();
+    Organism& o = t.mother();
+    REQUIRE(testsupport::buildBudToLaunch(o, 0, kRate, Rng(5)));
+    const BudState bud = o.buds.front();
+    std::vector<Organism> newborns;
+    Rng rng(seed);
+    const BudReleaseResult r = releaseBud(o, 0, newborns, t.field, t.world, kCell, kHeight, 9,
+                                          t.nextId, rng, nullptr, BudEndReason::Birth);
+    if (r.colony) {
+      REQUIRE(newborns.empty());
+      REQUIRE(o.buds.empty());
+      w.population = t.population;
+      w.nextId = t.nextId;
+      return bud;
+    }
+  }
+  FAIL("no cut failed");
+  return {};
+}
+
+}  // namespace
+
+TEST_CASE("placenta 3c: a colony's unpaid join withers into the water, not into the mother",
+          "[placenta][part][gate1]") {
+  Womb w;
+  const BudState bud = makeColony(w);
+  Organism& o = w.mother();
+  REQUIRE(o.findNode(bud.placentaNodeId)->alive);
+  NeuralAxon* join = o.findNeuralAxonById(bud.joinAxonId);
+  REQUIRE(join != nullptr);
+  REQUIRE(join->placentaJoin);
+  REQUIRE(join->uncappedNodeId == 0);
+  // Unpaid past grace, as payUpkeep marks it.
+  join->transitArrearsTicks = static_cast<std::uint16_t>(kNeuronBasalGraceTicks);
+  REQUIRE(join->structuralMass > 0);
+  const std::size_t hubStore = o.findNode(bud.hubNodeId)->store.size();
+  const std::uint64_t hubIn = o.findNode(bud.hubNodeId)->ledgerAxonIn;
+  const std::size_t placentaStore = o.findNode(bud.placentaNodeId)->store.size();
+  const std::int64_t energyBefore = stem::organismEnergy(o);
+  Rng rng(3);
+  CHECK(stem::pruneAxons(o, w.field, kRate, rng) == 1);  // gone at once
+  CHECK(o.findNeuralAxonById(bud.joinAxonId) == nullptr);
+  CHECK(o.findNode(bud.hubNodeId)->store.size() == hubStore);
+  CHECK(o.findNode(bud.hubNodeId)->ledgerAxonIn == hubIn);
+  CHECK(o.findNode(bud.placentaNodeId)->store.size() == placentaStore);
+  CHECK(stem::organismEnergy(o) == energyBefore);  // its structure is on its way to the water
+}
+
+TEST_CASE("placenta 3d: the pieces of a colony whose placenta died are called so",
+          "[placenta][part][gate1]") {
+  Womb w;
+  const BudState bud = makeColony(w);
+  SkeletonNode* placenta = w.mother().findNode(bud.placentaNodeId);
+  placenta->store.resize(0);
+  Rng rng(3);
+  stem::killCell(w.mother(), *placenta, w.field, kRate, rng);
+  int split = 0;
+  for (std::uint64_t t = 10; t < 5000 && split == 0; ++t) {
+    stem::push(w.population.front(), t, kRate, rng);
+    const TissueDisposalPassReport d =
+        disposeDeadTissuePass(w.population, w.field, w.world, kCell, kHeight, t, w.nextId);
+    REQUIRE(d.energyDrift == 0);
+    split += d.piecesSplit;
+  }
+  REQUIRE(split > 0);
+  int pieces = 0;
+  for (const Organism& o : w.population) {
+    if (o.alive) {
+      ++pieces;
+      CHECK(o.origin == OrganismOrigin::ColonySeparation);
+    }
+  }
+  CHECK(pieces == 2);  // the mother and her child
+}
+
+TEST_CASE("placenta 3e: a budding cell's death is called that, not a torn cord",
+          "[placenta][part][gate1]") {
+  Womb w;
+  w.startBud();
+  REQUIRE(w.growCell());
+  REQUIRE(w.growCell());
+  const BudState bud = w.mother().buds.front();
+  // The hub dies; the rest of the mother lives. An empty store: its death is short.
+  SkeletonNode* hub = w.mother().findNode(bud.hubNodeId);
+  hub->store.clear();
+  Rng rng(9);
+  stem::killCell(w.mother(), *hub, w.field, kRate, rng);
+  std::vector<BudEnd> ends;
+  for (std::uint64_t t = 20; t < 5000 && ends.empty(); ++t) {
+    for (Organism& o : w.population) {
+      if (o.alive) stem::push(o, t, kRate, rng);
+    }
+    const TissueDisposalPassReport d =
+        disposeDeadTissuePass(w.population, w.field, w.world, kCell, kHeight, t, w.nextId);
+    REQUIRE(d.energyDrift == 0);
+    const ReproductionPassReport r = tickParthenogenesisPass(
+        w.population, w.field, w.world, kCell, kHeight, t, w.nextId, ParthenogenesisPassOptions{});
+    REQUIRE(r.energyDrift == 0);
+    ends = r.budEnds;
+  }
+  REQUIRE(ends.size() == 1);
+  CHECK(ends.front().result.reason == BudEndReason::HubDied);
+  CHECK(ends.front().tear == CordTear::None);
+  CHECK(std::string(budEndReasonName(ends.front().result.reason)) == "hub_died");
+}
+
+TEST_CASE("placenta 3f: the birth burst is only for a birth the program finished",
+          "[placenta][part][gate1]") {
+  // Paul 2026-12-24: a complete child let go by a timeout or its placenta's death is born, but
+  // the viewer's fireworks are for BIRTH alone.
+  for (const BudEndReason reason :
+       {BudEndReason::Birth, BudEndReason::TimedOut, BudEndReason::PlacentaDied}) {
+    bool tested = false;
+    for (std::uint64_t seed = 1; seed < 20 && !tested; ++seed) {
+      Womb w;
+      w.startBud();
+      Organism& o = w.mother();
+      REQUIRE(testsupport::buildBudToLaunch(o, 0, kRate, Rng(5)));
+      std::vector<Organism> newborns;
+      Rng rng(seed);
+      const BudReleaseResult r = releaseBud(o, 0, newborns, w.field, w.world, kCell, kHeight, 9,
+                                            w.nextId, rng, nullptr, reason);
+      if (r.cutFailed) {
+        continue;
+      }
+      tested = true;
+      CHECK(r.born);
+      CHECK(o.offspringSpawnedCount == 1);
+      CHECK(o.parthenogenesisCelebrationStartTick == (reason == BudEndReason::Birth ? 9u : 0u));
+    }
+    REQUIRE(tested);
+  }
 }
 
 TEST_CASE("placenta 4: a sheared join ends the pregnancy (D257)", "[placenta][part][gate1]") {
@@ -301,9 +508,9 @@ TEST_CASE("placenta 4: a sheared join ends the pregnancy (D257)", "[placenta][pa
   CHECK(report.budEnds.front().result.reason == BudEndReason::JoinSheared);
   Organism& mother = w.population.front();
   CHECK(mother.buds.empty());
-  // The placenta went into the water: not on the mother, not withdrawn, no organism of its own.
-  CHECK(mother.findNode(bud.placentaNodeId) == nullptr);
-  CHECK(mother.withdrawals.empty());
+  // The placenta is dying, on nothing now: the deletion pass sends it into the water.
+  REQUIRE(mother.findNode(bud.placentaNodeId) != nullptr);
+  CHECK(mother.findNode(bud.placentaNodeId)->deathStage == CellDeathStage::Dying);
   const TissueDisposalPassReport disposed = disposeDeadTissuePass(
       w.population, w.field, w.world, kCell, kHeight, 20, w.nextId);
   CHECK(disposed.energyDrift == 0);
@@ -311,7 +518,8 @@ TEST_CASE("placenta 4: a sheared join ends the pregnancy (D257)", "[placenta][pa
     int live = 0, liveNone = 0;
     for (const SkeletonNode& n : org.nodes) {
       live += n.alive ? 1 : 0;
-      liveNone += n.alive && n.neuron == NeuronType::None ? 1 : 0;
+      liveNone += n.alive && isPlacenta(n) ? 1 : 0;
+      CHECK_FALSE(isPlacenta(n));  // gone
     }
     CHECK_FALSE((live == 1 && liveNone == 1));  // no orphan placenta
   }
@@ -356,10 +564,10 @@ TEST_CASE("placenta 5: a torn cord releases the incomplete child alive (ruling 2
       CHECK(n.deathStage == CellDeathStage::None);  // not killed: no cell set dying
     }
     CHECK(live == 2);
-    // The placenta goes back into the mother through its join.
-    const Organism& mother = w.population.front();
-    REQUIRE(mother.withdrawals.size() == 1);
-    CHECK(mother.withdrawals.front().joinAxonId == bud.joinAxonId);
+    // The placenta dies like any cell.
+    const SkeletonNode* placenta = w.population.front().findNode(bud.placentaNodeId);
+    REQUIRE(placenta != nullptr);
+    CHECK(placenta->deathStage == CellDeathStage::Dying);
   }
   SECTION("the mouth dies: the cord opens at it") {
     Womb w;
@@ -394,11 +602,11 @@ TEST_CASE("placenta 5: a torn cord releases the incomplete child alive (ruling 2
 
 TEST_CASE("placenta 6: genomes: the join has no length gene; an older file loads by the mapping",
           "[placenta][part][gate1]") {
-  // An older file (the checked-in gen-0 kite, evolab.genome/7): its cord's restLength is read and
+  // An older file (the gen-0 kite as it was checked in until 2026-12-24, evolab.genome/7): its cord's restLength is read and
   // dropped, its cord's axon genes are the join's and its placenta's cordAxon the cord's.
   Genome old;
   std::string error;
-  REQUIRE(loadGenomeFile(std::string(EVOLAB_SOURCE_DIR) + "/data/genomes/gen0-kite.json", old,
+  REQUIRE(loadGenomeFile(std::string(EVOLAB_SOURCE_DIR) + "/data/genomes/library/archive/gen0-kite-8socket-placenta.json", old,
                          &error));
   const std::string text = genomeToJson(old);
   CHECK(text.find("\"evolab.genome/10\"") != std::string::npos);

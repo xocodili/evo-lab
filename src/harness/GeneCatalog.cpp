@@ -92,6 +92,7 @@ std::string letter(NeuronType t) {
     case NeuronType::Perceptor: return "P";
     case NeuronType::Computer: return "C";
     case NeuronType::Actuator: return "A";
+    case NeuronType::Placenta: return "Pl";
     case NeuronType::None: break;
   }
   return "-";
@@ -466,7 +467,13 @@ struct Walker {
       walk("fruiting.join.axon", axon, false);
     }
     {
-      auto& [capacity, cell, cordAxon] = placenta;
+      auto& [capacity, cell, cordAxon, headStrand] = placenta;
+      if (headStrand >= 0) {
+        add("fruiting.placenta.headStrand", GeneKind::Index, CopyRule::Scale,
+            std::to_string(headStrand), false,
+            "the read head's strand (Paul 2026-12-24): an integer gene the world copies; not opened "
+            "to the search");
+      }
       real("fruiting.placenta.storeCapacity", capacity, CopyRule::Scale, 1.0f, kInf,
            budding() ? "" : kWhyBudding,
            "the placenta's store capacity: what it can hold to pay its bud's program");

@@ -22,7 +22,7 @@ struct MemoryAudit {
   std::size_t axons = 0;        // their axons
   std::size_t buds = 0;         // their buds: the records, each bud's genome copy, builder state
   std::size_t sacs = 0;         // their sacs (with their stores)
-  std::size_t organismOther = 0;  // withdrawals, emissions, impulses, colony axons, caches
+  std::size_t organismOther = 0;  // emissions, impulses, colony axons, caches
   std::size_t stemRecords = 0;    // their stem-assembly records (loci, binds, chains)
   std::size_t stemRecordCount = 0;  // how many bind + chain records (a count, not bytes)
   std::size_t plans = 0;          // the distinct plan copies the cells and buds point at (D123)

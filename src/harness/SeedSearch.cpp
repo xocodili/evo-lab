@@ -578,6 +578,7 @@ const char* letterOf(NeuronType t) {
     case NeuronType::Perceptor: return "P";
     case NeuronType::Computer: return "C";
     case NeuronType::Actuator: return "A";
+    case NeuronType::Placenta: return "Pl";
     case NeuronType::None: break;
   }
   return "-";

@@ -580,7 +580,7 @@ StemAssemblyPlan extractStemAssemblyPlan(const Organism& organism) {
   // The plan as bound (the body's assembly records), its angles read again in the body frame.
   StemAssemblyPlan plan;
   for (const SkeletonNode& node : organism.nodes) {
-    if (!node.alive || node.neuron == NeuronType::None) {
+    if (!node.alive || !isBodyCellType(node.neuron)) {
       continue;
     }
     plan.loci.push_back({node.id, node.neuron});
@@ -613,7 +613,7 @@ void closeStemNeuralGraphAmongLoci(Organism& organism) {
   std::vector<std::uint32_t> locusIds;
   locusIds.reserve(organism.nodes.size());
   for (const SkeletonNode& node : organism.nodes) {
-    if (!node.alive || node.neuron == NeuronType::None) {
+    if (!node.alive || !isBodyCellType(node.neuron)) {
       continue;
     }
     locusIds.push_back(node.id);
@@ -683,7 +683,7 @@ Organism assembleOrganismFromStemPlan(std::uint32_t id, float wx, float wz, floa
     organism.rootNodeId = hubId;
     int slot = 0;
     for (const StemLocusSpec& spec : plan.loci) {
-      if (spec.type == NeuronType::Computer || spec.type == NeuronType::None) {
+      if (spec.type == NeuronType::Computer || !isBodyCellType(spec.type)) {
         continue;
       }
       if (slot >= static_cast<int>(kWorldHubSocketCount)) {

@@ -39,7 +39,7 @@ namespace {
 float clamp01f(float v) { return std::clamp(v, 0.0f, 1.0f); }
 
 bool isLiveCell(const SkeletonNode& node) {
-  return node.alive && node.neuron != NeuronType::None;
+  return node.alive && isBodyCellType(node.neuron);
 }
 
 // --- Perceptor ------------------------------------------------------------------------------
@@ -84,7 +84,7 @@ bool hasSpecialisedReceptor(const SkeletonNode& node) {
   return node.neuron == NeuronType::Perceptor || node.neuron == NeuronType::Actuator;
 }
 
-// Every other live cell (mouth, computer, undifferentiated stem cell) tastes the dissolved
+// Every other live cell (mouth, computer, placenta) tastes the dissolved
 // energon within its own heritable radius: omnidirectional, attenuated with distance, saturating
 // at one chomp. Its cost is upkeep (tasteCostPerTick, charged in stem::payUpkeep), not paid
 // here. Tasting never ingests.
@@ -319,10 +319,11 @@ std::size_t legacyMouthCeiling(const Organism& organism, const SkeletonNode& mou
 
 std::size_t storeCapacity(const Organism& organism, const SkeletonNode& node) {
   switch (node.neuron) {
+    case NeuronType::Placenta:
     case NeuronType::None:
-      // An undifferentiated stem cell's own capacity: the placenta's is a gene of the bud's
-      // genome (D33); any other stem cell keeps the default kStemCellStorageMaxBytes.
-      return std::max<std::size_t>(kStemCellBasalCostPerTick, node.stemStoreCapacity);
+      // The placenta's tank is a gene of the bud's genome (D33); a blank cell keeps the default
+      // kStemCellStorageMaxBytes.
+      return std::max<std::size_t>(kStemCellBasalCostPerTick, node.placentaStoreCapacity);
     default:
       // D194, D195 (Paul 2026-12-05): every cell (the computer, actuator, perceptor and mouth)
       // holds up to its own store ceiling, a recipe gene carried as cell state (the gestation
@@ -427,6 +428,10 @@ SpecialtySize specialtySize(const SkeletonNode& node, std::size_t registerSlots,
   if (node.neuron == NeuronType::Actuator) {
     // A seed sense: the taste disc at its seed radius.
     size.resistance = tasteCostPerTick(kStemTasteRadiusSeedFactor) / kTasteBaseCostPerTick;
+  }
+  if (node.readHead) {
+    // The placenta's read head (Paul 2026-12-24), at the same price as the resistance receptor.
+    size.readHead = tasteCostPerTick(kStemTasteRadiusSeedFactor) / kTasteBaseCostPerTick;
   }
   const auto flagella = std::count(node.socketTypes.begin(), node.socketTypes.end(),
                                    SocketType::Flagellum);
@@ -694,7 +699,7 @@ void runReceptors(Organism& organism, const EnergonField& energon, float cellSiz
       continue;
     }
     if (stemTastes(node)) {
-      taste(organism, node, energon, cellSize);  // M, C and undifferentiated cells (not P, A)
+      taste(organism, node, energon, cellSize);  // M, C and the placenta (not P, A)
       continue;
     }
     node.tasteSalience = 0.0f;  // a specialised receptor supersedes taste: no stale reading

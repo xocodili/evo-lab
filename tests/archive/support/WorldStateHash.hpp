@@ -107,7 +107,7 @@ inline void hashNode(StateHasher& h, const SkeletonNode& n) {
   h.f(n.touchReading);
   h.f(n.coneSolidShare);
   h.vec<SocketType>(n.socketTypes);
-  h.value(n.stemStoreCapacity);
+  h.value(n.placentaStoreCapacity);
   h.value(n.tankBytes);  // the storage tank (D157): grown and rented down tick by tick
   h.value(n.debtBytes);
   h.value(n.basalArrearsTicks);

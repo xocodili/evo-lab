@@ -64,7 +64,7 @@ evolab::SkeletonNode plainCell(std::uint32_t id, float x, std::uint32_t capacity
   node.alive = true;
   node.worldX = x;
   node.tasteRadiusFactor = 0.0f;
-  node.stemStoreCapacity = capacity;
+  node.placentaStoreCapacity = capacity;
   return node;
 }
 

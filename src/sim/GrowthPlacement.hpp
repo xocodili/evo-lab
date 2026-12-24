@@ -132,7 +132,7 @@ bool plannedPlacentaSockets(const Genome& genome, PlacentaSockets& out);
 PlacentaSockets placentaSocketsOf(const FruitingGenes& factory);
 
 // The gen-0 seed of the feed socket (D122): the free socket (the cord's socket 0 taken) nearest
-// the half-turn from the cord in a placenta of `count` sockets (socket 4 of 8). Used only to seed
+// the half-turn from the cord in a placenta of `count` sockets (socket 1 of 2, 4 of 8). Used only to seed
 // a feed socket the plan never had (seedGen0FruitingGenes; seatPlacentaFeed).
 std::uint8_t placentaFeedSeedSocket(std::size_t count);
 // Seat a plan's feed socket that was never seated (kNoSocket, or outside the placenta's count),

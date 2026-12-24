@@ -61,7 +61,7 @@ evolab::SkeletonNode plainCell(std::uint32_t id, float x, float z, std::size_t s
   node.worldX = x;
   node.worldZ = z;
   node.tasteRadiusFactor = 0.0f;
-  node.stemStoreCapacity = capacity;
+  node.placentaStoreCapacity = capacity;
   node.store.assign(store, evolab::kNeuronConfidenceNeutral);
   node.ledgerBirthIn = store;
   node.socketFrameTurn = 0.0f;

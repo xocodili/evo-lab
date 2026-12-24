@@ -15,7 +15,9 @@
 //                and the population's intake in units), field objects and bytes, ms a tick, the
 //                population ledger drift and the field ledger drift, RSS.
 //   events.csv   one row per new organism: tick, id, parent id, origin, founder member, generation,
-//                four_types (1 when it holds all four cell types alive as it appears).
+//                four_types (1 when it holds all four cell types alive as it appears),
+//                pedigree_parent (a birth: the creature that owned the budding computer, D263;
+//                0 for every other origin).
 //   history/     genome snapshots in the seed search's history format, which evo-lab-panel
 //                history reads: gen-0000 = tick 0 (the seeded population; ids 1..13 are one
 //                organism of each founder member, in member order, so the panel's "founders" are
@@ -552,7 +554,7 @@ int main(int argc, char** argv) {
   const auto csvMode = resuming ? std::ios::app : std::ios::trunc;
   std::ofstream events(fs::path(opt.out) / "events.csv", csvMode);
   if (!resuming) {
-    events << "tick,id,parent,origin,founder,generation,four_types\n";
+    events << "tick,id,parent,origin,founder,generation,four_types,pedigree_parent\n";
   }
   if (resuming) {
     const std::string& ex = resumeInfo.extraJson;
@@ -576,7 +578,7 @@ int main(int argc, char** argv) {
         aliveIds.insert(o.id);
       }
       maxIdSeen = std::max(maxIdSeen, o.id);
-      events << 0 << ',' << o.id << ',' << 0 << ",gen0," << t.founder << ",0,1\n";
+      events << 0 << ',' << o.id << ',' << 0 << ",gen0," << t.founder << ",0,1,0\n";
       ++k;
     }
   }
@@ -680,7 +682,7 @@ int main(int argc, char** argv) {
   std::uint64_t birthsDay = 0, deathsDay = 0, splitsDay = 0, birthsCum = 0, deathsCum = 0;
   // Placenta on the mother (2026-12-19; measurement only, not carried across a resume): every bud
   // end by its reason and result (ReproductionPassReport::budEnds), and the 1-cell placenta
-  // organisms: new organisms whose only live cell is undifferentiated (an orphan placenta).
+  // organisms: new organisms whose only live cell is a placenta (or blank: one from before it was a type).
   std::map<std::string, std::uint64_t> budEndCounts;
   std::uint64_t cleanBirthsCum = 0, earlyReleasesCum = 0;
   // HGT is fusion (D259; measurement only, not carried across a resume): fusions (new organisms
@@ -936,6 +938,32 @@ int main(int argc, char** argv) {
   std::unordered_map<std::uint32_t, std::uint64_t> cordCum;
   // --trace-buds (ARK 5 trace, measurement only): each bud and each bud sac followed from first
   // sight to its end; keyed without the organism id (a split renames the root).
+  // Paul 2026-12-24: a bud's commands done and the longest gap between them (from its placenta's
+  // start), what the head stood on and waited for in that gap, its strand, and what its mother's
+  // join delivered.
+  struct GapTrack {
+    int done = 0;
+    std::uint64_t doneAt = 0, longest = 0, sent = 0;
+    int waitsAtDone[3] = {0, 0, 0}, waitsNow[3] = {0, 0, 0};
+    int pc = -1, longestPc = -1, longestKind = -1;  // kind: 0 pay, 1 room, 2 growth
+    int strand = -1;
+    bool whole = false;  // followed from its placenta's first tick
+    std::shared_ptr<const Genome> plan;  // held, so no later plan can take its address
+    void close(std::uint64_t now) {
+      if (now - doneAt <= longest) return;
+      longest = now - doneAt;
+      longestPc = pc;
+      int most = 0;
+      longestKind = -1;
+      for (int i = 0; i < 3; ++i) {
+        if (waitsNow[i] - waitsAtDone[i] > most) {
+          most = waitsNow[i] - waitsAtDone[i];
+          longestKind = i;
+        }
+      }
+    }
+  };
+  std::unordered_map<const Genome*, GapTrack> gapTracks;
   struct BudTrack {
     std::uint32_t mother = 0, hub = 0, placenta = 0;
     int founder = -1, generation = 0;
@@ -954,6 +982,7 @@ int main(int argc, char** argv) {
     std::uint32_t wireHold = 0;
     int wireState = -1;
     bool seenNow = false;
+    GapTrack gap;
   };
   struct SacTrack {
     std::uint32_t mother = 0, cell = 0;
@@ -964,8 +993,55 @@ int main(int argc, char** argv) {
   };
   std::map<std::string, BudTrack> budTracks;
   std::map<std::string, SacTrack> sacTracks;
-  std::ofstream budsCsv, sacsCsv;
+  std::ofstream budsCsv, sacsCsv, afterCsv;
+  struct AfterTrack {
+    std::uint64_t end = 0, hubUid = 0, placentaUid = 0, mouthUid = 0, joinUid = 0, gone = 0;
+    std::string reason;
+    bool born = false, hubAlive = false, done = false, dayDone = false;
+    std::uint64_t store = 0, structure = 0, out0 = 0, out = 0, eaten0 = 0, eaten = 0, hubStore = 0,
+                  hubStoreAfter = 0, joinBled = 0;
+    int joinAfter = 0;  // the join a day later: 0 gone, 1 open, 2 joined
+  };
+  std::vector<AfterTrack> afterTracks;
+  // meals.csv (Paul 2026-12-24, measurement only): each four-type birth followed: what the child and
+  // its mother eat, whether the child's own cells are complete, and what is left in the water of what
+  // its placenta spilled (its vents, its open axons and its last remains), in units: anywhere, and
+  // within 5 cell widths of either mouth. What a mouth ate "from the spill": what it took in ticks
+  // when the blob nearest to it, within a cell width, was one of the spill's. Read a quarter day (6
+  // hours), 1, 3 and 7 days after the birth.
+  struct MealTrack {
+    std::uint64_t born = 0, childMouth = 0, motherMouth = 0, placentaUid = 0;
+    std::uint32_t childId = 0;
+    std::vector<std::uint64_t> cells;     // the child's own, by uid
+    std::unordered_map<std::uint32_t, std::uint64_t> spill;  // blob id -> its value last tick
+    std::uint64_t spilled = 0;                               // value put into the water, all told
+    std::uint64_t childFromSpill = 0, motherFromSpill = 0;   // eaten with a spill blob at the mouth
+    float px = 0.0f, pz = 0.0f;
+    bool placentaThere = false;
+    std::uint64_t motherEaten0 = 0, childAte = 0, motherAte = 0;
+    std::string row;
+  };
+  std::vector<MealTrack> mealTracks;
+  std::uint32_t lastBlobId = 0;
+  std::ofstream mealsCsv;
   if (opt.traceBuds) {
+    mealsCsv.open(fs::path(opt.out) / "meals.csv", csvMode);
+    if (!resuming) {
+      mealsCsv << "born,child,q_child_ate,q_mother_ate,q_complete,q_spill_left,q_spill_near,"
+                  "q_spilled,q_child_spill,q_mother_spill,";
+      mealsCsv << "d1_child_ate,d1_mother_ate,d1_complete,d1_spill_left,d1_spill_near,"
+                  "d1_spilled,d1_child_spill,d1_mother_spill,"
+                  "d3_child_ate,d3_mother_ate,d3_complete,d3_spill_left,d3_spill_near,"
+                  "d3_spilled,d3_child_spill,d3_mother_spill,d7_child_ate,"
+                  "d7_mother_ate,d7_complete,d7_spill_left,d7_spill_near,"
+                  "d7_spilled,d7_child_spill,d7_mother_spill\n";
+    }
+    afterCsv.open(fs::path(opt.out) / "after.csv", csvMode);
+    if (!resuming) {
+      afterCsv << "end_tick,reason,born,hub_uid,placenta_store,placenta_structure,placenta_axon_out,"
+                  "placenta_gone_after,join_after_day,hub_alive_after_day,hub_store,"
+                  "hub_store_after_day,mouth_ate_that_day,join_bled\n";
+    }
     budsCsv.open(fs::path(opt.out) / "buds.csv", csvMode);
     sacsCsv.open(fs::path(opt.out) / "sacs.csv", csvMode);
     if (!resuming) {
@@ -973,7 +1049,9 @@ int main(int argc, char** argv) {
                  "last_progress,steps,next_step,built_alive,executed,fizzled,waits,room_waits,"
                  "growth_waits,last_pc,halted,unseated,copy_diff,ticks,cord_open_share,join_open_share,"
                  "hub_fill_mean,hub_store_mean,hub_store_min,placenta_store_last,placenta_stage_last,"
-                 "mother_own_last,child,child_live,bud_cells_live,bud_cells_max,wire_hold,wire_state\n";
+                 "mother_own_last,child,child_live,bud_cells_live,bud_cells_max,wire_hold,wire_state,"
+                 "commands_done,longest_gap,longest_gap_pc,longest_gap_kind,last_done_tick,strand,"
+                 "join_sent,gap_whole\n";
       sacsCsv << "end_tick,outcome,mother,founder,generation,cell,socket,start_tick,first_seen,"
                  "last_fed,max_held,last_held,need\n";
     }
@@ -1011,7 +1089,9 @@ int main(int argc, char** argv) {
             << fmt(k.ticks ? k.hubStoreSum / k.ticks : 0.0, 1) << ',' << k.hubStoreMin << ','
             << k.plStore << ',' << k.plStage << ',' << k.motherOwn << ',' << child << ','
             << childLive << ',' << k.budCellsLive << ',' << k.budCellsMax << ',' << k.wireHold << ','
-            << k.wireState << '\n';
+            << k.wireState << ',' << k.gap.done << ',' << k.gap.longest << ','
+            << k.gap.longestPc << ',' << k.gap.longestKind << ',' << k.gap.doneAt << ','
+            << k.gap.strand << ',' << k.gap.sent << ',' << k.gap.whole << '\n';
   };
   const auto writeSac = [&](std::uint64_t endTick, const std::string& outcome, const SacTrack& k) {
     sacsCsv << endTick << ',' << outcome << ',' << k.mother << ',' << k.founder << ',' << k.generation
@@ -1083,7 +1163,7 @@ int main(int argc, char** argv) {
           }
           long join = -1;
           for (const NeuralAxon& a : o.neuralAxons) {
-            if (a.placentaJoin && !a.withdrawing) {
+            if (a.placentaJoin) {
               join = a.lastCarriedBytes;
             }
           }
@@ -1147,7 +1227,7 @@ int main(int argc, char** argv) {
             if (a.placentaJoin || cord) {
               std::cerr << (a.placentaJoin ? "  join " : "  cord ") << a.id << " " << a.srcNodeId
                         << "->" << a.dstNodeId << " carried " << a.lastCarriedBytes << " feedW "
-                        << a.feedWeight << " withdrawing " << a.withdrawing << "\n";
+                        << a.feedWeight << "\n";
             }
           }
         }
@@ -1351,7 +1431,7 @@ int main(int argc, char** argv) {
           std::ostringstream d;
           int live = 0;
           d << "nodes=" << o.nodes.size() << " buds=" << o.buds.size()
-            << " withdrawals=" << o.withdrawals.size() << " axons=" << o.neuralAxons.size()
+            << " axons=" << o.neuralAxons.size()
             << " sacs=" << o.sacs.size() << " [";
           for (const SkeletonNode& n : o.nodes) {
             live += n.alive ? 1 : 0;
@@ -1424,7 +1504,8 @@ int main(int argc, char** argv) {
         }
         const bool fourTypes = fm > 0 && fa > 0 && fp > 0 && fc > 0;
         events << t << ',' << o->id << ',' << o->parentOrganismId << ',' << originName(o->origin)
-               << ',' << tg.founder << ',' << tg.generation << ',' << (fourTypes ? 1 : 0) << '\n';
+               << ',' << tg.founder << ',' << tg.generation << ',' << (fourTypes ? 1 : 0) << ','
+               << (o->origin == OrganismOrigin::Birth ? o->pedigreeParentOrganismId : 0u) << '\n';
         if (opt.saveBirths && fourTypes && o->origin == OrganismOrigin::Birth) {
           const fs::path bdir = fs::path(opt.out) / "births";
           fs::create_directories(bdir);
@@ -1438,12 +1519,12 @@ int main(int argc, char** argv) {
             std::cerr << "evo-lab-longrun: genome save failed: " << e << "\n";
           }
         }
-        int liveCells = 0, liveNone = 0;
+        int liveCells = 0, livePlacentas = 0;
         for (const SkeletonNode& n : o->nodes) {
           liveCells += n.alive ? 1 : 0;
-          liveNone += n.alive && n.neuron == NeuronType::None ? 1 : 0;
+          livePlacentas += n.alive && !isBodyCellType(n.neuron) ? 1 : 0;
         }
-        if (liveCells == 1 && liveNone == 1) {
+        if (liveCells == 1 && livePlacentas == 1) {
           orphanPlacentas.push_back(std::to_string(o->id) + "@" + std::to_string(t) + ":" +
                                     originName(o->origin));
         }
@@ -1457,6 +1538,219 @@ int main(int argc, char** argv) {
         fusionCeilingCum += static_cast<std::uint64_t>(hgt.fusionCeiling);
         fusionStaleCum += static_cast<std::uint64_t>(hgt.fusionStale);
         fusionDriftCum += hgt.energyDrift;
+      }
+      // --trace-buds, after.csv (Paul 2026-12-24, measurement only): what becomes of a placenta when
+      // its pregnancy ends, and of its mother in the day after.
+      if (opt.traceBuds) {
+        for (const BudEnd& e : cells.lastReproductionReport().budEnds) {
+          if (e.result.colony) continue;
+          for (const Organism& o : cells.organisms()) {
+            if (o.id != e.motherId) continue;
+            const SkeletonNode* pl = o.findNode(e.placentaNodeId);
+            const SkeletonNode* hub = o.findNode(e.hubNodeId);
+            if (hub == nullptr) break;
+            AfterTrack a;
+            a.end = t;
+            a.reason = budEndReasonName(e.result.reason);
+            a.born = e.result.born;
+            a.hubUid = hub->uid;
+            a.hubStore = hub->store.size();
+            if (pl != nullptr) {
+              a.placentaUid = pl->uid;
+              a.store = pl->store.size();
+              a.structure = pl->structuralMass;
+              a.out0 = a.out = pl->ledgerAxonOut;
+              for (const NeuralAxon& x : o.neuralAxons) {
+                if (x.srcNodeId == hub->id && x.dstNodeId == pl->id) a.joinUid = x.uid;
+              }
+            }
+            for (const SkeletonNode& n : o.nodes) {
+              if (n.neuron == NeuronType::Mouth && n.alive && !nodeInBud(o, n.id)) {
+                a.mouthUid = n.uid;
+                a.eaten0 = a.eaten = n.ledgerIngested;
+                break;
+              }
+            }
+            afterTracks.push_back(a);
+            break;
+          }
+        }
+        for (AfterTrack& a : afterTracks) {
+          const bool due = t == a.end + kTicksPerDay;
+          if (t == a.end || (a.gone != 0 && !due && a.dayDone)) continue;
+          bool there = false;
+          for (const Organism& o : cells.organisms()) {
+            for (const SkeletonNode& n : o.nodes) {
+              if (a.placentaUid != 0 && n.uid == a.placentaUid) {
+                there = true;
+                a.out = n.ledgerAxonOut;
+              }
+              if (due && n.uid == a.hubUid) {
+                a.hubAlive = n.alive;
+                a.hubStoreAfter = n.store.size();
+              }
+              if (due && a.mouthUid != 0 && n.uid == a.mouthUid) a.eaten = n.ledgerIngested;
+            }
+            for (const NeuralAxon& x : o.neuralAxons) {
+              if (due && a.joinUid != 0 && x.uid == a.joinUid) {
+                a.joinAfter = x.uncappedNodeId != 0 ? 1 : 2;
+              }
+              // What the mother drives into the open join while her placenta dies (into the water).
+              if (a.joinUid != 0 && x.uid == a.joinUid && x.uncappedNodeId != 0) {
+                a.joinBled += x.lastCarriedBytes;
+              }
+            }
+          }
+          if (!there && a.gone == 0) a.gone = t;
+          a.dayDone = a.dayDone || due;
+          if (a.dayDone && a.gone != 0) {
+            afterCsv << a.end << ',' << a.reason << ',' << (a.born ? 1 : 0) << ',' << a.hubUid << ','
+                     << a.store << ',' << a.structure << ',' << a.out - a.out0 << ','
+                     << (a.gone != 0 ? static_cast<long>(a.gone - a.end) : -1L) << ',' << a.joinAfter
+                     << ',' << (a.hubAlive ? 1 : 0) << ',' << a.hubStore << ',' << a.hubStoreAfter
+                     << ',' << a.eaten - a.eaten0 << ',' << a.joinBled << '\n';
+            a.done = true;
+          }
+        }
+        afterTracks.erase(std::remove_if(afterTracks.begin(), afterTracks.end(),
+                                         [](const AfterTrack& a) { return a.done; }),
+                          afterTracks.end());
+      }
+      if (opt.traceBuds) {
+        for (const BudEnd& e : cells.lastReproductionReport().budEnds) {
+          if (e.result.childId == 0) continue;
+          const Organism* child = nullptr;
+          const Organism* mother = nullptr;
+          for (const Organism& o : cells.organisms()) {
+            if (o.id == e.result.childId) child = &o;
+            if (o.id == e.motherId) mother = &o;
+          }
+          if (child == nullptr) continue;
+          MealTrack m;
+          bool has[6] = {};
+          for (const SkeletonNode& n : child->nodes) {
+            if (!n.alive) continue;
+            m.cells.push_back(n.uid);
+            has[static_cast<int>(n.neuron)] = true;
+            if (n.neuron == NeuronType::Mouth) m.childMouth = n.uid;
+          }
+          if (!(has[1] && has[2] && has[3] && has[4])) continue;
+          m.born = t;
+          m.childId = child->id;
+          if (mother != nullptr) {
+            for (const SkeletonNode& n : mother->nodes) {
+              if (n.neuron == NeuronType::Mouth && n.alive && !nodeInBud(*mother, n.id) &&
+                  m.motherMouth == 0) {
+                m.motherMouth = n.uid;
+                m.motherEaten0 = n.ledgerIngested;
+              }
+              if (n.id == e.placentaNodeId) {
+                m.placentaUid = n.uid;
+                m.placentaThere = true;
+                m.px = n.worldX;
+                m.pz = n.worldZ;
+              }
+            }
+          }
+          mealTracks.push_back(std::move(m));
+        }
+        for (MealTrack& m : mealTracks) {
+          bool there = false;
+          bool has[6] = {};
+          float mx[2] = {}, mz[2] = {};
+          const std::uint64_t ateBefore[2] = {m.childAte, m.motherAte};
+          bool mouth[2] = {false, false};
+          for (const Organism& o : cells.organisms()) {
+            for (const SkeletonNode& n : o.nodes) {
+              if (n.uid == m.childMouth || (m.motherMouth != 0 && n.uid == m.motherMouth)) {
+                const int i = n.uid == m.childMouth ? 0 : 1;
+                (i == 0 ? m.childAte : m.motherAte) =
+                    n.ledgerIngested - (i == 0 ? 0 : m.motherEaten0);
+                mouth[i] = n.alive;
+                mx[i] = n.worldX;
+                mz[i] = n.worldZ;
+              }
+              if (n.alive && std::find(m.cells.begin(), m.cells.end(), n.uid) != m.cells.end()) {
+                has[static_cast<int>(n.neuron)] = true;
+              }
+              if (m.placentaUid != 0 && n.uid == m.placentaUid) {
+                there = true;
+                m.px = n.worldX;
+                m.pz = n.worldZ;
+                // Its strands: a tape of one of its sockets, a bleed of an axon it or its join is on.
+                for (const EnergonBlob& b : energon.blobs()) {
+                  if (b.strandOrganism != o.id) continue;
+                  if (b.strandKind == static_cast<std::uint8_t>(EmissionKind::Bleed)) {
+                    const NeuralAxon* a = o.findNeuralAxonById(b.strandNode);
+                    if (a != nullptr && a->srcNodeId == n.id) m.spill.emplace(b.id, 0);
+                  } else if (b.strandNode == n.id) {
+                    m.spill.emplace(b.id, 0);
+                  }
+                }
+              }
+            }
+          }
+          if (m.placentaThere && !there) {
+            m.placentaThere = false;  // its last remains: new, free, where it was
+            for (const EnergonBlob& b : energon.blobs()) {
+              if (b.id > lastBlobId && b.origin == EnergonOrigin::Fragment && !b.attached() &&
+                  std::hypot(b.x - m.px, b.z - m.pz) <= kWorldCellSize) {
+                m.spill.emplace(b.id, 0);
+              }
+            }
+          }
+          if (!m.spill.empty()) {
+            const std::uint64_t ate[2] = {m.childAte - ateBefore[0], m.motherAte - ateBefore[1]};
+            float best[2] = {kWorldCellSize, kWorldCellSize};
+            bool spillNearest[2] = {false, false};
+            for (const EnergonBlob& b : energon.blobs()) {
+              const auto it = m.spill.find(b.id);
+              if (it != m.spill.end()) {
+                m.spilled += b.value > it->second ? b.value - it->second : 0;
+                it->second = b.value;
+              }
+              for (int i = 0; i < 2; ++i) {
+                if (ate[i] == 0) continue;
+                const float rim = std::hypot(b.x - mx[i], b.z - mz[i]) - b.radius;
+                if (rim <= best[i]) {
+                  best[i] = rim;
+                  spillNearest[i] = it != m.spill.end();
+                }
+              }
+            }
+            m.childFromSpill += spillNearest[0] ? ate[0] : 0;
+            m.motherFromSpill += spillNearest[1] ? ate[1] : 0;
+          }
+          for (const std::uint64_t quarters : {1ULL, 4ULL, 12ULL, 28ULL}) {
+            if (t != m.born + quarters * kTicksPerDay / 4) continue;
+            std::uint64_t left = 0, near = 0;
+            for (const EnergonBlob& b : energon.blobs()) {
+              if (m.spill.count(b.id) == 0) continue;
+              left += b.value;
+              bool close = false;
+              for (int i = 0; i < 2; ++i) {
+                close = close || (mouth[i] && std::hypot(b.x - mx[i], b.z - mz[i]) - b.radius <=
+                                                  5.0f * kWorldCellSize);
+              }
+              near += close ? b.value : 0;
+            }
+            const double unit = static_cast<double>(kStorageUnitFieldValue);
+            m.row += "," + std::to_string(m.childAte) + "," + std::to_string(m.motherAte) + "," +
+                     ((has[1] && has[2] && has[3] && has[4]) ? "1" : "0") + "," +
+                     std::to_string(std::llround(static_cast<double>(left) / unit)) + "," +
+                     std::to_string(std::llround(static_cast<double>(near) / unit)) + "," +
+                     std::to_string(std::llround(static_cast<double>(m.spilled) / unit)) + "," +
+                     std::to_string(m.childFromSpill) + "," + std::to_string(m.motherFromSpill);
+          }
+        }
+        for (const EnergonBlob& b : energon.blobs()) lastBlobId = std::max(lastBlobId, b.id);
+        mealTracks.erase(std::remove_if(mealTracks.begin(), mealTracks.end(),
+                                        [&](const MealTrack& m) {
+                                          if (t < m.born + 7ULL * kTicksPerDay) return false;
+                                          mealsCsv << m.born << ',' << m.childId << m.row << '\n';
+                                          return true;
+                                        }),
+                         mealTracks.end());
       }
       for (const BudEnd& e : cells.lastReproductionReport().budEnds) {
         const BudReleaseResult& r = e.result;
@@ -1511,6 +1805,36 @@ int main(int argc, char** argv) {
             k.generation = tg.generation;
             k.lastSeen = t;
             if (b.builder.executed != k.executed) k.lastProgress = t;
+            // The longest gap between commands done (Paul 2026-12-24; BudStep::succeeded read off
+            // the head's counts: executed, not fizzled, a WIRE once its axon is complete), and what
+            // the head was waiting on in it: the instruction, and which wait grew the most.
+            // Kept by the bud's plan, not by this track's key: a fusion renumbers a body's cells and
+            // its bud is then seen as a new track.
+            {
+              GapTrack& gap = gapTracks[b.plan.get()];
+              gap.plan = b.plan;
+              const int done = b.builder.executed - b.builder.fizzled -
+                               (b.builder.wireHoldAxon != 0 ? 1 : 0);
+              const int w[3] = {b.builder.waits, b.builder.roomWaits, b.builder.growthWaits};
+              if (gap.doneAt == 0) {
+                gap.doneAt = t;
+                gap.whole = t <= b.startTick + 1;
+              }
+              if (const NeuralAxon* j = o.findNeuralAxonById(b.joinAxonId)) {
+                gap.sent += j->lastCarriedBytes;
+              }
+              if (done > gap.done) {
+                std::copy(w, w + 3, gap.waitsNow);
+                gap.close(t);
+                gap.done = done;
+                gap.doneAt = t;
+                std::copy(w, w + 3, gap.waitsAtDone);
+              }
+              gap.pc = b.builder.head.pc;
+              std::copy(w, w + 3, gap.waitsNow);
+              gap.strand = b.headStrand;
+              k.gap = gap;
+            }
             k.steps = static_cast<long>(b.genome.fruiting.buildOrder.size());
             k.nextStep = static_cast<long>(b.nextStep);
             long ba = 0;
@@ -1672,7 +1996,11 @@ int main(int argc, char** argv) {
               outcome = "cut_loose";  // no release reported (unknown)
             }
           }
-          writeBud(t, outcome, k, child, childLive);
+          {
+            BudTrack closed = k;
+            if (outcome == "born") closed.gap.close(t);  // BIRTH is the last command done
+            writeBud(t, outcome, closed, child, childLive);
+          }
           it = budTracks.erase(it);
         }
         for (auto it = sacTracks.begin(); it != sacTracks.end();) {
@@ -1765,6 +2093,7 @@ int main(int argc, char** argv) {
 
   if (opt.traceBuds) {
     for (const auto& kv : budTracks) writeBud(endTick, "open_at_end", kv.second, 0, -1);
+    for (const MealTrack& m : mealTracks) mealsCsv << m.born << ',' << m.childId << m.row << '\n';
     for (const auto& kv : sacTracks) writeSac(endTick, "open_at_end", kv.second);
     budsCsv.flush();
     sacsCsv.flush();

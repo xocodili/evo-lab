@@ -199,7 +199,9 @@ bool Organism::hasLiveFunctionalNeurons() const {
     if (!node.alive) {
       continue;
     }
-    if (node.neuron != NeuronType::None) {
+    // A placenta alone keeps no body alive (today's rule, kept: until 2026-12-24 because it had no
+    // type; not a ruling on the type).
+    if (isBodyCellType(node.neuron)) {
       return true;
     }
     if (node.id == rootNodeId && nodes.size() == 1) {
@@ -463,6 +465,41 @@ std::size_t Organism::totalFuelBytes() const {
     }
   }
   return total;
+}
+
+// Pedigree (D263): bookkeeping only.
+std::uint32_t cellLineageOrganismId(const Organism& organism, const SkeletonNode& node) {
+  if (node.lineageOrganismId != 0) {
+    return node.lineageOrganismId;
+  }
+  for (const BudState& bud : organism.buds) {
+    const bool inBud =
+        node.id == bud.placentaNodeId ||
+        std::find(bud.builtNodeIds.begin(), bud.builtNodeIds.end(), node.id) !=
+            bud.builtNodeIds.end();
+    if (inBud && node.id != 0) {
+      const SkeletonNode* hub = organism.findNode(bud.hubNodeId);
+      if (hub != nullptr && hub != &node && hub->lineageOrganismId != 0) {
+        return hub->lineageOrganismId;
+      }
+      return organism.id;
+    }
+  }
+  return organism.id;
+}
+
+void stampCellLineage(Organism& organism) {
+  // Resolved against the cells as they are (a hub with none reads as the organism, as it is stamped).
+  std::vector<std::uint32_t> resolved(organism.nodes.size(), 0);
+  for (std::size_t i = 0; i < organism.nodes.size(); ++i) {
+    resolved[i] = cellLineageOrganismId(organism, organism.nodes[i]);
+  }
+  for (std::size_t i = 0; i < organism.nodes.size(); ++i) {
+    SkeletonNode& node = organism.nodes[i];
+    if (node.lineageOrganismId == 0) {
+      node.lineageOrganismId = resolved[i];
+    }
+  }
 }
 
 }  // namespace evolab

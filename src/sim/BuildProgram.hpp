@@ -68,16 +68,21 @@
 //   BIRTH the valve bits of the stack switch (D155) when it is built: a named hook, price 0 now.
 // Every other instruction pays the instruction price only, and so does a fizzle. Fractions are
 // whole units by stochastic rounding on a stream forked per executed instruction from the
-// payer's cost stream (no other draw moves). An instruction is executed only when its ceiling
+// payer's cost stream (no other draw moves).
+// Waiting costs (Paul 2026-12-24; free until then): every step the head waits, for whichever
+// reason below, pays the instruction price from the same cell, rounded and booked the same way
+// (BuildMachine::payWait); a payer that does not hold it pays nothing and owes nothing, and the
+// head waits on. A halted head (off the program's end) takes no step and pays nothing.
+// An instruction is executed only when its ceiling
 // (every fraction rounded up, the whole starting store and its whole tank) is in the payer's
 // store, so whether it runs never depends on a draw; one it cannot afford WAITS: not executed,
-// nothing paid, the head stays on it and retries next step (the tissue's rent runs elsewhere,
+// only the wait paid, the head stays on it and retries next step (the tissue's rent runs elsewhere,
 // D146). A GROW whose cell has no room (newCellClear) waits the same way (D208, a room wait,
 // counted apart; in a build with growth complete, as if born, it fizzles, D186). A WIRE holds
 // the head until the axon it started is fully grown (D213, Paul 2026-12-08): after it executes
 // (its cone laid, the instruction price paid) the head stays on it, and each later step re-checks
 // the axon: until it is bonded to a live cell (its source alive too), at its reach and fully paid
-// (NeuralAxon::growing cleared), the step WAITS (a growth wait, counted apart: nothing paid); the
+// (NeuralAxon::growing cleared), the step WAITS (a growth wait, counted apart); the
 // first step that finds it complete moves the head on and executes the next instruction. An axon
 // that can never complete (pruned, broken, a cell dead, its reach run out loose) keeps the head
 // waiting: entropy halts it (D173), as a GROW with no room. No timeout. Every WIRE; a GROW's
@@ -231,8 +236,8 @@ enum class WireRoom : std::uint8_t { Strict, SharePair };
 // (partsLibraryFromGenome(bud.genome)): each GROW of a locus records its cell in the bud
 // (BudState::builtNodeIds, nextStep) and gives it the bud's plan, as tryBuildStep does, so the
 // existing release path sees a built plan. BIRTH then calls releaseBud with the rest of this
-// context: the child detaches, the placenta dies and is reabsorbed by the parent (D45) with its
-// cord and feed axon.
+// context: the child detaches, and the placenta dies like any cell, its cord and its join with it,
+// into the water (Paul 2026-12-24).
 struct Gestation {
   std::size_t budIndex = 0;
   std::vector<Organism>* newborns = nullptr;
@@ -253,7 +258,8 @@ void switchToAdultStacksAtBirth(Organism& body, const std::vector<std::uint32_t>
 
 enum class StepOutcome : std::uint8_t {
   Executed,  // done (its effect, or a fizzle)
-  Waited,    // the payer cannot afford it: not executed, nothing paid, the head stays put
+  Waited,    // not executed (no money, no room, an axon still growing): the head stays put and
+             // pays the instruction price (Paul 2026-12-24)
   Halted,    // the head has stopped (BIRTH reached, or ran off the program's end)
 };
 
@@ -286,9 +292,10 @@ struct BuildTotals {
   std::uint64_t structure = 0;
   std::uint64_t moved = 0;
   std::uint64_t endowed = 0;
-  int waits = 0;      // the payer could not pay (nothing paid, the head stayed)
-  int roomWaits = 0;  // D208: a GROW had no room for its cell (nothing paid, the head stayed)
-  int growthWaits = 0;  // D213: a WIRE's axon not yet fully grown (nothing paid, the head stayed)
+  // Waits (the head stayed; each paid the instruction price, in `paid` and `entropy`, 2026-12-24):
+  int waits = 0;      // the payer could not pay
+  int roomWaits = 0;  // D208: a GROW had no room for its cell
+  int growthWaits = 0;  // D213: a WIRE's axon not yet fully grown
 };
 
 class BuildMachine {
@@ -319,7 +326,7 @@ class BuildMachine {
   void endowAsIfBorn(float entropyRate);
   CostMode costMode() const { return mode_; }
   std::uint32_t payer() const { return payer_; }
-  // The last step's bill (a wait included) and the totals over executed steps.
+  // The last step's bill (a wait included) and the totals over every step (waits included).
   const InstructionBill& lastBill() const { return bill_; }
   const BuildTotals& totals() const { return totals_; }
 
@@ -417,6 +424,7 @@ class BuildMachine {
   struct WirePlan;    // a WIRE's axon as it will be placed
   struct GeneChange;  // a SET's or ADD's change
 
+  void payWait();  // the instruction price of a step on which the head waits (Paul 2026-12-24)
   bool test(const Instruction& in) const;
   bool exec(const Instruction& in);  // PTR, TO, BACK; false: fizzled
   bool prepareGrow(const Instruction& in, GrowPlan& plan) const;
@@ -491,6 +499,10 @@ struct BudStep {
   // D213: the head waited on a WIRE whose axon is not yet fully grown (outcome Waited, a growth
   // wait).
   bool growthWait = false;
+  // A command done (Paul 2026-12-24, what restores the read head's strand): an instruction executed
+  // and not fizzled; a WIRE only on the step that finds its axon complete.
+  bool succeeded = false;
+  std::uint64_t waitPaid = 0;  // outcome Waited: what the wait paid (units of entropy, 2026-12-24)
   bool birth = false;        // BIRTH executed: the bud is gone (born, a colony, or died unviable)
   BudReleaseResult release;  // what BIRTH's release did
 };
@@ -502,7 +514,7 @@ struct BudStep {
 // the head starts on the placenta, pointer on its cord (socket 0), in the bud's own program
 // (BudState::genome.program) and parts library (BudState::library, made from the bud's genome if
 // it has none); its state is kept in the bud between ticks (BudState::builder). An instruction the
-// placenta cannot pay waits (nothing paid, the head stays). BIRTH releases the bud through
+// placenta cannot pay waits (the wait's own price paid, 2026-12-24; the head stays). BIRTH releases the bud through
 // `gestation` (releaseBud: a clean cut, a colony on the failed cut, or an unviable bud's death; its
 // budIndex is set here); with none it only stops the head. A halted head (off the program's end,
 // or BIRTH without a release) does nothing: its placenta keeps paying its rent until it runs dry
@@ -510,6 +522,20 @@ struct BudStep {
 // `growthComplete` (tests only: a bud stepped without ticks): BuildMachine::setGrowthComplete.
 BudStep stepBud(Organism& organism, std::size_t budIndex, float entropyRate, const Rng& costRng,
                 const Gestation* gestation = nullptr, bool growthComplete = false);
+// The read head's decay molecule (Paul 2026-12-24): a strand of N bytes (PlacentaGenes::headStrand),
+// built with the placenta and held in its structure, a unit a byte; BudState::headStrand is what is
+// left. Both do nothing for a bud with none (kNoHeadStrand).
+// decayHeadStrand, once a tick before the head's step: each byte is lost with free energon's rot
+// chance (foodRotRate at `entropyRate`, D242): its unit leaves the placenta's structure as entropy.
+// Its draws are a stream forked from `costRng`, so no other moves. A halted head's strand decays
+// like any other's.
+// restoreHeadStrand, after a command done (BudStep::succeeded): the lost bytes made again from the
+// placenta's store, structure bought unit for unit as every build is (stem::tryBuildFromCell); a
+// store that holds less makes what it can. The pass ends the bud when nothing is left
+// (BudEndReason::TimedOut).
+void decayHeadStrand(Organism& organism, std::size_t budIndex, float entropyRate,
+                     const Rng& costRng);
+void restoreHeadStrand(Organism& organism, std::size_t budIndex);
 // True when the bud's head stands at its launch (BuildMachine::atLaunch: the program's building is
 // done and it waits at the launch loop, or BIRTH is next, or the head has halted). For tests and
 // reports.

@@ -80,13 +80,14 @@ float joinBuildCost(const SignalLayout& joinLayout) {
   return length * axonBoreShare(joinLayout) + length;
 }
 
-// The placenta as its factory genes build it (D33): an undifferentiated stem cell with the
+// The placenta as its factory genes build it (D33): a cell of its own type with the
 // placenta's per-cell genes and socket types, and the plan's junctions on its cord and feed
 // sockets (D71, D122). placeBudAt builds this cell; its price is read off it (D128).
 SkeletonNode placentaCell(const FruitingGenes& factory) {
   SkeletonNode placenta;
-  placenta.neuron = NeuronType::None;  // undifferentiated stem cell
+  placenta.neuron = NeuronType::Placenta;  // the fifth type (Paul 2026-12-24)
   placenta.alive = true;
+  placenta.readHead = true;  // its organ, until its bud ends (Paul 2026-12-24)
   placenta.activationBias = factory.placenta.cell.activationBias;
   placenta.tasteRadiusFactor = factory.placenta.cell.tasteRadiusFactor;
   placenta.senseConeDirection = factory.placenta.cell.senseConeDirection;  // D94: carried, inert
@@ -124,13 +125,19 @@ float placentaCapacityCost(const FruitingGenes& factory, float entropyRate) {
                                       entropyRate);
 }
 
+// The read head's strand (Paul 2026-12-24): made whole with the placenta, a unit a byte.
+std::uint32_t strandUnits(const FruitingGenes& factory) {
+  return static_cast<std::uint32_t>(std::max<std::int32_t>(0, factory.placenta.headStrand));
+}
+
 // The most the placenta can cost in whole bytes (each fraction rounded up): what must be there
 // before it is built, so the draws of the fractions never decide whether it is built. Its step
 // cost, the join (one cell width) and its capacities (D128).
 std::uint32_t placentaBuildCeiling(const FruitingGenes& factory, float entropyRate) {
   return kParthenogenesisStepBasalCost +
          static_cast<std::uint32_t>(std::ceil(joinBuildCost(factory.join.axon.layout))) +
-         static_cast<std::uint32_t>(std::ceil(placentaCapacityCost(factory, entropyRate)));
+         static_cast<std::uint32_t>(std::ceil(placentaCapacityCost(factory, entropyRate))) +
+         strandUnits(factory);
 }
 // The join's and the placenta's capacities' structural mass in whole bytes: each cost by
 // stochastic rounding (exact mean), on a stream forked from the pass's by the site, the join's
@@ -138,6 +145,7 @@ std::uint32_t placentaBuildCeiling(const FruitingGenes& factory, float entropyRa
 struct PlacentaMass {
   std::uint32_t join = 0;
   std::uint32_t capacities = 0;
+  std::uint32_t strand = 0;  // the read head's strand, a unit a byte (2026-12-24)
   // D146: tissue the sac laid down beyond the drawn price (its ceiling's rounding, or a copy that
   // came out cheaper than the body's own factory genes), held by the placenta as structure.
   std::uint32_t surplus = 0;
@@ -149,6 +157,7 @@ PlacentaMass drawPlacentaMass(const FruitingGenes& factory, const Rng& rng, std:
   mass.join = costRng.roundStochastic(joinBuildCost(factory.join.axon.layout));
   const float capacities = placentaCapacityCost(factory, entropyRate);
   mass.capacities = capacities > 0.0f ? costRng.roundStochastic(capacities) : 0u;
+  mass.strand = strandUnits(factory);
   return mass;
 }
 
@@ -238,7 +247,7 @@ float joinLinkTurn(const Organism& organism, const BudState& bud) {
 
 // The direction the child's first cell hangs off the placenta (D122, Paul 2026-11-29: built
 // according to the plan): the placenta's planned feed socket (the cord's) as the placenta lies (a
-// turn from the parent's link frame). With the gen-0 seed (socket 4 of 8) that is straight on
+// turn from the parent's link frame). With the gen-0 seed (socket 1 of 2, 2026-12-24; 4 of 8 before) that is straight on
 // from the join, away from the mother; a
 // socket-count change that moved the feed socket swings the child with it, like any limb (D100).
 // A placenta with no planned feed socket has no direction to build its first cell along.
@@ -346,6 +355,17 @@ Organism makeChild(const Organism& parent, const BudState& bud, std::uint32_t ch
   // The factory genes pass on with the rest of the genome: the child's own fruiting uses them.
   child.fruiting = bud.genome.fruiting;
   child.parentOrganismId = parent.id;  // its origin (D129)
+  // D263 pedigree (bookkeeping only): the creature that originally owned the budding computer, the
+  // hub's line; with the hub gone, its placenta's (a bud cell carries its hub's line), else the
+  // body's own.
+  {
+    const SkeletonNode* hub = parent.findNode(bud.hubNodeId);
+    const SkeletonNode* placenta = parent.findNode(bud.placentaNodeId);
+    child.pedigreeParentOrganismId =
+        hub != nullptr        ? cellLineageOrganismId(parent, *hub)
+        : placenta != nullptr ? cellLineageOrganismId(parent, *placenta)
+                              : parent.id;
+  }
   child.origin = OrganismOrigin::Birth;
   child.originTick = simTick;
   // Its cells carry the plan they were built from (D53, D123: the bud's, whole; a cell that died
@@ -362,6 +382,7 @@ Organism makeChild(const Organism& parent, const BudState& bud, std::uint32_t ch
     }
     SkeletonNode cell = *node;
     cell.id = loci[i].nodeId;
+    cell.lineageOrganismId = childId;  // D263: a child's cells are the child's
     // The child's frame is its own link frame now (D88): each cell takes its genome frame (D98).
     setCellSocketFrame(cell, locusSocketFrame(bud.genome, childFrames, loci[i].nodeId));
     resetLedger(cell);
@@ -520,12 +541,9 @@ bool axonGraphLegal(const Organism& organism) {
     if (src == nullptr || dst == nullptr) {
       return false;
     }
-    // D236: a dying cell keeps its own capped axons into live cells (it pushes along them), and a
-    // withdrawn placenta stays capped on its cord until it has gone back up it.
+    // D236: a dying cell keeps its own capped axons into live cells (it pushes along them).
     const bool srcOk = src->alive || src->deathStage == CellDeathStage::Dying;
-    const bool dstOk =
-        dst->alive || (axon.withdrawing && dst->deathStage == CellDeathStage::Withdrawn);
-    if (!srcOk || !dstOk) {
+    if (!srcOk || !dst->alive) {
       return false;
     }
   }
@@ -723,7 +741,8 @@ void placeBudAt(Organism& organism, std::uint32_t hubId, std::uint8_t socket, Ge
   placenta.id = organism.freshNodeId();
   // Its step cost and its capacities (D128), held as its structural mass (D55).
   stem::bookCellStructure(placenta,
-                          kParthenogenesisStepBasalCost + mass.capacities + mass.surplus);  // D146
+                          kParthenogenesisStepBasalCost + mass.capacities + mass.surplus +  // D146
+                              mass.strand);
   placenta.plan = bud.plan;  // built from the bud's plan, it carries it (D123)
   // It counts from its join (D98): its socket 0 faces the hub, back along the join, in the bud
   // genome's hand. So the plan's sockets (join 0, the feed socket its plan gives, D122, where the
@@ -735,7 +754,8 @@ void placeBudAt(Organism& organism, std::uint32_t hubId, std::uint8_t socket, Ge
   PlacentaSockets planned;
   plannedPlacentaSockets(bud.genome, planned);
   bud.placentaFeedSocket = planned.feed;
-  placenta.stemStoreCapacity = static_cast<std::uint32_t>(
+  bud.headStrand = factory.placenta.headStrand;
+  placenta.placentaStoreCapacity = static_cast<std::uint32_t>(
       std::max(1L, std::lround(factory.placenta.storeCapacity)));
   placenta.worldX = placentaX;
   placenta.worldZ = placentaZ;
@@ -826,7 +846,8 @@ bool initiateBud(Organism& organism, std::uint32_t computerId, float cellSize,
       drawPlacentaMass(genome.fruiting, rng, computerId, static_cast<std::uint8_t>(slot),
                        entropyRate);
   if (!stem::tryBuildFromCell(organism, *hub,
-                              kParthenogenesisStepBasalCost + mass.join + mass.capacities)) {
+                              kParthenogenesisStepBasalCost + mass.join + mass.capacities +
+                                  mass.strand)) {
     return false;
   }
   placeBudAt(organism, computerId, static_cast<std::uint8_t>(slot), std::move(genome), cellSize,
@@ -869,7 +890,8 @@ bool tryBuildPlacentaFromSac(Organism& organism, std::size_t sacIndex, const Bar
   }
   PlacentaMass mass =
       drawPlacentaMass(genome.fruiting, rng, sac.cellId, sac.socket, entropyRate);
-  const std::uint64_t buildCost = kParthenogenesisStepBasalCost + mass.join + mass.capacities;
+  const std::uint64_t buildCost =
+      kParthenogenesisStepBasalCost + mass.join + mass.capacities + mass.strand;
   // D146: the tissue the sac laid down is the placenta and its join; loose bytes make up any
   // shortfall, and tissue beyond the price stays the placenta's structure. The rest of the loose
   // bytes is the placenta's store.
@@ -926,6 +948,8 @@ const char* budEndReasonName(BudEndReason reason) {
     case BudEndReason::JoinUnpaid: return "join_unpaid";
     case BudEndReason::JoinSheared: return "join_sheared";
     case BudEndReason::CordTorn: return "cord_torn";
+    case BudEndReason::TimedOut: return "timed_out";
+    case BudEndReason::HubDied: return "hub_died";
   }
   return "unknown";
 }
@@ -949,6 +973,12 @@ BudReleaseResult releaseBud(Organism& parent, std::size_t budIndex, std::vector<
   }
   const BudState bud = parent.buds[budIndex];
   parent.buds.erase(parent.buds.begin() + static_cast<std::ptrdiff_t>(budIndex));
+  // The read head goes with its bud, whatever ended it (Paul 2026-12-24): a colony's leftover
+  // placenta has no program to run, so it neither has the organ nor pays its rent. What it was
+  // built from stays the placenta's structure.
+  if (SkeletonNode* organ = parent.findNode(bud.placentaNodeId)) {
+    organ->readHead = false;
+  }
 
   std::unordered_set<std::uint32_t> budCells;
   for (std::uint32_t id : bud.builtNodeIds) {
@@ -958,7 +988,7 @@ BudReleaseResult releaseBud(Organism& parent, std::size_t budIndex, std::vector<
   }
   const bool planComplete = budPlanComplete(bud);
   // Viability: an executed plan and the four-type set among the bud's live cells. D236: the
-  // placenta's state no longer enters (it is withdrawn whatever the trigger, below).
+  // placenta's state no longer enters (it dies whatever the trigger, below).
   const bool viable = planComplete && hasFourTypes(parent, &budCells, nullptr);
   const bool anyBudCell = std::any_of(budCells.begin(), budCells.end(), [&](std::uint32_t id) {
     return parent.findNode(id) != nullptr;
@@ -980,54 +1010,43 @@ BudReleaseResult releaseBud(Organism& parent, std::size_t budIndex, std::vector<
     // cord, and the complete child stays bonded to the parent through the placenta: the body
     // now carries both CAMP sets plus the placenta. Only the bud's bookkeeping ends, so either
     // computer can fruit again; the cord keeps carrying the hub's drive on its socket (push
-    // v2), and a placenta that dies later is reabsorbed (D45) by
-    // reabsorbDeadColonyPlacentas. (D236 leaves this path as it was.)
+    // v2), and a placenta that dies later is a dead cell like any other: the
+    // deletion pass removes it and splits the body it held together.
     result.colony = true;
     parent.kinematicsSkeletonScratchValid_ = false;
     return result;
   }
 
-  // D236 (Paul 2026-12-11): placenta and cord are the parent's machinery. On every trigger (a
-  // clean birth, the placenta's death, the hub unable to pay the join, a sheared join, a torn
-  // cord) the child, the bud's cells, is released at once, however far its build has got, and the
-  // placenta is withdrawn into the mother through its join (stem::withdrawPlacentas; Paul
-  // 2026-12-19). A bud cell's joins into the placenta open at it (they go with the child as free
-  // sticks; they wither only if their cell stops paying, D236 rule 1); the placenta's own axons to
-  // the bud go back with it (their structure is folded into its own): first of them the cord, which
-  // the child lets go of at its mouth (birth, ruling 3) or which is already torn.
-  SkeletonNode* placenta = parent.findNode(bud.placentaNodeId);
-  NeuralAxon* join = parent.findNeuralAxonById(bud.joinAxonId);
-  if (placenta != nullptr) {
-    std::vector<std::uint32_t> foldIds;
+  // The child, the bud's cells, is released at once on every trigger (a clean birth, the
+  // placenta's death, the hub unable to pay the join, a sheared join, a torn cord, the read head's
+  // timeout), however far its build has got. Every bond between it and the placenta opens at the
+  // side that leaves: a bud cell's joins into the placenta go with the child as free sticks (they
+  // wither only if their cell stops paying, D236 rule 1), and the placenta's own axons to the bud,
+  // first of them the cord, which the child lets go of at its mouth (birth, ruling 3), stay on the
+  // placenta, open. (Until 2026-12-24 the placenta's were folded into its structure and went back
+  // into the mother with it, D236.)
+  if (SkeletonNode* placenta = parent.findNode(bud.placentaNodeId)) {
     for (NeuralAxon& axon : parent.neuralAxons) {
-      if (axon.id == bud.joinAxonId) {
+      const bool ofChild =
+          axon.dstNodeId == placenta->id && budCells.count(axon.srcNodeId) != 0;
+      const bool ofPlacenta =
+          axon.srcNodeId == placenta->id && budCells.count(axon.dstNodeId) != 0;
+      if (!ofChild && !ofPlacenta) {
         continue;
       }
-      if (axon.dstNodeId == placenta->id && budCells.count(axon.srcNodeId) != 0) {
-        if (axon.uncappedNodeId == 0) {
-          axon.everJoined = true;  // D220: joined until now
-        }
-        const std::uint32_t openId = parent.freshNodeId();
-        axon.dstNodeId = openId;
-        axon.uncappedNodeId = openId;
-        axon.uncappedNeuronTypeRaw = 0;
-        axon.dstSocket = kNoSocket;
-        axon.boneMuscle = false;
-        axon.uncappedWorldX = placenta->worldX;
-        axon.uncappedWorldZ = placenta->worldZ;
-      } else if (axon.srcNodeId == placenta->id || axon.dstNodeId == placenta->id) {
-        stem::bookCellStructure(*placenta, axon.structuralMass);
-        axon.structuralMass = 0;
-        foldIds.push_back(axon.id);
+      if (axon.uncappedNodeId == 0) {
+        axon.everJoined = true;  // D220: joined until now
       }
+      const SkeletonNode* left = parent.findNode(axon.dstNodeId);
+      axon.uncappedWorldX = left != nullptr ? left->worldX : axon.uncappedWorldX;
+      axon.uncappedWorldZ = left != nullptr ? left->worldZ : axon.uncappedWorldZ;
+      const std::uint32_t openId = parent.freshNodeId();
+      axon.dstNodeId = openId;
+      axon.uncappedNodeId = openId;
+      axon.uncappedNeuronTypeRaw = 0;
+      axon.dstSocket = kNoSocket;
+      axon.boneMuscle = false;
     }
-    parent.neuralAxons.erase(
-        std::remove_if(parent.neuralAxons.begin(), parent.neuralAxons.end(),
-                       [&](const NeuralAxon& axon) {
-                         return std::find(foldIds.begin(), foldIds.end(), axon.id) !=
-                                foldIds.end();
-                       }),
-        parent.neuralAxons.end());
     updateFreeBoneTips(parent);
   }
 
@@ -1050,8 +1069,12 @@ BudReleaseResult releaseBud(Organism& parent, std::size_t budIndex, std::vector<
         parent.offspringSpawnedCount += 1;
         parent.lastParthenogenesisSpawned = true;
         parent.lastParthenogenesisSuccessTick = simTick;
-        parent.parthenogenesisCelebrationStartTick = simTick;
-        parent.parthenogenesisBirthHeading = parent.heading;
+        // The viewer's fireworks (Paul 2026-12-24): only for a birth the build program finished
+        // (BIRTH executed), not for a complete child let go early (a timeout, a dead placenta).
+        if (reason == BudEndReason::Birth) {
+          parent.parthenogenesisCelebrationStartTick = simTick;
+          parent.parthenogenesisBirthHeading = parent.heading;
+        }
       }
       // A torn cord's incomplete child (ruling 2) is released as it is, cells dying or not, and
       // none is killed. Only the organism-death rule applies, as to any body that has lost cells
@@ -1100,30 +1123,15 @@ BudReleaseResult releaseBud(Organism& parent, std::size_t budIndex, std::vector<
   }
   eraseNodesAndEdges(parent, budCells);
 
-  // The placenta goes back into the mother through its join (Paul 2026-12-19; up its cord until
-  // then). With no join left (a shear broke it, D257) there is nothing to carry it: it goes into
-  // the water, as every placenta did before D236.
-  placenta = parent.findNode(bud.placentaNodeId);
-  join = parent.findNeuralAxonById(bud.joinAxonId);
-  if (placenta != nullptr) {
-    placenta->alive = false;
-    placenta->deathStage = CellDeathStage::Withdrawn;
-    placenta->neuron = NeuronType::None;
-    placenta->ateThisTick = false;
-    placenta->lastEmitted = OwnSignal{};
-    placenta->debtBytes = 0;
-    if (join != nullptr && join->srcNodeId == bud.hubNodeId &&
-        join->dstNodeId == bud.placentaNodeId) {
-      join->uncappedNodeId = 0;
-      join->withdrawing = true;
-      join->growing = false;
-      join->transitArrearsTicks = 0;
-      parent.withdrawals.push_back({bud.hubNodeId, bud.placentaNodeId, bud.joinAxonId});
-    } else {
-      std::unordered_set<std::uint32_t> placentaOnly{bud.placentaNodeId};
-      releaseRemovedTissue(parent, placentaOnly, field, entropyRate, tissue);
-      eraseNodesAndEdges(parent, placentaOnly);
-    }
+  // The pregnancy is over and the placenta dies like any cell (Paul 2026-12-24: one rule set for every
+  // cell type, no exception; supersedes D236's withdrawal into the mother): it pushes its store out
+  // by its frozen drives along its own axons and sockets, and then what is left, its structure and its
+  // own axons go into the water (stem::killCells, stem::push, stem::disposeDeadCells). Nothing goes
+  // back to the mother but by her own mouth. The join is part of the placenta (Paul 2026-12-19,
+  // 2026-12-24): open at the dying cell, it goes into the water with it, and her bud site is free.
+  if (SkeletonNode* placenta = parent.findNode(bud.placentaNodeId);
+      placenta != nullptr && placenta->alive) {
+    stem::killCell(parent, *placenta, field, entropyRate, tissue);
   }
   parent.kinematicsSkeletonScratchValid_ = false;
   // The parent's own death check (Paul, 2026-12-15: no husks). While the bud gestated, its
@@ -1136,13 +1144,10 @@ BudReleaseResult releaseBud(Organism& parent, std::size_t budIndex, std::vector<
   return result;
 }
 
-// --- Colonies (failed cuts) -----------------------------------------------------------------
-
-bool joinInBud(const Organism& organism, const NeuralAxon& axon) {
-  return std::any_of(organism.buds.begin(), organism.buds.end(),
-                     [&](const BudState& bud) { return bud.joinAxonId == axon.id; });
-}
-
+// --- Pieces ----------------------------------------------------------------------------------
+// (A colony's leftover placenta that dies is a dead cell like any other: stem::disposeDeadCells
+// removes it and the body it held together splits, splitBodyIntoPieces. Until 2026-12-24 a rule of
+// its own did both, reabsorbDeadColonyPlacentas, D45.)
 
 namespace {
 
@@ -1220,43 +1225,6 @@ void EndedOrganismBooks::add(const EndedOrganismBooks& other) {
   fromField += other.fromField;
 }
 
-int reabsorbDeadColonyPlacentas(Organism& organism, std::vector<Organism>& newborns,
-                                const BarrenWorld& world, float cellSize, float heightScale,
-                                std::uint64_t simTick, std::uint32_t& nextOrganismId,
-                                EnergonField& field, Rng& rng, EndedOrganismBooks& ended) {
-  const float entropyRate = world.entropyRate();  // the world's (D138)
-  // A colony placenta: an undifferentiated cell at the end of a join that is no bud's. Dead (its
-  // staged death over, D236: it pushed what it could while dying), the host now removes it with its
-  // bones and axons (D45); what it still holds goes into the water.
-  std::unordered_set<std::uint32_t> dead;
-  for (const NeuralAxon& axon : organism.neuralAxons) {
-    if (!axon.placentaJoin || joinInBud(organism, axon)) {
-      continue;
-    }
-    const SkeletonNode* placenta = organism.findNode(axon.dstNodeId);
-    // D236: a dying placenta is still pushing (it is reabsorbed once its staged death is over) and
-    // a withdrawn one goes back through its join.
-    if (placenta != nullptr && !placenta->alive && placenta->neuron == NeuronType::None &&
-        placenta->deathStage != CellDeathStage::Dying &&
-        placenta->deathStage != CellDeathStage::Withdrawn) {
-      dead.insert(placenta->id);
-    }
-  }
-  if (dead.empty()) {
-    return 0;
-  }
-  releaseRemovedTissue(organism, dead, field, entropyRate, rng);
-  eraseNodesAndEdges(organism, dead);
-  // The placenta held the two bodies together.
-  const int split = splitBodyIntoPieces(organism, newborns, world, cellSize, heightScale, simTick,
-                                        nextOrganismId, field, rng, ended,
-                                        OrganismOrigin::ColonySeparation);
-  organism.kinematicStateStale_ = true;
-  assignRootAndComputer(organism);
-  organism.kinematicsSkeletonScratchValid_ = false;
-  return split;
-}
-
 int splitBodyIntoPieces(Organism& organism, std::vector<Organism>& newborns,
                         const BarrenWorld& world, float cellSize, float heightScale,
                         std::uint64_t simTick, std::uint32_t& nextOrganismId,
@@ -1278,6 +1246,8 @@ int splitBodyIntoPieces(Organism& organism, std::vector<Organism>& newborns,
   if (pieces.size() <= 1) {
     return 0;
   }
+  // D263: every cell keeps the creature it was made for before the old id ends (bookkeeping).
+  stampCellLineage(organism);
   const std::uint32_t oldId = organism.id;
   std::uint32_t rootNewId = 0;
   {
@@ -1314,15 +1284,6 @@ int splitBodyIntoPieces(Organism& organism, std::vector<Organism>& newborns,
       part.buds.erase(std::remove_if(part.buds.begin(), part.buds.end(),
                                      [&](const BudState& b) { return ids.count(b.hubNodeId) == 0; }),
                       part.buds.end());
-      // D236: a withdrawal goes with its placenta (held to its hub by the cord, so in one piece).
-      part.withdrawals.erase(
-          std::remove_if(part.withdrawals.begin(), part.withdrawals.end(),
-                         [&](const PlacentaWithdrawal& w) { return ids.count(w.placentaNodeId) == 0; }),
-          part.withdrawals.end());
-      organism.withdrawals.erase(
-          std::remove_if(organism.withdrawals.begin(), organism.withdrawals.end(),
-                         [&](const PlacentaWithdrawal& w) { return ids.count(w.placentaNodeId) != 0; }),
-          organism.withdrawals.end());
       organism.buds.erase(
           std::remove_if(organism.buds.begin(), organism.buds.end(),
                          [&](const BudState& b) { return ids.count(b.hubNodeId) != 0; }),
@@ -1413,15 +1374,14 @@ ReproductionPassReport tickParthenogenesisPass(std::vector<Organism>& population
       // A dead placenta, or a copy that could not seat a new cell (D67: the duplication fails and
       // the bud dies, D99): the bud is released. D236: so is a bud whose hub could not pay its
       // join's rent this tick (payUpkeep marked the join): the child is released at once, born if
-      // viable, and the placenta is withdrawn through its join.
+      // viable, and the placenta dies (killCells).
       // A sheared join (Paul 2026-12-19, D257 re-pointed): every bud is made with its join, so a
       // join gone is a join broken. The pregnancy ends here, before the dead-tissue pass would split
-      // the placenta off as an organism of its own; with no join to carry it back, the placenta
-      // goes into the water (releaseBud's no-join branch).
+      // the placenta off alive as an organism of its own.
       // A torn cord (Paul 2026-12-19, ruling 2): the cord, once grown, no longer joins the placenta
       // to the child (sheared, withered, or open at a dead cell). The child is released early as
-      // it is, not checked and not killed; the placenta is withdrawn through its join (or, with the
-      // join gone too, goes into the water). It takes precedence: the child's fate is the cord's.
+      // it is, not checked and not killed; the placenta dies like any cell. It takes precedence: the
+      // child's fate is the cord's.
       const NeuralAxon* budJoin = organism.findNeuralAxonById(bud.joinAxonId);
       const bool joinGone = budJoin == nullptr;
       const bool joinUnpaid =
@@ -1436,6 +1396,10 @@ ReproductionPassReport tickParthenogenesisPass(std::vector<Organism>& population
                                     : joinGone     ? BudEndReason::JoinSheared
                                                    : BudEndReason::JoinUnpaid;
         BudEnd end{organism.id, bud.hubNodeId, bud.placentaNodeId, bud.startTick, {}};
+        // The budding cell died and was deleted, and the placenta left with the child when the body
+        // split: no cord tore. A label only: the release runs as it did.
+        const bool hubDied = torn && organism.findNode(bud.hubNodeId) == nullptr &&
+                             organism.findNode(bud.placentaNodeId) == nullptr;
         const BudReleaseResult released = releaseBud(organism, b, newborns, field, world, cellSize,
                                                      heightScale, simTick, nextOrganismId, rng,
                                                      &tissueRng, reason);
@@ -1445,10 +1409,24 @@ ReproductionPassReport tickParthenogenesisPass(std::vector<Organism>& population
         report.failedCuts += released.cutFailed ? 1 : 0;
         end.result = released;
         end.tear = tear;
+        if (hubDied) {
+          end.result.reason = BudEndReason::HubDied;
+          end.tear = CordTear::None;
+        }
         report.budEnds.push_back(end);
         continue;
       }
       const BudEnd ending{organism.id, bud.hubNodeId, bud.placentaNodeId, bud.startTick, {}};
+      // The books of a bud the head itself ended, by BIRTH or by its timeout.
+      const auto bookHeadsEnd = [&](const BudReleaseResult& released) {
+        report.births += released.born ? 1 : 0;
+        report.colonies += released.colony ? 1 : 0;
+        report.budsReleased += released.born || released.colony ? 0 : 1;
+        report.failedCuts += released.cutFailed ? 1 : 0;
+        BudEnd end = ending;
+        end.result = released;
+        report.budEnds.push_back(end);
+      };
       // One instruction of the bud's program a tick, paid from its placenta (D173, D177). Birth
       // happens only when the program executes BIRTH (releaseBud: the clean cut, the colony on a
       // failed cut, D50, or an unviable bud's death); there is no birth "when the plan is
@@ -1467,6 +1445,7 @@ ReproductionPassReport tickParthenogenesisPass(std::vector<Organism>& population
       // The cost draws: a stream of this bud's (its placenta), forked by the executed
       // instruction's serial inside the machine (no other draw of the pass moves).
       const Rng costRng = rng.fork(engine::core::random::derive(bud.placentaNodeId, kSaltBuildCost));
+      build::decayHeadStrand(organism, b, entropyRate, costRng);
       const build::BudStep stepped =
           build::stepBud(organism, b, entropyRate, costRng, &gestation);
       report.buildStepsNoRoom += stepped.noRoom ? 1 : 0;
@@ -1476,33 +1455,34 @@ ReproductionPassReport tickParthenogenesisPass(std::vector<Organism>& population
         report.buildStepsBlocked += stepped.op == build::Op::Grow && stepped.fizzled ? 1 : 0;
       } else if (stepped.outcome == build::StepOutcome::Waited) {
         // D208: a GROW waiting for room, and D213: a WIRE waiting for its axon to grow, are
-        // counted apart from a payment wait.
+        // counted apart from a payment wait. Each pays the instruction price (Paul 2026-12-24).
+        report.waitUnits += stepped.waitPaid;
         ++(stepped.growthWait ? report.instructionGrowthWaits
            : stepped.noRoom   ? report.instructionRoomWaits
                               : report.instructionWaits);
       }
       if (stepped.birth) {
-        const BudReleaseResult& released = stepped.release;
-        report.births += released.born ? 1 : 0;
-        report.colonies += released.colony ? 1 : 0;
-        report.budsReleased += released.born || released.colony ? 0 : 1;
-        report.failedCuts += released.cutFailed ? 1 : 0;
-        BudEnd end = ending;
-        end.result = released;
-        report.budEnds.push_back(end);
+        bookHeadsEnd(stepped.release);
         continue;  // the bud is gone
+      }
+      if (stepped.succeeded) {
+        build::restoreHeadStrand(organism, b);
+      }
+      if (organism.buds[b].headStrand == 0) {
+        // The strand is gone (Paul 2026-12-24): the head has gone too long without a command done
+        // and snips. BIRTH's own path: the viability rule, the cut, the placenta's death.
+        const BudReleaseResult released =
+            releaseBud(organism, b, newborns, field, world, cellSize, heightScale, simTick,
+                       nextOrganismId, rng, &tissueRng, BudEndReason::TimedOut);
+        ++report.budsTimedOut;
+        bookHeadsEnd(released);
+        continue;
       }
       ++b;
     }
     if (!organism.alive) {
       continue;
     }
-    // Colonies (failed cuts): a dead colony placenta is reabsorbed and, if that leaves the body
-    // in pieces, each piece without the root leaves as an organism.
-    report.coloniesSplit += reabsorbDeadColonyPlacentas(organism, newborns, world, cellSize,
-                                                        heightScale, simTick, nextOrganismId,
-                                                        field, tissueRng, report.endedBooks);
-
     // Bud sacs (push v2): a sac whose socket is no longer empty or whose cell is gone is dissolved
     // (an unfed one leaks away, D70, stem::push); a sac that holds the placenta's build cost at an
     // eligible site builds the placenta there.
@@ -1567,6 +1547,20 @@ ReproductionPassReport tickParthenogenesisPass(std::vector<Organism>& population
 namespace {
 // The deletion pass's own stream per organism (D55).
 constexpr std::uint64_t kSaltTissueDisposal = 0x7155D15CULL;
+
+// A colony's placenta, its staged death over (the deletion pass removes it this tick): it still
+// holds its child, by an axon of its own joined to another cell. (A placenta whose pregnancy ended
+// has let its child go, releaseBud.) A record only: what the pieces it held together are called.
+bool colonyPlacentaGoing(const Organism& organism) {
+  return std::any_of(organism.neuralAxons.begin(), organism.neuralAxons.end(),
+                     [&](const NeuralAxon& axon) {
+                       const SkeletonNode* src = organism.findNode(axon.srcNodeId);
+                       return axon.uncappedNodeId == 0 && src != nullptr && isPlacenta(*src) &&
+                              src->deathStage == CellDeathStage::Dead &&
+                              axon.dstNodeId != src->id &&
+                              organism.findNode(axon.dstNodeId) != nullptr;
+                     });
+}
 }  // namespace
 
 TissueDisposalPassReport disposeDeadTissuePass(std::vector<Organism>& population,
@@ -1586,11 +1580,13 @@ TissueDisposalPassReport disposeDeadTissuePass(std::vector<Organism>& population
       continue;
     }
     Rng rng = world.random().stream(engine::core::random::derive(organism.id, kSaltTissueDisposal));
-    // D236: withering axons retract (pruneAxons) and withdrawn placentas go back up their cords,
-    // refunding their makers, before the dead cells are deleted.
+    // D236: withering axons retract (pruneAxons), refunding their makers, before the dead cells are
+    // deleted.
     organism.lastRetractRefund = 0;
     report.axonsPruned += stem::pruneAxons(organism, field, entropyRate, rng);
-    report.placentasWithdrawn += stem::withdrawPlacentas(organism, field, entropyRate, rng);
+    const OrganismOrigin splitKind = colonyPlacentaGoing(organism)
+                                         ? OrganismOrigin::ColonySeparation
+                                         : OrganismOrigin::Split;
     const stem::DisposalReport disposed = stem::disposeDeadCells(organism, field, entropyRate, rng);
     report.cellsRemoved += disposed.cellsRemoved;
     report.axonsFreed += disposed.axonsFreed;
@@ -1604,7 +1600,7 @@ TissueDisposalPassReport disposeDeadTissuePass(std::vector<Organism>& population
     if (organism.nodes.size() > 1) {
       report.piecesSplit += splitBodyIntoPieces(organism, pieces, world, cellSize, heightScale,
                                                 simTick, nextOrganismId, field, rng,
-                                                report.endedBooks);
+                                                report.endedBooks, splitKind);
     }
   }
   std::int64_t energyAfter = 0;

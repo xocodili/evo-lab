@@ -68,6 +68,7 @@
 #include "sim/Genome.hpp"
 #include "sim/LocalFrames.hpp"
 
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -366,6 +367,53 @@ SepConversion addSeps(Genome& genome);
 // program is refused. `report`, if given, gets the conversion.
 bool addSepsGenomeFile(const std::string& inPath, const std::string& outPath,
                        std::string* error = nullptr, SepConversion* report = nullptr);
+
+// Paul 2026-12-24: the two-socket placenta's converter. New genomes are seeded with a placenta of
+// two sockets (kPlacentaSocketSeed: 0 the join, 1 the cord); a genome file is read as written, so an
+// evolved genome keeps the placenta it carries until this is asked for. The placenta's join (socket 0)
+// and its cord socket (the cord gene's srcSocket) are kept, as sockets 0 and 1, with their types,
+// drives, expected and care levels as they are; every other socket goes with its own. (The
+// emission pattern is a template's, not a socket's: kept.) Then every PTR the program can execute
+// with its cursor on the placenta (programHeadSteps: the dry run, both answers of every signal
+// test) is re-aimed to land on the same socket as before, by the shortest turn; where the same
+// instruction also runs on another cell, by the shortest turn that lands right on both. Nothing
+// else is touched. Refuses (why; the genome unchanged) when: there is no cord socket; the program
+// does not grow the child off it; a PTR lands on, or a gene instruction reads or writes, a socket
+// that goes; a gene instruction's own offset would reach the other socket; no one turn fits every
+// cell a PTR runs on; the paths are too many to follow; or the result's dry run differs in
+// anything but the renumbering (the build tree, the values at BIRTH, the head at BIRTH).
+// Not seen by a dry run (as programGrowths): a WIRE that bonds to another cell than the plan's.
+// No draws.
+struct PlacentaConversion {
+  struct Dropped {
+    std::size_t socket = 0;
+    SocketType type = SocketType::Vent;
+    std::vector<std::uint8_t> drives;  // per template
+  };
+  struct Reaimed {
+    std::size_t pc = 0;
+    int from = 0;
+    int to = 0;
+  };
+  bool converted = false;
+  std::string why;
+  std::size_t oldSockets = 0;
+  std::size_t oldCordSocket = 0;
+  std::vector<Dropped> dropped;
+  std::vector<Reaimed> reaimed;  // PTRs whose argument changed
+};
+PlacentaConversion twoSocketPlacenta(Genome& genome);
+// The file tool (`evo-lab-two-socket migrate`, tools/longrun): IN read as the simulator reads it
+// (loadGenomeFile), converted, OUT written with IN's note verbatim. An empty `outPath`: judged and
+// reported, nothing written.
+bool twoSocketGenomeFile(const std::string& inPath, const std::string& outPath,
+                         std::string* error = nullptr, PlacentaConversion* report = nullptr,
+                         std::optional<std::int32_t> strand = std::nullopt);
+// The default plan's read head for an evolved genome (Paul 2026-12-24), which `strand` above asks
+// for too: a genome with no strand gene is given one of `strand` bytes (kNoHeadStrand: left
+// without), and its placenta's taste radius comes down to the seed's (placentaTasteRadiusSeed; a
+// smaller one is kept).
+void giveReadHeadDefaults(Genome& genome, std::int32_t strand);
 
 // The JSON text of a genome. Throws std::invalid_argument on a genome that cannot be written (a
 // non-finite value; loci and morphology loci that disagree).

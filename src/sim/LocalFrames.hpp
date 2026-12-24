@@ -24,7 +24,7 @@
 //     body that is the body's forward axis (the newborn faces where the placenta was); gen-0,
 //     which has no placenta, uses the same forward socket, so the kite's mouth counts from north;
 //   - the placenta: its cord (its socket 0 faces the hub, and the child's first cell hangs off its
-//     socket 4, straight along the cord; so a moved bud site cannot move its feed socket);
+//     cord socket (seed 1 of 2, 2026-12-24), straight on; so a moved bud site cannot move its feed socket);
 //   - (until 2026-12-19 a grafted cell counted from its graft bond; HGT is now fusion, D259,
 //     and no cell moves: a fused body's cells keep their frames);
 //   - a re-dock moves one axon end, not a cell, so no frame changes.

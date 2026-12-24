@@ -71,7 +71,7 @@ struct HgtDockPassReport {
 //     stem::lengthBuildCost on that length and paid by the ARRIVING cell (the loose axon's live
 //     end; D145 as amended by Paul 2026-12-06, as a re-dock), what its store cannot pay becoming
 //     its debt. The two bodies become one, C: no cell moves between
-//     bodies; every cell, axon, bone, bud, sac, withdrawal, emission and colony axon of both goes
+//     bodies; every cell, axon, bone, bud, sac, emission and colony axon of both goes
 //     into C (the owner's ids kept, the other body's node and axon ids moved up past the owner's;
 //     their attached poops and mouth-held blobs follow). Both bodies end (D129): their books go
 //     to `report.endedBooks`, the world ledger's; C takes a new id from `nextOrganismId`, records

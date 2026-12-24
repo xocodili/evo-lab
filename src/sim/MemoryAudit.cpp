@@ -107,7 +107,7 @@ MemoryAudit auditMemory(const CellPopulation& cells, const EnergonField& energon
     }
     a.stemRecords += vec(o.stemAssembly.loci) + vec(o.stemAssembly.binds) + vec(o.stemAssembly.chains);
     a.stemRecordCount += o.stemAssembly.binds.size() + o.stemAssembly.chains.size();
-    a.organismOther += vec(o.withdrawals) + vec(o.emissions) + vec(o.queuedImpulses) +
+    a.organismOther += vec(o.emissions) + vec(o.queuedImpulses) +
                        vec(o.colonyAxons) + vec(o.nodeTideVelX) + vec(o.nodeTideVelZ);
   }
   a.planCount = plans.size();

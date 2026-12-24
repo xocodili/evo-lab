@@ -298,7 +298,7 @@ bool plannedLayout(const Genome& genome, std::uint32_t anchorId, Organism& out,
       const float bone = placentaFeedLength(genome);
       SkeletonNode cell;
       cell.id = kPlannedPlacentaId;
-      cell.neuron = NeuronType::None;
+      cell.neuron = NeuronType::Placenta;
       cell.alive = true;
       cell.worldX = firstCell->worldX + std::sin(north) * bone;
       cell.worldZ = firstCell->worldZ + std::cos(north) * bone;
@@ -350,7 +350,7 @@ PlacentaSockets placentaSocketsOf(const FruitingGenes& factory) {
 
 std::uint8_t placentaFeedSeedSocket(std::size_t count) {
   // Today's geometry as the seed (D122): the first cell straight along the cord, the free socket
-  // nearest the half-turn (socket 4 of 8; an odd count has none exactly opposite: the tie goes
+  // nearest the half-turn (socket 1 of 2, 4 of 8; an odd count has none exactly opposite: the tie goes
   // along the count).
   SocketMask taken(std::max<std::size_t>(1, count), false);
   taken[0] = true;  // the join's

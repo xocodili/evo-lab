@@ -53,6 +53,8 @@ const char* cellTypeLabel(NeuronType type) {
       return "C";
     case NeuronType::Actuator:
       return "A";
+    case NeuronType::Placenta:
+      return "placenta";
     default:
       return "-";
   }

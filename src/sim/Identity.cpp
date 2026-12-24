@@ -39,6 +39,7 @@ void stampIdentities(std::vector<Organism>& population, IdentityCounters& counte
     }
   };
   for (Organism* organism : order) {
+    stampCellLineage(*organism);  // D263: pedigree, bookkeeping only (no draws, not hashed)
     std::vector<SkeletonNode*> nodes;
     for (SkeletonNode& node : organism->nodes) {
       nodes.push_back(&node);

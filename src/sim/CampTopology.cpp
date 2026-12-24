@@ -17,6 +17,7 @@ char campNeuronLetter(NeuronType type) {
       return 'C';
     case NeuronType::Actuator:
       return 'A';
+    case NeuronType::Placenta:  // no letter of the genotype label (as before it was a type)
     default:
       return '?';
   }

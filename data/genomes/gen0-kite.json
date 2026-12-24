@@ -1,5 +1,5 @@
 {
-  "format": "evolab.genome/7",
+  "format": "evolab.genome/10",
   "note": "The gen-0 kite (D79) as seedCamperAt spawns it with spawn seed 42 (its seeds and spawn jitter drawn on that stream). Sockets, bone angles and cone directions are in each cell's local frame (D98). Regenerate: evo-lab --save-gen0-genome <path> --seed 42.",
   "recipes": {
     "cells": [
@@ -110,7 +110,8 @@
           "srcSocket": 4,
           "dstSocket": 0,
           "boneRestLength": 1.738897,
-          "boneMuscle": true
+          "boneMuscle": true,
+          "growthShare": 32
         },
         "component": {
           "believeWeightGene": 0.009321,
@@ -133,7 +134,8 @@
           "srcSocket": 0,
           "dstSocket": 4,
           "boneRestLength": 1.738897,
-          "boneMuscle": true
+          "boneMuscle": true,
+          "growthShare": 32
         },
         "component": {
           "believeWeightGene": 0.017175,
@@ -156,7 +158,8 @@
           "srcSocket": 5,
           "dstSocket": 0,
           "boneRestLength": 1.237704,
-          "boneMuscle": true
+          "boneMuscle": true,
+          "growthShare": 32
         },
         "component": {
           "believeWeightGene": -0.018023,
@@ -179,7 +182,8 @@
           "srcSocket": 0,
           "dstSocket": 5,
           "boneRestLength": 1.237704,
-          "boneMuscle": true
+          "boneMuscle": true,
+          "growthShare": 32
         },
         "component": {
           "believeWeightGene": -0.014576,
@@ -202,7 +206,8 @@
           "srcSocket": 2,
           "dstSocket": 7,
           "boneRestLength": 1.229612,
-          "boneMuscle": true
+          "boneMuscle": true,
+          "growthShare": 32
         },
         "component": {
           "believeWeightGene": 0.023874,
@@ -225,7 +230,8 @@
           "srcSocket": 7,
           "dstSocket": 2,
           "boneRestLength": 1.229612,
-          "boneMuscle": true
+          "boneMuscle": true,
+          "growthShare": 32
         },
         "component": {
           "believeWeightGene": 0.024241,
@@ -248,7 +254,8 @@
           "srcSocket": 3,
           "dstSocket": 0,
           "boneRestLength": 1.271100,
-          "boneMuscle": true
+          "boneMuscle": true,
+          "growthShare": 32
         },
         "component": {
           "believeWeightGene": 0.009186,
@@ -271,7 +278,8 @@
           "srcSocket": 0,
           "dstSocket": 3,
           "boneRestLength": 1.271100,
-          "boneMuscle": true
+          "boneMuscle": true,
+          "growthShare": 32
         },
         "component": {
           "believeWeightGene": 0.003705,
@@ -294,7 +302,8 @@
           "srcSocket": 6,
           "dstSocket": 1,
           "boneRestLength": 1.230287,
-          "boneMuscle": true
+          "boneMuscle": true,
+          "growthShare": 32
         },
         "component": {
           "believeWeightGene": 0.006293,
@@ -317,7 +326,8 @@
           "srcSocket": 7,
           "dstSocket": 1,
           "boneRestLength": 1.774149,
-          "boneMuscle": true
+          "boneMuscle": true,
+          "growthShare": 32
         },
         "component": {
           "believeWeightGene": 0.006473,
@@ -340,7 +350,8 @@
           "srcSocket": 1,
           "dstSocket": 6,
           "boneRestLength": 1.230287,
-          "boneMuscle": true
+          "boneMuscle": true,
+          "growthShare": 32
         },
         "component": {
           "believeWeightGene": 0.028348,
@@ -363,7 +374,8 @@
           "srcSocket": 1,
           "dstSocket": 7,
           "boneRestLength": 1.774149,
-          "boneMuscle": true
+          "boneMuscle": true,
+          "growthShare": 32
         },
         "component": {
           "believeWeightGene": -0.012740,
@@ -381,7 +393,7 @@
     ]
   },
   "program": [
-    "PTR 4 ; 1",
+    "PTR 1 ; 1",
     "GROW mouth feed ; 2",
     "TO ; 3",
     "PTR 4 ; 4",
@@ -481,8 +493,7 @@
   },
   "fruiting": {
     "buildOrder": [1, 2, 3, 4],
-    "cord": {
-      "restLength": 1.260000,
+    "join": {
       "exitSocket": 0,
       "axon": {
         "src": null,
@@ -491,7 +502,8 @@
           "srcSocket": null,
           "dstSocket": null,
           "boneRestLength": 1.260000,
-          "boneMuscle": false
+          "boneMuscle": false,
+          "growthShare": 32
         },
         "component": {
           "believeWeightGene": 0.000000,
@@ -509,14 +521,15 @@
     },
     "placenta": {
       "storeCapacity": 345600.000000,
+      "headStrand": 789,
       "cell": {
         "id": null,
         "assembly": {
-          "sockets": "JVVVJVVV"
+          "sockets": "JJ"
         },
         "component": {
           "activationBias": 0.500000,
-          "tasteRadiusFactor": 0.700000,
+          "tasteRadiusFactor": 0.121244,
           "senseConeDirection": 0.000000,
           "senseConeHalfAngle": 0.785398,
           "senseConeRangeFactor": 1.400000,
@@ -527,19 +540,20 @@
           "senseThresholds": [32, 32, 32, 32, 32],
           "storeCeiling": 0.000000,
           "energyRegister": [
-            {"expected": [[63, 63, 63, 63, 63, 63], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0]], "care": [[63, 63, 63, 63, 63, 63], [63, 63, 63, 63, 63, 63], [63, 63, 63, 63, 63, 63], [63, 63, 63, 63, 63, 63], [63, 63, 63, 63, 63, 63], [63, 63, 63, 63, 63, 63], [63, 63, 63, 63, 63, 63], [63, 63, 63, 63, 63, 63], [63, 63, 63, 63, 63, 63]], "drive": [0, 0, 0, 0, 63, 0, 0, 0], "emission": [1.000000, 1.000000, 1.000000]},
-            {"expected": [[63, 63, 63, 63, 63, 63], [63, 63, 63, 63, 63, 63], [63, 63, 63, 63, 63, 63], [63, 63, 63, 63, 63, 63], [63, 63, 63, 63, 63, 63], [63, 63, 63, 63, 63, 63], [63, 63, 63, 63, 63, 63], [63, 63, 63, 63, 63, 63], [63, 63, 63, 63, 63, 63]], "care": [[63, 63, 63, 63, 63, 63], [63, 63, 63, 63, 63, 63], [63, 63, 63, 63, 63, 63], [63, 63, 63, 63, 63, 63], [63, 63, 63, 63, 63, 63], [63, 63, 63, 63, 63, 63], [63, 63, 63, 63, 63, 63], [63, 63, 63, 63, 63, 63], [63, 63, 63, 63, 63, 63]], "drive": [0, 0, 0, 0, 0, 0, 0, 0], "emission": [1.000000, 1.000000, 1.000000]}
+            {"expected": [[63, 63, 63, 63, 63, 63], [0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0]], "care": [[63, 63, 63, 63, 63, 63], [63, 63, 63, 63, 63, 63], [63, 63, 63, 63, 63, 63]], "drive": [0, 63], "emission": [1.000000, 1.000000, 1.000000]},
+            {"expected": [[63, 63, 63, 63, 63, 63], [63, 63, 63, 63, 63, 63], [63, 63, 63, 63, 63, 63]], "care": [[63, 63, 63, 63, 63, 63], [63, 63, 63, 63, 63, 63], [63, 63, 63, 63, 63, 63]], "drive": [0, 0], "emission": [1.000000, 1.000000, 1.000000]}
           ]
         }
       },
-      "feedAxon": {
+      "cord": {
         "src": null,
         "dst": null,
         "assembly": {
-          "srcSocket": 4,
+          "srcSocket": 1,
           "dstSocket": null,
           "boneRestLength": 1.260000,
-          "boneMuscle": false
+          "boneMuscle": false,
+          "growthShare": 32
         },
         "component": {
           "believeWeightGene": 0.000000,

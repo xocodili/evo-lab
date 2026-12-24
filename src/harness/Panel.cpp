@@ -332,8 +332,11 @@ void encodeAll(Encoder& e, const Genome& g) {
     const auto& [exitSocket, joinAxon] = join;  // exact field count (the join, 2026-12-19)
     e.u8(exitSocket, "fruiting.join.exitSocket", SiteClass::Socket);
     encodeAxon(e, joinAxon, "fruiting.join.axon");
-    const auto& [storeCapacity, cell, cordAxon] = placenta;  // exact field count
+    const auto& [storeCapacity, cell, cordAxon, headStrand] = placenta;  // exact field count
     e.real(storeCapacity, "fruiting.placenta.storeCapacity");
+    if (headStrand >= 0) {  // a genome with no strand gene encodes as it did (2026-12-24)
+      e.integer(headStrand, "fruiting.placenta.headStrand");
+    }
     encodeLocus(e, cell, "fruiting.placenta.cell");
     encodeAxon(e, cordAxon, "fruiting.placenta.cord");
     e.length(buildOrder.size(), "fruiting.buildOrder.n");

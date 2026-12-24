@@ -78,7 +78,7 @@ const Row kTableBody[] = {
     {Icon::Perceptor, "perceptor"},
     {Icon::Actuator, "actuator (flagellum)"},
     {Icon::Computer, "computer"},
-    {Icon::Stem, "stem cell / placenta"},
+    {Icon::Stem, "placenta"},
     {Icon::Header, "Body"},
     {Icon::Bone, "bone"},
     {Icon::OpenBone, "open bone (loose end)"},
@@ -259,7 +259,7 @@ void buildIcon(Icon icon, IconScene& scene, float eyeX, float eyeY, float eyeZ, 
       cell(NeuronType::Computer, 0.0f, 0.0f);
       break;
     case Icon::Stem:
-      cell(NeuronType::None, 0.0f, 0.0f);
+      cell(NeuronType::Placenta, 0.0f, 0.0f);
       break;
     case Icon::Bone:
       appendBoneStrip(scene.cells, -boneHalf, 0.0f, boneHalf, 0.0f, 0.0f, false, alpha);

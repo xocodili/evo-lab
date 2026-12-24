@@ -573,7 +573,7 @@ void CellPopulation::tick(const BarrenWorld& world, EnergonField& energon, float
   // (upkeep, bud release). D236 (2026-12-11): a cell dies in stages: it
   // pushes its store out over ticks and is deleted on the tick its push moved nothing, what it
   // still holds and its structure going into the water. Before that, withering axons retract to
-  // their makers and withdrawn placentas go back up their cords. A body left without a bone
+  // their makers. A body left without a bone
   // between two of its parts (a deletion, a shear, a dock, a withered axon: every axon is a bone)
   // is split by its bones.
   lastDisposal_ = disposeDeadTissuePass(organisms_, energon, world, cellSize, heightScale, simTick,

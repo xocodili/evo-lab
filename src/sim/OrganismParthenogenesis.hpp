@@ -12,8 +12,8 @@
 //   water). The cord is the one feed line from the placenta to the child's first cell: the axon of
 //   the program's first GROW off the placenta (the placenta's cordAxon genes and feed length),
 //   paid by the placenta (the sender, D86). Birth: the child lets go of the cord at its mouth; the
-//   cord and the placenta go back into the mother through the join (D236 withdrawal, refunded to
-//   the hub). A cord torn mid-pregnancy releases the child early as it is, unchecked and not
+//   placenta dies like any cell, its cord with it, and goes into the water (Paul 2026-12-24; until
+//   then both went back into the mother, D236). A cord torn mid-pregnancy releases the child early as it is, unchecked and not
 //   killed ("born dying"; ruling 2). Below, "cord" in the 2026-11-25..12-18 text (hub -> placenta)
 //   reads as the join, and "feed axon" as the cord.
 //
@@ -26,7 +26,7 @@
 //      placentas and bud cells included, D65; in water; the socket still available for growth;
 //      the cell ceiling), the parent's genome is copied with entropy (judging room with the
 //      placenta in the child's planned layout, its bud site being known) and the copy builds its own factory
-//      (D33): one undifferentiated stem cell (the placenta, with the genome's placenta genes and
+//      (D33): one cell of its own type (the placenta, with the genome's placenta genes and
 //      capacity) on a cord (the genome's cord length and cord axon genes) at that socket. The
 //      sac's remainder is the placenta's store. A sac that stays unfed for the organism's
 //      forgetting time decays (its contents go into the water less the world entropy rate). There
@@ -46,7 +46,7 @@
 //      points from its first cell to the placenta and its body grows away from the placenta and
 //      the parent; every step is placed in that turned frame. Since D98 (local frames,
 //      LocalFrames.hpp) this is the general rule: the placenta counts from its cord (its socket 0
-//      faces the hub, the first cell hangs off its socket 4), the first cell from the placenta, and
+//      faces the hub, the first cell hangs off its cord socket), the first cell from the placenta, and
 //      every later cell from the cell it is placed off; each cell carries its frame. The first cell hangs off the
 //      placenta along the cord on the placenta's one feed axon (its bone, seated in the cell's
 //      socket facing the placenta); every later cell is joined to the cells already built by its
@@ -58,14 +58,15 @@
 //   4. Abscission: when the program executes BIRTH (D177, 2026-12-04; until then when the plan
 //      was complete, D85) and the bud is viable, the cut is passive and fails with
 //      kAbscissionFailRate. A clean cut: the child's cells leave as a new organism and the
-//      placenta is withdrawn up its cord into the hub (D236, 2026-12-11; until then it died cut
+//      placenta dies into the water (2026-12-24; withdrawn into the hub from 2026-12-11, D236; before, it died cut
 //      free and its store burst into the field). A failed cut makes a colony (2026-11-26): nothing is released, the placenta
 //      stays alive on its cord and the child stays bonded through it; only the bud's
-//      bookkeeping ends. A colony placenta that dies later is reabsorbed (D45) and a piece of
-//      the body left without the root leaves as its own organism.
+//      bookkeeping ends. A colony placenta that dies later is a dead cell like any
+//      other: it goes into the water (2026-12-24; reabsorbed by a rule of its own until then, D45),
+//      and the body it held together splits (OrganismOrigin::ColonySeparation).
 //   5. If the placenta dies first (debt), or the hub cannot pay the cord (D236), the child is
 //      released at once: born if viable; if not, a separate body whose cells die there. The
-//      placenta is withdrawn up its cord (D236, 2026-12-11; until then the bud died attached,
+//      placenta dies into the water (2026-12-24; withdrawn from 2026-12-11, D236; before, the bud died attached,
 //      each dying cell passing its store to live neighbours, D35, and the placenta was
 //      reabsorbed into the water, D45).
 
@@ -120,6 +121,8 @@ enum class BudEndReason : std::uint8_t {
   JoinUnpaid = 3,    // the hub could not pay its join's rent (D236; the cord's until 2026-12-19)
   JoinSheared = 4,   // its join to the mother sheared (D257): the placenta goes into the water
   CordTorn = 5,      // its cord tore mid-pregnancy (ruling 2): released early, never killed
+  HubDied = 7,       // the budding cell died and the body split: placenta and child left together
+  TimedOut = 6,      // its read head's strand ran out (Paul 2026-12-24): BIRTH's path, unasked
 };
 const char* budEndReasonName(BudEndReason reason);
 
@@ -161,21 +164,20 @@ struct ReproductionPassReport {
   // pay).
   int instructions = 0;
   int instructionWaits = 0;
-  // D208: instructions that waited because a GROW had no room for its cell (nothing paid).
+  // D208: instructions that waited because a GROW had no room for its cell.
   int instructionRoomWaits = 0;
   // D213: instructions that waited because the head was held on a WIRE whose axon is not yet
-  // fully grown (nothing paid).
+  // fully grown. (Every wait pays the instruction price, Paul 2026-12-24.)
   int instructionGrowthWaits = 0;
+  std::uint64_t waitUnits = 0;  // what those waits paid, all three kinds, in units (entropy)
   int births = 0;
+  int budsTimedOut = 0;  // ended by the read head's strand (2026-12-24; counted below too)
   int budsReleased = 0;  // ended without a birth (placenta died, or the child was not viable)
   // Of those (Paul 2026-12-19, ruling 2): buds whose cord tore mid-pregnancy, released early as an
   // incomplete newborn that was not killed ("born dying"; physics decides).
   int budsReleasedEarly = 0;
   int failedCuts = 0;
   int colonies = 0;       // failed cuts of viable buds: the child stays bonded (a colony)
-  int coloniesSplit = 0;  // pieces that left a colony when its placenta died and was reabsorbed
-  // Bytes the gestating buds' cords (placenta -> the child's first cell; since 2026-12-19) carried
-  // in this tick's push (push v2: the placenta's drive on its feed socket).
   std::uint64_t cordBytes = 0;
   // Bytes the placentas' joins (hub -> placenta; the cord's line until 2026-12-19) carried.
   std::uint64_t joinBytes = 0;
@@ -266,11 +268,12 @@ int settleBudSacs(Organism& organism, EnergonField& field, std::uint64_t simTick
 // 2026-12-19): the incomplete child is released alive, unchecked ("born dying"), and physics
 // decides. Birth (Paul 2026-12-19): the child lets go of the cord at its mouth. A bud cell's joins
 // into the placenta open there (free sticks on the child); the placenta's own axons to the bud, the
-// cord with them, fold their structure into it. The placenta is withdrawn into the mother through
-// its join (CellDeathStage::Withdrawn, the join `withdrawing`, Organism::withdrawals;
-// stem::withdrawPlacentas refunds its store, its structure and the join's to the hub). An axon
+// cord with them, open on the placenta. The placenta then dies like any cell (stem::killCell; Paul
+// 2026-12-24: one rule set for every cell type; until then it was withdrawn into the mother, D236):
+// its store leaves by its frozen drives, and the rest, its structure and the join, which is part of
+// it, go into the water. An axon
 // from a bud cell to another parent cell is cut, its structure into the water (D55), drawing on
-// `tissueRng` if given; with no join left (D257) the placenta goes into the water.
+// `tissueRng` if given; with no join left (D257) it dies as a piece of its own.
 BudReleaseResult releaseBud(Organism& parent, std::size_t budIndex, std::vector<Organism>& newborns,
                             EnergonField& field, const BarrenWorld& world, float cellSize,
                             float heightScale, std::uint64_t simTick,
@@ -292,14 +295,6 @@ SkeletonNode placentaCellOf(const FruitingGenes& factory);
 // was) if the bud is not viable.
 bool releaseBudAsIfBorn(Organism& standIn, std::size_t budIndex, std::uint32_t childId,
                         std::uint64_t simTick, Organism& child);
-
-// Reabsorb every dead colony placenta (D45: node, bones and axons removed). D236: once its staged
-// death is over (it pushed what it could while dying); what it still holds goes into the water. A piece of the body left without the root leaves as its
-// own organism (appended to `newborns`). Returns the number of pieces that left.
-int reabsorbDeadColonyPlacentas(Organism& organism, std::vector<Organism>& newborns,
-                                const BarrenWorld& world, float cellSize, float heightScale,
-                                std::uint64_t simTick, std::uint32_t& nextOrganismId,
-                                EnergonField& field, Rng& rng, EndedOrganismBooks& ended);
 
 // A body whose bones no longer join it (bones are axons, 2026-11-26: losing the last axon on a
 // pair can cut it) is split by its bones: every piece without the root leaves as its own
@@ -328,7 +323,6 @@ struct TissueDisposalPassReport {
   int axonsFreed = 0;
   int axonsRemoved = 0;
   int axonsPruned = 0;       // D236: axons deleted by pruneAxons (withered away, or pruned)
-  int placentasWithdrawn = 0;  // D236: withdrawals finished (stem::withdrawPlacentas)
   int piecesSplit = 0;
   std::uint64_t structureReleased = 0;
   EndedOrganismBooks endedBooks;  // the books of organisms its splits ended (D129)
